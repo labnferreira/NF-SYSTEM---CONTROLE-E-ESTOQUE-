@@ -1,0 +1,85 @@
+import { createKvStore, KvStore } from "./kv_store.tsx";
+import { Principal } from "./authz.ts";
+
+export type StockAuditItem = {
+  id?: string;
+  codigo?: string;
+  nome?: string;
+  classificacao?: string;
+  quantidade?: number;
+  unidade?: string;
+  lote?: string;
+  validade?: string;
+  quantidadeAnterior?: number;
+  quantidadeAtual?: number;
+};
+
+export type AuditEvent =
+  | { type: "access_denied"; path: string; method: string; reason: string; actor: Principal | null }
+  | { type: "matriz_criada"; matrizSlug: string; email: string; actor: Principal | null }
+  | { type: "matriz_excluida"; matrizSlug: string; projectRef?: string; actor: Principal | null }
+  | { type: "laboratorio_convite_criado"; email: string; token: string; actor: Principal | null }
+  | { type: "laboratorio_convite_enviado"; email: string; token: string; actor: Principal | null }
+  | { type: "terceiro_convite_criado"; email: string; unidadeSlug: string; actor: Principal | null }
+  | { type: "terceiro_convite_enviado"; email: string; unidadeSlug: string; actor: Principal | null }
+  | { type: "terceiro_convite_concluido"; email: string; unidadeSlug: string; matrizSlug: string; actor: Principal | null }
+  | { type: "usuario_permissao_estoque_atualizada"; email: string; manageStock: boolean; actor: Principal | null }
+  | { type: "matriz_senha_temporaria_gerada"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
+  | { type: "matriz_link_reset_senha_criado"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
+  | { type: "matriz_link_reset_senha_enviado"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
+  | { type: "matriz_link_reset_senha_concluido"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
+  | { type: "unidade_criada"; unidadeSlug: string; email?: string; actor: Principal | null }
+  | { type: "usuario_unidade_criado"; unidadeSlug: string; email: string; actor: Principal | null }
+  | { type: "estoque_catalogo_salvo"; matrizSlug: string; itens: number; grupos: number; classificacoes: number; actor: Principal | null }
+  | { type: "estoque_configuracoes_salvas"; unidadeSlug: string; itens: number; actor: Principal | null }
+  | {
+      type: "estoque_entrada_registrada";
+      scope: "matriz" | "unidade";
+      unidadeSlug?: string;
+      totalProdutos: number;
+      totalItensConsolidado?: number;
+      fornecedor?: string;
+      itens: StockAuditItem[];
+      actor: Principal | null;
+    }
+  | {
+      type: "estoque_movimentacao_registrada";
+      scope: "matriz" | "unidade";
+      unidadeSlug?: string;
+      movimento: "entrada" | "saida" | "ajuste" | "transferencia";
+      produtoId: string;
+      quantidade: number;
+      quantidadeAnterior: number;
+      quantidadeAtual: number;
+      justificativa?: string;
+      itens: StockAuditItem[];
+      actor: Principal | null;
+    }
+  | {
+      type: "estoque_lote_atualizado";
+      scope: "matriz" | "unidade";
+      unidadeSlug?: string;
+      origem: "inventario" | "edicao_lote";
+      totalProdutos: number;
+      itens: StockAuditItem[];
+      actor: Principal | null;
+    }
+  | {
+      type: "estoque_produto_excluido";
+      scope: "matriz" | "unidade";
+      unidadeSlug?: string;
+      produtoId: string;
+      itens: StockAuditItem[];
+      actor: Principal | null;
+    }
+  | { type: "solicitacao_criada"; solicitacaoId: string; unidadeSlug: string; actor: Principal | null; itens: number }
+  | { type: "solicitacao_status"; solicitacaoId: string; from: string; to: string; actor: Principal | null }
+  | { type: "solicitacao_enviada"; solicitacaoId: string; unidadeSlug: string; actor: Principal | null; itens: number };
+
+const hub = createKvStore();
+
+export const writeAudit = async (event: AuditEvent, store?: KvStore) => {
+  const id = crypto.randomUUID();
+  const key = `audit:${new Date().toISOString()}:${id}`;
+  await (store ?? hub).set(key, { ...event, id, at: new Date().toISOString() });
+};

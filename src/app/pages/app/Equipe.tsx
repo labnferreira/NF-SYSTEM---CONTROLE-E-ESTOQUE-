@@ -1,0 +1,1063 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import {
+  atualizarPermissoesUsuario,
+  criarConviteTerceirizado,
+  criarUsuarioUnidade,
+  EquipeUsuarioResumo,
+  listarUsuariosEquipe,
+  MATRIZ_UNIDADE_VALUE,
+} from '../../utils/equipeApi';
+import { formatarErro } from '../../utils/formatarErro';
+import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
+import { buscarMinhaMatrizConfiguracao } from '../../utils/matrizConfiguracoesApi';
+import { getSession } from '../../utils/session';
+import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
+import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels } from '../../utils/organizationalLevels';
+
+const roleLabel = (role: string) => {
+  if (role === 'gestor') return 'Gestor';
+  if (role === 'tecnico') return 'Técnico';
+  if (role === 'recepcao') return 'Recepção';
+  if (role === 'auditoria') return 'Auditoria';
+  if (role === 'unidade') return 'Unidade';
+  return role || 'Usuário';
+};
+
+type DireitoCrud = { read: boolean; write: boolean; delete: boolean };
+type DireitosPorModulo = Record<string, DireitoCrud>;
+
+const DIREITOS_CATEGORIAS = [
+  {
+    key: 'cadastros',
+    label: 'Cadastros',
+    modulos: [
+      { key: 'pacientes', label: 'Pacientes' },
+      { key: 'agenda', label: 'Agenda' },
+    ],
+  },
+  {
+    key: 'laboratorio',
+    label: 'Laboratório',
+    modulos: [
+      { key: 'exames', label: 'Exames' },
+      { key: 'laudos', label: 'Laudos' },
+      { key: 'amostras', label: 'Amostras' },
+    ],
+  },
+  {
+    key: 'operacao',
+    label: 'Operação',
+    modulos: [
+      { key: 'equipamentos', label: 'Equipamentos' },
+      { key: 'cotacao', label: 'Cotação' },
+      { key: 'estoque', label: 'Estoque' },
+      { key: 'solicitacoes', label: 'Solicitações' },
+    ],
+  },
+  {
+    key: 'gestao',
+    label: 'Gestão',
+    modulos: [
+      { key: 'relatorios', label: 'Relatórios' },
+      { key: 'financeiro', label: 'Financeiro' },
+      { key: 'configuracoes', label: 'Configurações' },
+    ],
+  },
+] as const;
+
+const defaultDireito = (): DireitoCrud => ({ read: false, write: false, delete: false });
+
+const normalizarDireitos = (value: unknown): DireitosPorModulo => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const entries = Object.entries(value as Record<string, any>);
+  const result: DireitosPorModulo = {};
+  for (const [key, item] of entries) {
+    const moduleKey = String(key || '').trim();
+    if (!moduleKey) continue;
+    result[moduleKey] = {
+      read: Boolean(item?.read),
+      write: Boolean(item?.write),
+      delete: Boolean(item?.delete),
+    };
+  }
+  return result;
+};
+
+const nivelExigeUnidade = (nivel: string) => {
+  const value = String(nivel || '').toLowerCase();
+  return value.includes('técnico de análises clínicas') || value.includes('aux. de laboratório') || value.includes('técnico de unidade');
+};
+
+const rolePorNivel = (nivel: string) => {
+  const value = String(nivel || '').toLowerCase();
+  if (value.includes('direção') || value.includes('sócios') || value.includes('gerente geral')) return 'gestor';
+  if (value.includes('recepcionista')) return 'recepcao';
+  if (value.includes('tesoureiro')) return 'auditoria';
+  if (value.includes('técnico') || value.includes('analista') || value.includes('qualidade')) return 'tecnico';
+  return 'unidade';
+};
+
+const DIREITOS_MODULOS = DIREITOS_CATEGORIAS.flatMap((categoria) => categoria.modulos.map((modulo) => modulo.key));
+const CRUD_LEITURA: DireitoCrud = { read: true, write: false, delete: false };
+const CRUD_EDICAO: DireitoCrud = { read: true, write: true, delete: false };
+const CRUD_TOTAL: DireitoCrud = { read: true, write: true, delete: true };
+
+const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => {
+  const value = String(nivel || '').trim().toLowerCase();
+  const direitos: DireitosPorModulo = {};
+  const aplicar = (modulos: string[], crud: DireitoCrud) => {
+    for (const modulo of modulos) {
+      direitos[modulo] = { ...crud };
+    }
+  };
+
+  if (!value) return direitos;
+
+  if (value.includes('direção') || value.includes('sócios') || value.includes('gerente geral')) {
+    aplicar(DIREITOS_MODULOS, CRUD_TOTAL);
+    return direitos;
+  }
+
+  if (value.includes('gestor de qualidade') || value.includes('supervisor de qualidade')) {
+    aplicar(['laudos', 'amostras', 'relatorios', 'exames'], CRUD_TOTAL);
+    aplicar(['estoque', 'configuracoes'], CRUD_EDICAO);
+    aplicar(['cotacao', 'financeiro', 'equipamentos'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('coordenador do setor técnico') || value.includes('analista de nível superior')) {
+    aplicar(['exames', 'laudos', 'amostras'], CRUD_EDICAO);
+    aplicar(['estoque', 'equipamentos'], CRUD_EDICAO);
+    aplicar(['relatorios', 'cotacao', 'solicitacoes'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('técnico de análises clínicas') || value.includes('aux. de laboratório') || value.includes('técnico de unidade')) {
+    aplicar(['exames', 'laudos', 'amostras'], CRUD_EDICAO);
+    aplicar(['estoque', 'equipamentos', 'solicitacoes'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('técnico de informática')) {
+    aplicar(['equipamentos', 'configuracoes'], CRUD_TOTAL);
+    aplicar(['relatorios', 'estoque'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('tesoureiro')) {
+    aplicar(['financeiro'], CRUD_TOTAL);
+    aplicar(['relatorios'], CRUD_EDICAO);
+    aplicar(['cotacao'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('técnico administrativo')) {
+    aplicar(['financeiro', 'cotacao', 'solicitacoes'], CRUD_EDICAO);
+    aplicar(['relatorios', 'pacientes', 'agenda', 'estoque'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('representante comercial')) {
+    aplicar(['cotacao'], CRUD_EDICAO);
+    aplicar(['relatorios', 'solicitacoes', 'financeiro'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('recepcionista')) {
+    aplicar(['pacientes', 'agenda', 'solicitacoes'], CRUD_EDICAO);
+    aplicar(['exames', 'laudos', 'cotacao'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('aux. de serviços gerais')) {
+    aplicar(['estoque', 'equipamentos'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  aplicar(['pacientes', 'agenda'], CRUD_LEITURA);
+  return direitos;
+};
+
+export default function Equipe() {
+  const session = getSession();
+  const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
+  const [niveisOrganizacionais, setNiveisOrganizacionais] = useState<string[]>(DEFAULT_ORGANIZATIONAL_LEVELS.slice());
+  const [usuarios, setUsuarios] = useState<EquipeUsuarioResumo[]>([]);
+  const [usuariosErro, setUsuariosErro] = useState<string | null>(null);
+  const [usuariosLoading, setUsuariosLoading] = useState(true);
+  const [configTab, setConfigTab] = useState<(typeof DIREITOS_CATEGORIAS)[number]['key']>('cadastros');
+  const [configUsuario, setConfigUsuario] = useState<EquipeUsuarioResumo | null>(null);
+  const [configNivel, setConfigNivel] = useState('');
+  const [configDireitos, setConfigDireitos] = useState<DireitosPorModulo>({});
+  const [configErro, setConfigErro] = useState<string | null>(null);
+  const [configSalvando, setConfigSalvando] = useState(false);
+  const [permissoesModalAberto, setPermissoesModalAberto] = useState(false);
+
+  const [manualErro, setManualErro] = useState<string | null>(null);
+  const [manualFeedback, setManualFeedback] = useState<string | null>(null);
+  const [manualSalvando, setManualSalvando] = useState(false);
+  const [showSenha, setShowSenha] = useState(false);
+  const [showConfirmarSenha, setShowConfirmarSenha] = useState(false);
+  const [manualCreated, setManualCreated] = useState<{ login: string; usuario: string } | null>(null);
+  const [manualForm, setManualForm] = useState({
+    nome: '',
+    unidadeSlug: '',
+    nivel: '',
+    senha: '',
+    confirmarSenha: '',
+  });
+
+  const [inviteErro, setInviteErro] = useState<string | null>(null);
+  const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
+  const [inviteSalvando, setInviteSalvando] = useState(false);
+  const [inviteCreated, setInviteCreated] = useState<{ email: string; unidadeNome: string; expiresAt: string } | null>(null);
+  const [inviteForm, setInviteForm] = useState({
+    unidadeSlug: '',
+    email: '',
+  });
+
+  const senha = String(manualForm.senha || '');
+  const confirmarSenha = String(manualForm.confirmarSenha || '');
+  const rules = useMemo(
+    () => [
+      { label: 'Pelo menos 8 caracteres', ok: senha.length >= 8 },
+      { label: 'Pelo menos uma letra maiúscula', ok: /[A-Z]/.test(senha) },
+      { label: 'Pelo menos uma letra minúscula', ok: /[a-z]/.test(senha) },
+      { label: 'Pelo menos um número', ok: /\d/.test(senha) },
+      { label: 'Pelo menos um caractere especial', ok: /[^A-Za-z0-9]/.test(senha) },
+    ],
+    [senha],
+  );
+  const senhaOk = rules.every((rule) => rule.ok);
+  const confirmarOk = Boolean(confirmarSenha) && confirmarSenha === senha;
+
+  if (session?.role !== 'gestor') {
+    return (
+      <ConfiguracoesAcessoRestrito descricao="Somente o gestor pode administrar colaboradores, convites e permissões da operação." />
+    );
+  }
+
+  const IconEye = ({ open }: { open: boolean }) =>
+    open ? (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M2.458 12C3.732 7.943 7.523 5 12 5c4.477 0 8.268 2.943 9.542 7-1.274 4.057-5.065 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+        />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ) : (
+      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3l18 18M10.477 10.477a3 3 0 104.243 4.243" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M7.362 7.561C5.68 8.739 4.357 10.26 3.458 12c1.274 4.057 5.065 7 9.542 7 1.497 0 2.92-.33 4.191-.919M9.88 5.082A9.77 9.77 0 0112 5c4.477 0 8.268 2.943 9.542 7a11.772 11.772 0 01-2.213 3.592"
+        />
+      </svg>
+    );
+
+  const RuleIcon = ({ ok }: { ok: boolean }) =>
+    ok ? (
+      <svg className="w-4 h-4 text-green-600 shrink-0 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+      </svg>
+    ) : (
+      <svg className="w-4 h-4 text-red-600 shrink-0 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    );
+
+  const carregarUnidades = async () => {
+    try {
+      setLoading(true);
+      setErroCarregamento(null);
+      const data = [
+        {
+          id: MATRIZ_UNIDADE_VALUE,
+          slug: MATRIZ_UNIDADE_VALUE,
+          nome: 'Matriz',
+          cidade: '',
+          estado: '',
+        },
+        ...(await listarUnidades()),
+      ];
+      setUnidades(data);
+      if (data.length) {
+        setManualForm((prev) => ({ ...prev, unidadeSlug: prev.unidadeSlug || data[0].slug }));
+        setInviteForm((prev) => ({ ...prev, unidadeSlug: prev.unidadeSlug || data[0].slug }));
+      }
+    } catch (e) {
+      setErroCarregamento(formatarErro(e));
+      setUnidades([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const carregarUsuarios = async () => {
+    try {
+      setUsuariosLoading(true);
+      setUsuariosErro(null);
+      const data = await listarUsuariosEquipe();
+      setUsuarios(data);
+    } catch (e) {
+      setUsuariosErro(formatarErro(e));
+      setUsuarios([]);
+    } finally {
+      setUsuariosLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    carregarUnidades();
+    carregarUsuarios();
+    (async () => {
+      try {
+        const matriz = await buscarMinhaMatrizConfiguracao();
+        const niveis = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+        if (niveis.length) setNiveisOrganizacionais(niveis);
+      } catch {
+        setNiveisOrganizacionais(DEFAULT_ORGANIZATIONAL_LEVELS.slice());
+      }
+    })();
+  }, []);
+
+  const unidadeLabel = (usuario?: Pick<EquipeUsuarioResumo, 'unidadeSlug'> | null) =>
+    !usuario?.unidadeSlug || usuario.unidadeSlug === MATRIZ_UNIDADE_VALUE ? 'Matriz' : usuario.unidadeSlug;
+
+  const abrirConfiguracao = (usuario: EquipeUsuarioResumo) => {
+    const direitosExistentes = normalizarDireitos(usuario.permissions?.rights);
+    setConfigUsuario(usuario);
+    setConfigNivel(String(usuario.organizationalLevel || '').trim());
+    setConfigDireitos(
+      Object.keys(direitosExistentes).length
+        ? direitosExistentes
+        : montarDireitosAutomaticosPorNivel(String(usuario.organizationalLevel || '').trim()),
+    );
+    setConfigErro(null);
+    setConfigTab('cadastros');
+    setPermissoesModalAberto(false);
+  };
+
+  const fecharConfiguracao = () => {
+    setConfigUsuario(null);
+    setConfigErro(null);
+    setPermissoesModalAberto(false);
+  };
+
+  const atualizarDireito = (moduleKey: string, action: keyof DireitoCrud, value: boolean) => {
+    setConfigDireitos((prev) => ({
+      ...prev,
+      [moduleKey]: {
+        ...(prev[moduleKey] || defaultDireito()),
+        [action]: value,
+      },
+    }));
+  };
+
+  const marcarTodosCategoria = (categoriaKey: (typeof DIREITOS_CATEGORIAS)[number]['key'], action: keyof DireitoCrud, value: boolean) => {
+    const categoria = DIREITOS_CATEGORIAS.find((item) => item.key === categoriaKey) || null;
+    if (!categoria) return;
+    setConfigDireitos((prev) => {
+      const next = { ...prev };
+      for (const modulo of categoria.modulos) {
+        next[modulo.key] = {
+          ...(next[modulo.key] || defaultDireito()),
+          [action]: value,
+        };
+      }
+      return next;
+    });
+  };
+
+  const salvarConfiguracao = async () => {
+    if (!configUsuario || configSalvando) return;
+    try {
+      setConfigSalvando(true);
+      setConfigErro(null);
+      const atualizado = await atualizarPermissoesUsuario(configUsuario.email, {
+        organizationalLevel: configNivel || undefined,
+        rights: configDireitos,
+        manageStock: Boolean(configDireitos?.estoque?.write),
+      });
+      if (atualizado) {
+        setUsuarios((prev) => prev.map((item) => (item.email === atualizado.email ? atualizado : item)));
+        setConfigUsuario(atualizado);
+        setConfigNivel(String(atualizado.organizationalLevel || '').trim());
+        setPermissoesModalAberto(false);
+      }
+    } catch (e) {
+      setConfigErro(formatarErro(e));
+    } finally {
+      setConfigSalvando(false);
+    }
+  };
+
+  const onSubmitManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (manualSalvando) return;
+
+    try {
+      if (!manualForm.unidadeSlug) {
+        setManualErro('Selecione uma unidade.');
+        return;
+      }
+      if (!manualForm.nome.trim()) {
+        setManualErro('Informe o usuário.');
+        return;
+      }
+      if (!String(manualForm.nivel || '').trim()) {
+        setManualErro('Selecione o nível do usuário.');
+        return;
+      }
+      if (nivelExigeUnidade(manualForm.nivel) && manualForm.unidadeSlug === MATRIZ_UNIDADE_VALUE) {
+        setManualErro('Este nível precisa estar vinculado a uma unidade.');
+        return;
+      }
+      if (!senhaOk) {
+        setManualErro('A senha não atende aos requisitos mínimos.');
+        return;
+      }
+      if (!confirmarOk) {
+        setManualErro('As senhas não coincidem.');
+        return;
+      }
+
+      setManualSalvando(true);
+      setManualErro(null);
+      setManualFeedback(null);
+      setManualCreated(null);
+      const user = await criarUsuarioUnidade({
+        unidadeSlug: manualForm.unidadeSlug,
+        nome: manualForm.nome,
+        senha: manualForm.senha,
+        role: rolePorNivel(manualForm.nivel),
+        organizationalLevel: manualForm.nivel,
+      });
+      if (user?.login && user?.usuario) setManualCreated({ login: user.login, usuario: user.usuario });
+      setManualFeedback('Usuário criado com sucesso.');
+      setManualForm((prev) => ({ ...prev, nome: '', senha: '', confirmarSenha: '' }));
+      carregarUsuarios();
+    } catch (e) {
+      setManualErro(formatarErro(e));
+    } finally {
+      setManualSalvando(false);
+    }
+  };
+
+  const onSubmitInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (inviteSalvando) return;
+
+    try {
+      if (!inviteForm.unidadeSlug) {
+        setInviteErro('Selecione uma unidade.');
+        return;
+      }
+      if (!String(inviteForm.email || '').trim()) {
+        setInviteErro('Informe o e-mail do novo usuário.');
+        return;
+      }
+
+      setInviteSalvando(true);
+      setInviteErro(null);
+      setInviteFeedback(null);
+      setInviteCreated(null);
+      const convite = await criarConviteTerceirizado({
+        unidadeSlug: inviteForm.unidadeSlug,
+        email: inviteForm.email,
+      });
+      if (convite?.email && convite?.unidadeNome && convite?.expiresAt) {
+        setInviteCreated({
+          email: convite.email,
+          unidadeNome: convite.unidadeNome,
+          expiresAt: convite.expiresAt,
+        });
+      }
+      setInviteFeedback('Convite enviado com sucesso. O usuário receberá um link temporário para cadastrar a própria senha.');
+      setInviteForm((prev) => ({ ...prev, email: '' }));
+      carregarUsuarios();
+    } catch (e) {
+      setInviteErro(formatarErro(e));
+    } finally {
+      setInviteSalvando(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-[#E5E8F0] rounded-xl p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-gray-900 text-lg font-semibold">Equipe</h1>
+          <p className="text-sm text-gray-500 mt-2">
+            Gestão de colaboradores, perfis de acesso, escalas e responsabilidades. Este módulo é restrito ao gestor.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-5">
+        {configUsuario ? (
+          <div className="space-y-5">
+            <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div>
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Configuração do colaborador</div>
+                  <h2 className="mt-2 text-xl font-semibold text-gray-900">{configUsuario.nome || 'Sem nome'}</h2>
+                  <p className="mt-1 text-sm text-gray-500">{configUsuario.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={fecharConfiguracao}
+                  className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
+                >
+                  Voltar para colaboradores
+                </button>
+              </div>
+            </div>
+
+            <Tabs value="informacoes">
+              <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex-wrap h-auto">
+                <TabsTrigger value="informacoes">Informações do usuário</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="informacoes" className="mt-5">
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+                  <div className="rounded-xl border border-[#E5E8F0] bg-white p-5">
+                    <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Dados do colaborador</div>
+                    <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <div className="rounded-xl border border-[#F1F3F9] bg-[#F8FAFC] px-4 py-3">
+                        <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Perfil</div>
+                        <div className="mt-1 text-sm font-medium text-gray-900">{roleLabel(configUsuario.role)}</div>
+                      </div>
+                      <div className="rounded-xl border border-[#F1F3F9] bg-[#F8FAFC] px-4 py-3">
+                        <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Unidade</div>
+                        <div className="mt-1 text-sm font-medium text-gray-900">{unidadeLabel(configUsuario)}</div>
+                      </div>
+                      <div className="rounded-xl border border-[#F1F3F9] bg-[#F8FAFC] px-4 py-3">
+                        <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">E-mail</div>
+                        <div className="mt-1 text-sm font-medium text-gray-900 break-all">{configUsuario.email}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[#E5E8F0] bg-white p-5">
+                    <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Níveis de acesso</div>
+                    <h3 className="mt-2 text-base font-semibold text-gray-900">Selecione o nível do colaborador</h3>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Escolha o nível organizacional, do mais alto ao mais operacional, para refletir a hierarquia desse usuário.
+                    </p>
+                    <p className="mt-2 text-xs text-[#3558C8]">
+                      As permissões sugeridas são preenchidas automaticamente conforme o nível selecionado.
+                    </p>
+
+                    <label className="mt-4 block">
+                      <span className="text-sm text-gray-700">Nível</span>
+                      <select
+                        value={configNivel}
+                        onChange={(e) => {
+                          const nextNivel = e.target.value;
+                          setConfigNivel(nextNivel);
+                          setConfigDireitos(montarDireitosAutomaticosPorNivel(nextNivel));
+                        }}
+                        className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                        disabled={configSalvando}
+                      >
+                        <option value="">Não definido</option>
+                        {niveisOrganizacionais.map((nivel) => (
+                          <option key={nivel} value={nivel}>
+                            {nivel}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => setPermissoesModalAberto(true)}
+                      className="mt-4 inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8]"
+                    >
+                      Abrir permissões
+                    </button>
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
+          </div>
+        ) : (
+        <Tabs defaultValue="colaboradores">
+          <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex-wrap h-auto">
+            <TabsTrigger value="colaboradores">Colaboradores</TabsTrigger>
+            <TabsTrigger value="criar">Criar usuário</TabsTrigger>
+            <TabsTrigger value="terceirizado">Convite terceirizado</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="colaboradores" className="mt-5">
+            <div className="space-y-4">
+              {usuariosErro ? (
+                <div className="px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                  {usuariosErro}
+                </div>
+              ) : null}
+
+              <div className="rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] px-5 py-4 text-sm text-gray-600">
+                Configure nível e direitos de cada usuário (ler, gravar e excluir) por módulo.
+              </div>
+
+              <div className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-sm">
+                    <thead className="bg-[#F5F7FB] text-xs uppercase text-gray-500">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-medium">Usuário</th>
+                        <th className="px-4 py-3 text-left font-medium">Perfil</th>
+                        <th className="px-4 py-3 text-left font-medium">Nível</th>
+                        <th className="px-4 py-3 text-left font-medium">Unidade</th>
+                        <th className="px-4 py-3 text-right font-medium">Config.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {usuariosLoading ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-10 text-center text-gray-400">
+                            Carregando colaboradores...
+                          </td>
+                        </tr>
+                      ) : usuarios.length ? (
+                        usuarios.map((usuario) => {
+                          return (
+                            <tr key={usuario.email} className="hover:bg-[#F8F9FC]">
+                              <td className="px-4 py-3">
+                                <div>
+                                  <p className="font-medium text-gray-900">{usuario.nome || 'Sem nome'}</p>
+                                  <p className="text-xs text-gray-500">{usuario.email}</p>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 text-gray-700">{roleLabel(usuario.role)}</td>
+                              <td className="px-4 py-3 text-gray-700">{usuario.organizationalLevel || '-'}</td>
+                              <td className="px-4 py-3 text-gray-700">{unidadeLabel(usuario)}</td>
+                              <td className="px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirConfiguracao(usuario)}
+                                  className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
+                                >
+                                  Configurar
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-10 text-center text-gray-400">
+                            Nenhum colaborador encontrado para esta matriz.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="criar" className="mt-5">
+            {erroCarregamento ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                {erroCarregamento}
+              </div>
+            ) : null}
+
+            {manualErro ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                {manualErro}
+              </div>
+            ) : null}
+
+            {manualFeedback ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-green-50 text-green-700 border border-green-200">
+                {manualFeedback}
+              </div>
+            ) : null}
+
+            {manualCreated ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-[#EEF2FF] text-[#1F3FB7] border border-[#C7D2FE]">
+                ID do laboratório: {manualCreated.login} | Usuário: {manualCreated.usuario}
+              </div>
+            ) : null}
+
+            <form onSubmit={onSubmitManual} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+                <label className="block">
+                  <span className="text-sm text-gray-700">Usuário</span>
+                  <input
+                    value={manualForm.nome}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, nome: e.target.value }))}
+                    placeholder="ex.: monica"
+                    className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={manualSalvando}
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-sm text-gray-700">Nível</span>
+                  <select
+                    value={manualForm.nivel}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, nivel: e.target.value }))}
+                    className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={manualSalvando}
+                  >
+                    <option value="">Selecione</option>
+                    {niveisOrganizacionais.map((nivel) => (
+                      <option key={nivel} value={nivel}>
+                        {nivel}
+                      </option>
+                    ))}
+                  </select>
+                  {manualForm.nivel ? (
+                    <p className="mt-2 text-xs text-gray-500">
+                      Perfil do sistema: <span className="font-semibold text-gray-700">{roleLabel(rolePorNivel(manualForm.nivel))}</span>
+                      {nivelExigeUnidade(manualForm.nivel) ? (
+                        <span className="block mt-1 text-amber-700">Este nível exige vínculo com uma unidade (não usar Matriz).</span>
+                      ) : null}
+                    </p>
+                  ) : null}
+                  <p className="mt-2 text-xs text-[#3558C8]">As permissões iniciais do usuário serão aplicadas automaticamente conforme o nível selecionado.</p>
+                </label>
+
+                <label className="block">
+                  <span className="text-sm text-gray-700">Unidade</span>
+                  <select
+                    value={manualForm.unidadeSlug}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, unidadeSlug: e.target.value }))}
+                    className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={loading || manualSalvando}
+                  >
+                    {loading ? <option value="">Carregando...</option> : null}
+                    {!loading && !unidades.length ? <option value="">Nenhuma unidade cadastrada</option> : null}
+                    {!loading
+                      ? unidades.map((unidade) => (
+                          <option key={unidade.slug} value={unidade.slug}>
+                            {unidade.slug === MATRIZ_UNIDADE_VALUE ? unidade.nome : `${unidade.nome} (${unidade.slug})`}
+                          </option>
+                        ))
+                      : null}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="text-sm text-gray-700">Senha</span>
+                <div className="mt-1 relative">
+                  <input
+                    type={showSenha ? 'text' : 'password'}
+                    value={manualForm.senha}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, senha: e.target.value }))}
+                    className="w-full pr-10 px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={manualSalvando}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSenha((value) => !value)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
+                  >
+                    <IconEye open={showSenha} />
+                  </button>
+                </div>
+              </label>
+
+              <label className="block">
+                <span className="text-sm text-gray-700">Confirmar senha</span>
+                <div className="mt-1 relative">
+                  <input
+                    type={showConfirmarSenha ? 'text' : 'password'}
+                    value={manualForm.confirmarSenha}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, confirmarSenha: e.target.value }))}
+                    className="w-full pr-10 px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={manualSalvando}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmarSenha((value) => !value)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
+                  >
+                    <IconEye open={showConfirmarSenha} />
+                  </button>
+                </div>
+              </label>
+
+              <div className="lg:col-span-2">
+                <div className="rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] p-4">
+                  <p className="text-sm text-gray-700 font-medium mb-3">Requisitos de senha</p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {rules.map((rule) => (
+                      <div key={rule.label} className="flex items-center gap-2 text-sm text-gray-600">
+                        <RuleIcon ok={rule.ok} />
+                        <span>{rule.label}</span>
+                      </div>
+                    ))}
+                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                      <RuleIcon ok={confirmarOk} />
+                      <span>As senhas coincidem</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  className="px-4 py-2.5 rounded-lg border border-[#E5E8F0] text-gray-600 hover:text-gray-800 hover:bg-[#F5F7FB] transition text-sm"
+                  onClick={carregarUnidades}
+                  disabled={loading || manualSalvando}
+                >
+                  Atualizar unidades
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualSalvando}
+                  className="px-5 py-2.5 rounded-lg bg-[#4169E1] text-white hover:bg-[#3357CC] transition text-sm font-medium disabled:opacity-60"
+                >
+                  {manualSalvando ? 'Criando...' : 'Criar usuário'}
+                </button>
+              </div>
+            </form>
+          </TabsContent>
+
+          <TabsContent value="terceirizado" className="mt-5">
+            {erroCarregamento ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                {erroCarregamento}
+              </div>
+            ) : null}
+
+            {inviteErro ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                {inviteErro}
+              </div>
+            ) : null}
+
+            {inviteFeedback ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-green-50 text-green-700 border border-green-200">
+                {inviteFeedback}
+              </div>
+            ) : null}
+
+            {inviteCreated ? (
+              <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-[#EEF2FF] text-[#1F3FB7] border border-[#C7D2FE]">
+                Convite enviado para {inviteCreated.email} na unidade {inviteCreated.unidadeNome}. Validade: {inviteCreated.expiresAt}
+              </div>
+            ) : null}
+
+            <form onSubmit={onSubmitInvite} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-sm text-gray-700">Unidade laboratorial</span>
+                <select
+                  value={inviteForm.unidadeSlug}
+                  onChange={(e) => setInviteForm((prev) => ({ ...prev, unidadeSlug: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                  disabled={loading || inviteSalvando}
+                >
+                  {loading ? <option value="">Carregando...</option> : null}
+                  {!loading && !unidades.length ? <option value="">Nenhuma unidade cadastrada</option> : null}
+                  {!loading
+                    ? unidades.map((unidade) => (
+                        <option key={unidade.slug} value={unidade.slug}>
+                          {unidade.slug === MATRIZ_UNIDADE_VALUE ? unidade.nome : `${unidade.nome} (${unidade.slug})`}
+                        </option>
+                      ))
+                    : null}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="text-sm text-gray-700">E-mail do novo usuário</span>
+                <input
+                  type="email"
+                  value={inviteForm.email}
+                  onChange={(e) => setInviteForm((prev) => ({ ...prev, email: e.target.value }))}
+                  placeholder="ex.: usuario@laboratorio.com"
+                  className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                  disabled={inviteSalvando}
+                />
+              </label>
+
+              <div className="lg:col-span-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  className="px-4 py-2.5 rounded-lg border border-[#E5E8F0] text-gray-600 hover:text-gray-800 hover:bg-[#F5F7FB] transition text-sm"
+                  onClick={carregarUnidades}
+                  disabled={loading || inviteSalvando}
+                >
+                  Atualizar unidades
+                </button>
+                <button
+                  type="submit"
+                  disabled={inviteSalvando}
+                  className="px-5 py-2.5 rounded-lg bg-[#4169E1] text-white hover:bg-[#3357CC] transition text-sm font-medium disabled:opacity-60"
+                >
+                  {inviteSalvando ? 'Enviando convite...' : 'Enviar convite'}
+                </button>
+              </div>
+            </form>
+          </TabsContent>
+
+        </Tabs>
+        )}
+      </div>
+
+      <Dialog open={permissoesModalAberto} onOpenChange={setPermissoesModalAberto}>
+        <DialogContent className="sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>Permissões</DialogTitle>
+            <DialogDescription>
+              {configUsuario ? `Usuário: ${configUsuario.nome || 'Sem nome'} • ${configUsuario.email}` : 'Configure as permissões do usuário.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {configErro ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+              {configErro}
+            </div>
+          ) : null}
+
+          <div className="rounded-xl border border-[#E5E8F0] overflow-hidden bg-white">
+            <div className="bg-[#F5F7FB] border-b border-[#E5E8F0] px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {DIREITOS_CATEGORIAS.map((categoria) => (
+                  <button
+                    key={categoria.key}
+                    type="button"
+                    onClick={() => setConfigTab(categoria.key)}
+                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                      configTab === categoria.key
+                        ? 'bg-white border border-[#C7D2FE] text-[#3558C8]'
+                        : 'bg-transparent border border-transparent text-gray-600 hover:bg-white hover:border-[#E5E8F0]'
+                    }`}
+                  >
+                    {categoria.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4">
+              {(() => {
+                const categoria = DIREITOS_CATEGORIAS.find((item) => item.key === configTab) || null;
+                if (!categoria) return null;
+                return (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[640px] text-sm">
+                      <thead className="text-xs uppercase text-gray-500">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium">Funcionalidade</th>
+                          <th className="px-3 py-2 text-center font-medium">
+                            <label className="inline-flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                onChange={(e) => marcarTodosCategoria(categoria.key, 'read', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                disabled={configSalvando}
+                              />
+                              <span>Ler</span>
+                            </label>
+                          </th>
+                          <th className="px-3 py-2 text-center font-medium">
+                            <label className="inline-flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                onChange={(e) => marcarTodosCategoria(categoria.key, 'write', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                disabled={configSalvando}
+                              />
+                              <span>Gravar</span>
+                            </label>
+                          </th>
+                          <th className="px-3 py-2 text-center font-medium">
+                            <label className="inline-flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                onChange={(e) => marcarTodosCategoria(categoria.key, 'delete', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                disabled={configSalvando}
+                              />
+                              <span>Excluir</span>
+                            </label>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F3F9]">
+                        {categoria.modulos.map((modulo) => {
+                          const current = configDireitos[modulo.key] || defaultDireito();
+                          return (
+                            <tr key={modulo.key} className="hover:bg-[#F8F9FC]">
+                              <td className="px-3 py-2 text-gray-800">{modulo.label}</td>
+                              <td className="px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={current.read}
+                                  onChange={(e) => atualizarDireito(modulo.key, 'read', e.target.checked)}
+                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                  disabled={configSalvando}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={current.write}
+                                  onChange={(e) => atualizarDireito(modulo.key, 'write', e.target.checked)}
+                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                  disabled={configSalvando}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={current.delete}
+                                  onChange={(e) => atualizarDireito(modulo.key, 'delete', e.target.checked)}
+                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                  disabled={configSalvando}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setPermissoesModalAberto(false)}
+              className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
+              disabled={configSalvando}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarConfiguracao}
+              className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition disabled:opacity-60"
+              disabled={configSalvando}
+            >
+              {configSalvando ? 'Salvando...' : 'Salvar'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

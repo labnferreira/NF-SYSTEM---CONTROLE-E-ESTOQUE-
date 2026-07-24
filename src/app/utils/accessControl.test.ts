@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { canAccessAppHome, getModulePermission, hasModuleAccess } from './accessControl';
+import type { Session } from './session';
+
+const makeSession = (overrides: Partial<Session>): Session => ({
+  role: 'tecnico',
+  nome: 'Teste',
+  email: 'teste@circlelabs.local',
+  permissions: {},
+  ...overrides,
+});
+
+describe('accessControl', () => {
+  it('libera a tela inicial para qualquer usuário operacional autenticado', () => {
+    expect(canAccessAppHome(makeSession({ role: 'auditoria' }))).toBe(true);
+    expect(canAccessAppHome(makeSession({ role: 'recepcao' }))).toBe(true);
+    expect(canAccessAppHome(makeSession({ role: 'unidade' }))).toBe(true);
+  });
+
+  it('respeita permissões granulares do módulo mesmo quando a role base não libera a rota', () => {
+    const session = makeSession({
+      role: 'recepcao',
+      permissions: {
+        rights: {
+          cotacao: { read: true },
+        },
+      },
+    });
+
+    expect(hasModuleAccess(session, 'cotacao', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'cotacao', 'write')).toBe(false);
+  });
+
+  it('entende chaves legadas do backend ao avaliar os módulos atuais', () => {
+    const session = makeSession({
+      role: 'tecnico',
+      permissions: {
+        rights: {
+          clinica: { read: true, write: true },
+          rastreabilidade: { read: true },
+        },
+      },
+    });
+
+    expect(getModulePermission(session, 'exames')).toEqual({ read: true, write: true, delete: false });
+    expect(getModulePermission(session, 'laudos')).toEqual({ read: true, write: true, delete: false });
+    expect(getModulePermission(session, 'amostras')).toEqual({ read: true, write: false, delete: false });
+  });
+
+  it('mantém fallback por role para usuários antigos sem rights persistidos', () => {
+    const session = makeSession({
+      role: 'recepcao',
+      permissions: {},
+    });
+
+    expect(hasModuleAccess(session, 'pacientes', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'agenda', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'financeiro', 'read')).toBe(false);
+  });
+});

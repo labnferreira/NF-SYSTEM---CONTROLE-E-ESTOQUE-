@@ -1,0 +1,4760 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { CLASSIFICACOES_LIST } from '../data/catalogo';
+import BarcodeScanner from '../components/BarcodeScanner';
+import EstoqueClassificacaoDialog from '../components/EstoqueClassificacaoDialog';
+import EstoqueConfiguracoesTab from '../components/EstoqueConfiguracoesTab';
+import EstoqueGrupoDialog from '../components/EstoqueGrupoDialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
+import { ProdutoLeitura, DocumentoEntrada, Emitente } from '../types/nfe';
+import { normalizarValidade, parseValidade } from '../utils/validade';
+import { labelApresentacao } from '../utils/apresentacao';
+import {
+  calcularTotalConsolidadoItens,
+  calcularTotalItemConsolidado,
+  calcularTotalPorApresentacao,
+  normalizarQtdPorApresentacao,
+  normalizarUnidadeConteudo,
+} from '../utils/conteudo';
+import {
+  EstoqueConfiguracao,
+  EstoqueConfiguracaoItem,
+  EstoqueGrupo,
+  listarConfiguracoesEstoque,
+  salvarConfiguracoesEstoque,
+} from '../utils/estoqueConfiguracoesApi';
+import {
+  obterEstadoClassificacaoGrupo,
+  sincronizarClassificacaoComGrupo,
+} from '../utils/estoqueGrupoClassificacao';
+import {
+  clearPendingEstoqueSyncKind,
+  enqueuePendingEstoqueSync,
+  getPendingEstoqueSyncCount,
+  listPendingEstoqueSyncs,
+  removePendingEstoqueSync,
+} from '../utils/estoqueOfflineQueue';
+import {
+  EstoqueHistoricoAuditPayload,
+  EstoqueHistoricoEvento,
+  listarHistoricoEstoque,
+} from '../utils/estoqueHistoricoApi';
+import {
+  fetchSupabaseJson,
+  isTransientSupabaseError,
+  pingSupabaseHealth,
+} from '../utils/supabaseResilience';
+import { calcularResumoGrupos } from '../utils/estoqueGrupos';
+import {
+  conferirPedidoRecebimentoComProdutos,
+  criarPedidoRecebimentoPendenteComItens,
+  listarPedidosRecebimentoPendentes,
+  marcarPedidoRecebimentoFinalizado,
+  type PedidoRecebimentoPendente,
+} from '../utils/estoquePedidosPendentes';
+import { notificarFaltaPedido } from '../utils/estoqueFaltasApi';
+import { getSession } from '../utils/session';
+import { validarConteudoManual } from '../utils/validarConteudoManual';
+
+interface Produto {
+  id: string;
+  codigo: string;
+  nome: string;
+  categoria: string;
+  classificacao?: string;
+  grupoId?: string;
+  lote: string;
+  localizacao: string;
+  qtdDisponivel: number;
+  qtdReservada: number;
+  validade: string;
+  fornecedor: string;
+  unidade: string;
+  nfeDetails?: ProdutoLeitura;
+  emitente?: Emitente;
+}
+
+type EstoqueCentralProps = {
+  unidadeSlug?: string;
+  unidadeNome?: string;
+};
+
+type ModalTipo = 'movimentacao' | 'inventario' | 'detalhe' | 'leitura-codigo' | null;
+
+type MovTipo = 'entrada' | 'saida' | 'ajuste' | 'transferencia';
+type AbaEstoque = 'estoque' | 'resumo' | 'historico' | 'configuracoes' | 'inspecao';
+
+const STORAGE_KEY = 'estoque-central-produtos';
+
+const novoGrupoCadastro = (): EstoqueGrupo => ({
+  id: crypto.randomUUID(),
+  nome: '',
+  descricao: '',
+  classificacao: '',
+  padraoReferencia: '',
+  estoqueMinimo: 0,
+});
+
+const normalizarAbaEstoque = (value?: string | null): AbaEstoque => {
+  switch (String(value || '').trim().toLowerCase()) {
+    case 'resumo':
+      return 'resumo';
+    case 'historico':
+      return 'historico';
+    case 'configuracoes':
+      return 'configuracoes';
+    case 'inspecao':
+      return 'inspecao';
+    default:
+      return 'estoque';
+  }
+};
+
+type ProdutoStatus = 'critico' | 'baixo' | 'vencendo' | 'vencido' | 'ok';
+type EstoqueItemLookup = {
+  byCode: Map<string, EstoqueConfiguracaoItem>;
+  byName: Map<string, EstoqueConfiguracaoItem>;
+};
+
+const normalizeEstoqueLookupText = (value: unknown) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const formatarQuantidadeResumo = (valor: number) => {
+  if (!Number.isFinite(valor)) return '0';
+  if (Number.isInteger(valor)) return valor.toLocaleString('pt-BR');
+  return valor.toLocaleString('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+};
+
+const juntarResumoQuantidade = (partes: string[]) => {
+  if (partes.length <= 1) return partes[0] || '';
+  if (partes.length === 2) return `${partes[0]} e ${partes[1]}`;
+  return `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}`;
+};
+
+const somarQuantidadePorUnidade = (
+  mapa: Map<string, number>,
+  unidade: string,
+  valor: number,
+) => {
+  const unidadeNormalizada = String(unidade || '').trim();
+  if (!unidadeNormalizada || !Number.isFinite(valor) || valor <= 0) return;
+  mapa.set(unidadeNormalizada, (mapa.get(unidadeNormalizada) || 0) + valor);
+};
+
+const formatarResumoTotalProdutos = (produtos: Produto[]) => {
+  const totaisConteudo = new Map<string, number>();
+  const totaisApresentacao = new Map<string, number>();
+
+  for (const produto of produtos || []) {
+    const quantidadeDisponivel = Number(produto.qtdDisponivel || 0) || 0;
+    const qtdPorApresentacao = (produto as any)?.qtdPorApresentacao ?? produto.nfeDetails?.qtdPorApresentacao;
+    const unidadesPorConteudo = (produto as any)?.unidadesPorConteudo ?? (produto.nfeDetails as any)?.unidadesPorConteudo;
+    const totalConteudo = calcularTotalItemConsolidado(quantidadeDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+    const unidadeConteudoNormalizada = normalizarUnidadeConteudo(unidadesPorConteudo);
+    const unidadeConteudo = unidadeConteudoNormalizada === 'ML' ? 'mL' : unidadeConteudoNormalizada || String(unidadesPorConteudo || '').trim();
+
+    somarQuantidadePorUnidade(totaisConteudo, unidadeConteudo, totalConteudo);
+    somarQuantidadePorUnidade(totaisApresentacao, String(produto.unidade || '').trim(), quantidadeDisponivel);
+  }
+
+  const partesConteudo = Array.from(totaisConteudo.entries()).map(
+    ([unidade, valor]) => `${formatarQuantidadeResumo(valor)} ${unidade}`,
+  );
+  const partesApresentacao = Array.from(totaisApresentacao.entries())
+    .filter(([unidade]) => !totaisConteudo.has(unidade))
+    .map(([unidade, valor]) => `${formatarQuantidadeResumo(valor)} ${unidade}`);
+
+  return juntarResumoQuantidade([...partesConteudo, ...partesApresentacao]);
+};
+
+const buildEstoqueItemLookup = (itens: EstoqueConfiguracaoItem[]): EstoqueItemLookup => {
+  const byCode = new Map<string, EstoqueConfiguracaoItem>();
+  const byName = new Map<string, EstoqueConfiguracaoItem>();
+
+  for (const item of itens || []) {
+    const codeKey = normalizeEstoqueLookupText(item.codigo);
+    const nameKey = `${normalizeEstoqueLookupText(item.produto)}|${normalizeEstoqueLookupText(item.classificacao)}`;
+    if (codeKey) byCode.set(codeKey, item);
+    if (normalizeEstoqueLookupText(item.produto)) byName.set(nameKey, item);
+  }
+
+  return { byCode, byName };
+};
+
+const resolveEstoqueConfigItem = (produto: Produto, lookup: EstoqueItemLookup) => {
+  const codeKey = normalizeEstoqueLookupText(produto.codigo);
+  if (codeKey && lookup.byCode.has(codeKey)) return lookup.byCode.get(codeKey) || null;
+
+  const nameKey = `${normalizeEstoqueLookupText(produto.nome)}|${normalizeEstoqueLookupText(produto.classificacao)}`;
+  if (lookup.byName.has(nameKey)) return lookup.byName.get(nameKey) || null;
+
+  return null;
+};
+
+const getProdutoGrupoId = (produto: Produto, lookup: EstoqueItemLookup) => {
+  const itemConfigurado = resolveEstoqueConfigItem(produto, lookup);
+  return String(itemConfigurado?.grupoId || produto.grupoId || produto.nfeDetails?.grupoId || '').trim();
+};
+
+const mapGrupoStatusToProdutoStatus = (status: 'ok' | 'proximo' | 'baixo' | 'zerado'): ProdutoStatus => {
+  if (status === 'zerado') return 'critico';
+  if (status === 'baixo' || status === 'proximo') return 'baixo';
+  return 'ok';
+};
+
+function getStatus(
+  p: Produto,
+  options?: { grupoId?: string | null; statusPorGrupoId?: Map<string, ProdutoStatus> },
+): ProdutoStatus {
+  const grupoId = String(options?.grupoId || '').trim();
+  const statusGrupo = grupoId ? options?.statusPorGrupoId?.get(grupoId) : null;
+  if (statusGrupo === 'critico' || statusGrupo === 'baixo') return statusGrupo;
+  if (p.qtdDisponivel <= 0) return 'critico';
+
+  const venc = parseValidade(p.validade);
+  if (venc) {
+    const diffDias = (venc.getTime() - Date.now()) / (1000 * 60 * 60 * 24);
+    if (diffDias < 0) return 'vencido';
+    if (diffDias < 90) return 'vencendo';
+  }
+  if (statusGrupo === 'ok') return 'ok';
+  if (p.qtdDisponivel <= 10) return 'baixo';
+  return 'ok';
+}
+
+function getStatusBadge(status: ReturnType<typeof getStatus>) {
+  switch (status) {
+    case 'critico': return 'bg-red-100 text-red-700 border border-red-200';
+    case 'baixo': return 'bg-orange-100 text-orange-700 border border-orange-200';
+    case 'vencido': return 'bg-red-500 text-white border border-red-600';
+    case 'vencendo': return 'bg-yellow-100 text-yellow-700 border border-yellow-200';
+    default: return 'bg-green-100 text-green-700 border border-green-200';
+  }
+}
+
+function getStatusLabel(status: ReturnType<typeof getStatus>) {
+  switch (status) {
+    case 'critico': return 'Crítico';
+    case 'baixo': return 'Baixo';
+    case 'vencido': return 'Vencido';
+    case 'vencendo': return 'Vencendo';
+    default: return 'OK';
+  }
+}
+
+function formatarDataHoraHistorico(value?: string) {
+  if (!value) return '-';
+  const data = new Date(value);
+  if (Number.isNaN(data.getTime())) return value;
+  return new Intl.DateTimeFormat('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(data);
+}
+
+function getNomeActor(evento: EstoqueHistoricoEvento) {
+  return evento.actor?.name || evento.actor?.email || 'Usuário não identificado';
+}
+
+function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
+  const actor = getNomeActor(evento);
+  const hora = formatarDataHoraHistorico(evento.at);
+  if (evento.type === 'estoque_entrada_registrada') {
+    return `${actor} fez o anexo de ${evento.totalProdutos || evento.itens?.length || 0} produto(s) às ${hora}.`;
+  }
+  if (evento.type === 'estoque_movimentacao_registrada') {
+    return `${actor} registrou uma movimentação de ${evento.movimento || 'estoque'} às ${hora}.`;
+  }
+  if (evento.type === 'estoque_produto_excluido') {
+    return `${actor} excluiu 1 produto do estoque às ${hora}.`;
+  }
+  if (evento.type === 'estoque_lote_atualizado') {
+    return `${actor} atualizou ${evento.totalProdutos || evento.itens?.length || 0} produto(s) no estoque às ${hora}.`;
+  }
+  return `${actor} realizou uma ação no estoque às ${hora}.`;
+}
+
+export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCentralProps = {}) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isUnidade = Boolean(unidadeSlug);
+  const session = getSession();
+  const matrizStorageScope = String(session?.matrizSlug || session?.matrizCodigo || 'default').trim() || 'default';
+  const queueScope = isUnidade ? 'unidade' : 'matriz';
+  const storageKey = isUnidade ? `estoque-unidade-${unidadeSlug}-produtos` : `${STORAGE_KEY}:${matrizStorageScope}`;
+  const produtosPath = isUnidade ? `/estoque-unidade/${unidadeSlug}` : '/produtos';
+  const produtosLotePath = isUnidade ? `/estoque-unidade/${unidadeSlug}/lote` : '/produtos/lote';
+  const voltarPath = isUnidade ? `/dashboard-unidade/${unidadeSlug}` : '/app';
+  const tituloPagina = isUnidade ? `Estoque da Unidade` : 'Estoque Central';
+  const subtituloPagina = isUnidade
+    ? `Controle total dos materiais de ${unidadeNome || unidadeSlug || 'unidade'}`
+    : 'Controle total dos materiais da matriz';
+  const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [catalogoConfig, setCatalogoConfig] = useState<EstoqueConfiguracao | null>(null);
+  const [catalogoLoading, setCatalogoLoading] = useState(false);
+  const [canManageStock, setCanManageStock] = useState(!isUnidade);
+  const [search, setSearch] = useState('');
+  const [filtroClassificacao, setFiltroClassificacao] = useState('Todas');
+  const [filtroGrupo, setFiltroGrupo] = useState('Todos');
+  const [statusFiltro, setStatusFiltro] = useState('Todos');
+  const [abaAtiva, setAbaAtiva] = useState<AbaEstoque>(() => normalizarAbaEstoque(searchParams.get('aba')));
+  const [abaResumoAtiva, setAbaResumoAtiva] = useState<'reposicao' | 'validade' | 'grupos'>('reposicao');
+  const [modal, setModal] = useState<ModalTipo>(null);
+  const [produtoSelecionado, setProdutoSelecionado] = useState<Produto | null>(null);
+  const [movCodigo, setMovCodigo] = useState('');
+  const [movQtd, setMovQtd] = useState(1);
+  const [movTipo, setMovTipo] = useState<MovTipo>('entrada');
+  const [movJustificativa, setMovJustificativa] = useState('');
+  
+  // Estado para leitura de código de barras
+  const [produtosLeitura, setProdutosLeitura] = useState<ProdutoLeitura[]>([]);
+  const [pedidosRecebimentoPendentes, setPedidosRecebimentoPendentes] = useState<PedidoRecebimentoPendente[]>([]);
+  const [pedidoRecebimentoSelecionadoId, setPedidoRecebimentoSelecionadoId] = useState('');
+  const [documentos, setDocumentos] = useState<DocumentoEntrada[]>([]);
+  const [emitenteAtual, setEmitenteAtual] = useState<Emitente | undefined>();
+  const [produtoDetalheSelecionado, setProdutoDetalheSelecionado] = useState<ProdutoLeitura | null>(null);
+  const [produtoDetalheIndex, setProdutoDetalheIndex] = useState<number | null>(null);
+  const [produtoDetalheEstoqueId, setProdutoDetalheEstoqueId] = useState<string | null>(null);
+  const [resumoCadastro, setResumoCadastro] = useState<{
+    total: number;
+    novos: number;
+    somados: number;
+    fornecedor?: string;
+    totalItensConsolidado: number;
+    totalItensOrigem: string;
+    itens: Array<{
+      codigo: string;
+      nome: string;
+      classificacao?: string;
+      quantidade: number;
+      unidade: string;
+      lote: string;
+      validade: string;
+    }>;
+  } | null>(null);
+  const [resumoImportacao, setResumoImportacao] = useState<{
+    adicionados: number;
+    mesclados: number;
+    fornecedor?: string;
+  } | null>(null);
+  const [historico, setHistorico] = useState<EstoqueHistoricoEvento[]>([]);
+  const [historicoLoading, setHistoricoLoading] = useState(true);
+  const [historicoErro, setHistoricoErro] = useState<string | null>(null);
+  const [historicoSelecionado, setHistoricoSelecionado] = useState<EstoqueHistoricoEvento | null>(null);
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => getPendingEstoqueSyncCount(queueScope, unidadeSlug));
+  const [serverStatus, setServerStatus] = useState<'online' | 'degraded' | 'offline'>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online',
+  );
+  const [syncingPending, setSyncingPending] = useState(false);
+  const syncInFlightRef = useRef(false);
+
+  const [mostrarFormManual, setMostrarFormManual] = useState(false);
+  const [errosManual, setErrosManual] = useState<Record<string, string>>({});
+  const [modalNovaClassificacaoAberto, setModalNovaClassificacaoAberto] = useState(false);
+  const [novaClassificacao, setNovaClassificacao] = useState('');
+  const [erroNovaClassificacao, setErroNovaClassificacao] = useState<string | null>(null);
+  const [modalNovoGrupoAberto, setModalNovoGrupoAberto] = useState(false);
+  const [novoGrupoDraft, setNovoGrupoDraft] = useState<EstoqueGrupo>(() => novoGrupoCadastro());
+  const [erroNovoGrupo, setErroNovoGrupo] = useState<string | null>(null);
+  const [formManual, setFormManual] = useState({
+    codigo: '',
+    nome: '',
+    categoria: 'Coleta e Laboratório',
+    classificacao: '',
+    grupoId: '',
+    fornecedor: '',
+    localizacao: '',
+    unidade: 'UN',
+    qtdPorApresentacao: '',
+    unidadesPorConteudo: 'UN',
+    precoUnitario: '',
+    precoTotal: '',
+    lotes: [{ quantidade: 1, lote: '', validade: '' }],
+  });
+
+  const refreshPendingSyncCount = () => {
+    setPendingSyncCount(getPendingEstoqueSyncCount(queueScope, unidadeSlug));
+  };
+
+  const carregarPedidosRecebimentoPendentes = () => {
+    setPedidosRecebimentoPendentes(listarPedidosRecebimentoPendentes());
+  };
+
+  const enqueueSyncRequest = ({
+    kind,
+    requestPath,
+    method,
+    body,
+  }: {
+    kind: 'lote' | 'delete_produto';
+    requestPath: string;
+    method: 'POST' | 'DELETE';
+    body?: unknown;
+  }) => {
+    enqueuePendingEstoqueSync({
+      kind,
+      scope: queueScope,
+      unidadeSlug,
+      storageKey,
+      requestPath,
+      method,
+      body,
+    });
+    refreshPendingSyncCount();
+    setServerStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'degraded');
+  };
+
+  const syncPendingQueue = async () => {
+    if (syncInFlightRef.current) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setServerStatus('offline');
+      refreshPendingSyncCount();
+      return false;
+    }
+
+    const pendingItems = listPendingEstoqueSyncs()
+      .filter(
+        (item) =>
+          item.scope === queueScope &&
+          String(item.unidadeSlug || '') === String(unidadeSlug || ''),
+      )
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+    if (!pendingItems.length) {
+      try {
+        const healthy = await pingSupabaseHealth();
+        setServerStatus(healthy ? 'online' : 'degraded');
+      } catch {
+        setServerStatus('degraded');
+      }
+      refreshPendingSyncCount();
+      return true;
+    }
+
+    syncInFlightRef.current = true;
+    setSyncingPending(true);
+
+    try {
+      const healthy = await pingSupabaseHealth();
+      if (!healthy) {
+        setServerStatus('degraded');
+        refreshPendingSyncCount();
+        return false;
+      }
+
+      for (const item of pendingItems) {
+        await fetchSupabaseJson(
+          item.requestPath,
+          {
+            method: item.method,
+            body: item.body === undefined ? undefined : JSON.stringify(item.body),
+          },
+          { retries: 2 },
+        );
+        removePendingEstoqueSync(item.id);
+      }
+
+      setServerStatus('online');
+      refreshPendingSyncCount();
+      await carregarHistorico();
+      return true;
+    } catch (err) {
+      if (isTransientSupabaseError(err)) {
+        setServerStatus('degraded');
+        refreshPendingSyncCount();
+        return false;
+      }
+      throw err;
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncingPending(false);
+    }
+  };
+
+  const deletarProduto = (produtoId: string) => {
+    if (!canManageStock) return;
+    if (confirm('Tem certeza que deseja deletar este produto?')) {
+      const produtoExcluido = produtos.find(p => p.id === produtoId) || null;
+      const novaLista = produtos.filter(p => p.id !== produtoId);
+      setProdutos(novaLista);
+      void salvarLote(novaLista);
+      if (!isUnidade) {
+        const deletePath = `/produtos/${encodeURIComponent(produtoId)}`;
+        void (async () => {
+          try {
+            await fetchSupabaseJson(deletePath, { method: 'DELETE' }, { retries: 2 });
+            setServerStatus('online');
+            await carregarHistorico();
+          } catch (err) {
+            if (isTransientSupabaseError(err)) {
+              enqueueSyncRequest({
+                kind: 'delete_produto',
+                requestPath: deletePath,
+                method: 'DELETE',
+              });
+              return;
+            }
+            console.error('[estoque] Erro ao excluir produto:', err);
+          }
+        })();
+      }
+      setModal(null);
+      setProdutoSelecionado(null);
+      alert(`Produto ${produtoExcluido?.nome ? `"${produtoExcluido.nome}" ` : ''}deletado com sucesso!`);
+    }
+  };
+
+  useEffect(() => {
+    carregarProdutos();
+  }, [produtosPath, storageKey, isUnidade]);
+
+  useEffect(() => {
+    if (isUnidade) return;
+    const carregarCatalogo = async () => {
+      try {
+        setCatalogoLoading(true);
+        const data = await listarConfiguracoesEstoque();
+        setCatalogoConfig(data.configuracao || null);
+        setCanManageStock(Boolean(data.permissions?.canManageStock));
+      } catch {
+        setCatalogoConfig(null);
+      } finally {
+        setCatalogoLoading(false);
+      }
+    };
+
+    carregarCatalogo();
+  }, [isUnidade]);
+
+  useEffect(() => {
+    carregarHistorico();
+  }, [isUnidade, unidadeSlug]);
+
+  useEffect(() => {
+    carregarPedidosRecebimentoPendentes();
+  }, []);
+
+  useEffect(() => {
+    if (modal === 'leitura-codigo') {
+      carregarPedidosRecebimentoPendentes();
+    }
+  }, [modal]);
+
+  useEffect(() => {
+    refreshPendingSyncCount();
+    if (typeof window === 'undefined') return;
+
+    const handleOnline = () => {
+      setServerStatus('online');
+      void syncPendingQueue();
+    };
+    const handleOffline = () => {
+      setServerStatus('offline');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    if (window.navigator.onLine) {
+      void syncPendingQueue();
+    } else {
+      setServerStatus('offline');
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [queueScope, unidadeSlug, storageKey]);
+
+  const carregarProdutos = async () => {
+    try {
+      let produtosServidor: Produto[] = [];
+      let carregouDoServidor = false;
+      try {
+        const { data } = await fetchSupabaseJson<any>(produtosPath, undefined, { retries: 2 });
+        produtosServidor = Array.isArray(data?.produtos) ? data.produtos : [];
+        carregouDoServidor = true;
+        setServerStatus('online');
+        if (!isUnidade && data?.permissions) {
+          setCanManageStock(Boolean(data.permissions?.canManageStock));
+        }
+      } catch (err) {
+        if (isTransientSupabaseError(err)) {
+          setServerStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'degraded');
+        } else {
+          console.error('[EstoqueCentral] Erro ao buscar produtos:', err);
+        }
+        produtosServidor = [];
+      }
+
+      let produtosSalvos: Produto[] = [];
+      if (isUnidade) {
+        produtosSalvos = produtosServidor;
+      } else if (carregouDoServidor) {
+        produtosSalvos = produtosServidor;
+      } else {
+        const localData = localStorage.getItem(storageKey);
+        if (localData) {
+          try {
+            produtosSalvos = JSON.parse(localData);
+          } catch (e) {
+            console.error('[LocalStorage] Erro ao parsear dados:', e);
+            produtosSalvos = [];
+          }
+        }
+      }
+
+      const fullList: Produto[] = produtosSalvos.filter(p => p && p.id);
+      const ordenada = fullList.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+      setProdutos(ordenada);
+      refreshPendingSyncCount();
+
+      if (!isUnidade && carregouDoServidor) {
+        localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
+      }
+
+      if (carregouDoServidor || pendingSyncCount > 0) {
+        void syncPendingQueue();
+      }
+    } catch (err) {
+      console.error('[EstoqueCentral] Erro:', err);
+      setProdutos([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const carregarHistorico = async () => {
+    try {
+      setHistoricoLoading(true);
+      setHistoricoErro(null);
+      const eventos = await listarHistoricoEstoque(unidadeSlug);
+      setHistorico(eventos);
+    } catch (err) {
+      console.error('[historico] Erro ao carregar:', err);
+      setHistorico([]);
+      setHistoricoErro('Não foi possível carregar o histórico do estoque.');
+    } finally {
+      setHistoricoLoading(false);
+    }
+  };
+
+  const abrirCriacaoGrupo = () => {
+    setErroNovoGrupo(null);
+    setNovoGrupoDraft(novoGrupoCadastro());
+    setModalNovoGrupoAberto(true);
+  };
+
+  const abrirCriacaoClassificacao = () => {
+    setErroNovaClassificacao(null);
+    setNovaClassificacao('');
+    setModalNovaClassificacaoAberto(true);
+  };
+
+  const fecharCriacaoClassificacao = () => {
+    setModalNovaClassificacaoAberto(false);
+    setErroNovaClassificacao(null);
+    setNovaClassificacao('');
+  };
+
+  const fecharCriacaoGrupo = () => {
+    setModalNovoGrupoAberto(false);
+    setErroNovoGrupo(null);
+    setNovoGrupoDraft(novoGrupoCadastro());
+  };
+
+  const salvarNovoGrupoRapido = async () => {
+    const nome = String(novoGrupoDraft.nome || '').trim();
+    const descricao = String(novoGrupoDraft.descricao || '').trim();
+    const classificacao = String(novoGrupoDraft.classificacao || '').trim();
+    const estoqueMinimo = Math.max(0, Number(novoGrupoDraft.estoqueMinimo || 0));
+
+    if (nome.length < 2) {
+      setErroNovoGrupo('Informe um nome de grupo com pelo menos 2 caracteres.');
+      return;
+    }
+
+    if (
+      gruposPersonalizadosDisponiveis.some(
+        (grupo) => String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+      )
+    ) {
+      setErroNovoGrupo('Já existe um grupo com esse nome.');
+      return;
+    }
+
+    if (
+      classificacao &&
+      !classificacoesDisponiveis.some((item) => item.trim().toLowerCase() === classificacao.toLowerCase())
+    ) {
+      setErroNovoGrupo('Selecione uma classificação válida para vincular ao grupo.');
+      return;
+    }
+
+    try {
+      setErroNovoGrupo(null);
+      const gruposAtualizados = [
+        ...(catalogoConfig?.grupos || []),
+        {
+          ...novoGrupoDraft,
+          nome,
+          descricao,
+          classificacao: classificacao || undefined,
+          estoqueMinimo,
+        },
+      ];
+      const classificacoesAtualizadas = Array.from(
+        new Set(
+          [...(catalogoConfig?.classificacoes || []), ...classificacoesDisponiveis]
+            .map((item) => String(item || '').trim())
+            .filter(Boolean),
+        ),
+      );
+      const data = await salvarConfiguracoesEstoque(
+        catalogoConfig?.itens || [],
+        gruposAtualizados,
+        classificacoesAtualizadas,
+      );
+      const configuracaoAtualizada = data.configuracao || null;
+      const grupoCriado =
+        configuracaoAtualizada?.grupos?.find(
+          (grupo) => String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+        ) || null;
+      setCatalogoConfig(configuracaoAtualizada);
+      setCanManageStock(Boolean(data.permissions?.canManageStock));
+      setFormManual((prev) => ({
+        ...prev,
+        grupoId: grupoCriado?.id || prev.grupoId,
+        classificacao: String(grupoCriado?.classificacao || classificacao || ''),
+      }));
+      fecharCriacaoGrupo();
+    } catch (err) {
+      setErroNovoGrupo(err instanceof Error ? err.message : 'Não foi possível criar o grupo agora.');
+    }
+  };
+
+  const salvarNovaClassificacaoRapida = async () => {
+    const nome = String(novaClassificacao || '').trim();
+    if (nome.length < 2) {
+      setErroNovaClassificacao('Informe uma classificação com pelo menos 2 caracteres.');
+      return;
+    }
+
+    if (classificacoesDisponiveis.some((item) => item.trim().toLowerCase() === nome.toLowerCase())) {
+      setErroNovaClassificacao('Já existe uma classificação com esse nome.');
+      return;
+    }
+
+    try {
+      setErroNovaClassificacao(null);
+      const classificacoesAtualizadas = Array.from(
+        new Set(
+          [...(catalogoConfig?.classificacoes || []), ...classificacoesDisponiveis, nome]
+            .map((item) => String(item || '').trim())
+            .filter(Boolean),
+        ),
+      ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      const data = await salvarConfiguracoesEstoque(
+        catalogoConfig?.itens || [],
+        catalogoConfig?.grupos || [],
+        classificacoesAtualizadas,
+      );
+      setCatalogoConfig(data.configuracao || null);
+      setCanManageStock(Boolean(data.permissions?.canManageStock));
+      fecharCriacaoClassificacao();
+    } catch (err) {
+      setErroNovaClassificacao(
+        err instanceof Error ? err.message : 'Não foi possível criar a classificação agora.',
+      );
+    }
+  };
+
+  const trocarAba = (aba: AbaEstoque) => {
+    setAbaAtiva(aba);
+    const nextParams = new URLSearchParams(searchParams);
+    if (aba === 'estoque') {
+      nextParams.delete('aba');
+    } else {
+      nextParams.set('aba', aba);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  useEffect(() => {
+    const abaDaUrl = normalizarAbaEstoque(searchParams.get('aba'));
+    if (abaDaUrl !== abaAtiva) {
+      setAbaAtiva(abaDaUrl);
+    }
+  }, [abaAtiva, searchParams]);
+
+  const salvarLote = async (produtosParaSalvar?: Produto[], auditPayload?: EstoqueHistoricoAuditPayload) => {
+    try {
+      const produtosParaSalvarLocal = produtosParaSalvar || produtos;
+      
+      if (!produtosParaSalvarLocal || !Array.isArray(produtosParaSalvarLocal)) {
+        console.warn('[salvarLote] Nenhum produto válido para salvar');
+        return;
+      }
+
+      const produtosSemMin = produtosParaSalvarLocal.map((p: any) => {
+        const { qtdMinima: _qtdMinima, ...rest } = p || {};
+        return rest;
+      });
+      
+      if (!isUnidade) {
+        localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
+      }
+
+      const requestBody = { produtos: produtosSemMin, audit: auditPayload };
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        enqueueSyncRequest({
+          kind: 'lote',
+          requestPath: produtosLotePath,
+          method: 'POST',
+          body: requestBody,
+        });
+        return;
+      }
+
+      try {
+        await fetchSupabaseJson(
+          produtosLotePath,
+          {
+            method: 'POST',
+            body: JSON.stringify(requestBody),
+          },
+          { retries: 2 },
+        );
+        clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
+        refreshPendingSyncCount();
+        setServerStatus('online');
+        if (auditPayload) {
+          await carregarHistorico();
+        }
+      } catch (err) {
+        if (isTransientSupabaseError(err)) {
+          enqueueSyncRequest({
+            kind: 'lote',
+            requestPath: produtosLotePath,
+            method: 'POST',
+            body: requestBody,
+          });
+          return;
+        }
+        throw err;
+      }
+    } catch (err) {
+      console.error('[salvarLote] Erro:', err);
+      throw err;
+    }
+  };
+
+  const salvarMovimentacao = async () => {
+    const prod = produtos.find(p => p.codigo === movCodigo || p.id === movCodigo);
+    if (!prod) return;
+
+    let novaQtd = prod.qtdDisponivel;
+    if (movTipo === 'entrada') novaQtd += movQtd;
+    if (movTipo === 'saida') novaQtd -= movQtd;
+    if (movTipo === 'ajuste') novaQtd = movQtd;
+    if (novaQtd < 0) novaQtd = 0;
+
+    const atualizado: Produto = { ...prod, qtdDisponivel: novaQtd };
+    const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
+    setProdutos(novaLista);
+    await salvarLote(novaLista, {
+      type: 'movimentacao',
+      movimento: movTipo,
+      produtoId: atualizado.id,
+      quantidade: movQtd,
+      quantidadeAnterior: prod.qtdDisponivel,
+      quantidadeAtual: novaQtd,
+      justificativa: movJustificativa,
+      itens: [
+        {
+          id: atualizado.id,
+          codigo: atualizado.codigo,
+          nome: atualizado.nome,
+          classificacao: atualizado.classificacao,
+          quantidade: movQtd,
+          quantidadeAnterior: prod.qtdDisponivel,
+          quantidadeAtual: novaQtd,
+          unidade: atualizado.unidade,
+          lote: atualizado.lote,
+          validade: atualizado.validade,
+        },
+      ],
+    });
+    setModal(null);
+  };
+
+  const normalizarTexto = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  const normalizarNumero = (v: unknown) => {
+    const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.'));
+    if (!Number.isFinite(n)) return 0;
+    return Math.round(n * 100) / 100;
+  };
+  const normalizarChave = (v: unknown) =>
+    String(v ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/[^\w]/g, '_');
+  const criarIdEstoque = (codigo: string, lote: string, validade: string) => {
+    const c = normalizarChave(codigo);
+    const l = normalizarChave(lote);
+    const v = normalizarChave(validade);
+    const id = [c, l, v].filter(Boolean).join('__');
+    return id || c || `item__${Date.now()}`;
+  };
+  const compararOpcional = (a: string, b: string) => {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a === b;
+  };
+  const obterLote = (p: ProdutoLeitura) => normalizarTexto(p.lote ?? p.nLote);
+  const obterValidade = (p: ProdutoLeitura) => {
+    const raw = p.validade ?? p.dVal;
+    const norm = normalizarValidade(raw);
+    return normalizarTexto(norm || raw);
+  };
+  const obterValorUnitario = (p: ProdutoLeitura) => normalizarNumero(p.valorUnitario ?? p.vUnCom);
+  const numeroOuUndefined = (v: string) => {
+    const t = String(v ?? '').replace(',', '.').trim();
+    if (!t) return undefined;
+    const n = parseFloat(t);
+    if (!Number.isFinite(n)) return undefined;
+    return n;
+  };
+  const normalizarDataRecebimentoInput = (valor?: string) => {
+    const raw = String(valor || '').trim();
+    if (!raw) return '';
+    const isoMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (isoMatch) return isoMatch[1];
+    const data = new Date(raw);
+    if (Number.isNaN(data.getTime())) return '';
+    return data.toISOString().slice(0, 10);
+  };
+  const atualizarProdutoDetalhe = (patch: Partial<ProdutoLeitura>) => {
+    setProdutoDetalheSelecionado(prev => prev ? ({ ...prev, ...patch }) : prev);
+  };
+  const atualizarGrupoFormManual = (grupoId: string) => {
+    const { registro } = sincronizarClassificacaoComGrupo(
+      {
+        grupoId: grupoId || undefined,
+        classificacao: formManual.classificacao || undefined,
+      },
+      gruposPersonalizadosDisponiveis,
+      { limparQuandoSemGrupo: true },
+    );
+    setFormManual((prev) => ({
+      ...prev,
+      grupoId: registro.grupoId || '',
+      classificacao: registro.classificacao || '',
+    }));
+  };
+  const atualizarGrupoProdutoLeitura = (index: number, produto: ProdutoLeitura, grupoId: string) => {
+    const { registro } = sincronizarClassificacaoComGrupo(
+      {
+        ...produto,
+        grupoId: grupoId || undefined,
+      },
+      gruposPersonalizadosDisponiveis,
+      { limparQuandoSemGrupo: true },
+    );
+    setProdutosLeitura(prev => prev.map((item, itemIndex) => (itemIndex === index ? registro : item)));
+  };
+  const atualizarGrupoProdutoDetalhe = (grupoId: string) => {
+    setProdutoDetalheSelecionado((prev) => {
+      if (!prev) return prev;
+      const { registro } = sincronizarClassificacaoComGrupo(
+        {
+          ...prev,
+          grupoId: grupoId || undefined,
+        },
+        gruposPersonalizadosDisponiveis,
+        { limparQuandoSemGrupo: true },
+      );
+      return registro;
+    });
+  };
+
+  const saoProdutosIguais = (p1: ProdutoLeitura, p2: ProdutoLeitura): boolean => {
+    const nome1 = normalizarTexto(p1.nome ?? p1.xProd);
+    const nome2 = normalizarTexto(p2.nome ?? p2.xProd);
+    if (nome1 !== nome2) return false;
+
+    const codigo1 = normalizarTexto(p1.codigo ?? p1.cProd);
+    const codigo2 = normalizarTexto(p2.codigo ?? p2.cProd);
+    if (!compararOpcional(codigo1, codigo2)) return false;
+
+    if (!compararOpcional(normalizarTexto(p1.unidade ?? p1.uCom), normalizarTexto(p2.unidade ?? p2.uCom))) return false;
+    if (!compararOpcional(obterLote(p1), obterLote(p2))) return false;
+    if (!compararOpcional(obterValidade(p1), obterValidade(p2))) return false;
+
+    if (obterValorUnitario(p1) !== obterValorUnitario(p2)) return false;
+
+    if (!compararOpcional(normalizarTexto(p1.cEAN), normalizarTexto(p2.cEAN))) return false;
+    if (!compararOpcional(normalizarTexto(p1.NCM), normalizarTexto(p2.NCM))) return false;
+    if (!compararOpcional(normalizarTexto(p1.CEST), normalizarTexto(p2.CEST))) return false;
+    if (!compararOpcional(normalizarTexto(p1.CFOP), normalizarTexto(p2.CFOP))) return false;
+    if (!compararOpcional(normalizarTexto(p1.classificacao), normalizarTexto(p2.classificacao))) return false;
+    if (!compararOpcional(normalizarTexto(p1.fornecedor), normalizarTexto(p2.fornecedor))) return false;
+    if (!compararOpcional(normalizarTexto(p1.localizacao), normalizarTexto(p2.localizacao))) return false;
+
+    return true;
+  };
+
+  // Função para adicionar produto encontrado pelo leitor
+  const handleProdutoEncontrado = (produto: ProdutoLeitura) => {
+    setProdutosLeitura(prev => {
+      const idx = prev.findIndex(p => saoProdutosIguais(p, produto));
+      if (idx === -1) return [...prev, produto];
+
+      const existente = prev[idx];
+      const novaQtd = (existente.quantidade || 0) + (produto.quantidade || 1);
+      const vUn = normalizarNumero(produto.valorUnitario ?? existente.valorUnitario ?? produto.vUnCom ?? existente.vUnCom);
+      const vTot = vUn * novaQtd;
+
+      const atualizado: ProdutoLeitura = {
+        ...existente,
+        ...produto,
+        quantidade: novaQtd,
+        valorUnitario: vUn,
+        valorTotal: vTot,
+        qCom: novaQtd,
+        vUnCom: vUn,
+        vProd: vTot,
+      };
+
+      const novaLista = [...prev];
+      novaLista[idx] = atualizado;
+      return novaLista;
+    });
+  };
+
+  // Função para adicionar vários produtos de uma vez (NF-e via QR Code)
+  const handleVariosProdutosEncontrados = (novosProdutos: ProdutoLeitura[], emitente?: Emitente) => {
+    setEmitenteAtual(emitente);
+    const dataRecebimento = new Date().toISOString().slice(0, 10);
+    const produtosNormalizados = novosProdutos.map((produto) => ({
+      ...produto,
+      dataRecebimento: produto.dataRecebimento || dataRecebimento,
+      fornecedor: produto.fornecedor || emitente?.xNome || '',
+      cnpjFornecedor: produto.cnpjFornecedor || emitente?.CNPJ || emitente?.CPF || '',
+      responsavelRecebimento: produto.responsavelRecebimento || session?.nome || '',
+      aprovacaoUso: produto.aprovacaoUso || 'Pendente',
+    }));
+    const listaAtualizada: ProdutoLeitura[] = [];
+    let mesclados = 0;
+
+    for (const produtoRaw of produtosNormalizados) {
+      const produto = produtoRaw;
+      const idx = listaAtualizada.findIndex((p) => saoProdutosIguais(p, produto));
+      if (idx !== -1) {
+        const existente = listaAtualizada[idx];
+        const novaQtd = (existente.quantidade || 0) + (produto.quantidade || 1);
+        const vUn = normalizarNumero(produto.valorUnitario ?? existente.valorUnitario ?? produto.vUnCom ?? existente.vUnCom);
+        const vTot = vUn * novaQtd;
+
+        listaAtualizada[idx] = {
+          ...existente,
+          ...produto,
+          quantidade: novaQtd,
+          valorUnitario: vUn,
+          valorTotal: vTot,
+          qCom: novaQtd,
+          vUnCom: vUn,
+          vProd: vTot,
+        };
+        mesclados++;
+      } else {
+        listaAtualizada.push(produto);
+      }
+    }
+
+    setProdutosLeitura(listaAtualizada);
+    setResumoImportacao({
+      adicionados: listaAtualizada.length,
+      mesclados,
+      fornecedor: emitente?.xNome,
+    });
+  };
+
+  // Função para remover produto da lista de leitura
+  const removerProdutoLeitura = (index: number) => {
+    setProdutosLeitura(prev => prev.filter((_, i) => i !== index));
+  };
+
+  // Função para adicionar produto manualmente (recibo)
+  const adicionarProdutoManual = () => {
+    const nome = String(formManual.nome || '').trim();
+    const precoUnit = parseFloat(formManual.precoUnitario.replace(',', '.')) || 0;
+    const qtdTotal = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
+    const qtdPorApresentacao = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
+    const unidadesPorConteudo = String((formManual as any).unidadesPorConteudo || '').trim();
+
+    const erros = validarConteudoManual({
+      nome,
+      quantidadeTotal: qtdTotal,
+      qtdPorApresentacao,
+      unidadesPorConteudo,
+    });
+
+    if (Object.keys(erros).length > 0) {
+      setErrosManual(erros);
+      return;
+    }
+
+    if (String(formManual.grupoId || '').trim() && !estadoGrupoManual.classificacao) {
+      alert(estadoGrupoManual.alerta || 'O grupo selecionado precisa ter uma classificação vinculada antes do cadastro do produto.');
+      return;
+    }
+
+    const lotesValidos = (formManual.lotes || [])
+      .map(l => ({
+        quantidade: parseInt(String(l.quantidade)) || 0,
+        lote: String(l.lote || '').trim(),
+        validade: formatarValidadeInput(String(l.validade || '').trim()),
+      }))
+      .filter(l => l.quantidade > 0);
+
+    if (lotesValidos.length === 0) {
+      setErrosManual(prev => ({ ...prev, quantidadeTotal: 'Informe uma quantidade total maior que 0.' }));
+      return;
+    }
+
+    const codigoInformado = String(formManual.codigo || '').trim();
+    const baseCodigo = codigoInformado || `MANUAL_${normalizarChave(nome).slice(0, 24)}`;
+    const produtosManuais: ProdutoLeitura[] = lotesValidos.map(l => {
+      const precoTot = precoUnit * l.quantidade;
+      return {
+        codigo: baseCodigo,
+        nome,
+        quantidade: l.quantidade,
+        unidade: formManual.unidade,
+        qtdPorApresentacao,
+        unidadesPorConteudo,
+        valorUnitario: precoUnit,
+        valorTotal: precoTot,
+        validade: l.validade,
+        lote: l.lote,
+        categoria: formManual.categoria,
+        classificacao: formManual.classificacao,
+        grupoId: String(formManual.grupoId || '').trim() || undefined,
+        fornecedor: String(formManual.fornecedor || '').trim(),
+        cnpjFornecedor: '',
+        dataRecebimento: new Date().toISOString().slice(0, 10),
+        notaFiscal: '',
+        fabricante: '',
+        condicaoTransporte: '',
+        temperaturaChegada: '',
+        faixaTemperatura: '',
+        embalagemIntacta: '',
+        lacreIntegro: '',
+        aprovacaoUso: 'Pendente',
+        responsavelRecebimento: String(session?.nome || '').trim(),
+        observacoesRecebimento: '',
+        acaoNc: '',
+        localizacao: String(formManual.localizacao || '').trim(),
+        cProd: baseCodigo,
+        xProd: nome,
+        uCom: formManual.unidade,
+        qCom: l.quantidade,
+        vUnCom: precoUnit,
+        vProd: precoTot,
+      };
+    });
+
+    setProdutosLeitura(prev => [...prev, ...produtosManuais]);
+    setErrosManual({});
+    setFormManual({
+      codigo: '',
+      nome: '',
+      categoria: 'Coleta e Laboratório',
+      classificacao: '',
+      grupoId: '',
+      fornecedor: '',
+      localizacao: '',
+      unidade: 'UN',
+      qtdPorApresentacao: '',
+      unidadesPorConteudo: 'UN',
+      precoUnitario: '',
+      precoTotal: '',
+      lotes: [{ quantidade: 1, lote: '', validade: '' }],
+    });
+    setMostrarFormManual(false);
+  };
+
+  // Função para calcular automaticamente quando muda quantidade ou preço unitário
+  const calcularPrecoTotal = () => {
+    const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0) || 1;
+    const precoUnit = parseFloat(formManual.precoUnitario.replace(',', '.')) || 0;
+    return (qtd * precoUnit).toFixed(2);
+  };
+
+  const formatarDataDigitada = (valor: string) => {
+    const digitos = valor.replace(/\D/g, '').slice(0, 8);
+    const dia = digitos.slice(0, 2);
+    const mes = digitos.slice(2, 4);
+    const ano = digitos.slice(4, 8);
+    return [dia, mes, ano].filter(Boolean).join('/');
+  };
+
+  const formatarValidadeInput = (valor: string) => {
+    const norm = normalizarValidade(valor);
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(norm)) return norm;
+    return formatarDataDigitada(valor);
+  };
+
+  // Função para finalizar a entrada
+  const finalizarEntrada = async () => {
+    try {
+      if (!canManageStock) {
+        alert('Seu perfil está em modo somente leitura para este módulo.');
+        return;
+      }
+      if (produtosLeitura.length === 0) {
+        alert('Adicione pelo menos um item antes de finalizar a entrada.');
+        return;
+      }
+
+      const itensComTotalInvalido = produtosLeitura.filter(
+        (item) => calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo) <= 0
+      );
+      if (itensComTotalInvalido.length > 0) {
+        alert('Todos os itens precisam ter um total individual válido (Qtd. x Qtd. por Apres.) maior que 0.');
+        return;
+      }
+
+      const totalItensConsolidado = calcularTotalConsolidadoItens(produtosLeitura);
+      const totalItensValidado = produtosLeitura.reduce(
+        (acc, item) => acc + calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo),
+        0
+      );
+      if (Math.abs(totalItensConsolidado - totalItensValidado) > 0.0001) {
+        alert('O total consolidado dos itens diverge da soma dos totais individuais. Revise os itens antes de continuar.');
+        return;
+      }
+
+      if (itensComGrupoSemClassificacao.length > 0) {
+        const primeiroItemInvalido = itensComGrupoSemClassificacao[0];
+        const estadoGrupo = obterEstadoClassificacaoGrupo(
+          gruposPersonalizadosDisponiveis,
+          primeiroItemInvalido.grupoId,
+        );
+        alert(
+          estadoGrupo.alerta ||
+            'Existe pelo menos um item com grupo vinculado, mas sem classificação configurada para esse grupo.',
+        );
+        return;
+      }
+
+      const itensFaltantesPedido = conferenciaPedidoSelecionado?.itensFaltantes || [];
+
+      // 1. Criar lista de produtos atualizados
+      let novaListaProdutos = [...produtos];
+      let novos = 0;
+      let somados = 0;
+      const itensResumo: Array<{
+        codigo: string;
+        nome: string;
+        classificacao?: string;
+        quantidade: number;
+        unidade: string;
+        lote: string;
+        validade: string;
+      }> = [];
+
+      for (const produtoLeitura of produtosLeitura) {
+        const loteEntrada = String(produtoLeitura.lote || produtoLeitura.nLote || '');
+        const validadeEntradaRaw = String(produtoLeitura.validade || produtoLeitura.dVal || '').trim();
+        const validadeEntrada = normalizarValidade(validadeEntradaRaw) || validadeEntradaRaw;
+        const idEntrada = criarIdEstoque(String(produtoLeitura.codigo || ''), loteEntrada, validadeEntrada);
+        const index = novaListaProdutos.findIndex(p =>
+          p.id === idEntrada ||
+          (
+            normalizarTexto(p.codigo) === normalizarTexto(produtoLeitura.codigo) &&
+            normalizarTexto(p.lote) === normalizarTexto(loteEntrada) &&
+            normalizarTexto(p.validade) === normalizarTexto(validadeEntrada)
+          )
+        );
+        
+        if (index !== -1) {
+          somados++;
+          const produtoEstoque = novaListaProdutos[index];
+          novaListaProdutos[index] = {
+            ...produtoEstoque,
+            qtdDisponivel: produtoEstoque.qtdDisponivel + (produtoLeitura.quantidade || 1),
+            lote: loteEntrada || produtoEstoque.lote,
+            validade: validadeEntrada || produtoEstoque.validade,
+            nfeDetails: produtoLeitura,
+            emitente: emitenteAtual,
+            categoria: produtoLeitura.categoria || produtoEstoque.categoria,
+            classificacao: produtoLeitura.classificacao || produtoEstoque.classificacao,
+            grupoId: produtoLeitura.grupoId || produtoEstoque.grupoId,
+            localizacao: produtoLeitura.localizacao || produtoEstoque.localizacao,
+            fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || produtoEstoque.fornecedor,
+          };
+        } else {
+          novos++;
+          const novoProduto: Produto = {
+            id: idEntrada,
+            codigo: produtoLeitura.codigo,
+            nome: produtoLeitura.nome,
+            categoria: produtoLeitura.categoria || 'Coleta e Laboratório',
+            classificacao: produtoLeitura.classificacao,
+            grupoId: produtoLeitura.grupoId,
+            lote: loteEntrada,
+            localizacao: produtoLeitura.localizacao || '',
+            qtdDisponivel: produtoLeitura.quantidade || 1,
+            qtdReservada: 0,
+            validade: validadeEntrada,
+            fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || '',
+            unidade: produtoLeitura.unidade,
+            nfeDetails: produtoLeitura,
+            emitente: emitenteAtual,
+          };
+          novaListaProdutos.push(novoProduto);
+        }
+
+        itensResumo.push({
+          codigo: String(produtoLeitura.codigo || ''),
+          nome: String(produtoLeitura.nome || ''),
+          classificacao: produtoLeitura.classificacao,
+          quantidade: produtoLeitura.quantidade || 1,
+          unidade: String(produtoLeitura.unidade || ''),
+          lote: loteEntrada,
+          validade: validadeEntrada,
+        });
+      }
+
+      // 2. Salvar todos os produtos de uma vez
+      setProdutos(novaListaProdutos);
+      await salvarLote(novaListaProdutos, {
+        type: 'entrada',
+        totalProdutos: produtosLeitura.length,
+        totalItensConsolidado,
+        fornecedor: emitenteAtual?.xNome,
+        itens: itensResumo.map((item) => ({
+          codigo: item.codigo,
+          nome: item.nome,
+          classificacao: item.classificacao,
+          quantidade: item.quantidade,
+          unidade: item.unidade,
+          lote: item.lote,
+          validade: item.validade,
+        })),
+      });
+
+      // 3. Salvar o documento separadamente
+      const novoDocumento: DocumentoEntrada = {
+        id: Date.now().toString(),
+        data: new Date(),
+        produtos: produtosLeitura,
+        emitente: emitenteAtual,
+        totalItensConsolidado,
+        totalItensOrigem: 'Derivado da soma dos totais individuais (Qtd. x Qtd. por Apres.) dos itens do movimento.',
+      };
+      setDocumentos(prev => [...prev, novoDocumento]);
+
+      let mensagemPendencia = '';
+      if (pedidoRecebimentoSelecionado) {
+        if (itensFaltantesPedido.length > 0) {
+          const pedidoFaltantes = criarPedidoRecebimentoPendenteComItens({
+            pedidoBase: pedidoRecebimentoSelecionado,
+            itensEsperados: itensFaltantesPedido.map((registro) => registro.item),
+            nome: `${pedidoRecebimentoSelecionado.nome} - Faltantes`,
+            valorTotal: pedidoRecebimentoSelecionado.valorTotal,
+          });
+
+          let notificado = false;
+          if (pedidoFaltantes.saved?.fornecedorId) {
+            try {
+              const respostaNotificacao = await notificarFaltaPedido({
+                fornecedorId: pedidoFaltantes.saved.fornecedorId,
+                pedidoNome: pedidoFaltantes.saved.nome,
+                fornecedorNome: pedidoFaltantes.saved.fornecedorNome,
+                itensFaltantes: itensFaltantesPedido.map((registro) => ({
+                  nomeProduto: registro.item.nomeProduto,
+                  grupo: registro.item.grupo,
+                  quantidade: registro.item.quantidade,
+                  unidade: registro.item.unidade,
+                })),
+              });
+              notificado = respostaNotificacao.notificationSent;
+            } catch {
+              notificado = false;
+            }
+          }
+
+          mensagemPendencia =
+            `${itensFaltantesPedido.length} item(ns) faltaram nesta entrada. ` +
+            `Foi criado um novo pedido com os faltantes.` +
+            (notificado
+              ? ' O representante comercial foi notificado.'
+              : ' O pedido foi criado, mas a notificação não pôde ser enviada automaticamente.');
+        }
+        marcarPedidoRecebimentoFinalizado(pedidoRecebimentoSelecionado.id);
+        carregarPedidosRecebimentoPendentes();
+      }
+
+      // 4. Limpar o formulário
+      setProdutosLeitura([]);
+      setPedidoRecebimentoSelecionadoId('');
+      setModal(null);
+      setResumoCadastro({
+        total: produtosLeitura.length,
+        novos,
+        somados,
+        fornecedor: emitenteAtual?.xNome,
+        totalItensConsolidado,
+        totalItensOrigem: 'Derivado da soma dos totais individuais (Qtd. x Qtd. por Apres.) dos itens do movimento.',
+        itens: itensResumo,
+      });
+      setEmitenteAtual(undefined);
+      if (mensagemPendencia) {
+        alert(mensagemPendencia);
+      }
+    } catch (err) {
+      console.error('[finalizarEntrada] Erro:', err);
+      alert('Erro ao finalizar a entrada.');
+    }
+  };
+
+  const removerAcentos = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const stopTokens = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'com', 'sem', 'para', 'por', 'un', 'und', 'c', 'p']);
+  const ignorarNaSimilaridade = new Set([
+    'infantil', 'adulto', 'sensivel', 'sensivel', 'esteril', 'esteril', 'individual',
+    'translucido', 'translucido', 'diametro', 'diametro',
+  ]);
+  const tokensImportantes = new Set([
+    'curativo', 'tubo', 'fluoreto', 'seringa', 'agulha', 'coletor', 'troponina', 'hemolise', 'hemacounter',
+  ]);
+  const chaveSimilar = (p: Produto) => {
+    const nome = removerAcentos(normalizarTexto(p.nome)).replace(/[^a-z0-9]+/g, ' ').trim();
+    const tokensBase = nome
+      .split(' ')
+      .filter(t => t && !stopTokens.has(t))
+      .filter(t => !ignorarNaSimilaridade.has(t));
+
+    while (tokensBase.length > 2) {
+      const last = tokensBase[tokensBase.length - 1];
+      const isAlpha = /^[a-z]{4,}$/.test(last);
+      const hasDigit = /\d/.test(last);
+      if (hasDigit) break;
+      if (isAlpha && !tokensImportantes.has(last)) tokensBase.pop();
+      else break;
+    }
+
+    const base = tokensBase.join(' ').trim() || nome;
+    return `${normalizarTexto(p.classificacao || '')}|${base}`;
+  };
+
+  const totalPorChave = produtos.reduce((acc, p) => {
+    const key = chaveSimilar(p);
+    acc.set(key, (acc.get(key) || 0) + (p.qtdDisponivel || 0));
+    return acc;
+  }, new Map<string, number>());
+
+  const chavesReposicao = new Set(Array.from(totalPorChave.entries()).filter(([, total]) => total <= 1).map(([k]) => k));
+  const itensConfiguracaoLookup = useMemo(
+    () => buildEstoqueItemLookup(catalogoConfig?.itens || []),
+    [catalogoConfig?.itens],
+  );
+  const gruposResumo = useMemo(
+    () => (!isUnidade ? calcularResumoGrupos(catalogoConfig, produtos) : []),
+    [catalogoConfig, isUnidade, produtos],
+  );
+  const statusPorGrupoId = useMemo(
+    () => new Map(gruposResumo.map((grupo) => [grupo.id, mapGrupoStatusToProdutoStatus(grupo.status)])),
+    [gruposResumo],
+  );
+  const getStatusProduto = (produto: Produto) =>
+    getStatus(produto, {
+      grupoId: getProdutoGrupoId(produto, itensConfiguracaoLookup),
+      statusPorGrupoId,
+    });
+
+  const filtradosBase = produtos.filter(p => {
+    const matchSearch = p.nome.toLowerCase().includes(search.toLowerCase()) || p.codigo.toLowerCase().includes(search.toLowerCase());
+    const matchCat = filtroClassificacao === 'Todas' || (p.classificacao || '') === filtroClassificacao;
+    const grupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
+    const matchGrupo =
+      filtroGrupo === 'Todos' ||
+      (filtroGrupo === '__sem_grupo__' ? !grupoId : grupoId === filtroGrupo);
+    const stFiltro = statusFiltro === 'Crítico' ? 'critico' : statusFiltro.toLowerCase();
+    const matchStatus = statusFiltro === 'Todos' || getStatusProduto(p) === stFiltro;
+    return matchSearch && matchCat && matchGrupo && matchStatus;
+  });
+
+  const filtrados = filtradosBase;
+  const filtrosAtivos =
+    Boolean(search.trim()) ||
+    filtroClassificacao !== 'Todas' ||
+    filtroGrupo !== 'Todos' ||
+    statusFiltro !== 'Todos';
+  const produtosInspecao = useMemo(() => {
+    const termo = search.trim().toLowerCase();
+    return produtos.filter((produto) => {
+      const detalhe = produto.nfeDetails;
+      const campos = [
+        produto.nome,
+        produto.codigo,
+        detalhe?.fornecedor || produto.fornecedor,
+        detalhe?.notaFiscal,
+        detalhe?.fabricante,
+        detalhe?.responsavelRecebimento,
+        detalhe?.cnpjFornecedor,
+      ]
+        .map((valor) => String(valor || '').toLowerCase())
+        .join(' ');
+      return !termo || campos.includes(termo);
+    });
+  }, [produtos, search]);
+  const inspecoesAprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Aprovado').length;
+  const inspecoesPendentes = produtosInspecao.filter((produto) => !produto.nfeDetails?.aprovacaoUso || produto.nfeDetails?.aprovacaoUso === 'Pendente').length;
+  const inspecoesReprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Reprovado').length;
+
+  const resumoTotalFiltrados = useMemo(
+    () => formatarResumoTotalProdutos(filtrados),
+    [filtrados],
+  );
+
+  const valorTotalEstoque = produtos.reduce((acc, p) => {
+    const valorUnitario = p.nfeDetails?.valorUnitario || 0;
+    return acc + (p.qtdDisponivel * valorUnitario);
+  }, 0);
+  const totalProdutos = produtos.length;
+  const totalItensEstoque = produtos.reduce((acc, p) => {
+    const qtdPorApresentacao = (p as any)?.qtdPorApresentacao ?? p.nfeDetails?.qtdPorApresentacao;
+    const unidadesPorConteudo = (p as any)?.unidadesPorConteudo ?? (p.nfeDetails as any)?.unidadesPorConteudo;
+    return acc + calcularTotalItemConsolidado(p.qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+  }, 0);
+  const totalItensMovimento = calcularTotalConsolidadoItens(produtosLeitura);
+  const itensMovimentoInvalidos = produtosLeitura.filter(
+    (p) => calcularTotalItemConsolidado(p.quantidade, p.qtdPorApresentacao, p.unidadesPorConteudo) <= 0
+  );
+  const gruposComAlerta = gruposResumo.filter((grupo) => grupo.status !== 'ok');
+  const produtosVencendo = useMemo(
+    () => produtos.filter((produto) => getStatusProduto(produto) === 'vencendo'),
+    [produtos, statusPorGrupoId, itensConfiguracaoLookup],
+  );
+  const produtosVencidos = useMemo(
+    () => produtos.filter((produto) => getStatusProduto(produto) === 'vencido'),
+    [produtos, statusPorGrupoId, itensConfiguracaoLookup],
+  );
+  const classificacoesDisponiveis = useMemo(() => {
+    const base = [
+      ...CLASSIFICACOES_LIST,
+      ...(catalogoConfig?.classificacoes || []),
+      ...produtos.map((produto) => String(produto.classificacao || '')),
+    ];
+    const unicos = new Set<string>();
+    const result: string[] = [];
+    for (const value of base) {
+      const nome = String(value || '').trim();
+      const key = nome.toLowerCase();
+      if (!nome || unicos.has(key)) continue;
+      unicos.add(key);
+      result.push(nome);
+    }
+    return result.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [catalogoConfig?.classificacoes, produtos]);
+  const opcoesFiltroClassificacao = useMemo(
+    () => ['Todas', ...classificacoesDisponiveis],
+    [classificacoesDisponiveis],
+  );
+  const gruposPersonalizadosDisponiveis = useMemo(
+    () =>
+      [...(catalogoConfig?.grupos || [])].sort((a, b) =>
+        String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'),
+      ),
+    [catalogoConfig?.grupos],
+  );
+  const opcoesFiltroGrupo = useMemo(() => {
+    const gruposMap = new Map<string, string>();
+
+    for (const grupo of gruposPersonalizadosDisponiveis) {
+      const grupoId = String(grupo.id || '').trim();
+      const grupoNome = String(grupo.nome || '').trim();
+      if (!grupoId || !grupoNome) continue;
+      gruposMap.set(grupoId, grupoNome);
+    }
+
+    for (const produto of produtos) {
+      const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup);
+      if (!grupoId || gruposMap.has(grupoId)) continue;
+      gruposMap.set(grupoId, 'Grupo sem nome');
+    }
+
+    const hasSemGrupo = produtos.some((produto) => !getProdutoGrupoId(produto, itensConfiguracaoLookup));
+    const opcoes = Array.from(gruposMap.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+
+    return [
+      { value: 'Todos', label: 'Todos os grupos' },
+      ...(hasSemGrupo ? [{ value: '__sem_grupo__', label: 'Sem grupo' }] : []),
+      ...opcoes,
+    ];
+  }, [gruposPersonalizadosDisponiveis, produtos, itensConfiguracaoLookup]);
+  useEffect(() => {
+    if (filtroGrupo === 'Todos') return;
+    if (opcoesFiltroGrupo.some((opcao) => opcao.value === filtroGrupo)) return;
+    setFiltroGrupo('Todos');
+  }, [filtroGrupo, opcoesFiltroGrupo]);
+  const estadoGrupoManual = useMemo(
+    () => obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, formManual.grupoId),
+    [gruposPersonalizadosDisponiveis, formManual.grupoId],
+  );
+  const itensComGrupoSemClassificacao = useMemo(
+    () =>
+      produtosLeitura.filter((item) => {
+        const grupoId = String(item.grupoId || '').trim();
+        if (!grupoId) return false;
+        return !obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, grupoId).classificacao;
+      }),
+    [gruposPersonalizadosDisponiveis, produtosLeitura],
+  );
+  const pedidoRecebimentoSelecionado = useMemo(
+    () =>
+      pedidosRecebimentoPendentes.find((pedido) => pedido.id === pedidoRecebimentoSelecionadoId) || null,
+    [pedidoRecebimentoSelecionadoId, pedidosRecebimentoPendentes],
+  );
+  const conferenciaPedidoSelecionado = useMemo(
+    () =>
+      pedidoRecebimentoSelecionado
+        ? conferirPedidoRecebimentoComProdutos(pedidoRecebimentoSelecionado, produtosLeitura)
+        : null,
+    [pedidoRecebimentoSelecionado, produtosLeitura],
+  );
+  const pedidosRecebimentoDisponiveis = useMemo(
+    () => pedidosRecebimentoPendentes.filter((pedido) => pedido.status === 'pendente'),
+    [pedidosRecebimentoPendentes],
+  );
+  const pedidosRecebimentoFinalizados = useMemo(
+    () => pedidosRecebimentoPendentes.filter((pedido) => pedido.status === 'finalizado'),
+    [pedidosRecebimentoPendentes],
+  );
+  const grupoDetalheSelecionado = useMemo(
+    () =>
+      produtoDetalheSelecionado?.grupoId
+        ? gruposPersonalizadosDisponiveis.find((grupo) => grupo.id === produtoDetalheSelecionado.grupoId) || null
+        : null,
+    [gruposPersonalizadosDisponiveis, produtoDetalheSelecionado?.grupoId],
+  );
+  const estadoGrupoDetalhe = useMemo(
+    () => obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, produtoDetalheSelecionado?.grupoId),
+    [gruposPersonalizadosDisponiveis, produtoDetalheSelecionado?.grupoId],
+  );
+
+  useEffect(() => {
+    setFormManual((prev) => {
+      if (!String(prev.grupoId || '').trim()) return prev;
+      const { registro } = sincronizarClassificacaoComGrupo(
+        {
+          grupoId: prev.grupoId || undefined,
+          classificacao: prev.classificacao || undefined,
+        },
+        gruposPersonalizadosDisponiveis,
+      );
+      const proximoGrupoId = registro.grupoId || '';
+      const proximaClassificacao = registro.classificacao || '';
+      if (proximoGrupoId === prev.grupoId && proximaClassificacao === prev.classificacao) {
+        return prev;
+      }
+      return {
+        ...prev,
+        grupoId: proximoGrupoId,
+        classificacao: proximaClassificacao,
+      };
+    });
+    setProdutosLeitura((prev) =>
+      prev.map((item) => {
+        if (!String(item.grupoId || '').trim()) return item;
+        const { registro } = sincronizarClassificacaoComGrupo(item, gruposPersonalizadosDisponiveis);
+        if (registro.grupoId === item.grupoId && registro.classificacao === item.classificacao) {
+          return item;
+        }
+        return registro;
+      }),
+    );
+    setProdutoDetalheSelecionado((prev) => {
+      if (!prev || !String(prev.grupoId || '').trim()) return prev;
+      const { registro } = sincronizarClassificacaoComGrupo(prev, gruposPersonalizadosDisponiveis);
+      if (registro.grupoId === prev.grupoId && registro.classificacao === prev.classificacao) {
+        return prev;
+      }
+      return registro;
+    });
+  }, [gruposPersonalizadosDisponiveis]);
+
+  const podeEditarDetalhe = produtoDetalheIndex !== null || produtoDetalheEstoqueId !== null;
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#4169E1]"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FC] text-[#1D2939] font-sans">
+      <header className="bg-white border-b border-[#E5E8F0] px-6 py-4 sticky top-0 z-30 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate(voltarPath)} className="w-9 h-9 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-500 hover:bg-gray-100 transition">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+          </button>
+          <div>
+            <h1 className="text-lg font-semibold text-[#1D2939]">{tituloPagina}</h1>
+            <p className="text-xs text-gray-500">{subtituloPagina}</p>
+          </div>
+        </div>
+        {!isUnidade && abaAtiva === 'estoque' ? (
+          <div className="flex items-center gap-3">
+            {canManageStock ? (
+              <button onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }} className="flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                </svg>
+                Adicionar Produto
+              </button>
+            ) : (
+              <div className="px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-sm font-medium">
+                Estoque em modo somente leitura
+              </div>
+            )}
+          </div>
+        ) : null}
+      </header>
+
+      <main className="p-6 max-w-7xl mx-auto space-y-6">
+        {serverStatus !== 'online' || pendingSyncCount > 0 ? (
+          <div
+            className={`rounded-2xl border px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${
+              serverStatus === 'offline'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : serverStatus === 'degraded'
+                  ? 'bg-yellow-50 border-yellow-200 text-yellow-900'
+                  : 'bg-blue-50 border-blue-200 text-blue-900'
+            }`}
+          >
+            <div>
+              <p className="text-sm font-semibold">
+                {serverStatus === 'offline'
+                  ? 'Sem conexão com o servidor.'
+                  : serverStatus === 'degraded'
+                    ? 'Conexão instável com o Supabase.'
+                    : 'Sincronização pendente em andamento.'}
+              </p>
+              <p className="text-xs mt-1">
+                {serverStatus === 'offline'
+                  ? 'As alterações ficam salvas localmente e serão reenviadas quando a internet voltar.'
+                  : serverStatus === 'degraded'
+                    ? 'O estoque continua funcionando com cache local e reenvio automático assim que o servidor responder.'
+                    : 'Existem alterações locais aguardando confirmação no servidor.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {pendingSyncCount > 0 ? (
+                <span className="px-3 py-1 rounded-full bg-white/80 border border-current/20 text-xs font-semibold">
+                  {pendingSyncCount} sincronização(ões) pendente(s)
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void syncPendingQueue()}
+                disabled={syncingPending || serverStatus === 'offline'}
+                className="px-4 py-2 rounded-xl bg-white border border-current/20 text-sm font-medium disabled:opacity-60"
+              >
+                {syncingPending ? 'Sincronizando...' : 'Tentar sincronizar'}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {!isUnidade ? (
+          <Tabs value={abaAtiva} onValueChange={(value) => trocarAba(value as AbaEstoque)}>
+            <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex flex-wrap h-auto p-1 gap-1">
+              <TabsTrigger value="estoque">Estoque</TabsTrigger>
+              <TabsTrigger value="inspecao">Inspeção de pedidos</TabsTrigger>
+              <TabsTrigger value="resumo">Resumo e Alertas</TabsTrigger>
+              <TabsTrigger value="historico">Histórico</TabsTrigger>
+              <TabsTrigger value="configuracoes">Configurações de Estoque</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="estoque" className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+                {[
+                  { label: 'Total de Produtos', value: totalProdutos, color: 'text-[#4169E1]' },
+                  {
+                    label: 'Total de Itens',
+                    value: Number.isInteger(totalItensEstoque)
+                      ? String(totalItensEstoque)
+                      : totalItensEstoque.toFixed(2).replace('.', ','),
+                    color: 'text-[#7C3AED]',
+                  },
+                  { 
+                    label: 'Valor Total (Est.)', 
+                    value: new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(valorTotalEstoque), 
+                    color: 'text-green-600' 
+                  },
+                ].map((stat, i) => (
+                  <div key={i} className="bg-white p-5 rounded-2xl border border-[#E5E8F0] shadow-sm">
+                    <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">{stat.label}</p>
+                    <p className={`text-2xl font-bold mt-1 ${stat.color}`}>{stat.value}</p>
+                  </div>
+                ))}
+              </div>
+
+              {!canManageStock ? (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-800">
+                  Você pode consultar o estoque e os grupos, mas apenas usuários autorizados podem editar itens, importar novos produtos e alterar o catálogo central.
+                </div>
+              ) : null}
+
+              <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-gray-900">Acompanhe o resumo do estoque</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Consulte grupos consolidados, alertas de reposição e itens próximos do estoque mínimo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => trocarAba('resumo')}
+                  className="px-4 py-2.5 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
+                >
+                  Abrir resumo e alertas
+                </button>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-[#E5E8F0] space-y-3">
+                  <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+                    <div className="relative w-full md:w-96">
+                      <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                      <input
+                        type="text"
+                        placeholder="Buscar por nome ou código..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                      <select
+                        value={filtroClassificacao}
+                        onChange={(e) => setFiltroClassificacao(e.target.value)}
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                      >
+                        {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <select
+                        value={filtroGrupo}
+                        onChange={(e) => setFiltroGrupo(e.target.value)}
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                      >
+                        {opcoesFiltroGrupo.map((opcao) => (
+                          <option key={opcao.value} value={opcao.value}>
+                            {opcao.label}
+                          </option>
+                        ))}
+                      </select>
+                      {filtrosAtivos && resumoTotalFiltrados && (
+                        <div className="px-3 py-2 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap">
+                          Total: {resumoTotalFiltrados}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {['Todos', 'OK', 'Baixo', 'Crítico', 'Vencendo', 'Vencido'].map((st) => {
+                      const ativo = statusFiltro === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setStatusFiltro(st)}
+                          className={
+                            ativo
+                              ? 'px-3 py-1.5 rounded-full text-xs font-semibold bg-[#4169E1] text-white border border-[#4169E1]'
+                              : 'px-3 py-1.5 rounded-full text-xs font-medium bg-white text-gray-700 border border-[#E5E8F0] hover:bg-[#F5F7FB]'
+                          }
+                        >
+                          {st}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                      <tr>
+                        <th className="px-6 py-3 font-medium">Produto</th>
+                        <th className="px-6 py-3 font-medium">Status</th>
+                        <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
+                        <th className="px-6 py-3 font-medium text-right">Total</th>
+                        <th className="px-6 py-3 font-medium">Validade</th>
+                        <th className="px-6 py-3 font-medium">Localização</th>
+                        <th className="px-6 py-3 font-medium text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {filtrados.map((p) => {
+                        const st = getStatusProduto(p);
+                        const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                        const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                        const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                        const unNorm = normalizarUnidadeConteudo(unConteudo);
+                        const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo);
+                        return (
+                          <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
+                            <td className="px-6 py-4">
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
+                                  {String(p.codigo || '').substring(0, 2).toUpperCase()}
+                                </div>
+                                <div>
+                                  <p className="font-medium text-gray-900">{p.nome}</p>
+                                  <p className="text-xs text-gray-500 font-mono">
+                                    {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
+                                {getStatusLabel(st)}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 text-right font-semibold text-gray-900">
+                              <div className="leading-tight">
+                                <div>
+                                  {totalEstoque}{' '}
+                                  <span className="text-xs text-gray-400 font-normal">{p.unidade}</span>
+                                </div>
+                                <div className="text-xs text-gray-500 font-normal">
+                                  Disponível: {p.qtdDisponivel}{' '}
+                                  <span className="text-xs text-gray-400">{p.unidade}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-right text-gray-700">
+                              {porApres ? (
+                                <div className="leading-tight">
+                                  <div className="font-semibold text-gray-900">
+                                    {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                                    {unLabel ? ` ${unLabel}` : ''}
+                                  </div>
+                                  <div className="text-xs text-gray-500">
+                                    {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-gray-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-6 py-4 text-gray-600 text-sm">
+                              {p.validade || '-'}
+                            </td>
+                            <td className="px-6 py-4 text-gray-600 text-sm">
+                              {p.localizacao || '-'}
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {filtrados.length === 0 && (
+                  <div className="p-12 text-center text-gray-500">
+                    Nenhum produto encontrado com os filtros atuais.
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value="inspecao" className="space-y-6">
+              <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                <div className="px-6 py-5 border-b border-[#E5E8F0] flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                  <div>
+                    <h2 className="text-sm font-semibold text-gray-900">Pedidos pendentes de recebimento</h2>
+                    <p className="text-sm text-gray-500 mt-1">
+                      Pedidos enviados para Histórico em `Pedidos` ficam aqui até que todos os itens sejam adicionados ao estoque.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModal('leitura-codigo')}
+                    className="self-start rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition"
+                  >
+                    Adicionar produto
+                  </button>
+                </div>
+
+                {pedidosRecebimentoDisponiveis.length ? (
+                  <div className="divide-y divide-[#F1F3F9]">
+                    {pedidosRecebimentoDisponiveis.map((pedido) => (
+                      <div key={pedido.id} className="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                        <div className="grid grid-cols-1 gap-2 md:grid-cols-3 md:items-start md:flex-1">
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Pedido</p>
+                            <p className="mt-1 text-sm font-semibold text-gray-900">{pedido.nome}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Fornecedor</p>
+                            <p className="mt-1 text-sm text-gray-700">{pedido.fornecedorNome || 'Não informado'}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Itens esperados</p>
+                            <p className="mt-1 text-sm font-semibold text-[#3558C8]">{pedido.itensEsperados.length}</p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPedidoRecebimentoSelecionadoId(pedido.id);
+                              setProdutosLeitura([]);
+                              setEmitenteAtual(undefined);
+                              setModal('leitura-codigo');
+                            }}
+                            className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
+                          >
+                            Receber itens
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-6 py-10 text-center text-sm text-gray-500">
+                    Nenhum pedido pendente de recebimento no momento.
+                  </div>
+                )}
+
+                {pedidosRecebimentoFinalizados.length ? (
+                  <div className="border-t border-[#E5E8F0] bg-[#F8FAFF] px-6 py-4">
+                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Finalizados</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {pedidosRecebimentoFinalizados.slice(0, 8).map((pedido) => (
+                        <span
+                          key={pedido.id}
+                          className="inline-flex items-center rounded-full border border-[#D9E2FF] bg-white px-3 py-1 text-xs font-medium text-[#3558C8]"
+                        >
+                          {pedido.nome}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Produtos na aba</p>
+                  <p className="text-2xl font-bold mt-1 text-[#4169E1]">{produtosInspecao.length}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Aprovados</p>
+                  <p className="text-2xl font-bold mt-1 text-green-600">{inspecoesAprovadas}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Pendentes</p>
+                  <p className="text-2xl font-bold mt-1 text-yellow-600">{inspecoesPendentes}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Reprovados</p>
+                  <p className="text-2xl font-bold mt-1 text-red-600">{inspecoesReprovadas}</p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#3558C8]">
+                    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z" />
+                    </svg>
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900">Central de inspeção de pedidos</p>
+                    <p className="text-sm text-gray-500 mt-1">
+                      Acompanhe recebimento, fornecedor, aprovação e responsável de cada produto em um só lugar.
+                    </p>
+                  </div>
+                </div>
+                <div className="relative w-full lg:w-96">
+                  <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                  <input
+                    type="text"
+                    placeholder="Buscar por produto, NF, fornecedor..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  />
+                </div>
+              </div>
+
+              <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                      <tr>
+                        <th className="px-6 py-3 font-medium">Produto</th>
+                        <th className="px-6 py-3 font-medium">Recebimento</th>
+                        <th className="px-6 py-3 font-medium">Fornecedor</th>
+                        <th className="px-6 py-3 font-medium">Inspeção</th>
+                        <th className="px-6 py-3 font-medium">Responsável</th>
+                        <th className="px-6 py-3 font-medium text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {produtosInspecao.map((p) => {
+                        const detalhe = p.nfeDetails;
+                        return (
+                          <tr key={`inspecao-${p.id}`} className="hover:bg-[#F8F9FC] transition">
+                            <td className="px-6 py-4">
+                              <div>
+                                <p className="font-medium text-gray-900">{p.nome}</p>
+                                <p className="text-xs text-gray-500 font-mono">{p.codigo}</p>
+                                <p className="text-xs text-gray-500 mt-1">{p.lote || '-'} {p.validade ? `• ${p.validade}` : ''}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <div className="space-y-1">
+                                <p>Data: {detalhe?.dataRecebimento || '-'}</p>
+                                <p>NF: {detalhe?.notaFiscal || '-'}</p>
+                                <p>Fabricante: {detalhe?.fabricante || '-'}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <div className="space-y-1">
+                                <p>{detalhe?.fornecedor || p.fornecedor || '-'}</p>
+                                <p className="font-mono text-xs text-gray-500">{detalhe?.cnpjFornecedor || '-'}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <div className="space-y-1">
+                                <p>Aprovação: {detalhe?.aprovacaoUso || 'Pendente'}</p>
+                                <p>Embalagem: {detalhe?.embalagemIntacta || '-'}</p>
+                                <p>Lacre: {detalhe?.lacreIntegro || '-'}</p>
+                                <p>Temperatura: {detalhe?.temperaturaChegada || '-'}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <div className="space-y-1">
+                                <p>{detalhe?.responsavelRecebimento || '-'}</p>
+                                <p className="text-xs text-gray-500">{detalhe?.condicaoTransporte || 'Sem condição informada'}</p>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProdutoDetalheIndex(null);
+                                  setProdutoDetalheEstoqueId(p.id);
+                                  setProdutoDetalheSelecionado({
+                                    ...p.nfeDetails!,
+                                    codigo: p.nfeDetails?.codigo || p.codigo,
+                                    nome: p.nfeDetails?.nome || p.nome,
+                                    unidade: p.nfeDetails?.unidade || p.unidade,
+                                    categoria: p.nfeDetails?.categoria || p.categoria,
+                                    classificacao: p.nfeDetails?.classificacao ?? p.classificacao,
+                                    grupoId: p.nfeDetails?.grupoId ?? p.grupoId,
+                                    fornecedor: p.nfeDetails?.fornecedor || p.fornecedor,
+                                    cnpjFornecedor: p.nfeDetails?.cnpjFornecedor || p.emitente?.CNPJ || p.emitente?.CPF || '',
+                                    dataRecebimento:
+                                      normalizarDataRecebimentoInput(p.nfeDetails?.dataRecebimento) ||
+                                      new Date().toISOString().slice(0, 10),
+                                    localizacao: p.nfeDetails?.localizacao || p.localizacao,
+                                    lote: p.nfeDetails?.lote || p.lote,
+                                    validade: p.nfeDetails?.validade || p.validade,
+                                  });
+                                }}
+                                className="px-4 py-2 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
+                              >
+                                Abrir ficha
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {produtosInspecao.length === 0 ? (
+                  <div className="p-12 text-center text-gray-500">
+                    Nenhum produto encontrado para a aba de inspeção com os filtros atuais.
+                  </div>
+                ) : null}
+              </section>
+            </TabsContent>
+
+            <TabsContent value="resumo" className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Grupos monitorados</p>
+                  <p className="text-2xl font-bold mt-1 text-[#4169E1]">{gruposResumo.length}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Alertas ativos</p>
+                  <p className="text-2xl font-bold mt-1 text-red-600">{gruposComAlerta.length + produtosVencendo.length + produtosVencidos.length}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Classificações ativas</p>
+                  <p className="text-2xl font-bold mt-1 text-[#7C3AED]">{classificacoesDisponiveis.length}</p>
+                </div>
+              </div>
+
+              <Tabs value={abaResumoAtiva} onValueChange={(value) => setAbaResumoAtiva(value as 'reposicao' | 'validade' | 'grupos')} className="space-y-4">
+                <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex flex-wrap h-auto p-1 gap-1">
+                  <TabsTrigger value="reposicao">Alertas de reposição</TabsTrigger>
+                  <TabsTrigger value="validade">Vencendo e vencido</TabsTrigger>
+                  <TabsTrigger value="grupos">Resumo por grupo</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="reposicao">
+                  <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[#E5E8F0] flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">Alertas de reposição</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {catalogoLoading ? 'Atualizando dados...' : 'Itens monitorados a partir dos grupos configurados.'}
+                        </p>
+                      </div>
+                      {gruposComAlerta.length ? (
+                        <span className="px-3 py-1 rounded-full bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                          {gruposComAlerta.length} alerta(s)
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="p-4 space-y-3">
+                      {gruposComAlerta.length ? (
+                        gruposComAlerta.map((grupo) => (
+                          <div
+                            key={grupo.id}
+                            className={`rounded-xl border px-4 py-3 ${
+                              grupo.status === 'zerado'
+                                ? 'bg-red-50 border-red-200'
+                                : grupo.status === 'baixo'
+                                  ? 'bg-orange-50 border-orange-200'
+                                  : 'bg-yellow-50 border-yellow-200'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-semibold text-gray-900">{grupo.nome}</p>
+                                <p className="text-xs text-gray-600 mt-1">
+                                  Total atual: {Number.isInteger(grupo.totalAtual) ? grupo.totalAtual : grupo.totalAtual.toFixed(2).replace('.', ',')} {grupo.unidade}
+                                </p>
+                                <p className="text-xs text-gray-600">
+                                  Estoque mínimo: {grupo.estoqueMinimo} {grupo.unidade}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => trocarAba('configuracoes')}
+                                className="px-3 py-2 rounded-lg border border-white/70 bg-white text-xs font-medium text-[#3558C8] hover:bg-[#EEF2FF]"
+                              >
+                                Ajustar grupo
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                          Nenhum alerta ativo no momento.
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                </TabsContent>
+
+                <TabsContent value="validade">
+                  <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[#E5E8F0] flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-gray-900">Vencendo e vencido</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          Acompanhe os produtos com validade próxima ou já expirada.
+                        </p>
+                      </div>
+                      <span className="px-3 py-1 rounded-full bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                        {produtosVencendo.length + produtosVencidos.length} item(ns)
+                      </span>
+                    </div>
+                    <div className="p-4 grid grid-cols-1 xl:grid-cols-2 gap-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-semibold text-yellow-700">Vencendo</p>
+                          <span className="text-xs font-medium text-yellow-700">{produtosVencendo.length} item(ns)</span>
+                        </div>
+                        {produtosVencendo.length ? (
+                          produtosVencendo.map((produto) => (
+                            <div key={`vencendo-${produto.id}`} className="rounded-xl border border-yellow-200 bg-yellow-50 px-4 py-3">
+                              <p className="text-sm font-semibold text-gray-900">{produto.nome}</p>
+                              <p className="text-xs text-gray-600 mt-1">{produto.codigo}{produto.classificacao ? ` • ${produto.classificacao}` : ''}</p>
+                              <p className="text-xs text-gray-600">Validade: {produto.validade || '-'}</p>
+                              <p className="text-xs text-gray-600">Quantidade disponível: {produto.qtdDisponivel} {produto.unidade}</p>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                            Nenhum item vencendo no momento.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-semibold text-red-700">Vencidos</p>
+                          <span className="text-xs font-medium text-red-700">{produtosVencidos.length} item(ns)</span>
+                        </div>
+                        {produtosVencidos.length ? (
+                          produtosVencidos.map((produto) => (
+                            <div key={`vencido-${produto.id}`} className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                              <p className="text-sm font-semibold text-gray-900">{produto.nome}</p>
+                              <p className="text-xs text-gray-600 mt-1">{produto.codigo}{produto.classificacao ? ` • ${produto.classificacao}` : ''}</p>
+                              <p className="text-xs text-gray-600">Validade: {produto.validade || '-'}</p>
+                              <p className="text-xs text-gray-600">Quantidade disponível: {produto.qtdDisponivel} {produto.unidade}</p>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                            Nenhum item vencido no momento.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                </TabsContent>
+
+                <TabsContent value="grupos">
+                  <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[#E5E8F0]">
+                      <p className="text-sm font-semibold text-gray-900">Resumo por grupo</p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Totais consolidados dos itens vinculados ao catálogo central.
+                      </p>
+                    </div>
+                    <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {gruposResumo.length ? (
+                        gruposResumo.map((grupo) => (
+                          <div key={grupo.id} className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-semibold text-gray-900">{grupo.nome}</p>
+                                <p className="text-xs text-gray-500">{grupo.itensRelacionados} item(ns) vinculados</p>
+                              </div>
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                                  grupo.status === 'zerado'
+                                    ? 'bg-red-100 text-red-700'
+                                    : grupo.status === 'baixo'
+                                      ? 'bg-orange-100 text-orange-700'
+                                      : grupo.status === 'proximo'
+                                        ? 'bg-yellow-100 text-yellow-700'
+                                        : 'bg-green-100 text-green-700'
+                                }`}
+                              >
+                                {grupo.status === 'zerado'
+                                  ? 'Zerado'
+                                  : grupo.status === 'baixo'
+                                    ? 'Abaixo do mínimo'
+                                    : grupo.status === 'proximo'
+                                      ? 'Perto do mínimo'
+                                      : 'OK'}
+                              </span>
+                            </div>
+                            <div className="mt-3">
+                              <p className="text-lg font-bold text-[#4169E1]">
+                                {Number.isInteger(grupo.totalAtual) ? grupo.totalAtual : grupo.totalAtual.toFixed(2).replace('.', ',')} {grupo.unidade}
+                              </p>
+                              <p className="text-xs text-gray-500">Estoque mínimo: {grupo.estoqueMinimo} {grupo.unidade}</p>
+                            </div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="md:col-span-2 rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                          Crie grupos na aba de configurações para acompanhar o resumo consolidado.
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                </TabsContent>
+              </Tabs>
+            </TabsContent>
+
+            <TabsContent value="historico" className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Eventos registrados</p>
+                  <p className="text-2xl font-bold mt-1 text-[#4169E1]">{historico.length}</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Última atualização</p>
+                  <p className="text-sm font-semibold mt-2 text-gray-900">
+                    {historico[0]?.at ? formatarDataHoraHistorico(historico[0].at) : 'Sem registros'}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
+                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Acesso rápido</p>
+                  <button
+                    type="button"
+                    onClick={carregarHistorico}
+                    className="mt-2 px-3 py-2 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
+                  >
+                    Atualizar histórico
+                  </button>
+                </div>
+              </div>
+
+              <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E5E8F0]">
+                  <p className="text-sm font-semibold text-gray-900">Rastreabilidade das ações</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Histórico fiel das ações realizadas pelos usuários no estoque, com data, horário e lista de produtos.
+                  </p>
+                </div>
+                <div className="p-4 space-y-3">
+                  {historicoLoading ? (
+                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                      Carregando histórico...
+                    </div>
+                  ) : historicoErro ? (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-4 text-sm text-red-700">
+                      {historicoErro}
+                    </div>
+                  ) : historico.length ? (
+                    historico.map((evento) => (
+                      <div key={evento.id || `${evento.type}-${evento.at}`} className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-4">
+                        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+                          <div className="space-y-1">
+                            <p className="text-sm font-semibold text-gray-900">{getMensagemHistorico(evento)}</p>
+                            <p className="text-xs text-gray-500">
+                              Perfil: {evento.actor?.role || '-'}
+                              {evento.unidadeSlug ? ` • Unidade: ${evento.unidadeSlug}` : ' • Estoque central'}
+                              {evento.fornecedor ? ` • Fornecedor: ${evento.fornecedor}` : ''}
+                              {evento.totalItensConsolidado ? ` • Total consolidado: ${Number.isInteger(evento.totalItensConsolidado) ? String(evento.totalItensConsolidado) : evento.totalItensConsolidado.toFixed(2).replace('.', ',')}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                trocarAba('estoque');
+                                setSearch('');
+                              }}
+                              className="px-4 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F5F7FB] transition text-sm font-medium"
+                            >
+                              Ir para lista do estoque
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setHistoricoSelecionado(evento)}
+                              className="px-4 py-2 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
+                            >
+                              Ver produtos da ação
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                      Nenhuma ação registrada no histórico do estoque até o momento.
+                    </div>
+                  )}
+                </div>
+              </section>
+            </TabsContent>
+
+            <TabsContent value="configuracoes" className="space-y-6">
+              <EstoqueConfiguracoesTab
+                produtosBase={produtos}
+                canManageStock={canManageStock}
+                onConfiguracaoAtualizada={setCatalogoConfig}
+              />
+            </TabsContent>
+          </Tabs>
+        ) : (
+        <>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+          {[
+            { label: 'Total de Produtos', value: totalProdutos, color: 'text-[#4169E1]' },
+            {
+              label: 'Total de Itens',
+              value: Number.isInteger(totalItensEstoque)
+                ? String(totalItensEstoque)
+                : totalItensEstoque.toFixed(2).replace('.', ','),
+              color: 'text-[#7C3AED]',
+            },
+            { 
+              label: 'Valor Total (Est.)', 
+              value: new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(valorTotalEstoque), 
+              color: 'text-green-600' 
+            },
+          ].map((stat, i) => (
+            <div key={i} className="bg-white p-5 rounded-2xl border border-[#E5E8F0] shadow-sm">
+              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">{stat.label}</p>
+              <p className={`text-2xl font-bold mt-1 ${stat.color}`}>{stat.value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-[#E5E8F0] space-y-3">
+            <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
+              <div className="relative w-full md:w-96">
+                <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                <input
+                  type="text"
+                  placeholder="Buscar por nome ou código..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                <select
+                  value={filtroClassificacao}
+                  onChange={(e) => setFiltroClassificacao(e.target.value)}
+                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                >
+                  {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select
+                  value={filtroGrupo}
+                  onChange={(e) => setFiltroGrupo(e.target.value)}
+                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                >
+                  {opcoesFiltroGrupo.map((opcao) => (
+                    <option key={opcao.value} value={opcao.value}>
+                      {opcao.label}
+                    </option>
+                  ))}
+                </select>
+                {filtrosAtivos && resumoTotalFiltrados && (
+                  <div className="px-3 py-2 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap">
+                    Total: {resumoTotalFiltrados}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {['Todos', 'OK', 'Baixo', 'Crítico', 'Vencendo', 'Vencido'].map((st) => {
+                const ativo = statusFiltro === st;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFiltro(st)}
+                    className={
+                      ativo
+                        ? 'px-3 py-1.5 rounded-full text-xs font-semibold bg-[#4169E1] text-white border border-[#4169E1]'
+                        : 'px-3 py-1.5 rounded-full text-xs font-medium bg-white text-gray-700 border border-[#E5E8F0] hover:bg-[#F5F7FB]'
+                    }
+                  >
+                    {st}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                <tr>
+                  <th className="px-6 py-3 font-medium">Produto</th>
+                  <th className="px-6 py-3 font-medium">Status</th>
+                  <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
+                  <th className="px-6 py-3 font-medium text-right">Total</th>
+                  <th className="px-6 py-3 font-medium">Validade</th>
+                  <th className="px-6 py-3 font-medium">Localização</th>
+                  <th className="px-6 py-3 font-medium text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1F3F9]">
+                {filtrados.map((p) => {
+                  const st = getStatusProduto(p);
+                  const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                  const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                  const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                  const unNorm = normalizarUnidadeConteudo(unConteudo);
+                  const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo);
+                  return (
+                    <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
+                            {String(p.codigo || '').substring(0, 2).toUpperCase()}
+                          </div>
+                          <div>
+                            <p className="font-medium text-gray-900">{p.nome}</p>
+                            <p className="text-xs text-gray-500 font-mono">
+                              {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
+                          {getStatusLabel(st)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right font-semibold text-gray-900">
+                        <div className="leading-tight">
+                          <div>
+                            {totalEstoque}{' '}
+                            <span className="text-xs text-gray-400 font-normal">{p.unidade}</span>
+                          </div>
+                          <div className="text-xs text-gray-500 font-normal">
+                            Disponível: {p.qtdDisponivel}{' '}
+                            <span className="text-xs text-gray-400">{p.unidade}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-right text-gray-700">
+                        {porApres ? (
+                          <div className="leading-tight">
+                            <div className="font-semibold text-gray-900">
+                              {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                              {unLabel ? ` ${unLabel}` : ''}
+                            </div>
+                            <div className="text-xs text-gray-500">
+                              {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4 text-gray-600 text-sm">
+                        {p.validade || '-'}
+                      </td>
+                      <td className="px-6 py-4 text-gray-600 text-sm">
+                        {p.localizacao || '-'}
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {filtrados.length === 0 && (
+            <div className="p-12 text-center text-gray-500">
+              Nenhum produto encontrado com os filtros atuais.
+            </div>
+          )}
+        </div>
+        </>
+        )}
+      </main>
+
+      {/* Modal Movimentação */}
+      {modal === 'movimentacao' && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl">
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
+              <h2 className="text-gray-900">Movimentar Estoque</h2>
+              <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="p-6 space-y-5">
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1.5">Produto</label>
+                <select
+                  value={movCodigo}
+                  onChange={(e) => setMovCodigo(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                >
+                  <option value="">Selecione um produto</option>
+                  {produtos.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.codigo} - {p.nome}{p.lote ? ` • Lote ${p.lote}` : ''}{p.validade ? ` • Val ${p.validade}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1.5">Tipo de Movimentação</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {['entrada', 'saida', 'ajuste'].map((t) => (
+                    <button
+                      key={t}
+                      onClick={() => setMovTipo(t as MovTipo)}
+                      className={`py-2 text-xs font-medium rounded-lg border transition ${movTipo === t ? 'bg-[#4169E1] text-white border-[#4169E1]' : 'bg-white text-gray-700 border-[#E5E8F0] hover:bg-gray-50'}`}
+                    >
+                      {t.charAt(0).toUpperCase() + t.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1.5">Quantidade</label>
+                <input
+                  type="number"
+                  value={movQtd}
+                  onChange={(e) => setMovQtd(Math.max(0, parseInt(e.target.value) || 0))}
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1.5">Justificativa (opcional)</label>
+                <textarea
+                  value={movJustificativa}
+                  onChange={(e) => setMovJustificativa(e.target.value)}
+                  rows={3}
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none"
+                />
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
+                  Cancelar
+                </button>
+                <button onClick={salvarMovimentacao} disabled={!movCodigo} className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition">
+                  Confirmar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Detalhes */}
+      {modal === 'detalhe' && produtoSelecionado && (() => {
+        const p = produtoSelecionado;
+        const st = getStatusProduto(p);
+        const totalDisp = p.qtdDisponivel;
+        const totalRes = p.qtdReservada;
+        return (
+          <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl w-full max-w-md shadow-xl">
+              <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
+                <h2 className="text-gray-900">Detalhes do Produto</h2>
+                <button onClick={() => { setModal(null); setProdutoSelecionado(null); }} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
+              <div className="p-6 space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-gray-900 leading-tight">{p.nome}</h3>
+                    <p className="text-xs font-mono text-gray-400 mt-1">{String(p.codigo || '')}</p>
+                  </div>
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium shrink-0 ${getStatusBadge(st)}`}>
+                    {getStatusLabel(st)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {[
+                    { label: 'Total em estoque', value: `${totalDisp + totalRes} ${p.unidade}`, bold: true },
+                    { label: 'Disponível',       value: `${totalDisp} ${p.unidade}` },
+                    { label: 'Reservado',    value: `${totalRes} ${p.unidade}` },
+                    { label: 'Classificação', value: p.classificacao || '-' },
+                    { label: 'Localização', value: p.localizacao },
+                    { label: 'Lote',         value: p.lote },
+                    { label: 'Validade',     value: p.validade },
+                    { label: 'Fornecedor',   value: p.fornecedor },
+                    { label: 'Und. Medida',  value: p.unidade },
+                  ].map(({ label, value, bold }) => (
+                    <div key={label} className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-gray-400">{label}</p>
+                      <p className={`text-sm mt-0.5 ${bold ? 'font-semibold text-[#4169E1]' : 'text-gray-700'}`}>{value}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {p.emitente && (
+                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
+                    <h4 className="text-sm font-semibold text-blue-800 mb-3">Dados do Fornecedor</h4>
+                    <div className="grid grid-cols-1 gap-2">
+                      {p.emitente.xNome && (
+                        <div>
+                          <p className="text-xs text-blue-600">Nome</p>
+                          <p className="text-sm text-blue-900">{p.emitente.xNome}</p>
+                        </div>
+                      )}
+                      {p.emitente.xFant && (
+                        <div>
+                          <p className="text-xs text-blue-600">Nome Fantasia</p>
+                          <p className="text-sm text-blue-900">{p.emitente.xFant}</p>
+                        </div>
+                      )}
+                      {p.emitente.CNPJ && (
+                        <div>
+                          <p className="text-xs text-blue-600">CNPJ</p>
+                          <p className="text-sm text-blue-900">{p.emitente.CNPJ}</p>
+                        </div>
+                      )}
+                      {(p.emitente.xLgr || p.emitente.nro) && (
+                        <div>
+                          <p className="text-xs text-blue-600">Endereço</p>
+                          <p className="text-sm text-blue-900">
+                            {p.emitente.xLgr} {p.emitente.nro && `, ${p.emitente.nro}`} {p.emitente.xCpl && `- ${p.emitente.xCpl}`}
+                          </p>
+                        </div>
+                      )}
+                      {(p.emitente.xBairro || p.emitente.xMun || p.emitente.UF) && (
+                        <div>
+                          <p className="text-xs text-blue-600">Localização</p>
+                          <p className="text-sm text-blue-900">
+                            {p.emitente.xBairro && `${p.emitente.xBairro} - `}{p.emitente.xMun} {p.emitente.UF && `/ ${p.emitente.UF}`}
+                          </p>
+                        </div>
+                      )}
+                      {p.emitente.CEP && (
+                        <div>
+                          <p className="text-xs text-blue-600">CEP</p>
+                          <p className="text-sm text-blue-900">{p.emitente.CEP}</p>
+                        </div>
+                      )}
+                      {p.emitente.fone && (
+                        <div>
+                          <p className="text-xs text-blue-600">Telefone</p>
+                          <p className="text-sm text-blue-900">{p.emitente.fone}</p>
+                        </div>
+                      )}
+                      {p.emitente.email && (
+                        <div>
+                          <p className="text-xs text-blue-600">E-mail</p>
+                          <p className="text-sm text-blue-900">{p.emitente.email}</p>
+                        </div>
+                      )}
+                      {p.emitente.IE && (
+                        <div>
+                          <p className="text-xs text-blue-600">Inscrição Estadual</p>
+                          <p className="text-sm text-blue-900">{p.emitente.IE}</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex gap-3 pt-1">
+                  {canManageStock ? (
+                    <button
+                      onClick={() => deletarProduto(p.id)}
+                      className="py-2.5 bg-red-50 border border-red-200 text-red-600 rounded-lg text-sm font-medium hover:bg-red-100 transition flex items-center justify-center"
+                      title="Deletar produto"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      </svg>
+                    </button>
+                  ) : null}
+                  {p.nfeDetails && (
+                    <button
+                      onClick={() => {
+                        setProdutoDetalheIndex(null);
+                        setProdutoDetalheEstoqueId(p.id);
+                        setProdutoDetalheSelecionado({
+                          ...p.nfeDetails!,
+                          codigo: p.nfeDetails?.codigo || p.codigo,
+                          nome: p.nfeDetails?.nome || p.nome,
+                          unidade: p.nfeDetails?.unidade || p.unidade,
+                          categoria: p.nfeDetails?.categoria || p.categoria,
+                          classificacao: p.nfeDetails?.classificacao ?? p.classificacao,
+                          grupoId: p.nfeDetails?.grupoId ?? p.grupoId,
+                          fornecedor: p.nfeDetails?.fornecedor || p.fornecedor,
+                          cnpjFornecedor: p.nfeDetails?.cnpjFornecedor || p.emitente?.CNPJ || p.emitente?.CPF || '',
+                          dataRecebimento:
+                            normalizarDataRecebimentoInput(p.nfeDetails?.dataRecebimento) ||
+                            new Date().toISOString().slice(0, 10),
+                          localizacao: p.nfeDetails?.localizacao || p.localizacao,
+                          lote: p.nfeDetails?.lote || p.lote,
+                          validade: p.nfeDetails?.validade || p.validade,
+                        });
+                        setProdutoSelecionado(null);
+                        setModal(null);
+                      }}
+                      className="flex-1 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      Ver NF-e
+                    </button>
+                  )}
+                  <button
+                    onClick={() => { setModal(null); setProdutoSelecionado(null); }}
+                    className="px-5 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Inventário/Novo Item */}
+      {modal === 'inventario' && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="px-6 py-4 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-gray-900">Novo Item / Inventário</h2>
+                <p className="text-xs text-gray-400 mt-0.5">Adicione ou edite materiais no estoque</p>
+              </div>
+              <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="overflow-y-auto flex-1 p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-semibold text-gray-700">Editar Lista do Estoque</h3>
+              </div>
+              <div className="border border-[#E5E8F0] rounded-lg overflow-auto max-h-96">
+                <table className="w-full text-sm min-w-[520px]">
+                  <thead className="bg-[#F5F7FB] sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Produto</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Qtd Disp</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Classif.</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Lote</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {produtos.map((p, idx) => (
+                      <tr key={p.id} className="hover:bg-[#F8F9FC]">
+                        <td className="px-3 py-2">
+                          <input
+                            type="text"
+                            value={p.nome}
+                            onChange={(e) => {
+                              const novos = [...produtos];
+                              novos[idx].nome = e.target.value;
+                              setProdutos(novos);
+                            }}
+                            className="w-48 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            value={p.qtdDisponivel}
+                            onChange={(e) => {
+                              const novos = [...produtos];
+                              novos[idx].qtdDisponivel = parseInt(e.target.value) || 0;
+                              setProdutos(novos);
+                            }}
+                            className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={p.classificacao || ''}
+                            onChange={(e) => {
+                              const novos = [...produtos];
+                              novos[idx].classificacao = e.target.value;
+                              setProdutos(novos);
+                            }}
+                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                          >
+                            <option value="">—</option>
+                            {classificacoesDisponiveis.map(c => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="text"
+                            value={p.lote}
+                            onChange={(e) => {
+                              const novos = [...produtos];
+                              novos[idx].lote = e.target.value;
+                              setProdutos(novos);
+                            }}
+                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0 flex gap-3">
+              <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
+                Cancelar
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    await salvarLote(produtos, {
+                      type: 'inventario',
+                      origem: 'inventario',
+                      totalProdutos: produtos.length,
+                      itens: produtos.slice(0, 50).map((item) => ({
+                        id: item.id,
+                        codigo: item.codigo,
+                        nome: item.nome,
+                        classificacao: item.classificacao,
+                        quantidade: item.qtdDisponivel,
+                        unidade: item.unidade,
+                        lote: item.lote,
+                        validade: item.validade,
+                      })),
+                    });
+                    setModal(null);
+                  } catch (err) {
+                    console.error('[inventario] Erro:', err);
+                  }
+                }}
+                disabled={!canManageStock}
+                className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+                Salvar Alterações
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Leitura de Código de Barras */}
+      {modal === 'leitura-codigo' && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-7xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-gray-900">Adicionar Produto</h2>
+                <p className="text-xs text-gray-400 mt-0.5">Importe NF-e, leia código de barras ou adicione produtos</p>
+              </div>
+              <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="overflow-y-auto flex-1 p-6 space-y-6">
+              <div className="rounded-2xl border border-[#D9E2FF] bg-[#F8FAFF] p-4 space-y-3">
+                <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900">Vincular pedido pendente</h3>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Selecione um pedido enviado para Histórico em `Pedidos` para conferir automaticamente os itens recebidos.
+                    </p>
+                  </div>
+                  <div className="w-full lg:w-[420px]">
+                    <select
+                      value={pedidoRecebimentoSelecionadoId}
+                      onChange={(e) => setPedidoRecebimentoSelecionadoId(e.target.value)}
+                      className="w-full rounded-xl border border-[#C7D2FE] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                    >
+                      <option value="">Sem pedido vinculado</option>
+                      {pedidosRecebimentoDisponiveis.map((pedido) => (
+                        <option key={pedido.id} value={pedido.id}>
+                          {pedido.nome} • {pedido.fornecedorNome || 'Fornecedor não informado'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {pedidoRecebimentoSelecionado ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-3">
+                      <p className="text-xs text-gray-400">Itens esperados</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-900">
+                        {pedidoRecebimentoSelecionado.itensEsperados.length}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+                      <p className="text-xs text-green-700">Itens conferidos</p>
+                      <p className="mt-1 text-sm font-semibold text-green-800">
+                        {conferenciaPedidoSelecionado?.itensEncontrados.length || 0}
+                      </p>
+                    </div>
+                    <div className={`rounded-xl px-4 py-3 border ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}`}>
+                      <p className={`text-xs ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-600' : 'text-green-700'}`}>
+                        Conferência do pedido
+                      </p>
+                      <p className={`mt-1 text-sm font-semibold ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-700' : 'text-green-800'}`}>
+                        {conferenciaPedidoSelecionado?.itensFaltantes.length
+                          ? `${conferenciaPedidoSelecionado.itensFaltantes.length} item(ns) ainda faltam`
+                          : 'Todos os itens do pedido foram localizados'}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
+                {conferenciaPedidoSelecionado?.itensFaltantes.length ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                    <p className="text-sm font-semibold text-red-700">Itens pendentes de conferência</p>
+                    <p className="text-xs text-red-600 mt-1">
+                      Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => (
+                        <span
+                          key={registro.item.id}
+                          className="rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
+                        >
+                          {registro.item.grupo || registro.item.nomeProduto}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {conferenciaPedidoSelecionado ? (
+                  <div className="rounded-xl border border-[#E5E8F0] bg-white">
+                    <div className="border-b border-[#E5E8F0] px-4 py-3">
+                      <p className="text-sm font-semibold text-gray-900">Conferência dos itens</p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        A lista abaixo é refeita sempre que trocar o pedido vinculado ou importar outro XML.
+                      </p>
+                    </div>
+                    <div className="divide-y divide-[#F1F3F9]">
+                      {conferenciaPedidoSelecionado.itensConferidos.map((registro) => (
+                        <div key={registro.item.id} className="px-4 py-3">
+                          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="truncate text-sm font-semibold text-gray-900">
+                                  {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
+                                </p>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                    registro.encontrado
+                                      ? 'border border-green-200 bg-green-50 text-green-700'
+                                      : 'border border-red-200 bg-red-50 text-red-700'
+                                  }`}
+                                >
+                                  {registro.encontrado ? 'OK' : 'Faltando'}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-xs text-gray-500">
+                                Esperado: {registro.item.quantidade || '-'} {registro.item.unidade || ''} • {registro.item.nomeProduto || '-'}
+                              </p>
+                            </div>
+                            <div className="text-xs text-gray-500 lg:text-right">
+                              {registro.produtosRelacionados.length
+                                ? `${registro.produtosRelacionados.length} item(ns) relacionado(s) no XML`
+                                : 'Nenhum item relacionado no XML'}
+                            </div>
+                          </div>
+
+                          {registro.produtosRelacionados.length ? (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
+                                <span
+                                  key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
+                                  className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
+                                >
+                                  {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
+                                </span>
+                              ))}
+                              {registro.produtosRelacionados.length > 3 ? (
+                                <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
+                                  +{registro.produtosRelacionados.length - 3} item(ns)
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={abrirCriacaoGrupo}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
+                >
+                  <span className="text-base leading-none">+</span>
+                  <span>Configurações de Estoque</span>
+                </button>
+              </div>
+
+              <BarcodeScanner 
+                onProdutoEncontrado={handleProdutoEncontrado} 
+                onVariosProdutosEncontrados={handleVariosProdutosEncontrados} 
+              />
+
+              <div className="border-t border-[#E5E8F0] pt-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-sm font-semibold text-gray-700">Adicionar Manualmente (Recibo)</h3>
+                  <button
+                    onClick={() => setMostrarFormManual(!mostrarFormManual)}
+                    className="flex items-center gap-2 px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
+                  >
+                    {mostrarFormManual ? (
+                      <>
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
+                        Fechar
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                        Adicionar Item
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {mostrarFormManual && (
+                  <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div className="md:col-span-2 lg:col-span-1">
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Nome do Produto *</label>
+                        <input
+                          type="text"
+                          value={formManual.nome}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setErrosManual(prev => {
+                              const { nome, ...rest } = prev;
+                              return rest;
+                            });
+                            setFormManual(prev => ({ ...prev, nome: v }));
+                          }}
+                          placeholder="Ex: Açúcar União 1kg"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                        {errosManual.nome ? (
+                          <p className="text-xs text-red-600 mt-1">{errosManual.nome}</p>
+                        ) : null}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Código (opcional)</label>
+                        <input
+                          type="text"
+                          value={formManual.codigo}
+                          onChange={(e) => setFormManual(prev => ({ ...prev, codigo: e.target.value }))}
+                          placeholder="Ex: 789123456"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <label className="block text-xs font-medium text-gray-600">Classificação</label>
+                            <button
+                              type="button"
+                              onClick={abrirCriacaoClassificacao}
+                              aria-label="Criar classificação"
+                              title="Criar classificação"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
+                            >
+                              <span className="text-sm font-semibold leading-none">+</span>
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={formManual.classificacao}
+                          readOnly
+                          disabled
+                          placeholder={formManual.grupoId ? 'Grupo sem classificação vinculada' : 'Selecione um grupo para preencher automaticamente'}
+                          className="w-full px-3 py-2 bg-gray-50 border border-green-200 rounded-lg text-sm text-gray-600 outline-none disabled:opacity-100"
+                        />
+                        <p className="text-[11px] text-gray-500 mt-1">
+                          Campo preenchido automaticamente pela classificação vinculada ao grupo.
+                        </p>
+                      </div>
+                      <div>
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <label className="block text-xs font-medium text-gray-600">Grupo personalizado</label>
+                            <button
+                              type="button"
+                              onClick={abrirCriacaoGrupo}
+                              aria-label="Criar grupo"
+                              title="Criar grupo"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
+                            >
+                              <span className="text-sm font-semibold leading-none">+</span>
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => trocarAba('configuracoes')}
+                            className="text-xs font-medium text-[#3558C8] hover:text-[#2447B8]"
+                          >
+                            Configurações de Estoque
+                          </button>
+                        </div>
+                        <select
+                          value={formManual.grupoId}
+                          onChange={(e) => atualizarGrupoFormManual(e.target.value)}
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        >
+                          <option value="">Sem grupo</option>
+                          {gruposPersonalizadosDisponiveis.map((grupo) => (
+                            <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
+                          ))}
+                        </select>
+                        {estadoGrupoManual.alerta ? (
+                          <p className="text-xs text-red-600 mt-1">{estadoGrupoManual.alerta}</p>
+                        ) : null}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Fornecedor (opcional)</label>
+                        <input
+                          type="text"
+                          value={formManual.fornecedor}
+                          onChange={(e) => setFormManual(prev => ({ ...prev, fornecedor: e.target.value }))}
+                          placeholder="Ex: Marca / Loja"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Localização (opcional)</label>
+                        <input
+                          type="text"
+                          value={formManual.localizacao}
+                          onChange={(e) => setFormManual(prev => ({ ...prev, localizacao: e.target.value }))}
+                          placeholder="Ex: Prateleira A2"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Quantidade Total *</label>
+                        <input
+                          type="number"
+                          value={(formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0)}
+                          onChange={(e) => {
+                            const novaQtd = parseInt(e.target.value) || 0;
+                            setErrosManual(prev => {
+                              const { quantidadeTotal, ...rest } = prev;
+                              return rest;
+                            });
+                            setFormManual(prev => {
+                              const primeiro = (prev.lotes || [])[0] || { quantidade: 0, lote: '', validade: '' };
+                              const lotes = [{ ...primeiro, quantidade: novaQtd }];
+                              const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
+                              return { ...prev, lotes, precoTotal: (vUn * novaQtd).toFixed(2).replace('.', ',') };
+                            });
+                          }}
+                          min={0}
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                        {errosManual.quantidadeTotal ? (
+                          <p className="text-xs text-red-600 mt-1">{errosManual.quantidadeTotal}</p>
+                        ) : null}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Qtd. por Apresentação *</label>
+                        <input
+                          type="number"
+                          value={(formManual as any).qtdPorApresentacao}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setErrosManual(prev => {
+                              const { qtdPorApresentacao, ...rest } = prev;
+                              return rest;
+                            });
+                            setFormManual(prev => ({ ...prev, qtdPorApresentacao: v }));
+                          }}
+                          min={0}
+                          step="any"
+                          placeholder="Ex: 100"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                        {errosManual.qtdPorApresentacao ? (
+                          <p className="text-xs text-red-600 mt-1">{errosManual.qtdPorApresentacao}</p>
+                        ) : null}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 mb-1">
+                          <label className="block text-xs font-medium text-gray-600">Unid. por Apres. *</label>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label="Ajuda sobre Unid. por Apres."
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
+                              >
+                                ?
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
+                              Informe quantas unidades vêm na apresentação. Ex.: caixa com 10 testes → 10; frasco com 60 cápsulas → 60.
+                            </TooltipContent>
+                          </Tooltip>
+                        </div>
+                        <select
+                          value={(formManual as any).unidadesPorConteudo}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setErrosManual(prev => {
+                              const { unidadesPorConteudo, ...rest } = prev;
+                              return rest;
+                            });
+                            setFormManual(prev => ({ ...prev, unidadesPorConteudo: v }));
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        >
+                          <option value="UN">Unidade (UN)</option>
+                          <option value="ML">mL (ML)</option>
+                        </select>
+                        {errosManual.unidadesPorConteudo ? (
+                          <p className="text-xs text-red-600 mt-1">{errosManual.unidadesPorConteudo}</p>
+                        ) : null}
+                      </div>
+                      <div className="md:col-span-2 lg:col-span-3">
+                        <div className="px-3 py-2 bg-white border border-green-200 rounded-lg">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs text-gray-600">Total (calculado)</span>
+                            {(() => {
+                              const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
+                              const por = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
+                              const total = calcularTotalPorApresentacao(qtd, por);
+                              const uni = String((formManual as any).unidadesPorConteudo || '').trim();
+                              if (!total || !uni) return <span className="text-sm text-gray-400">—</span>;
+                              const fmt = Number.isInteger(total) ? String(total) : total.toFixed(2).replace('.', ',');
+                              return <span className="text-sm font-semibold text-gray-900">{fmt} {uni}</span>;
+                            })()}
+                          </div>
+                          <div className="text-xs text-gray-400 mt-0.5">
+                            {(() => {
+                              const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
+                              const por = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
+                              if (!qtd || !por) return 'Preencha quantidade total e quantidade por apresentação.';
+                              return `${qtd} × ${por}`;
+                            })()}
+                          </div>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Unidade</label>
+                        <select
+                          value={formManual.unidade}
+                          onChange={(e) => setFormManual(prev => ({ ...prev, unidade: e.target.value }))}
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        >
+                          <option value="UN">UN - Unidade</option>
+                          <option value="KG">KG - Quilograma</option>
+                          <option value="LT">LT - Litro</option>
+                          <option value="PC">PC - Peça</option>
+                          <option value="CX">CX - Caixa</option>
+                          <option value="PCT">PCT - Pacote</option>
+                          <option value="FD">FD - Fardo</option>
+                          <option value="RO">RO - Rolo</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Preço Unitário (R$)</label>
+                        <input
+                          type="text"
+                          value={formManual.precoUnitario}
+                          onChange={(e) => {
+                            const novoPrecoUnit = e.target.value;
+                            const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
+                            const totalCalculado = (parseFloat(novoPrecoUnit.replace(',', '.')) || 0) * qtd;
+                            setFormManual(prev => ({ 
+                              ...prev, 
+                              precoUnitario: novoPrecoUnit,
+                              precoTotal: totalCalculado.toFixed(2).replace('.', ',')
+                            }));
+                          }}
+                          placeholder="0,00"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Preço Total (R$)</label>
+                        <input
+                          type="text"
+                          value={formManual.precoTotal}
+                          readOnly
+                          placeholder="0,00"
+                          className="w-full px-3 py-2 bg-gray-100 border border-green-300 rounded-lg text-sm text-gray-600 cursor-not-allowed"
+                        />
+                      </div>
+                      <div className="md:col-span-2 lg:col-span-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <label className="block text-xs font-medium text-gray-600">Qtd./Lote/Validade</label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormManual(prev => {
+                                const lotes = [...(prev.lotes || []), { quantidade: 1, lote: '', validade: '' }];
+                                const qtd = lotes.reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
+                                const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
+                                return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
+                              });
+                            }}
+                            className="flex items-center gap-1.5 px-2.5 py-1 bg-white border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                            Adicionar Lote
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {(formManual.lotes || []).map((l, idxLote) => (
+                            <div key={idxLote} className="grid grid-cols-12 gap-2 items-center">
+                              <input
+                                type="number"
+                                value={l.quantidade}
+                                onChange={(e) => {
+                                  const novaQtd = parseInt(e.target.value) || 0;
+                                  setFormManual(prev => {
+                                    const lotes = (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, quantidade: novaQtd } : it);
+                                    const qtd = lotes.reduce((acc, lt) => acc + (parseInt(String(lt.quantidade)) || 0), 0);
+                                    const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
+                                    return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
+                                  });
+                                }}
+                                placeholder="Qtd"
+                                className="col-span-2 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={l.lote}
+                                onChange={(e) => {
+                                  const novoLote = e.target.value;
+                                  setFormManual(prev => ({
+                                    ...prev,
+                                    lotes: (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, lote: novoLote } : it),
+                                  }));
+                                }}
+                                placeholder="Lote"
+                                className="col-span-5 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                              />
+                              <input
+                                type="text"
+                                value={l.validade}
+                                onChange={(e) => {
+                                  const novaVal = formatarValidadeInput(e.target.value);
+                                  setFormManual(prev => ({
+                                    ...prev,
+                                    lotes: (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, validade: novaVal } : it),
+                                  }));
+                                }}
+                                placeholder="DD/MM/AAAA"
+                                className="col-span-4 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormManual(prev => {
+                                    const restantes = (prev.lotes || []).filter((_, i) => i !== idxLote);
+                                    const lotes = restantes.length > 0 ? restantes : [{ quantidade: 1, lote: '', validade: '' }];
+                                    const qtd = lotes.reduce((acc, lt) => acc + (parseInt(String(lt.quantidade)) || 0), 0);
+                                    const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
+                                    return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
+                                  });
+                                }}
+                                className="col-span-1 w-10 h-10 flex items-center justify-center bg-white border border-red-200 rounded-lg text-red-500 hover:bg-red-50 transition"
+                                title="Remover lote"
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        onClick={adicionarProdutoManual}
+                        disabled={!canManageStock}
+                        className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                        Adicionar à Lista
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {produtosLeitura.length > 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-gray-700">Produtos Adicionados</h3>
+                    <span className="text-xs text-gray-400">{produtosLeitura.length} item(s)</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 border border-[#E5E8F0]">
+                      <p className="text-xs text-gray-400">Total consolidado dos itens</p>
+                      <p className="text-sm font-semibold text-[#7C3AED] mt-1">
+                        {Number.isInteger(totalItensMovimento) ? String(totalItensMovimento) : totalItensMovimento.toFixed(2).replace('.', ',')}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Referência automática: soma dos totais individuais (Qtd. x Qtd. por Apres.).
+                      </p>
+                    </div>
+                    <div className={`rounded-lg px-4 py-3 border ${itensMovimentoInvalidos.length ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
+                      <p className={`text-xs ${itensMovimentoInvalidos.length ? 'text-red-500' : 'text-green-600'}`}>Validação do movimento</p>
+                      <p className={`text-sm font-semibold mt-1 ${itensMovimentoInvalidos.length ? 'text-red-700' : 'text-green-700'}`}>
+                        {itensMovimentoInvalidos.length
+                          ? `${itensMovimentoInvalidos.length} item(ns) com total individual inválido`
+                          : 'Todos os itens possuem total individual válido'}
+                      </p>
+                    </div>
+                  </div>
+                  {itensComGrupoSemClassificacao.length > 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                      <p className="font-semibold">Grupo sem classificação vinculada</p>
+                      <p className="mt-1">
+                        {itensComGrupoSemClassificacao.length} item(ns) estão vinculados a grupo, mas o grupo ainda não possui classificação cadastrada. Ajuste o grupo em Configurações de Estoque antes de finalizar a entrada.
+                      </p>
+                    </div>
+                  ) : null}
+                  <div className="border border-[#E5E8F0] rounded-lg overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-[#F5F7FB]">
+                        <tr>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Código</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Produto</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
+                            <div className="flex items-center gap-1.5">
+                              <span>Classif.</span>
+                              <button
+                                type="button"
+                                onClick={abrirCriacaoClassificacao}
+                                aria-label="Criar classificação"
+                                title="Criar classificação"
+                                className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
+                              >
+                                <span className="text-[10px] font-semibold leading-none">+</span>
+                              </button>
+                            </div>
+                          </th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
+                            <div className="flex items-center gap-1.5">
+                              <span>Grupo</span>
+                              <button
+                                type="button"
+                                onClick={abrirCriacaoGrupo}
+                                aria-label="Criar grupo"
+                                title="Criar grupo"
+                                className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
+                              >
+                                <span className="text-[10px] font-semibold leading-none">+</span>
+                              </button>
+                            </div>
+                          </th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Apresentação</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Qtd</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
+                            <div className="inline-flex items-center gap-2">
+                              <span>Qtd. por Apres.</span>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <button
+                                    type="button"
+                                    aria-label="Ajuda sobre Qtd. por Apres."
+                                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
+                                  >
+                                    ?
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
+                                  Quantidade de itens por apresentação para calcular o total. Ex.: 2 caixas com 10 → total 20.
+                                </TooltipContent>
+                              </Tooltip>
+                            </div>
+                          </th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
+                            <div className="inline-flex items-center gap-2">
+                              <span>Unid. por Apres.</span>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <button
+                                    type="button"
+                                    aria-label="Ajuda sobre Unid. por Apres."
+                                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
+                                  >
+                                    ?
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
+                                  Quantas unidades existem dentro da apresentação. Ex.: kit com 100 reações → 100; caixa com 10 → 10.
+                                </TooltipContent>
+                              </Tooltip>
+                            </div>
+                          </th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Total</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Lote</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Validade</th>
+                          <th className="px-3 py-2 text-right text-xs font-medium text-gray-400 uppercase">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F3F9]">
+                        {produtosLeitura.map((p, idx) => {
+                          const estadoGrupoLinha = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId);
+                          return (
+                          <tr key={idx} className="hover:bg-[#F8F9FC]">
+                            <td className="px-3 py-2 font-mono text-xs text-gray-600">{p.codigo}</td>
+                            <td className="px-3 py-2">{p.nome}</td>
+                            <td className="px-3 py-2">
+                              <div className="space-y-1">
+                                <input
+                                  type="text"
+                                  value={p.classificacao || ''}
+                                  readOnly
+                                  disabled
+                                  placeholder={p.grupoId ? 'Sem classificação' : '—'}
+                                  className="w-32 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-[#F8FAFC] text-gray-600 outline-none disabled:opacity-100"
+                                />
+                                {estadoGrupoLinha.alerta ? (
+                                  <p className="max-w-32 text-[10px] leading-4 text-red-600">{estadoGrupoLinha.alerta}</p>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <select
+                                value={p.grupoId || ''}
+                                onChange={(e) => atualizarGrupoProdutoLeitura(idx, p, e.target.value)}
+                                className="w-40 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              >
+                                <option value="">Sem grupo</option>
+                                {gruposPersonalizadosDisponiveis.map((grupo) => (
+                                  <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">
+                              {labelApresentacao(p.unidade)}
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="number"
+                                value={p.quantidade || 1}
+                                onChange={(e) => {
+                                  setProdutosLeitura(prev => prev.map((prod, i) =>
+                                    i === idx ? { ...prod, quantidade: parseInt(e.target.value) || 1 } : prod
+                                  ));
+                                }}
+                                className="w-16 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="number"
+                                value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
+                                onChange={(e) => {
+                                  const t = e.target.value;
+                                  setProdutosLeitura(prev => prev.map((prod, i) =>
+                                    i === idx ? { ...prod, qtdPorApresentacao: t === '' ? undefined : (parseFloat(t) || 0) } : prod
+                                  ));
+                                }}
+                                step="any"
+                                min={0}
+                                className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <select
+                                value={p.unidadesPorConteudo || ''}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setProdutosLeitura(prev => prev.map((prod, i) =>
+                                    i === idx ? { ...prod, unidadesPorConteudo: v || undefined } : prod
+                                  ));
+                                }}
+                                className="w-24 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              >
+                                <option value="">—</option>
+                                <option value="UN">Unidade</option>
+                                <option value="ML">mL</option>
+                              </select>
+                            </td>
+                            <td className="px-3 py-2 text-xs text-gray-700 whitespace-nowrap">
+                              {(() => {
+                                const qtd = Number(p.quantidade || 0) || 0;
+                                const por = Number(p.qtdPorApresentacao || 0) || 0;
+                                const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo);
+                                if (!tot) return '—';
+                                const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
+                                const uni = uniNorm === 'ML' ? ' mL' : (p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '');
+                                const fmt = Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',');
+                                return `${fmt}${uni}`;
+                              })()}
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={p.lote || ''}
+                                onChange={(e) => {
+                                  const lote = e.target.value;
+                                  setProdutosLeitura(prev => prev.map((prod, i) =>
+                                    i === idx ? { ...prod, lote, nLote: lote } : prod
+                                  ));
+                                }}
+                                placeholder="Lote"
+                                className="w-24 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={p.validade || ''}
+                                onChange={(e) => {
+                                  const val = formatarValidadeInput(e.target.value);
+                                  setProdutosLeitura(prev => prev.map((prod, i) =>
+                                    i === idx ? { ...prod, validade: val, dVal: val } : prod
+                                  ));
+                                }}
+                                placeholder="DD/MM/AAAA"
+                                className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                              />
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  onClick={() => { setProdutoDetalheEstoqueId(null); setProdutoDetalheIndex(idx); setProdutoDetalheSelecionado({ ...p }); }}
+                                  className="p-1.5 text-gray-400 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded transition"
+                                  title="Ver detalhes da NF-e"
+                                >
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                  </svg>
+                                </button>
+                                <button
+                                  onClick={() => removerProdutoLeitura(idx)}
+                                  className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded transition"
+                                  title="Remover"
+                                >
+                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )})}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0 flex gap-3">
+              <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
+                Cancelar
+              </button>
+              <button
+                onClick={finalizarEntrada}
+                disabled={
+                  !canManageStock ||
+                  produtosLeitura.length === 0 ||
+                  itensMovimentoInvalidos.length > 0 ||
+                  itensComGrupoSemClassificacao.length > 0
+                }
+                className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+                Finalizar Entrada ({produtosLeitura.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Detalhes da NF-e */}
+      {produtoDetalheSelecionado && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-5xl shadow-xl flex flex-col" style={{ maxHeight: '95vh' }}>
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-gray-900 text-lg font-semibold">Detalhes do Produto (NF-e)</h2>
+                <p className="text-xs text-gray-400 mt-0.5">{produtoDetalheSelecionado.nome}</p>
+              </div>
+              <button onClick={() => { setProdutoDetalheSelecionado(null); setProdutoDetalheIndex(null); setProdutoDetalheEstoqueId(null); }} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="overflow-y-auto flex-1 p-6 space-y-6">
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Dados Gerais</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código (estoque)</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.codigo || produtoDetalheSelecionado.cProd || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ codigo: e.target.value, cProd: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Nome (estoque)</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.nome || produtoDetalheSelecionado.xProd || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ nome: e.target.value, xProd: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Classificação</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.classificacao || ''}
+                      readOnly
+                      disabled
+                      placeholder={produtoDetalheSelecionado.grupoId ? 'Grupo sem classificação vinculada' : 'Sem grupo vinculado'}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                    <p className="mt-1 text-[11px] text-gray-500">
+                      Campo preenchido automaticamente a partir do grupo selecionado.
+                    </p>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Grupo vinculado</p>
+                    <select
+                      value={produtoDetalheSelecionado.grupoId || ''}
+                      onChange={(e) => atualizarGrupoProdutoDetalhe(e.target.value)}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Sem grupo vinculado</option>
+                      {produtoDetalheSelecionado.grupoId && !grupoDetalheSelecionado ? (
+                        <option value={produtoDetalheSelecionado.grupoId}>Grupo não encontrado</option>
+                      ) : null}
+                      {gruposPersonalizadosDisponiveis.map((grupo) => (
+                        <option key={grupo.id} value={grupo.id}>
+                          {grupo.nome}
+                        </option>
+                      ))}
+                    </select>
+                    {estadoGrupoDetalhe.alerta ? (
+                      <p className="mt-1 text-xs text-red-600">{estadoGrupoDetalhe.alerta}</p>
+                    ) : null}
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código EAN</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cEAN || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cEAN: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código NCM</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.NCM || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ NCM: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código CEST</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.CEST || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ CEST: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">CFOP</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.CFOP || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ CFOP: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Descrição</p>
+                    <textarea
+                      value={produtoDetalheSelecionado.xProd || produtoDetalheSelecionado.nome || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ xProd: e.target.value, nome: produtoDetalheSelecionado.nome || e.target.value })}
+                      rows={2}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Quantidade e Valores</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Unidade</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.unidade || produtoDetalheSelecionado.uCom || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ unidade: e.target.value, uCom: e.target.value, uTrib: produtoDetalheSelecionado.uTrib || e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Quantidade</p>
+                    <input
+                      type="number"
+                      value={produtoDetalheSelecionado.quantidade ?? produtoDetalheSelecionado.qCom ?? ''}
+                      onChange={(e) => {
+                        const q = numeroOuUndefined(e.target.value);
+                        const qtd = q ?? 0;
+                        const vUn = normalizarNumero(produtoDetalheSelecionado.valorUnitario ?? produtoDetalheSelecionado.vUnCom);
+                        const vTot = Math.round(qtd * vUn * 100) / 100;
+                        atualizarProdutoDetalhe({
+                          quantidade: q,
+                          qCom: q,
+                          qTrib: produtoDetalheSelecionado.qTrib ?? q,
+                          qLote: (produtoDetalheSelecionado.qLote !== undefined || produtoDetalheSelecionado.nLote) ? q : produtoDetalheSelecionado.qLote,
+                          valorTotal: vTot,
+                          vProd: vTot,
+                        });
+                      }}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Valor Unitário</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-xs text-gray-400">R$</span>
+                      <input
+                        type="number"
+                        value={produtoDetalheSelecionado.valorUnitario ?? produtoDetalheSelecionado.vUnCom ?? ''}
+                        onChange={(e) => {
+                          const v = numeroOuUndefined(e.target.value);
+                          const vUn = normalizarNumero(v ?? 0);
+                          const qtd = normalizarNumero(produtoDetalheSelecionado.quantidade ?? produtoDetalheSelecionado.qCom);
+                          const vTot = Math.round(qtd * vUn * 100) / 100;
+                          atualizarProdutoDetalhe({
+                            valorUnitario: v,
+                            vUnCom: v,
+                            vUnTrib: produtoDetalheSelecionado.vUnTrib ?? v,
+                            valorTotal: vTot,
+                            vProd: vTot,
+                          });
+                        }}
+                        disabled={!podeEditarDetalhe}
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      />
+                    </div>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Valor Total</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-xs text-gray-400">R$</span>
+                      <input
+                        type="number"
+                        value={produtoDetalheSelecionado.valorTotal ?? produtoDetalheSelecionado.vProd ?? ''}
+                        onChange={(e) => {
+                          const v = numeroOuUndefined(e.target.value);
+                          atualizarProdutoDetalhe({ valorTotal: v, vProd: v });
+                        }}
+                        disabled={!podeEditarDetalhe}
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Tributação</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código EAN Tributável</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cEANTrib || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cEANTrib: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Unidade Tributável</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.uTrib || produtoDetalheSelecionado.unidade || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ uTrib: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Quantidade Tributável</p>
+                    <input
+                      type="number"
+                      value={produtoDetalheSelecionado.qTrib ?? ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ qTrib: numeroOuUndefined(e.target.value) })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Valor Unitário Tributação</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-xs text-gray-400">R$</span>
+                      <input
+                        type="number"
+                        value={produtoDetalheSelecionado.vUnTrib ?? ''}
+                        onChange={(e) => atualizarProdutoDetalhe({ vUnTrib: numeroOuUndefined(e.target.value) })}
+                        disabled={!podeEditarDetalhe}
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Rastreabilidade</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Número do Lote</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.lote || produtoDetalheSelecionado.nLote || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ lote: e.target.value, nLote: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Quantidade no Lote</p>
+                    <input
+                      type="number"
+                      value={produtoDetalheSelecionado.qLote ?? produtoDetalheSelecionado.quantidade ?? ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ qLote: numeroOuUndefined(e.target.value) })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de Fabricação</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.dFab || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ dFab: e.target.value })}
+                      placeholder="AAAA-MM-DD"
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de Validade</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.validade || produtoDetalheSelecionado.dVal || ''}
+                      onChange={(e) => {
+                        const val = formatarValidadeInput(e.target.value);
+                        atualizarProdutoDetalhe({ validade: val, dVal: val });
+                      }}
+                      placeholder="DD/MM/AAAA"
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Código de Agregação</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cAgreg || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cAgreg: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Inspeção de registro</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de recebimento</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataRecebimento)}
+                      onChange={(e) => atualizarProdutoDetalhe({ dataRecebimento: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Nota fiscal</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.notaFiscal || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ notaFiscal: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Fabricante</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.fabricante || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ fabricante: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Fornecedor</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.fornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ fornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">CNPJ do fornecedor</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cnpjFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cnpjFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Responsável pelo recebimento</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.responsavelRecebimento || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ responsavelRecebimento: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Condição de transporte</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.condicaoTransporte || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ condicaoTransporte: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Temperatura na chegada (°C)</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.temperaturaChegada || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ temperaturaChegada: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Faixa aceitável</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.faixaTemperatura || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ faixaTemperatura: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Embalagem intacta?</p>
+                    <select
+                      value={produtoDetalheSelecionado.embalagemIntacta || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ embalagemIntacta: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Integridade do lacre?</p>
+                    <select
+                      value={produtoDetalheSelecionado.lacreIntegro || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ lacreIntegro: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Aprovação para uso</p>
+                    <select
+                      value={produtoDetalheSelecionado.aprovacaoUso || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ aprovacaoUso: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Não informado</option>
+                      <option value="Pendente">Pendente</option>
+                      <option value="Aprovado">Aprovado</option>
+                      <option value="Reprovado">Reprovado</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Observações</p>
+                    <textarea
+                      value={produtoDetalheSelecionado.observacoesRecebimento || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ observacoesRecebimento: e.target.value })}
+                      rows={2}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Ação em caso de NC</p>
+                    <textarea
+                      value={produtoDetalheSelecionado.acaoNc || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ acaoNc: e.target.value })}
+                      rows={2}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Impostos</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {[
+                    { label: 'ICMS', key: 'vICMS' as const },
+                    { label: 'ICMS ST', key: 'vICMSST' as const },
+                    { label: 'IPI', key: 'vIPI' as const },
+                    { label: 'PIS', key: 'vPIS' as const },
+                    { label: 'COFINS', key: 'vCOFINS' as const },
+                    { label: 'Seguro', key: 'vSeg' as const },
+                    { label: 'Frete', key: 'vFrete' as const },
+                    { label: 'Desconto', key: 'vDesc' as const },
+                    { label: 'Outros', key: 'vOutro' as const },
+                  ].map(({ label, key }) => (
+                    <div key={label} className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-gray-400">{label}</p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="text-xs text-gray-400">R$</span>
+                        <input
+                          type="number"
+                          value={(produtoDetalheSelecionado[key] as number | undefined) ?? ''}
+                          onChange={(e) => atualizarProdutoDetalhe({ [key]: numeroOuUndefined(e.target.value) } as Partial<ProdutoLeitura>)}
+                          disabled={!podeEditarDetalhe}
+                          className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
+              <div className="flex gap-3">
+                <button
+                  onClick={() => { setProdutoDetalheSelecionado(null); setProdutoDetalheIndex(null); setProdutoDetalheEstoqueId(null); }}
+                  className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition"
+                >
+                  Fechar
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!produtoDetalheSelecionado) return;
+
+                    if (produtoDetalheIndex !== null) {
+                      setProdutosLeitura(prev => prev.map((p, i) => i === produtoDetalheIndex ? produtoDetalheSelecionado : p));
+                      setProdutoDetalheSelecionado(null);
+                      setProdutoDetalheIndex(null);
+                      setProdutoDetalheEstoqueId(null);
+                      return;
+                    }
+
+                    if (produtoDetalheEstoqueId) {
+                      const oldId = produtoDetalheEstoqueId;
+                      const oldIdx = produtos.findIndex(p => p.id === oldId);
+                      if (oldIdx === -1) return;
+                      const oldProduto = produtos[oldIdx];
+
+                      const novoCodigo = String(produtoDetalheSelecionado.codigo || produtoDetalheSelecionado.cProd || oldProduto.codigo || '').trim();
+                      const novoLote = String(produtoDetalheSelecionado.lote || produtoDetalheSelecionado.nLote || oldProduto.lote || '').trim();
+                      const novaValidade = String(produtoDetalheSelecionado.validade || produtoDetalheSelecionado.dVal || oldProduto.validade || '').trim();
+                      const novoId = criarIdEstoque(novoCodigo, novoLote, novaValidade);
+
+                      let novaLista = [...produtos];
+
+                      const aplicarEdicao = (base: Produto, id: string): Produto => ({
+                        ...base,
+                        id,
+                        codigo: novoCodigo || base.codigo,
+                        nome: String(produtoDetalheSelecionado.nome || produtoDetalheSelecionado.xProd || base.nome || '').trim() || base.nome,
+                        categoria: String(produtoDetalheSelecionado.categoria || base.categoria || '').trim() || base.categoria,
+                        classificacao: produtoDetalheSelecionado.classificacao || base.classificacao,
+                        grupoId: produtoDetalheSelecionado.grupoId,
+                        lote: novoLote,
+                        localizacao: String(produtoDetalheSelecionado.localizacao || base.localizacao || '').trim(),
+                        fornecedor: String(produtoDetalheSelecionado.fornecedor || base.fornecedor || '').trim(),
+                        validade: novaValidade,
+                        unidade: String(produtoDetalheSelecionado.unidade || produtoDetalheSelecionado.uCom || base.unidade || '').trim() || base.unidade,
+                        nfeDetails: produtoDetalheSelecionado,
+                      });
+
+                      if (novoId !== oldId) {
+                        const targetIdx = novaLista.findIndex(p => p.id === novoId);
+                        if (targetIdx !== -1 && targetIdx !== oldIdx) {
+                          const ok = confirm('Já existe um item com esse código/lote/validade. Deseja somar os estoques e manter um único item?');
+                          if (!ok) return;
+
+                          const target = novaLista[targetIdx];
+                          novaLista[targetIdx] = {
+                            ...aplicarEdicao(target, target.id),
+                            qtdDisponivel: target.qtdDisponivel + oldProduto.qtdDisponivel,
+                            qtdReservada: target.qtdReservada + oldProduto.qtdReservada,
+                          };
+
+                          novaLista = novaLista.filter((_, i) => i !== oldIdx);
+                        } else {
+                          novaLista[oldIdx] = aplicarEdicao(oldProduto, novoId);
+                        }
+                      } else {
+                        novaLista[oldIdx] = aplicarEdicao(oldProduto, oldId);
+                      }
+
+                      setProdutos(novaLista);
+                      await salvarLote(novaLista, {
+                        type: 'inventario',
+                        origem: 'edicao_lote',
+                        totalProdutos: 1,
+                        itens: [
+                          {
+                            id: novoId,
+                            codigo: novoCodigo || oldProduto.codigo,
+                            nome: String(produtoDetalheSelecionado.nome || produtoDetalheSelecionado.xProd || oldProduto.nome || ''),
+                            classificacao: produtoDetalheSelecionado.classificacao || oldProduto.classificacao,
+                            quantidade: oldProduto.qtdDisponivel,
+                            unidade: String(produtoDetalheSelecionado.unidade || produtoDetalheSelecionado.uCom || oldProduto.unidade || ''),
+                            lote: novoLote,
+                            validade: novaValidade,
+                          },
+                        ],
+                      });
+                      setProdutoDetalheSelecionado(null);
+                      setProdutoDetalheIndex(null);
+                      setProdutoDetalheEstoqueId(null);
+                    }
+                  }}
+                  disabled={!canManageStock || (produtoDetalheIndex === null && !produtoDetalheEstoqueId)}
+                  className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition"
+                >
+                  Salvar Alterações
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {historicoSelecionado && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-4xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-gray-900 text-lg font-semibold">Produtos da ação</h2>
+                <p className="text-xs text-gray-400 mt-0.5">{getMensagemHistorico(historicoSelecionado)}</p>
+              </div>
+              <button
+                onClick={() => setHistoricoSelecionado(null)}
+                className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 p-6 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Usuário</p>
+                  <p className="text-sm font-semibold text-gray-900">{getNomeActor(historicoSelecionado)}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Data e hora</p>
+                  <p className="text-sm font-semibold text-gray-900">{formatarDataHoraHistorico(historicoSelecionado.at)}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Itens da ação</p>
+                  <p className="text-sm font-semibold text-gray-900">{historicoSelecionado.itens?.length || 0}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-3">
+                  <p className="text-xs text-gray-400">Local</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    {historicoSelecionado.unidadeSlug ? `Unidade ${historicoSelecionado.unidadeSlug}` : 'Estoque central da matriz'}
+                  </p>
+                </div>
+              </div>
+
+              {historicoSelecionado.itens?.length ? (
+                <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Código</th>
+                        <th className="px-4 py-3 font-medium">Produto</th>
+                        <th className="px-4 py-3 font-medium">Classificação</th>
+                        <th className="px-4 py-3 font-medium">Quantidade</th>
+                        <th className="px-4 py-3 font-medium">Lote</th>
+                        <th className="px-4 py-3 font-medium">Validade</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {historicoSelecionado.itens.map((item, index) => (
+                        <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`}>
+                          <td className="px-4 py-3 text-sm font-mono text-gray-700">{item.codigo || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-900">{item.nome || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-600">{item.classificacao || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-600">
+                            {item.quantidade ?? '-'}{item.unidade ? ` ${item.unidade}` : ''}
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-600">{item.lote || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-600">{item.validade || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                  Esta ação não trouxe uma lista detalhada de produtos.
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
+              <button
+                onClick={() => setHistoricoSelecionado(null)}
+                className="w-full py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resumoCadastro && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-3xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-gray-900 text-lg font-semibold">Cadastro concluído</h2>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {resumoCadastro.total} item(ns) processado(s) • {resumoCadastro.novos} novo(s) • {resumoCadastro.somados} somado(s)
+                </p>
+              </div>
+              <button
+                onClick={() => setResumoCadastro(null)}
+                className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 p-6 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Fornecedor</p>
+                  <p className="text-sm font-semibold text-gray-900">{resumoCadastro.fornecedor || '-'}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Resumo</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    +{resumoCadastro.novos} / Σ{resumoCadastro.somados}
+                  </p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-2">
+                  <p className="text-xs text-gray-400">Total consolidado dos itens</p>
+                  <p className="text-sm font-semibold text-[#7C3AED]">
+                    {Number.isInteger(resumoCadastro.totalItensConsolidado)
+                      ? String(resumoCadastro.totalItensConsolidado)
+                      : resumoCadastro.totalItensConsolidado.toFixed(2).replace('.', ',')}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">{resumoCadastro.totalItensOrigem}</p>
+                </div>
+              </div>
+
+              <div className="border border-[#E5E8F0] rounded-lg overflow-hidden">
+                <div className="bg-[#F5F7FB] px-4 py-2 text-xs font-medium text-gray-500 uppercase">Itens cadastrados</div>
+                <div className="max-h-72 overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-white sticky top-0">
+                      <tr className="text-xs text-gray-500 uppercase">
+                        <th className="px-4 py-2 text-left font-medium">Produto</th>
+                        <th className="px-4 py-2 text-left font-medium">Classif.</th>
+                        <th className="px-4 py-2 text-right font-medium">Qtd</th>
+                        <th className="px-4 py-2 text-left font-medium">Lote</th>
+                        <th className="px-4 py-2 text-left font-medium">Validade</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {resumoCadastro.itens.map((it, i) => (
+                        <tr key={`${it.codigo}-${it.lote}-${it.validade}-${i}`} className="hover:bg-[#F8F9FC]">
+                          <td className="px-4 py-2">
+                            <p className="text-gray-900">{it.nome}</p>
+                            <p className="text-xs text-gray-400 font-mono">{it.codigo}</p>
+                          </td>
+                          <td className="px-4 py-2 text-xs text-gray-600">{it.classificacao || '-'}</td>
+                          <td className="px-4 py-2 text-right font-semibold text-gray-900">
+                            {it.quantidade} <span className="text-xs text-gray-400 font-normal">{it.unidade}</span>
+                          </td>
+                          <td className="px-4 py-2 text-xs text-gray-600">{it.lote || '-'}</td>
+                          <td className="px-4 py-2 text-xs text-gray-600">{it.validade || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
+              <button
+                onClick={() => setResumoCadastro(null)}
+                className="w-full py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition"
+              >
+                Ok
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resumoImportacao && (
+        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
+            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
+              <div>
+                <h2 className="text-gray-900 text-lg font-semibold">NF-e importada com sucesso</h2>
+                {resumoImportacao.fornecedor && (
+                  <p className="text-xs text-gray-400 mt-0.5">{resumoImportacao.fornecedor}</p>
+                )}
+              </div>
+              <button
+                onClick={() => setResumoImportacao(null)}
+                className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="p-6 space-y-3">
+              <div className="bg-green-50 border border-green-200 rounded-xl p-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-green-100 flex items-center justify-center text-green-700 shrink-0">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-sm font-semibold text-green-800">Produtos adicionados à lista de entrada</p>
+                    <p className="text-xs text-green-800 mt-0.5">
+                      {resumoImportacao.adicionados} adicionados
+                      {resumoImportacao.mesclados > 0 ? ` • ${resumoImportacao.mesclados} mesclados (mesmas informações)` : ''}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E5E8F0]">
+              <button
+                onClick={() => setResumoImportacao(null)}
+                className="w-full py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition"
+              >
+                Ok
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <EstoqueGrupoDialog
+        open={modalNovoGrupoAberto}
+        onOpenChange={(open) => {
+          if (open) {
+            setErroNovoGrupo(null);
+            setModalNovoGrupoAberto(true);
+            return;
+          }
+          fecharCriacaoGrupo();
+        }}
+        draft={novoGrupoDraft}
+        onDraftChange={setNovoGrupoDraft}
+        classificacoes={classificacoesDisponiveis}
+        canManageStock={canManageStock}
+        onConfirm={salvarNovoGrupoRapido}
+        error={erroNovoGrupo}
+      />
+      <EstoqueClassificacaoDialog
+        open={modalNovaClassificacaoAberto}
+        onOpenChange={(open) => {
+          if (open) {
+            setErroNovaClassificacao(null);
+            setModalNovaClassificacaoAberto(true);
+            return;
+          }
+          fecharCriacaoClassificacao();
+        }}
+        value={novaClassificacao}
+        onValueChange={setNovaClassificacao}
+        canManageStock={canManageStock}
+        onConfirm={salvarNovaClassificacaoRapida}
+        error={erroNovaClassificacao}
+      />
+    </div>
+  );
+}

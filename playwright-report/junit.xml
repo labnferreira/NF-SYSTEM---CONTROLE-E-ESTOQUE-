@@ -1,0 +1,6 @@
+<testsuites id="" name="" tests="1" failures="0" skipped="0" errors="0" time="23.232237">
+<testsuite name="estoque-central.e2e.spec.ts" timestamp="2026-07-14T12:05:53.333Z" hostname="chromium" tests="1" failures="0" skipped="0" time="11.695" errors="0">
+<testcase name="estoque central: botão de criar classificação abre o modal existente" classname="estoque-central.e2e.spec.ts" time="11.695">
+</testcase>
+</testsuite>
+</testsuites>

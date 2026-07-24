@@ -1,0 +1,1098 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CLASSIFICACOES_LIST } from '../data/catalogo';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
+import EstoqueClassificacaoDialog from './EstoqueClassificacaoDialog';
+import EstoqueGrupoDialog from './EstoqueGrupoDialog';
+import { formatarErro } from '../utils/formatarErro';
+import {
+  EstoqueConfiguracao,
+  EstoqueConfiguracaoItem,
+  EstoqueGrupo,
+  listarConfiguracoesEstoque,
+  salvarConfiguracoesEstoque,
+} from '../utils/estoqueConfiguracoesApi';
+import { isNomeGrupoPadrao, mergeGruposPadrao } from '../utils/estoqueGruposPadrao';
+
+type ProdutoBase = {
+  codigo: string;
+  nome: string;
+  classificacao?: string;
+  unidade: string;
+  categoria: string;
+  fornecedor: string;
+  localizacao: string;
+  qtdDisponivel: number;
+  qtdPorApresentacao?: number;
+  unidadesPorConteudo?: string;
+  nfeDetails?: {
+    qtdPorApresentacao?: number;
+    unidadesPorConteudo?: string;
+  };
+};
+
+type EstoqueConfiguracoesTabProps = {
+  produtosBase: ProdutoBase[];
+  canManageStock: boolean;
+  onConfiguracaoAtualizada?: (configuracao: EstoqueConfiguracao | null) => void;
+};
+
+const novoGrupo = (): EstoqueGrupo => ({
+  id: crypto.randomUUID(),
+  nome: '',
+  descricao: '',
+  classificacao: '',
+  padraoReferencia: '',
+  estoqueMinimo: 0,
+});
+
+const inputBaseClassName =
+  'w-full px-3 py-2 border border-[#E5E8F0] rounded-xl bg-white text-sm text-[#1D2939] focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-500';
+
+const criarSnapshotGrupo = (grupo: EstoqueGrupo) =>
+  JSON.stringify({
+    id: String(grupo.id || '').trim(),
+    nome: String(grupo.nome || '').trim(),
+    descricao: String(grupo.descricao || '').trim(),
+    classificacao: String(grupo.classificacao || '').trim(),
+    padraoReferencia: String(grupo.padraoReferencia || '').trim(),
+    estoqueMinimo: Number(grupo.estoqueMinimo || 0),
+  });
+
+const mergeClassificacoes = (classificacoes: string[], itens: EstoqueConfiguracaoItem[]) => {
+  const base = [...CLASSIFICACOES_LIST, ...classificacoes, ...itens.map((item) => item.classificacao).filter(Boolean)];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of base) {
+    const nome = String(value || '').trim();
+    const key = nome.toLowerCase();
+    if (!nome || seen.has(key)) continue;
+    seen.add(key);
+    result.push(nome);
+  }
+  return result;
+};
+
+const countItensByClassificacao = (
+  itens: EstoqueConfiguracaoItem[],
+  produtosBase: ProdutoBase[],
+  classificacao: string,
+) => {
+  const alvo = classificacao.trim().toLowerCase();
+  const vistos = new Set<string>();
+
+  for (const item of itens) {
+    if (String(item.classificacao || '').trim().toLowerCase() !== alvo) continue;
+    const chave = `item:${String(item.id || '') || `${String(item.codigo || '').trim()}|${String(item.produto || '').trim().toLowerCase()}`}`;
+    vistos.add(chave);
+  }
+
+  for (const produto of produtosBase) {
+    if (String(produto.classificacao || '').trim().toLowerCase() !== alvo) continue;
+    const chave = `produto:${String(produto.codigo || '').trim()}|${String(produto.nome || '').trim().toLowerCase()}`;
+    vistos.add(chave);
+  }
+
+  return vistos.size;
+};
+
+const normalizarClassificacoes = (classificacoes: string[]) => classificacoes.map((item) => item.trim()).filter(Boolean);
+
+const criarSnapshotConfiguracao = (
+  itens: EstoqueConfiguracaoItem[],
+  grupos: EstoqueGrupo[],
+  classificacoes: string[],
+) =>
+  JSON.stringify({
+    itens,
+    grupos,
+    classificacoes: normalizarClassificacoes(classificacoes),
+  });
+
+export default function EstoqueConfiguracoesTab({
+  produtosBase,
+  canManageStock,
+  onConfiguracaoAtualizada,
+}: EstoqueConfiguracoesTabProps) {
+  const lastSavedSnapshotRef = useRef('');
+  const lastSavedGroupSnapshotsRef = useRef<Record<string, string>>({});
+  const groupSaveTimersRef = useRef<Record<string, number>>({});
+  // #region debug-point A:reporter
+  const reportDebug = (hypothesisId: string, msg: string, data: Record<string, unknown> = {}, traceId?: string) =>
+    fetch('http://127.0.0.1:7777/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'group-save-failure',
+        runId: 'pre-fix',
+        hypothesisId,
+        location: 'EstoqueConfiguracoesTab.tsx',
+        msg: `[DEBUG] ${msg}`,
+        data,
+        traceId,
+        ts: Date.now(),
+      }),
+    }).catch(() => {});
+  // #endregion
+  const [itens, setItens] = useState<EstoqueConfiguracaoItem[]>([]);
+  const [grupos, setGrupos] = useState<EstoqueGrupo[]>([]);
+  const [classificacoes, setClassificacoes] = useState<string[]>([]);
+  const [novaClassificacao, setNovaClassificacao] = useState('');
+  const [modalNovaClassificacaoAberto, setModalNovaClassificacaoAberto] = useState(false);
+  const [modalNovoGrupoAberto, setModalNovoGrupoAberto] = useState(false);
+  const [novoGrupoDraft, setNovoGrupoDraft] = useState<EstoqueGrupo>(() => novoGrupo());
+  const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
+  const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
+  const [pesquisaGrupo, setPesquisaGrupo] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [grupoSalvandoId, setGrupoSalvandoId] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+
+  const carregarConfiguracoes = async () => {
+    try {
+      setLoading(true);
+      setErro(null);
+      const data = await listarConfiguracoesEstoque();
+      const config = data.configuracao;
+      const itensConfig = config?.itens || [];
+      const gruposConfig = config?.grupos || [];
+      const gruposMesclados = mergeGruposPadrao(gruposConfig);
+      const classificacoesConfig = mergeClassificacoes(config?.classificacoes || [], itensConfig);
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(itensConfig, gruposMesclados, classificacoesConfig);
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposMesclados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+      setItens(itensConfig);
+      setGrupos(gruposMesclados);
+      setClassificacoes(classificacoesConfig);
+      setUpdatedAt(config?.updatedAt || null);
+      onConfiguracaoAtualizada?.(
+        config
+          ? { ...config, grupos: gruposMesclados, classificacoes: classificacoesConfig }
+          : null,
+      );
+    } catch (e) {
+      const gruposPadrao = mergeGruposPadrao([]);
+      setErro(formatarErro(e));
+      setItens([]);
+      setGrupos(gruposPadrao);
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposPadrao.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+      setClassificacoes([...CLASSIFICACOES_LIST]);
+      setUpdatedAt(null);
+      onConfiguracaoAtualizada?.(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    carregarConfiguracoes();
+  }, []);
+
+  const classificacoesOrdenadas = useMemo(
+    () => [...classificacoes].sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    [classificacoes],
+  );
+  const gruposOrdenados = useMemo(
+    () =>
+      [...grupos].sort((a, b) =>
+        String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'),
+      ),
+    [grupos],
+  );
+  const gruposFiltrados = useMemo(() => {
+    const termo = pesquisaGrupo.trim().toLowerCase();
+    if (!termo) return gruposOrdenados;
+
+    return gruposOrdenados.filter((grupo) =>
+      [grupo.nome, grupo.classificacao, grupo.descricao]
+        .map((value) => String(value || '').trim().toLowerCase())
+        .some((value) => value.includes(termo)),
+    );
+  }, [gruposOrdenados, pesquisaGrupo]);
+
+  const atualizarGrupo = (id: string, patch: Partial<EstoqueGrupo>) => {
+    setGrupos((prev) =>
+      prev.map((grupo) => {
+        if (grupo.id !== id) return grupo;
+
+        const referenciaAtual = String(grupo.padraoReferencia || '').trim();
+        const nomeAtual = String(grupo.nome || '').trim();
+        const deveVincularAoPadrao = !referenciaAtual && nomeAtual && isNomeGrupoPadrao(nomeAtual);
+
+        return {
+          ...grupo,
+          ...(deveVincularAoPadrao ? { padraoReferencia: nomeAtual } : {}),
+          ...patch,
+        };
+      }),
+    );
+  };
+
+  const atualizarClassificacao = (index: number, value: string) => {
+    setClassificacoes((prev) => {
+      const anterior = prev[index] || '';
+      const next = [...prev];
+      next[index] = value;
+      const novoNome = value.trim();
+      setItens((oldItems) =>
+        oldItems.map((item) =>
+          String(item.classificacao || '').trim().toLowerCase() === anterior.trim().toLowerCase()
+            ? { ...item, classificacao: novoNome }
+            : item,
+        ),
+      );
+      return next;
+    });
+  };
+
+  const removerGrupo = (id: string) => {
+    setGrupos((prev) => prev.filter((grupo) => grupo.id !== id));
+    setItens((prev) => prev.map((item) => (item.grupoId === id ? { ...item, grupoId: undefined } : item)));
+  };
+
+  const removerClassificacao = (nome: string) => {
+    const itensVinculados = countItensByClassificacao(itens, produtosBase, nome);
+    if (itensVinculados > 0) {
+      setErro(`A classificação "${nome}" possui ${itensVinculados} item(ns) vinculados e não pode ser excluída.`);
+      return;
+    }
+    if (!window.confirm(`Deseja excluir a classificação "${nome}"?`)) return;
+    setClassificacoes((prev) => prev.filter((item) => item.trim().toLowerCase() !== nome.trim().toLowerCase()));
+  };
+
+  const abrirModalNovoGrupo = () => {
+    setErro(null);
+    setNovoGrupoDraft(novoGrupo());
+    setModalNovoGrupoAberto(true);
+  };
+
+  const fecharModalNovoGrupo = () => {
+    setModalNovoGrupoAberto(false);
+    setNovoGrupoDraft(novoGrupo());
+  };
+
+  const abrirModalEditarGrupo = (grupo: EstoqueGrupo) => {
+    setErro(null);
+    setGrupoEditandoDraft({ ...grupo });
+    setModalEditarGrupoAberto(true);
+  };
+
+  const fecharModalEditarGrupo = () => {
+    setModalEditarGrupoAberto(false);
+    setGrupoEditandoDraft(null);
+  };
+
+  const adicionarGrupo = () => {
+    const nome = String(novoGrupoDraft.nome || '').trim();
+    const descricao = String(novoGrupoDraft.descricao || '').trim();
+    const classificacao = String(novoGrupoDraft.classificacao || '').trim();
+    const estoqueMinimo = Math.max(0, Number(novoGrupoDraft.estoqueMinimo || 0));
+
+    if (nome.length < 2) {
+      setErro('Informe um nome de grupo com pelo menos 2 caracteres.');
+      return;
+    }
+
+    if (
+      grupos.some(
+        (grupo) => String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+      )
+    ) {
+      setErro('Já existe um grupo com esse nome.');
+      return;
+    }
+
+    if (
+      classificacao &&
+      !classificacoes.some((item) => item.trim().toLowerCase() === classificacao.toLowerCase())
+    ) {
+      setErro('Selecione uma classificação válida para vincular ao grupo.');
+      return;
+    }
+
+    const grupo: EstoqueGrupo = {
+      ...novoGrupoDraft,
+      nome,
+      descricao,
+      classificacao: classificacao || undefined,
+      estoqueMinimo,
+    };
+
+    setErro(null);
+    // #region debug-point A:new-group-local-created
+    void reportDebug('A', 'grupo criado localmente no modal', {
+      grupoId: grupo.id,
+      grupoNome: grupo.nome,
+      grupoClassificacao: grupo.classificacao || null,
+      gruposAntesCount: grupos.length,
+      gruposDepoisCount: grupos.length + 1,
+    });
+    // #endregion
+    setFeedback('Grupo criado. O salvamento automático será concluído em instantes.');
+    setGrupos((prev) => [...prev, grupo]);
+    fecharModalNovoGrupo();
+  };
+
+  const salvarEdicaoGrupo = () => {
+    if (!grupoEditandoDraft) return;
+
+    const nome = String(grupoEditandoDraft.nome || '').trim();
+    const descricao = String(grupoEditandoDraft.descricao || '').trim();
+    const classificacao = String(grupoEditandoDraft.classificacao || '').trim();
+    const estoqueMinimo = Math.max(0, Number(grupoEditandoDraft.estoqueMinimo || 0));
+
+    if (nome.length < 2) {
+      setErro('Informe um nome de grupo com pelo menos 2 caracteres.');
+      return;
+    }
+
+    if (
+      grupos.some(
+        (grupo) =>
+          grupo.id !== grupoEditandoDraft.id &&
+          String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+      )
+    ) {
+      setErro('Já existe um grupo com esse nome.');
+      return;
+    }
+
+    if (
+      classificacao &&
+      !classificacoes.some((item) => item.trim().toLowerCase() === classificacao.toLowerCase())
+    ) {
+      setErro('Selecione uma classificação válida para vincular ao grupo.');
+      return;
+    }
+
+    setErro(null);
+    setFeedback('Grupo atualizado. O salvamento automático será concluído em instantes.');
+    setGrupos((prev) =>
+      prev.map((grupo) =>
+        grupo.id === grupoEditandoDraft.id
+          ? {
+              ...grupo,
+              ...grupoEditandoDraft,
+              nome,
+              descricao,
+              classificacao: classificacao || undefined,
+              estoqueMinimo,
+            }
+          : grupo,
+      ),
+    );
+    fecharModalEditarGrupo();
+  };
+
+  const adicionarClassificacao = () => {
+    const nome = novaClassificacao.trim();
+    if (!nome) return;
+    if (classificacoes.some((item) => item.trim().toLowerCase() === nome.toLowerCase())) {
+      setErro('Já existe uma classificação com esse nome.');
+      return;
+    }
+    setClassificacoes((prev) => [...prev, nome]);
+    setNovaClassificacao('');
+    setErro(null);
+    setModalNovaClassificacaoAberto(false);
+  };
+
+  const validarGruposEClassificacoes = () => {
+    const nomesClassificacao = classificacoes.map((item) => item.trim()).filter(Boolean);
+    const nomesClassificacaoSet = new Set(nomesClassificacao.map((item) => item.toLowerCase()));
+
+    if (nomesClassificacaoSet.size !== nomesClassificacao.length) {
+      return 'Existem classificações duplicadas. Ajuste para continuar o salvamento automático.';
+    }
+
+    for (const nome of nomesClassificacao) {
+      if (nome.length < 2) return 'Cada classificação precisa ter pelo menos 2 caracteres.';
+    }
+
+    for (const grupo of grupos) {
+      if (!String(grupo.nome || '').trim() || String(grupo.nome || '').trim().length < 2) {
+        return 'Todos os grupos precisam ter um nome com pelo menos 2 caracteres.';
+      }
+      if (
+        grupo.classificacao &&
+        !nomesClassificacaoSet.has(String(grupo.classificacao || '').trim().toLowerCase())
+      ) {
+        return `A classificação do grupo "${grupo.nome}" precisa existir na lista de classificações.`;
+      }
+      if (Number(grupo.estoqueMinimo) < 0) return 'O estoque mínimo do grupo não pode ser negativo.';
+    }
+
+    return '';
+  };
+
+  const validarItens = () => {
+    const nomesClassificacaoSet = new Set(
+      classificacoes.map((item) => item.trim()).filter(Boolean).map((item) => item.toLowerCase()),
+    );
+
+    for (const item of itens) {
+      if (!String(item.codigo || '').trim()) return 'Todos os itens do catálogo devem informar um código.';
+      if (!String(item.produto || '').trim() || String(item.produto || '').trim().length < 2) {
+        return 'Todos os itens do catálogo devem informar o produto com pelo menos 2 caracteres.';
+      }
+      if (!String(item.apresentacao || '').trim()) return 'Informe a apresentação de todos os itens.';
+      if (!(Number(item.qtdPorApresentacao) > 0)) {
+        return 'A quantidade por apresentação deve ser maior que 0 para todos os itens.';
+      }
+      if (!String(item.unidadesPorConteudo || '').trim()) {
+        return 'Preencha a unidade por conteúdo de todos os itens.';
+      }
+      if (item.classificacao && !nomesClassificacaoSet.has(item.classificacao.trim().toLowerCase())) {
+        return `A classificação "${item.classificacao}" precisa existir na lista de classificações.`;
+      }
+    }
+
+    return '';
+  };
+
+  const validarLocal = () => validarGruposEClassificacoes() || validarItens();
+
+  const salvarConfiguracoes = async (feedbackMessage = 'Configurações salvas automaticamente.') => {
+    const validationError = validarLocal();
+    if (validationError) {
+      // #region debug-point A:auto-save-validation
+      void reportDebug('A', 'salvarConfiguracoes bloqueado por validação local', {
+        feedbackMessage,
+        validationError,
+        itensCount: itens.length,
+        gruposCount: grupos.length,
+        classificacoesCount: classificacoes.length,
+      });
+      // #endregion
+      setErro(validationError);
+      return false;
+    }
+
+    try {
+      const traceId = `auto-${Date.now()}`;
+      // #region debug-point C:auto-save-start
+      void reportDebug(
+        'C',
+        'salvarConfiguracoes iniciado',
+        {
+          feedbackMessage,
+          itensCount: itens.length,
+          gruposCount: grupos.length,
+          classificacoesCount: classificacoes.length,
+        },
+        traceId,
+      );
+      // #endregion
+      setSalvando(true);
+      setErro(null);
+      const classificacoesNormalizadas = normalizarClassificacoes(classificacoes);
+      const response = await salvarConfiguracoesEstoque(itens, grupos, classificacoesNormalizadas);
+      const config = response.configuracao;
+      const itensAtualizados = config?.itens || [];
+      const gruposAtualizados = config?.grupos || [];
+      const classificacoesAtualizadas = config?.classificacoes || [];
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
+        itensAtualizados,
+        gruposAtualizados,
+        classificacoesAtualizadas,
+      );
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+      setItens(itensAtualizados);
+      setGrupos(gruposAtualizados);
+      setClassificacoes(classificacoesAtualizadas);
+      setUpdatedAt(config?.updatedAt || null);
+      setFeedback(feedbackMessage);
+      onConfiguracaoAtualizada?.(config || null);
+      // #region debug-point C:auto-save-success
+      void reportDebug(
+        'C',
+        'salvarConfiguracoes concluído com sucesso',
+        {
+          feedbackMessage,
+          updatedAt: config?.updatedAt || null,
+          itensCount: itensAtualizados.length,
+          gruposCount: gruposAtualizados.length,
+          classificacoesCount: classificacoesAtualizadas.length,
+        },
+        traceId,
+      );
+      // #endregion
+      return true;
+    } catch (e) {
+      // #region debug-point B:auto-save-error
+      void reportDebug('B', 'salvarConfiguracoes falhou na API', {
+        feedbackMessage,
+        error: formatarErro(e),
+      });
+      // #endregion
+      setErro(formatarErro(e));
+      return false;
+    } finally {
+      setSalvando(false);
+      setGrupoSalvandoId(null);
+    }
+  };
+
+  const salvarGrupo = async (grupoId: string) => {
+    const validationError = validarGruposEClassificacoes();
+    if (validationError) {
+      // #region debug-point A:group-save-validation
+      void reportDebug(
+        'A',
+        'salvarGrupo bloqueado por validação local',
+        {
+          grupoId,
+          validationError,
+        },
+        grupoId,
+      );
+      // #endregion
+      setErro(validationError);
+      return;
+    }
+
+    try {
+      const traceId = `group-${grupoId}-${Date.now()}`;
+      const grupoAtual = grupos.find((grupo) => grupo.id === grupoId) || null;
+      // #region debug-point A:group-save-click
+      void reportDebug(
+        'A',
+        'salvarGrupo iniciado por clique do usuário',
+        {
+          grupoId,
+          grupoNome: grupoAtual?.nome || null,
+          grupoClassificacao: grupoAtual?.classificacao || null,
+          grupoEstoqueMinimo: grupoAtual?.estoqueMinimo ?? null,
+        },
+        traceId,
+      );
+      // #endregion
+      setGrupoSalvandoId(grupoId);
+      setSalvando(true);
+      setErro(null);
+
+      // #region debug-point E:group-save-fetch-current
+      void reportDebug('E', 'listarConfiguracoesEstoque antes do save do grupo', { grupoId }, traceId);
+      // #endregion
+      const dataAtual = await listarConfiguracoesEstoque();
+      const itensPersistidos = dataAtual.configuracao?.itens || [];
+      // #region debug-point E:group-save-current-loaded
+      void reportDebug(
+        'E',
+        'configuração atual carregada do backend',
+        {
+          grupoId,
+          itensPersistidosCount: itensPersistidos.length,
+          gruposPersistidosCount: dataAtual.configuracao?.grupos?.length || 0,
+          classificacoesPersistidasCount: dataAtual.configuracao?.classificacoes?.length || 0,
+        },
+        traceId,
+      );
+      // #endregion
+      const classificacoesNormalizadas = normalizarClassificacoes(classificacoes);
+      // #region debug-point B:group-save-api-start
+      void reportDebug(
+        'B',
+        'salvarConfiguracoesEstoque chamado pelo salvarGrupo',
+        {
+          grupoId,
+          itensPersistidosCount: itensPersistidos.length,
+          gruposCount: grupos.length,
+          classificacoesCount: classificacoesNormalizadas.length,
+        },
+        traceId,
+      );
+      // #endregion
+      const response = await salvarConfiguracoesEstoque(itensPersistidos, grupos, classificacoesNormalizadas);
+      const config = response.configuracao;
+      const gruposAtualizados = config?.grupos || [];
+      const classificacoesAtualizadas = config?.classificacoes || [];
+
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
+        itens,
+        gruposAtualizados,
+        classificacoesAtualizadas,
+      );
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+      setGrupos(gruposAtualizados);
+      setClassificacoes(classificacoesAtualizadas);
+      setUpdatedAt(config?.updatedAt || null);
+      setFeedback('Grupo salvo com sucesso.');
+      onConfiguracaoAtualizada?.(
+        config
+          ? { ...config, itens, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
+          : null,
+      );
+      setGruposMinimizados((prev) => (prev.includes(grupoId) ? prev : [...prev, grupoId]));
+      // #region debug-point D:group-save-success
+      void reportDebug(
+        'D',
+        'salvarGrupo finalizado com sucesso',
+        {
+          grupoId,
+          gruposAtualizadosCount: gruposAtualizados.length,
+          classificacoesAtualizadasCount: classificacoesAtualizadas.length,
+          updatedAt: config?.updatedAt || null,
+        },
+        traceId,
+      );
+      // #endregion
+    } catch (e) {
+      // #region debug-point B:group-save-error
+      void reportDebug(
+        'B',
+        'salvarGrupo falhou na API ou no pós-processamento',
+        {
+          grupoId,
+          error: formatarErro(e),
+        },
+        grupoId,
+      );
+      // #endregion
+      setErro(formatarErro(e));
+    } finally {
+      setSalvando(false);
+      setGrupoSalvandoId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (loading || !canManageStock) return;
+
+    const snapshotAtual = criarSnapshotConfiguracao(itens, lastSavedSnapshotRef.current ? JSON.parse(lastSavedSnapshotRef.current).grupos || grupos : grupos, classificacoes);
+    const snapshotBase = lastSavedSnapshotRef.current
+      ? JSON.stringify({
+          itens: JSON.parse(lastSavedSnapshotRef.current).itens || [],
+          grupos: JSON.parse(lastSavedSnapshotRef.current).grupos || [],
+          classificacoes: JSON.parse(lastSavedSnapshotRef.current).classificacoes || [],
+        })
+      : '';
+
+    const itensOuClassificacoesMudaram =
+      !snapshotBase ||
+      JSON.stringify({
+        itens,
+        grupos: JSON.parse(snapshotBase || '{}').grupos || [],
+        classificacoes: normalizarClassificacoes(classificacoes),
+      }) !== snapshotBase;
+
+    if (!itensOuClassificacoesMudaram) return;
+
+    // #region debug-point C:auto-save-scheduled
+    void reportDebug('C', 'auto-save agendado para itens/classificacoes', {
+      itensCount: itens.length,
+      gruposCount: grupos.length,
+      classificacoesCount: classificacoes.length,
+    });
+    // #endregion
+    const timer = window.setTimeout(() => {
+      void salvarConfiguracoes();
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [itens, classificacoes, loading, canManageStock]);
+
+  useEffect(() => {
+    if (loading || !canManageStock) return;
+
+    const timers = groupSaveTimersRef.current;
+    const snapshots = lastSavedGroupSnapshotsRef.current;
+    const gruposAtuaisIds = new Set(grupos.map((grupo) => grupo.id));
+
+    for (const savedGroupId of Object.keys(snapshots)) {
+      if (!gruposAtuaisIds.has(savedGroupId)) {
+        delete snapshots[savedGroupId];
+      }
+    }
+
+    for (const grupo of grupos) {
+      const snapshotAtual = criarSnapshotGrupo(grupo);
+      const snapshotSalvo = snapshots[grupo.id];
+      if (!snapshotSalvo) {
+        // #region debug-point A:new-group-missing-snapshot
+        void reportDebug('A', 'grupo ignorado pelo autosave por não possuir snapshot salvo', {
+          grupoId: grupo.id,
+          grupoNome: grupo.nome,
+          gruposCount: grupos.length,
+        });
+        // #endregion
+        window.clearTimeout(timers[grupo.id]);
+        timers[grupo.id] = window.setTimeout(() => {
+          void salvarGrupo(grupo.id);
+        }, 700);
+        continue;
+      }
+      if (snapshotAtual === snapshotSalvo) continue;
+
+      window.clearTimeout(timers[grupo.id]);
+      timers[grupo.id] = window.setTimeout(() => {
+        void salvarGrupo(grupo.id);
+      }, 700);
+    }
+
+    return () => {
+      for (const timerId of Object.values(timers)) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [grupos, loading, canManageStock]);
+
+  const totalGrupos = grupos.length;
+  const totalClassificacoes = classificacoes.length;
+
+  return (
+    <div className="space-y-6">
+      {!canManageStock ? (
+        <div className="px-5 py-3 rounded-2xl text-sm font-medium bg-amber-50 text-amber-800 border border-amber-200">
+          Você está em modo somente leitura. Apenas o gestor da matriz ou usuários com permissão delegada podem alterar essas configurações.
+        </div>
+      ) : null}
+
+      {erro ? (
+        <div className="px-5 py-3 rounded-2xl text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+          {erro}
+        </div>
+      ) : null}
+
+      {feedback ? (
+        <div className="px-5 py-3 rounded-2xl text-sm font-medium bg-green-50 text-green-700 border border-green-200">
+          {feedback}
+        </div>
+      ) : null}
+
+      <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm p-5 lg:p-6 space-y-5">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold text-[#1D2939]">Configurações do estoque</h3>
+            <p className="text-sm text-gray-500">
+              Gerencie classificações e grupos personalizados da matriz em um único lugar.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {canManageStock ? (
+              <div className="px-3 py-2 rounded-xl border border-[#D7DDEA] bg-[#F8FAFC] text-xs font-medium text-gray-600">
+                {salvando ? 'Salvando automaticamente...' : 'Salvamento automático ativo'}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[
+            { label: 'Classificações', value: totalClassificacoes },
+            { label: 'Grupos', value: totalGrupos },
+          ].map((card) => (
+            <div key={card.label} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-4">
+              <p className="text-xs uppercase tracking-wide text-gray-500 font-medium">{card.label}</p>
+              <p className="mt-1 text-2xl font-bold text-[#1D2939]">{card.value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3 text-sm text-gray-600">
+          {updatedAt
+            ? `Última atualização automática: ${new Date(updatedAt).toLocaleString('pt-BR')}`
+            : 'Nenhuma configuração salva automaticamente ainda para esta matriz.'}
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 2xl:grid-cols-[1.2fr,0.9fr] gap-6">
+        <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E5E8F0]">
+            <h4 className="text-base font-semibold text-[#1D2939]">Classificações do estoque</h4>
+            <p className="text-sm text-gray-500 mt-1">
+              Cadastre, edite ou remova classificações usadas nos itens do estoque.
+            </p>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setErro(null);
+                  setNovaClassificacao('');
+                  setModalNovaClassificacaoAberto(true);
+                }}
+                disabled={!canManageStock}
+                className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-white hover:bg-[#3558C8] disabled:opacity-60 transition text-sm font-medium"
+              >
+                Adicionar classificação
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {loading ? (
+                <div className="col-span-full rounded-2xl border border-dashed border-[#D7DDEA] px-4 py-8 text-center text-sm text-gray-500">
+                  Carregando classificações...
+                </div>
+              ) : classificacoesOrdenadas.length ? (
+                classificacoesOrdenadas.map((classificacao, index) => {
+                  const vinculados = countItensByClassificacao(itens, produtosBase, classificacao);
+                  return (
+                    <div key={`${classificacao}-${index}`} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4 space-y-3">
+                      <input
+                        value={classificacao}
+                        onChange={(e) => atualizarClassificacao(classificacoes.indexOf(classificacao), e.target.value)}
+                        disabled={!canManageStock}
+                        aria-label={`Nome da classificação ${classificacao}`}
+                        className={inputBaseClassName}
+                      />
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-medium text-gray-500">
+                          {vinculados} item(ns) vinculados
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removerClassificacao(classificacao)}
+                          disabled={!canManageStock}
+                          className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 transition text-xs font-medium"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="col-span-full rounded-2xl border border-dashed border-[#D7DDEA] px-4 py-8 text-center text-sm text-gray-500">
+                  Nenhuma classificação cadastrada.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E5E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h4 className="text-base font-semibold text-[#1D2939]">Grupos personalizados</h4>
+              <p className="text-sm text-gray-500 mt-1">
+                Organize itens semelhantes e defina o estoque mínimo para monitoramento.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={abrirModalNovoGrupo}
+              disabled={!canManageStock || loading}
+              className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F5F7FB] disabled:opacity-60 transition text-sm font-medium"
+            >
+              Novo grupo
+            </button>
+          </div>
+
+          <div className="p-5 space-y-3 max-h-[720px] overflow-y-auto">
+            <div className="sticky top-0 z-10 bg-white pb-1">
+              <input
+                value={pesquisaGrupo}
+                onChange={(e) => setPesquisaGrupo(e.target.value)}
+                placeholder="Pesquisar grupo personalizado..."
+                className={inputBaseClassName}
+              />
+            </div>
+
+            {gruposFiltrados.length ? (
+              gruposFiltrados.map((grupo) => {
+                return (
+                  <div key={grupo.id} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4">
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-[#1D2939]">
+                          {String(grupo.nome || '').trim() || 'Novo grupo'}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          Classificação:{' '}
+                          <span className="font-medium text-gray-600">
+                            {String(grupo.classificacao || '').trim() || 'Indeterminável'}
+                          </span>
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          Estoque mínimo: {Number(grupo.estoqueMinimo || 0)}
+                          {grupo.descricao ? ` • ${grupo.descricao}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => abrirModalEditarGrupo(grupo)}
+                        disabled={!canManageStock}
+                        className="px-3 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-white transition text-xs font-medium"
+                      >
+                        Editar grupo
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="rounded-2xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                {gruposOrdenados.length ? 'Nenhum grupo encontrado para a pesquisa.' : 'Nenhum grupo criado ainda.'}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <EstoqueGrupoDialog
+        open={modalNovoGrupoAberto}
+        onOpenChange={(open) => (!open ? fecharModalNovoGrupo() : setModalNovoGrupoAberto(true))}
+        draft={novoGrupoDraft}
+        onDraftChange={setNovoGrupoDraft}
+        classificacoes={classificacoesOrdenadas}
+        canManageStock={canManageStock}
+        onConfirm={adicionarGrupo}
+        error={erro}
+      />
+      <EstoqueClassificacaoDialog
+        open={modalNovaClassificacaoAberto}
+        onOpenChange={(open) => {
+          if (open) {
+            setErro(null);
+            setModalNovaClassificacaoAberto(true);
+            return;
+          }
+          setModalNovaClassificacaoAberto(false);
+          setNovaClassificacao('');
+        }}
+        value={novaClassificacao}
+        onValueChange={setNovaClassificacao}
+        canManageStock={canManageStock}
+        onConfirm={adicionarClassificacao}
+        error={erro}
+      />
+
+      <Dialog open={modalEditarGrupoAberto} onOpenChange={(open) => (!open ? fecharModalEditarGrupo() : setModalEditarGrupoAberto(true))}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Editar grupo</DialogTitle>
+            <DialogDescription>
+              Ajuste os dados do grupo em um modal, sem expandir o card na lista.
+            </DialogDescription>
+          </DialogHeader>
+
+          {grupoEditandoDraft ? (
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Nome do grupo</label>
+                <input
+                  value={grupoEditandoDraft.nome}
+                  onChange={(e) => setGrupoEditandoDraft((prev) => (prev ? { ...prev, nome: e.target.value } : prev))}
+                  disabled={!canManageStock}
+                  placeholder="Ex.: Tubos citrato"
+                  className={inputBaseClassName}
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Classificação vinculada</label>
+                <select
+                  value={grupoEditandoDraft.classificacao || ''}
+                  onChange={(e) =>
+                    setGrupoEditandoDraft((prev) => (prev ? { ...prev, classificacao: e.target.value || undefined } : prev))
+                  }
+                  disabled={!canManageStock}
+                  className={inputBaseClassName}
+                >
+                  <option value="">Sem classificação vinculada</option>
+                  {classificacoesOrdenadas.map((classificacao) => (
+                    <option key={classificacao} value={classificacao}>
+                      {classificacao}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Descrição</label>
+                <textarea
+                  value={grupoEditandoDraft.descricao || ''}
+                  onChange={(e) => setGrupoEditandoDraft((prev) => (prev ? { ...prev, descricao: e.target.value } : prev))}
+                  disabled={!canManageStock}
+                  rows={3}
+                  placeholder="Descrição opcional para facilitar a identificação do grupo"
+                  className={`${inputBaseClassName} resize-none`}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Estoque mínimo</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={grupoEditandoDraft.estoqueMinimo}
+                  onChange={(e) =>
+                    setGrupoEditandoDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            estoqueMinimo: parseFloat(e.target.value) || 0,
+                          }
+                        : prev,
+                    )
+                  }
+                  disabled={!canManageStock}
+                  placeholder="Quantidade mínima para alerta"
+                  className={inputBaseClassName}
+                />
+              </div>
+
+              <div className="rounded-xl border border-[#D7DDEA] bg-[#F8FAFC] px-4 py-3 text-sm font-medium text-gray-600">
+                {grupoSalvandoId === grupoEditandoDraft.id && salvando
+                  ? 'Salvando grupo automaticamente...'
+                  : 'Ao salvar, o grupo será atualizado e persistido automaticamente.'}
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => {
+                if (grupoEditandoDraft) {
+                  removerGrupo(grupoEditandoDraft.id);
+                }
+                fecharModalEditarGrupo();
+              }}
+              disabled={!canManageStock || !grupoEditandoDraft}
+              className="mr-auto px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 transition"
+            >
+              Excluir grupo
+            </button>
+            <button
+              type="button"
+              onClick={fecharModalEditarGrupo}
+              className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarEdicaoGrupo}
+              disabled={!canManageStock || !grupoEditandoDraft}
+              className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-sm font-medium text-white hover:bg-[#3558C8] disabled:opacity-60 transition"
+            >
+              Salvar alterações
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,165 @@
+name: security-baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "URL do ambiente (staging) para rodar E2E. Se vazio, usa o dev server local."
+        required: false
+        type: string
+      zap_target_url:
+        description: "URL alvo do ZAP. Se vazio, usa base_url (ou vars.STAGING_BASE_URL)."
+        required: false
+        type: string
+      zap_auth_role:
+        description: "Role para injetar em x-user-role (opcional)."
+        required: false
+        type: string
+      zap_auth_email:
+        description: "E-mail para injetar em x-user-email (opcional)."
+        required: false
+        type: string
+      zap_auth_unidade_slug:
+        description: "Slug para injetar em x-unidade-slug (opcional)."
+        required: false
+        type: string
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      E2E_BASE_URL: ${{ inputs.base_url }}
+      CI: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E
+        run: npm run e2e
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+
+  zap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE_URL: ${{ inputs.base_url || vars.STAGING_BASE_URL }}
+      TARGET_URL: ${{ inputs.zap_target_url }}
+      ZAP_AUTH_ROLE: ${{ inputs.zap_auth_role }}
+      ZAP_AUTH_EMAIL: ${{ inputs.zap_auth_email }}
+      ZAP_AUTH_UNIDADE_SLUG: ${{ inputs.zap_auth_unidade_slug }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare workspace
+        run: mkdir -p zap
+
+      - name: Build header injection
+        run: |
+          if [ -z "${TARGET_URL}" ]; then
+            TARGET_URL="${BASE_URL}"
+          fi
+          if [ -z "${TARGET_URL}" ]; then
+            echo "TARGET_URL vazio. Configure vars.STAGING_BASE_URL ou informe inputs.base_url/inputs.zap_target_url." >&2
+            exit 1
+          fi
+
+          zopts=""
+          i=0
+
+          add_header () {
+            local name="$1"
+            local value="$2"
+            if [ -z "$value" ]; then return 0; fi
+            zopts="$zopts -config replacer.full_list($i).description=hdr$i"
+            zopts="$zopts -config replacer.full_list($i).enabled=true"
+            zopts="$zopts -config replacer.full_list($i).matchtype=REQ_HEADER"
+            zopts="$zopts -config replacer.full_list($i).matchstr=$name"
+            zopts="$zopts -config replacer.full_list($i).regex=false"
+            zopts="$zopts -config replacer.full_list($i).replacement=$value"
+            i=$((i+1))
+          }
+
+          add_header "x-user-role" "${ZAP_AUTH_ROLE}"
+          add_header "x-user-email" "${ZAP_AUTH_EMAIL}"
+          add_header "x-unidade-slug" "${ZAP_AUTH_UNIDADE_SLUG}"
+
+          echo "TARGET_URL=$TARGET_URL" >> "$GITHUB_ENV"
+          echo "ZAP_ZOPTS=$zopts" >> "$GITHUB_ENV"
+
+      - name: Run OWASP ZAP baseline
+        run: |
+          docker run --rm -t \
+            -v "$(pwd)/zap:/zap/wrk/:rw" \
+            owasp/zap2docker-stable \
+            zap-baseline.py \
+            -t "${TARGET_URL}" \
+            -a \
+            -m 10 \
+            -r zap-report.html \
+            -J zap-report.json \
+            -w zap-report.md \
+            -z "${ZAP_ZOPTS}"
+
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: zap
+
+  consolidate:
+    runs-on: ubuntu-latest
+    needs: [e2e, zap]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Download Playwright report
+        uses: actions/download-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+
+      - name: Download ZAP report
+        uses: actions/download-artifact@v4
+        with:
+          name: zap-report
+          path: zap
+
+      - name: Generate consolidated report
+        run: npm run security:report -- --junit playwright-report/junit.xml --zap zap/zap-report.json --out reports/security-consolidated.md
+
+      - name: Upload consolidated report
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-consolidated
+          path: reports/security-consolidated.md
+
+      - name: Publish summary
+        run: cat reports/security-consolidated.md >> "$GITHUB_STEP_SUMMARY"
+

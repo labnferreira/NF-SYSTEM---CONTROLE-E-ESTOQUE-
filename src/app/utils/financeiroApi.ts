@@ -1,0 +1,415 @@
+import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { extrairTextoCotacaoDoPdf } from './cotacaoFinalPdfParser';
+import { buildAuthHeaders } from './requestAuth';
+import { getSession } from './session';
+
+export type FinanceiroCatalogos = {
+  custo: string[];
+  fonte_financeira: string[];
+  unidade: string[];
+  tipo: string[];
+  forma_pagamento: string[];
+};
+
+export type FinanceiroCatalogoKey = keyof FinanceiroCatalogos;
+
+export type FinanceiroRegraImportacao = {
+  id: string;
+  palavra_chave: string;
+  custo?: string | null;
+  fonte_financeira?: string | null;
+  unidade?: string | null;
+  tipo?: string | null;
+  forma_pagamento?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type FinanceiroRegraImportacaoPayload = {
+  palavra_chave: string;
+  custo?: string | null;
+  fonte_financeira?: string | null;
+  unidade?: string | null;
+  tipo?: string | null;
+  forma_pagamento?: string | null;
+};
+
+export type FinanceiroDespesa = {
+  id: number;
+  data_transacao?: string | null;
+  custo?: string | null;
+  fonte_financeira?: string | null;
+  unidade?: string | null;
+  tipo?: string | null;
+  descricao?: string | null;
+  valor?: number | null;
+  competencia?: string | null;
+  vencimento?: string | null;
+  data_pagamento?: string | null;
+  forma_pagamento?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type FinanceiroDespesaPayload = {
+  data_transacao?: string | null;
+  custo?: string | null;
+  fonte_financeira?: string | null;
+  unidade?: string | null;
+  tipo?: string | null;
+  descricao?: string | null;
+  valor?: number | null;
+  competencia?: string | null;
+  vencimento?: string | null;
+  data_pagamento?: string | null;
+  forma_pagamento?: string | null;
+};
+
+type IngestResponse = Record<string, { valor?: unknown; confianca?: number } | string | null | undefined>;
+
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b/financeiro`;
+const FINANCEIRO_LOCAL_CATALOGOS_KEY = 'financeiro-config-catalogos-local';
+const FINANCEIRO_LOCAL_REGRAS_KEY = 'financeiro-config-regras-local';
+const FINANCEIRO_LOCAL_CATALOGOS_OVERRIDE_KEY = 'financeiro-config-catalogos-override-local';
+const FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY = 'financeiro-config-regras-override-local';
+
+const sortUniqueStrings = (values: Array<string | null | undefined>) =>
+  Array.from(new Set(values.map((item) => String(item || '').trim()).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'pt-BR'),
+  );
+
+const mergeCatalogos = (base: FinanceiroCatalogos, patch?: Partial<FinanceiroCatalogos>): FinanceiroCatalogos => ({
+  custo: sortUniqueStrings([...(base?.custo || []), ...((patch?.custo || []) as string[])]),
+  fonte_financeira: sortUniqueStrings([...(base?.fonte_financeira || []), ...((patch?.fonte_financeira || []) as string[])]),
+  unidade: sortUniqueStrings([...(base?.unidade || []), ...((patch?.unidade || []) as string[])]),
+  tipo: sortUniqueStrings([...(base?.tipo || []), ...((patch?.tipo || []) as string[])]),
+  forma_pagamento: sortUniqueStrings([...(base?.forma_pagamento || []), ...((patch?.forma_pagamento || []) as string[])]),
+});
+
+const canUseStorage = () => typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+
+const getFinanceiroStorageScope = () => {
+  const session = getSession();
+  const headers = buildAuthHeaders();
+  const scopedValue =
+    headers['x-matriz-slug'] ||
+    headers['x-matriz-codigo'] ||
+    session?.matrizSlug ||
+    session?.matrizCodigo ||
+    session?.email ||
+    'default';
+  return String(scopedValue).trim() || 'default';
+};
+
+const getScopedStorageKey = (baseKey: string) => `${baseKey}:${getFinanceiroStorageScope()}`;
+
+const readScopedStorageRaw = (key: string) => {
+  if (!canUseStorage()) return null;
+  try {
+    return window.localStorage.getItem(getScopedStorageKey(key));
+  } catch {
+    return null;
+  }
+};
+
+const readLocalJson = <T>(key: string, fallback: T): T => {
+  const raw = readScopedStorageRaw(key);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+const readLocalJsonState = <T>(key: string, fallback: T) => {
+  const raw = readScopedStorageRaw(key);
+  if (!raw) return { exists: false, value: fallback };
+  try {
+    return { exists: true, value: JSON.parse(raw) as T };
+  } catch {
+    return { exists: false, value: fallback };
+  }
+};
+
+const writeLocalJson = (key: string, value: unknown) => {
+  if (!canUseStorage()) return;
+  try {
+    window.localStorage.setItem(getScopedStorageKey(key), JSON.stringify(value));
+  } catch {
+    return;
+  }
+};
+
+const readLocalFlag = (key: string) => readScopedStorageRaw(key) === '1';
+
+const writeLocalFlag = (key: string, enabled: boolean) => {
+  if (!canUseStorage()) return;
+  try {
+    const scopedKey = getScopedStorageKey(key);
+    if (enabled) {
+      window.localStorage.setItem(scopedKey, '1');
+      return;
+    }
+    window.localStorage.removeItem(scopedKey);
+  } catch {
+    return;
+  }
+};
+
+const isNotFoundError = (error: unknown) => error instanceof Error && /\b404\b|not found/i.test(error.message);
+
+const parseValorFromFileName = (fileName: string) => {
+  const baseName = String(fileName || '').replace(/\.[^.]+$/, '').trim();
+  const matches = Array.from(
+    baseName.matchAll(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+[.,]\d{2})(?![./-]\d)/gi),
+  );
+  const lastMatch = matches.at(-1)?.[1];
+  if (!lastMatch) return null;
+  const normalized = lastMatch.includes(',') && lastMatch.includes('.')
+    ? lastMatch.replace(/\./g, '').replace(',', '.')
+    : lastMatch.replace(',', '.');
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const buildImageSuggestionFromFileName = (file: File): IngestResponse => {
+  const originalName = String(file?.name || '').trim();
+  const baseName = originalName.replace(/\.[^.]+$/, '');
+  const valor = parseValorFromFileName(baseName);
+  const descricao = baseName
+    .replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}(?![./-]\d)/gi, ' ')
+    .replace(/(?:r\$\s*)?\d+[.,]\d{2}(?![./-]\d)/gi, ' ')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s*-\s*/g, ' - ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*-\s*$/g, '')
+    .trim();
+
+  return {
+    descricao: descricao || baseName.replace(/[_]+/g, ' ').trim(),
+    valor,
+    data_transacao: null,
+    custo: null,
+    fonte_financeira: null,
+    unidade: null,
+    tipo: null,
+    competencia: null,
+    vencimento: null,
+    data_pagamento: null,
+    forma_pagamento: null,
+  };
+};
+
+const readLocalCatalogos = () =>
+  readLocalJson<FinanceiroCatalogos>(FINANCEIRO_LOCAL_CATALOGOS_KEY, {
+    custo: [],
+    fonte_financeira: [],
+    unidade: [],
+    tipo: [],
+    forma_pagamento: [],
+  });
+
+const readLocalCatalogosState = () =>
+  readLocalJsonState<FinanceiroCatalogos>(FINANCEIRO_LOCAL_CATALOGOS_KEY, {
+    custo: [],
+    fonte_financeira: [],
+    unidade: [],
+    tipo: [],
+    forma_pagamento: [],
+  });
+
+const writeLocalCatalogos = (value: FinanceiroCatalogos) => writeLocalJson(FINANCEIRO_LOCAL_CATALOGOS_KEY, value);
+
+const readLocalRegras = () => readLocalJson<FinanceiroRegraImportacao[]>(FINANCEIRO_LOCAL_REGRAS_KEY, []);
+
+const readLocalRegrasState = () => readLocalJsonState<FinanceiroRegraImportacao[]>(FINANCEIRO_LOCAL_REGRAS_KEY, []);
+
+const writeLocalRegras = (value: FinanceiroRegraImportacao[]) => writeLocalJson(FINANCEIRO_LOCAL_REGRAS_KEY, value);
+
+const buildUrl = (path: string, query?: Record<string, string | number | undefined>) => {
+  const url = new URL(`${API_BASE}${path.startsWith('/') ? path : `/${path}`}`);
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value === undefined || value === null || String(value).trim() === '') continue;
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url.toString();
+};
+
+const requestJson = async <T>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+  query?: Record<string, string | number | undefined>
+) => {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${publicAnonKey}`,
+    ...buildAuthHeaders(),
+  };
+  if (body && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
+
+  const res = await fetch(buildUrl(path, query), {
+    method,
+    headers,
+    body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return (await res.json().catch(() => ({}))) as T;
+};
+
+export const financeiroListarCatalogos = async () => {
+  const localState = readLocalCatalogosState();
+  try {
+    const remote = await requestJson<FinanceiroCatalogos>('GET', '/catalogs');
+    if (readLocalFlag(FINANCEIRO_LOCAL_CATALOGOS_OVERRIDE_KEY) && localState.exists) {
+      return {
+        ...localState.value,
+        unidade: sortUniqueStrings([...(localState.value.unidade || []), ...(remote?.unidade || [])]),
+      };
+    }
+    writeLocalCatalogos(remote);
+    return remote;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    return localState.value;
+  }
+};
+
+export const financeiroSalvarCatalogos = async (payload: FinanceiroCatalogos) => {
+  try {
+    const saved = await requestJson<FinanceiroCatalogos>('PUT', '/catalogs', payload);
+    writeLocalCatalogos(saved);
+    writeLocalFlag(FINANCEIRO_LOCAL_CATALOGOS_OVERRIDE_KEY, false);
+    return saved;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    writeLocalCatalogos(payload);
+    writeLocalFlag(FINANCEIRO_LOCAL_CATALOGOS_OVERRIDE_KEY, true);
+    return payload;
+  }
+};
+
+export const financeiroCriarDespesa = (payload: FinanceiroDespesaPayload) =>
+  requestJson<{ id: number }>('POST', '/expenses', payload);
+
+export const financeiroListarDespesas = (query?: Record<string, string | number | undefined>) =>
+  requestJson<FinanceiroDespesa[]>('GET', '/expenses', undefined, query);
+
+export const financeiroExcluirDespesa = (id: number) => requestJson<{ deleted: number }>('DELETE', `/expenses/${id}`);
+
+export const financeiroAtualizarDespesa = (id: number, payload: FinanceiroDespesaPayload) =>
+  requestJson<{ updated: number }>('PUT', `/expenses/${id}`, payload);
+
+export const financeiroListarRegrasImportacao = async () => {
+  const localState = readLocalRegrasState();
+  try {
+    const remote = await requestJson<FinanceiroRegraImportacao[]>('GET', '/import-rules');
+    if (readLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY) && localState.exists) {
+      return localState.value;
+    }
+    writeLocalRegras(remote);
+    return remote;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    return localState.value;
+  }
+};
+
+export const financeiroCriarRegraImportacao = async (payload: FinanceiroRegraImportacaoPayload) => {
+  try {
+    const created = await requestJson<FinanceiroRegraImportacao>('POST', '/import-rules', payload);
+    const next = [...readLocalRegras(), created].sort((a, b) => a.palavra_chave.localeCompare(b.palavra_chave, 'pt-BR'));
+    writeLocalRegras(next);
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, false);
+    return created;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    const now = new Date().toISOString();
+    const regra: FinanceiroRegraImportacao = {
+      id: crypto.randomUUID(),
+      palavra_chave: String(payload.palavra_chave || '').trim(),
+      custo: payload.custo || null,
+      fonte_financeira: payload.fonte_financeira || null,
+      unidade: payload.unidade || null,
+      tipo: payload.tipo || null,
+      forma_pagamento: payload.forma_pagamento || null,
+      created_at: now,
+      updated_at: now,
+    };
+    const next = [...readLocalRegras(), regra].sort((a, b) => a.palavra_chave.localeCompare(b.palavra_chave, 'pt-BR'));
+    writeLocalRegras(next);
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, true);
+    return regra;
+  }
+};
+
+export const financeiroAtualizarRegraImportacao = async (id: string, payload: FinanceiroRegraImportacaoPayload) => {
+  try {
+    const updated = await requestJson<FinanceiroRegraImportacao>('PUT', `/import-rules/${id}`, payload);
+    const next = readLocalRegras().map((item) => (item.id === id ? updated : item));
+    writeLocalRegras(next);
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, false);
+    return updated;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    const now = new Date().toISOString();
+    const next = readLocalRegras().map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            palavra_chave: String(payload.palavra_chave || '').trim(),
+            custo: payload.custo || null,
+            fonte_financeira: payload.fonte_financeira || null,
+            unidade: payload.unidade || null,
+            tipo: payload.tipo || null,
+            forma_pagamento: payload.forma_pagamento || null,
+            updated_at: now,
+          }
+        : item,
+    );
+    writeLocalRegras(next);
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, true);
+    return next.find((item) => item.id === id) as FinanceiroRegraImportacao;
+  }
+};
+
+export const financeiroExcluirRegraImportacao = async (id: string) => {
+  try {
+    const result = await requestJson<{ deleted: number }>('DELETE', `/import-rules/${id}`);
+    writeLocalRegras(readLocalRegras().filter((item) => item.id !== id));
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, false);
+    return result;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+    writeLocalRegras(readLocalRegras().filter((item) => item.id !== id));
+    writeLocalFlag(FINANCEIRO_LOCAL_REGRAS_OVERRIDE_KEY, true);
+    return { deleted: 1 };
+  }
+};
+
+export const financeiroIngestTexto = (texto: string) => requestJson<IngestResponse>('POST', '/ingest/text', { texto });
+
+export const financeiroIngestArquivo = async (file: File) => {
+  if (file.type === 'application/pdf') {
+    const textoExtraido = (await extrairTextoCotacaoDoPdf(file)).trim();
+    if (!textoExtraido) {
+      throw new Error('Não foi possível extrair texto deste PDF. Verifique se o arquivo possui texto selecionável.');
+    }
+    return requestJson<IngestResponse>('POST', '/ingest/text', {
+      texto: textoExtraido,
+      nome_arquivo: file.name,
+      origem: 'pdf',
+    });
+  }
+  if (String(file.type || '').startsWith('image/')) {
+    return buildImageSuggestionFromFileName(file);
+  }
+  const form = new FormData();
+  form.append('file', file);
+  return requestJson<IngestResponse>('POST', '/ingest/image', form);
+};

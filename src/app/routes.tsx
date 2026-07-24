@@ -1,0 +1,389 @@
+import { Navigate, createBrowserRouter } from 'react-router';
+import Login from './pages/Login';
+import CadastroUsuario from './pages/CadastroUsuario';
+import CadastroSenhaTerceirizado from './pages/CadastroSenhaTerceirizado';
+import RedefinirSenhaGestor from './pages/RedefinirSenhaGestor';
+import Solicitacoes from './pages/Solicitacoes';
+import Separacao from './pages/Separacao';
+import NovaSolicitacao from './pages/NovaSolicitacao';
+import EstoqueUnidade from './pages/EstoqueUnidade';
+import SelecionarUnidade from './pages/SelecionarUnidade';
+import EstoqueCentral from './pages/EstoqueCentral';
+import RequireRole from './components/RequireRole';
+import AppLayout from './pages/app/AppLayout';
+import AppHome from './pages/app/AppHome';
+import Pacientes from './pages/app/Pacientes';
+import Agenda from './pages/app/Agenda';
+import Exames from './pages/app/Exames';
+import Laudos from './pages/app/Laudos';
+import Equipamentos from './pages/app/Equipamentos';
+import Equipe from './pages/app/Equipe';
+import Relatorios from './pages/app/Relatorios';
+import Amostras from './pages/app/Amostras';
+import AmostrasUnidades from './pages/app/AmostrasUnidades';
+import AmostrasUsuarios from './pages/app/AmostrasUsuarios';
+import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
+import FinanceiroListagem from './pages/app/FinanceiroListagem';
+import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
+import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
+import ConfiguracoesEquipe from './pages/app/ConfiguracoesEquipe';
+import ConfiguracoesUnidades from './pages/app/ConfiguracoesUnidades';
+import Cotacao from './pages/app/Cotacao';
+import CotacaoEspecificacoes from './pages/app/CotacaoEspecificacoes';
+import CotacaoBibliotecaPdfs from './pages/app/CotacaoBibliotecaPdfs';
+import CotacaoConfiguracoes from './pages/app/CotacaoConfiguracoes';
+import CotacaoFornecedores from './pages/app/CotacaoFornecedores';
+import CotacaoFinal from './pages/app/CotacaoFinal';
+import CotacaoGruposHistorico from './pages/app/CotacaoGruposHistorico';
+import DashboardUnidade from './pages/DashboardUnidade';
+import ReceberMateriaisUnidade from './pages/ReceberMateriaisUnidade';
+import HistoricoSolicitacoesUnidade from './pages/HistoricoSolicitacoesUnidade';
+import DashboardAdminEntry from './pages/DashboardAdminEntry';
+import { OPERATIONAL_ROLES } from './utils/accessControl';
+
+export const router = createBrowserRouter([
+  {
+    path: '/',
+    element: <Login />,
+  },
+  {
+    path: '/cadastro',
+    element: <CadastroUsuario />,
+  },
+  {
+    path: '/cadastro-senha',
+    element: <CadastroSenhaTerceirizado />,
+  },
+  {
+    path: '/redefinir-senha-gestor',
+    element: <RedefinirSenhaGestor />,
+  },
+  {
+    path: '/dashboard-matriz',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <Navigate to="/app" replace />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/dashboard-admin',
+    element: <DashboardAdminEntry />,
+  },
+  {
+    path: '/app',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES}>
+        <AppLayout />
+      </RequireRole>
+    ),
+    children: [
+      {
+        index: true,
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="inicio">
+            <AppHome />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'pacientes',
+        element: (
+          <RequireRole allow={['gestor', 'recepcao']} moduleKey="pacientes">
+            <Pacientes />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'agenda',
+        element: (
+          <RequireRole allow={['gestor', 'recepcao']} moduleKey="agenda">
+            <Agenda />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'exames',
+        element: (
+          <RequireRole allow={['gestor', 'tecnico']} moduleKey="exames">
+            <Exames />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'laudos',
+        element: (
+          <RequireRole allow={['gestor', 'tecnico']} moduleKey="laudos">
+            <Laudos />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'equipamentos',
+        element: (
+          <RequireRole allow={['gestor', 'tecnico']} moduleKey="equipamentos">
+            <Equipamentos />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'equipe',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+            <Navigate to="/app/configuracoes/equipe" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'relatorios',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="relatorios">
+            <Relatorios />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/entrada',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="financeiro">
+            <FinanceiroEntrada />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/listagem',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="financeiro">
+            <FinanceiroListagem />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/configuracoes',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="financeiro">
+            <FinanceiroConfiguracoes />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'configuracoes',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
+            <ConfiguracoesMatriz />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'configuracoes/equipe',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+            <ConfiguracoesEquipe />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'configuracoes/unidades',
+        element: (
+          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+            <ConfiguracoesUnidades />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'estoque',
+        element: (
+          <RequireRole allow={['gestor', 'tecnico', 'recepcao', 'auditoria']} moduleKey="estoque">
+            <Navigate to="/estoque-central" replace />
+          </RequireRole>
+        ),
+      },
+    ],
+  },
+  {
+    path: '/app/amostras',
+    element: (
+      <RequireRole allow={['gestor', 'unidade']} moduleKey="amostras">
+        <Amostras />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/app/amostras/unidades',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <AmostrasUnidades />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/app/amostras/usuarios',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <AmostrasUsuarios />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <Cotacao />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/especificacoes',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoEspecificacoes />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/pdfs',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoBibliotecaPdfs />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/pdfs/:pdfId',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoConfiguracoes />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/fornecedores',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoFornecedores />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/final',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoFinal />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/cotacao/grupos',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="cotacao">
+        <CotacaoGruposHistorico />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/solicitacoes',
+    element: (
+      <RequireRole allow={['gestor', 'auditoria']} moduleKey="solicitacoes">
+        <Solicitacoes />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/separacao/:id',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <Separacao />
+      </RequireRole>
+    ),
+  },
+  // Unidade routes (com slug dinâmico)
+  {
+    path: '/unidades',
+    element: (
+      <RequireRole allow={['gestor']} moduleKey="configuracoes">
+        <Navigate to="/app/configuracoes/unidades" replace />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/selecionar-unidade',
+    element: (
+      <RequireRole allow={['gestor']} moduleKey="configuracoes">
+        <Navigate to="/app/configuracoes/unidades" replace />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/dashboard-unidade/:slug',
+    element: (
+      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+        <DashboardUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/nova-solicitacao/:slug',
+    element: (
+      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+        <NovaSolicitacao />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/estoque-unidade/:slug',
+    element: (
+      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+        <EstoqueUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/receber-materiais/:slug',
+    element: (
+      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+        <ReceberMateriaisUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/historico-unidade/:slug',
+    element: (
+      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+        <HistoricoSolicitacoesUnidade />
+      </RequireRole>
+    ),
+  },
+  // Rotas legadas sem slug (redireciona para selector)
+  {
+    path: '/dashboard-unidade',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <SelecionarUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/nova-solicitacao',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <SelecionarUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/estoque-unidade',
+    element: (
+      <RequireRole allow={['gestor']}>
+        <SelecionarUnidade />
+      </RequireRole>
+    ),
+  },
+  {
+    path: '/estoque-central',
+    element: (
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="estoque">
+        <EstoqueCentral />
+      </RequireRole>
+    ),
+  },
+]);

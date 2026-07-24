@@ -1,0 +1,269 @@
+import { useEffect } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
+import { LAB_INFO } from '../../data/labInfo';
+import { setSession, getSession, UserRole } from '../../utils/session';
+import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
+import { registerNavigationVisit } from '../../utils/appNavigationStats';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+} from '../../components/ui/sidebar';
+import { Button } from '../../components/ui/button';
+
+const roleLabel = (role: UserRole) => {
+  if (role === 'admin') return 'Administrador';
+  if (role === 'gestor') return 'Gestor';
+  if (role === 'tecnico') return 'Técnico';
+  if (role === 'recepcao') return 'Recepção';
+  if (role === 'auditoria') return 'Auditoria';
+  return 'Unidade';
+};
+
+const Icon = ({ path }: { path: string }) => {
+  return (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={path} />
+    </svg>
+  );
+};
+
+const UNIDADE_MENU = {
+  inicio: {
+    key: 'inicio',
+    label: 'Início',
+    iconPath:
+      'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
+  },
+  compras: {
+    key: 'compras',
+    label: 'Solicitações',
+    iconPath:
+      'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+  },
+  estoque: {
+    key: 'estoque-unidade',
+    label: 'Estoque',
+    iconPath: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
+  },
+} as const;
+
+const moduleDescriptions: Record<string, string> = {
+  inicio: 'Visão geral da operação e atalhos por perfil.',
+  pacientes: 'Cadastros, histórico e acompanhamento de atendimento.',
+  agenda: 'Organização diária de horários, encaixes e fluxo.',
+  exames: 'Execução técnica, controle e avanço dos processos.',
+  laudos: 'Emissão, revisão e acompanhamento documental.',
+  equipamentos: 'Rotinas de uso, conferência e controle operacional.',
+  equipe: 'Pessoas, acessos e permissões da operação.',
+  relatorios: 'Indicadores e acompanhamento gerencial.',
+  amostras: 'Rastreabilidade e fluxo interno de coleta.',
+  financeiro: 'Entrada, lançamentos e visão administrativa.',
+  cotacao: 'Fluxo de cotações e análise integrada.',
+  estoque: 'Controle de entradas, saídas e disponibilidade.',
+  unidades: 'Gestão das unidades e acesso aos estoques.',
+  solicitacoes: 'Demandas internas e abastecimento operacional.',
+  configuracoes: 'Ajustes principais, equipe e unidades da operação.',
+  compras: 'Solicitações da unidade para abastecimento central.',
+  'estoque-unidade': 'Disponibilidade local e movimentação da unidade.',
+};
+
+export default function AppLayout() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const session = getSession();
+
+  const role = session?.role;
+  const email = session?.email;
+  const portalTitle = 'Portal Operacional';
+
+  const menu =
+    role === 'unidade'
+      ? [
+          {
+            ...UNIDADE_MENU.inicio,
+            path: session?.unidadeSlug ? `/dashboard-unidade/${session.unidadeSlug}` : '/app',
+          },
+          {
+            ...UNIDADE_MENU.compras,
+            path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/app',
+          },
+          {
+            ...UNIDADE_MENU.estoque,
+            path: session?.unidadeSlug ? `/estoque-unidade/${session.unidadeSlug}` : '/app',
+          },
+        ]
+      : LAB_MENU.filter((item) => {
+          if (item.key === 'inicio') return canAccessAppHome(session);
+          return hasModuleAccess(session, item.key, 'read');
+        });
+
+  const currentItem =
+    menu.find((item) => location.pathname === item.path) ||
+    menu.find((item) => item.path !== '/app' && location.pathname.startsWith(item.path)) ||
+    menu[0];
+  const roleName = role ? roleLabel(role) : 'Operacional';
+  const sessionName = session?.nome || email || 'Acesso operacional';
+  const sessionContext = session?.matrizNome || (role === 'unidade' ? session?.unidadeSlug : session?.matrizSlug) || LAB_INFO.nome;
+
+  useEffect(() => {
+    if (!currentItem) return;
+    if (location.pathname === '/app') return;
+    registerNavigationVisit(currentItem);
+  }, [currentItem, location.pathname]);
+
+  const handleSair = () => {
+    setSession(null);
+    navigate('/', { replace: true });
+  };
+
+  return (
+    <SidebarProvider>
+      <Sidebar collapsible="offcanvas" variant="inset" className="border-r-0">
+        <SidebarHeader>
+          <div className="px-2 py-2">
+            <div className="rounded-2xl border border-[#DCE5FF] bg-gradient-to-br from-[#1F3C88] via-[#3558C8] to-[#6B8CFF] px-4 py-4 text-white shadow-sm">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/16 backdrop-blur">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-white/75">Painel principal</div>
+                  <div className="mt-1 text-base font-semibold leading-tight">{portalTitle}</div>
+                  <div className="mt-1 text-xs text-white/80">{LAB_INFO.nome}</div>
+                </div>
+              </div>
+              <div className="mt-4 rounded-xl border border-white/15 bg-white/10 px-3 py-3">
+                <div className="text-[11px] uppercase tracking-[0.12em] text-white/70">Perfil ativo</div>
+                <div className="mt-1 text-sm font-semibold">{roleName}</div>
+                <div className="mt-1 text-xs text-white/80">
+                  Fluxo preparado para acompanhar a rotina com clareza e agilidade.
+                </div>
+              </div>
+            </div>
+          </div>
+        </SidebarHeader>
+
+        <SidebarContent className="px-2">
+          <div className="px-2 pb-2">
+            <div className="rounded-xl border border-[#E5E8F0] bg-white/90 px-3 py-2">
+              <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Área atual</div>
+              <div className="mt-1 text-sm font-semibold text-gray-900">{currentItem?.label || 'Início'}</div>
+              <div className="mt-1 text-xs text-gray-500">
+                {moduleDescriptions[currentItem?.key || 'inicio'] || 'Acesso rápido ao fluxo operacional.'}
+              </div>
+            </div>
+          </div>
+          <SidebarMenu>
+            {menu.map((item) => {
+              const active =
+                location.pathname === item.path ||
+                (item.path !== '/app' && location.pathname.startsWith(item.path));
+
+              return (
+                <SidebarMenuItem key={item.key}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={active}
+                    tooltip={item.label}
+                    size="lg"
+                    className="rounded-xl px-3 text-gray-600 hover:text-gray-900 data-[active=true]:bg-[#EEF2FF] data-[active=true]:text-[#3558C8] data-[active=true]:shadow-sm"
+                  >
+                    <Link
+                      to={item.path}
+                      className="flex items-center gap-2"
+                      onClick={() => {
+                        if (!item.path.startsWith('/app')) {
+                          registerNavigationVisit(item);
+                        }
+                      }}
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F5F7FB] text-[#3558C8]">
+                        <Icon path={item.iconPath} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium">{item.label}</span>
+                        <span className="truncate text-[11px] text-gray-400">{moduleDescriptions[item.key] || 'Acessar módulo'}</span>
+                      </span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarContent>
+
+        <SidebarFooter>
+          <div className="px-2 py-2 space-y-2">
+            <div className="rounded-2xl border border-[#E5E8F0] bg-white px-3 py-3 shadow-sm">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#3558C8] font-semibold">
+                  {String(sessionName).trim().charAt(0).toUpperCase() || 'O'}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-gray-900 truncate">{sessionName}</div>
+                  <div className="text-xs text-gray-500 truncate">{sessionContext}</div>
+                </div>
+              </div>
+              <div className="mt-3 rounded-xl bg-[#F5F7FB] px-3 py-2">
+                <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Sessão</div>
+                <div className="mt-1 text-xs text-gray-600 truncate">{email || 'Sem e-mail identificado'}</div>
+              </div>
+            </div>
+            <Button variant="outline" className="w-full justify-start rounded-xl border-[#D8DDE8] bg-white" onClick={handleSair}>
+              Sair
+            </Button>
+          </div>
+        </SidebarFooter>
+      </Sidebar>
+
+      <SidebarInset>
+        <header className="border-b border-[#E5E8F0] bg-white/85 backdrop-blur">
+          <div className="flex min-h-[76px] items-center justify-between gap-4 px-4 py-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <SidebarTrigger className="rounded-xl border border-[#E5E8F0] bg-white text-gray-600 hover:bg-[#F5F7FB]" />
+              <div className="min-w-0">
+                <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">{portalTitle}</div>
+                <div className="mt-1 text-lg font-semibold text-gray-900 truncate">
+                  {currentItem?.label || portalTitle}
+                </div>
+                <div className="mt-1 text-xs text-gray-500 truncate">
+                  {moduleDescriptions[currentItem?.key || 'inicio'] || 'Acesso principal para a rotina operacional.'}
+                </div>
+              </div>
+            </div>
+            <div className="hidden md:flex items-center gap-2">
+              <div className="rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]">
+                {roleName}
+              </div>
+              <a
+                href={LAB_INFO.contato.whatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-full border border-[#E5E8F0] bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
+              >
+                Suporte rápido
+              </a>
+            </div>
+          </div>
+        </header>
+
+        <div className="min-h-[calc(100vh-77px)] bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-4 sm:p-6">
+          <div className="mx-auto max-w-7xl">
+            <Outlet />
+          </div>
+        </div>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}
