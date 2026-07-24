@@ -14,7 +14,7 @@ export type AmostrasCapacidades = {
   podeExportarDiscrepancias: boolean;
   podeVerUnidades: boolean;
   podeGerenciarUsuarios: boolean;
-  telasDisponiveis: Array<'dashboard' | 'unidades' | 'usuarios'>;
+  telasDisponiveis: Array<'dashboard' | 'historico'>;
   permissoesModulo: CrudPermission;
   resumoPermissoes: string;
   responsabilidades: string[];
@@ -61,7 +61,7 @@ export const resolverCapacidadesAmostras = (
       podeExportarDiscrepancias: false,
       podeVerUnidades: false,
       podeGerenciarUsuarios: false,
-      telasDisponiveis: ['dashboard'],
+      telasDisponiveis: ['dashboard', 'historico'],
       permissoesModulo,
       resumoPermissoes: 'Registro operacional da própria unidade',
       responsabilidades: [
@@ -84,7 +84,7 @@ export const resolverCapacidadesAmostras = (
     podeExportarDiscrepancias: true,
     podeVerUnidades: true,
     podeGerenciarUsuarios,
-    telasDisponiveis: ['dashboard', 'unidades', 'usuarios'],
+    telasDisponiveis: ['dashboard', 'historico'],
     permissoesModulo,
     resumoPermissoes: podeGerenciarUsuarios ? 'Administração total do módulo' : formatarCrud(permissoesModulo),
     responsabilidades: [

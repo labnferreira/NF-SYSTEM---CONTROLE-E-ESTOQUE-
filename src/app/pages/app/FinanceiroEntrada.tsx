@@ -62,6 +62,24 @@ const toCompetenciaApi = (value: unknown) => {
   return `${text}-01`;
 };
 
+const currencyFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const parseCurrencyInput = (value: string) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits) return null;
+  const parsed = Number(digits) / 100;
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const formatCurrencyInput = (value: unknown) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return '';
+  return currencyFormatter.format(parsed);
+};
+
 export default function FinanceiroEntrada() {
   const [catalogos, setCatalogos] = useState<FinanceiroCatalogos>({
     custo: [],
@@ -245,7 +263,7 @@ export default function FinanceiroEntrada() {
   const setField = (key: keyof FinanceiroDespesaPayload, value: string) => {
     setForm((prev) => ({
       ...prev,
-      [key]: key === 'valor' ? (value === '' ? null : Number(value.replace(',', '.'))) : value,
+      [key]: key === 'valor' ? parseCurrencyInput(value) : value,
     }));
   };
 
@@ -307,7 +325,13 @@ export default function FinanceiroEntrada() {
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-zinc-600">Valor</label>
-              <input value={form.valor == null ? '' : String(form.valor)} onChange={(e) => setField('valor', e.target.value)} placeholder="0,00" className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm" />
+              <input
+                inputMode="numeric"
+                value={formatCurrencyInput(form.valor)}
+                onChange={(e) => setField('valor', e.target.value)}
+                placeholder="0,00"
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              />
             </div>
             {renderSelect('Unidade', 'unidade', unidadesOptions)}
             {renderSelect('Tipo', 'tipo', catalogos.tipo)}

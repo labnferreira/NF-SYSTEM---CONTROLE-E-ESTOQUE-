@@ -38,7 +38,7 @@ export type AmostrasSampleEvent = {
   user_id?: string | null;
   unit_name?: string | null;
   user_name?: string | null;
-  box_status?: 'sent' | 'received' | 'not_sent' | 'not_received' | null;
+  box_status?: string | null;
 };
 
 export type AmostrasSampleBatchCreate = {
@@ -46,7 +46,7 @@ export type AmostrasSampleBatchCreate = {
   send_date?: string | null;
   event_type: 'sent' | 'received';
   barcodes: string[];
-  box_status?: 'sent' | 'received' | 'not_sent' | 'not_received' | null;
+  box_status?: string | null;
 };
 
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';

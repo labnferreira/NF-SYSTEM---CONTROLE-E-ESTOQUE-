@@ -306,9 +306,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [filtroClassificacao, setFiltroClassificacao] = useState('Todas');
   const [filtroGrupo, setFiltroGrupo] = useState('Todos');
   const [statusFiltro, setStatusFiltro] = useState('Todos');
-  const [abaAtiva, setAbaAtiva] = useState<AbaEstoque>(() => normalizarAbaEstoque(searchParams.get('aba')));
-  const [abaResumoAtiva, setAbaResumoAtiva] = useState<'reposicao' | 'validade' | 'grupos'>('reposicao');
+  const [abaAtiva, setAbaAtiva] = useState<AbaEstoque>(() => {
+    const abaInicial = normalizarAbaEstoque(searchParams.get('aba'));
+    return abaInicial === 'inspecao' ? 'estoque' : abaInicial;
+  });
+  const [abaResumoAtiva, setAbaResumoAtiva] = useState<'reposicao' | 'validade'>('reposicao');
   const [modal, setModal] = useState<ModalTipo>(null);
+  const [inspecaoModalAberta, setInspecaoModalAberta] = useState(false);
   const [produtoSelecionado, setProdutoSelecionado] = useState<Produto | null>(null);
   const [movCodigo, setMovCodigo] = useState('');
   const [movQtd, setMovQtd] = useState(1);
@@ -780,6 +784,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   };
 
   const trocarAba = (aba: AbaEstoque) => {
+    if (aba === 'inspecao') {
+      setInspecaoModalAberta(true);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('aba', 'inspecao');
+      setSearchParams(nextParams, { replace: true });
+      return;
+    }
+
     setAbaAtiva(aba);
     const nextParams = new URLSearchParams(searchParams);
     if (aba === 'estoque') {
@@ -790,8 +802,24 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setSearchParams(nextParams, { replace: true });
   };
 
+  const fecharModalInspecao = () => {
+    setInspecaoModalAberta(false);
+    const nextParams = new URLSearchParams(searchParams);
+    if (normalizarAbaEstoque(nextParams.get('aba')) === 'inspecao') {
+      nextParams.delete('aba');
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+
   useEffect(() => {
     const abaDaUrl = normalizarAbaEstoque(searchParams.get('aba'));
+    if (abaDaUrl === 'inspecao') {
+      setInspecaoModalAberta(true);
+      if (abaAtiva === 'inspecao') {
+        setAbaAtiva('estoque');
+      }
+      return;
+    }
     if (abaDaUrl !== abaAtiva) {
       setAbaAtiva(abaDaUrl);
     }
@@ -1423,6 +1451,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         totalItensOrigem: 'Derivado da soma dos totais individuais (Qtd. x Qtd. por Apres.) dos itens do movimento.',
         itens: itensResumo,
       });
+      setInspecaoModalAberta(true);
       setEmitenteAtual(undefined);
       if (mensagemPendencia) {
         alert(mensagemPendencia);
@@ -2231,11 +2260,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 </div>
               </div>
 
-              <Tabs value={abaResumoAtiva} onValueChange={(value) => setAbaResumoAtiva(value as 'reposicao' | 'validade' | 'grupos')} className="space-y-4">
+              <Tabs value={abaResumoAtiva} onValueChange={(value) => setAbaResumoAtiva(value as 'reposicao' | 'validade')} className="space-y-4">
                 <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex flex-wrap h-auto p-1 gap-1">
                   <TabsTrigger value="reposicao">Alertas de reposição</TabsTrigger>
                   <TabsTrigger value="validade">Vencendo e vencido</TabsTrigger>
-                  <TabsTrigger value="grupos">Resumo por grupo</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="reposicao">
@@ -2354,59 +2382,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   </section>
                 </TabsContent>
 
-                <TabsContent value="grupos">
-                  <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
-                    <div className="px-5 py-4 border-b border-[#E5E8F0]">
-                      <p className="text-sm font-semibold text-gray-900">Resumo por grupo</p>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Totais consolidados dos itens vinculados ao catálogo central.
-                      </p>
-                    </div>
-                    <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {gruposResumo.length ? (
-                        gruposResumo.map((grupo) => (
-                          <div key={grupo.id} className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="text-sm font-semibold text-gray-900">{grupo.nome}</p>
-                                <p className="text-xs text-gray-500">{grupo.itensRelacionados} item(ns) vinculados</p>
-                              </div>
-                              <span
-                                className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                                  grupo.status === 'zerado'
-                                    ? 'bg-red-100 text-red-700'
-                                    : grupo.status === 'baixo'
-                                      ? 'bg-orange-100 text-orange-700'
-                                      : grupo.status === 'proximo'
-                                        ? 'bg-yellow-100 text-yellow-700'
-                                        : 'bg-green-100 text-green-700'
-                                }`}
-                              >
-                                {grupo.status === 'zerado'
-                                  ? 'Zerado'
-                                  : grupo.status === 'baixo'
-                                    ? 'Abaixo do mínimo'
-                                    : grupo.status === 'proximo'
-                                      ? 'Perto do mínimo'
-                                      : 'OK'}
-                              </span>
-                            </div>
-                            <div className="mt-3">
-                              <p className="text-lg font-bold text-[#4169E1]">
-                                {Number.isInteger(grupo.totalAtual) ? grupo.totalAtual : grupo.totalAtual.toFixed(2).replace('.', ',')} {grupo.unidade}
-                              </p>
-                              <p className="text-xs text-gray-500">Estoque mínimo: {grupo.estoqueMinimo} {grupo.unidade}</p>
-                            </div>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="md:col-span-2 rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
-                          Crie grupos na aba de configurações para acompanhar o resumo consolidado.
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                </TabsContent>
               </Tabs>
             </TabsContent>
 
@@ -4586,6 +4561,214 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         </div>
       )}
 
+      {inspecaoModalAberta && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#E5E8F0] px-6 py-5">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">
+                  {resumoCadastro ? 'Cadastro concluído' : 'Inspeção de pedidos'}
+                </h2>
+                <p className="mt-0.5 text-xs text-gray-400">
+                  {resumoCadastro
+                    ? 'A inspeção do pedido agora acontece neste fluxo, sem precisar abrir uma tela separada.'
+                    : 'Receba, confira e abra as fichas dos produtos em um único modal.'}
+                </p>
+              </div>
+              <button
+                onClick={fecharModalInspecao}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E8F0] bg-[#F5F7FB] text-gray-400 transition hover:text-gray-600"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+              {resumoCadastro ? (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div className="rounded-xl bg-[#F5F7FB] px-4 py-3">
+                    <p className="text-xs text-gray-400">Itens processados</p>
+                    <p className="text-sm font-semibold text-gray-900">{resumoCadastro.total}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#F5F7FB] px-4 py-3">
+                    <p className="text-xs text-gray-400">Fornecedor</p>
+                    <p className="text-sm font-semibold text-gray-900">{resumoCadastro.fornecedor || '-'}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#F5F7FB] px-4 py-3">
+                    <p className="text-xs text-gray-400">Total consolidado</p>
+                    <p className="text-sm font-semibold text-[#7C3AED]">
+                      {Number.isInteger(resumoCadastro.totalItensConsolidado)
+                        ? String(resumoCadastro.totalItensConsolidado)
+                        : resumoCadastro.totalItensConsolidado.toFixed(2).replace('.', ',')}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              <section className="overflow-hidden rounded-2xl border border-[#E5E8F0] bg-white shadow-sm">
+                <div className="flex flex-col gap-3 border-b border-[#E5E8F0] px-6 py-5 md:flex-row md:items-start md:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900">Pedidos pendentes de recebimento</h3>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Revise os pedidos que ainda dependem de conferência e avance direto para a ficha do produto.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setModal('leitura-codigo')}
+                    className="self-start rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#3558C8]"
+                  >
+                    Adicionar produto
+                  </button>
+                </div>
+
+                {pedidosRecebimentoDisponiveis.length ? (
+                  <div className="divide-y divide-[#F1F3F9]">
+                    {pedidosRecebimentoDisponiveis.map((pedido) => (
+                      <div key={`modal-${pedido.id}`} className="flex flex-col gap-3 px-6 py-4 md:flex-row md:items-center md:justify-between">
+                        <div className="grid flex-1 grid-cols-1 gap-2 md:grid-cols-3">
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Pedido</p>
+                            <p className="mt-1 text-sm font-semibold text-gray-900">{pedido.nome}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Fornecedor</p>
+                            <p className="mt-1 text-sm text-gray-700">{pedido.fornecedorNome || 'Não informado'}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Itens esperados</p>
+                            <p className="mt-1 text-sm font-semibold text-[#3558C8]">{pedido.itensEsperados.length}</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPedidoRecebimentoSelecionadoId(pedido.id);
+                            setProdutosLeitura([]);
+                            setEmitenteAtual(undefined);
+                            setModal('leitura-codigo');
+                          }}
+                          className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF]"
+                        >
+                          Receber itens
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-6 py-10 text-center text-sm text-gray-500">
+                    Nenhum pedido pendente de recebimento no momento.
+                  </div>
+                )}
+              </section>
+
+              <section className="overflow-hidden rounded-2xl border border-[#E5E8F0] bg-white shadow-sm">
+                <div className="flex flex-col gap-4 border-b border-[#E5E8F0] px-6 py-5 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900">Central de inspeção</h3>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Confira recebimento, fornecedor, aprovação e responsável sem sair do fluxo de entrada.
+                    </p>
+                  </div>
+                  <div className="relative w-full lg:w-96">
+                    <svg className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                    <input
+                      type="text"
+                      placeholder="Buscar por produto, NF ou fornecedor..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      className="w-full rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] py-2 pl-10 pr-4 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E1]/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-[#F5F7FB] text-xs uppercase text-gray-500">
+                      <tr>
+                        <th className="px-6 py-3 font-medium">Produto</th>
+                        <th className="px-6 py-3 font-medium">Recebimento</th>
+                        <th className="px-6 py-3 font-medium">Fornecedor</th>
+                        <th className="px-6 py-3 font-medium">Inspeção</th>
+                        <th className="px-6 py-3 font-medium text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {produtosInspecao.map((p) => {
+                        const detalhe = p.nfeDetails;
+                        return (
+                          <tr key={`modal-inspecao-${p.id}`} className="transition hover:bg-[#F8F9FC]">
+                            <td className="px-6 py-4">
+                              <p className="font-medium text-gray-900">{p.nome}</p>
+                              <p className="mt-1 text-xs text-gray-500 font-mono">{p.codigo}</p>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <p>Data: {detalhe?.dataRecebimento || '-'}</p>
+                              <p>NF: {detalhe?.notaFiscal || '-'}</p>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <p>{detalhe?.fornecedor || p.fornecedor || '-'}</p>
+                              <p className="text-xs text-gray-500">{detalhe?.fabricante || '-'}</p>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-gray-600">
+                              <p>{detalhe?.aprovacaoUso || 'Pendente'}</p>
+                              <p className="text-xs text-gray-500">{detalhe?.responsavelRecebimento || 'Sem responsável informado'}</p>
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProdutoDetalheIndex(null);
+                                  setProdutoDetalheEstoqueId(p.id);
+                                  setProdutoDetalheSelecionado({
+                                    ...p.nfeDetails!,
+                                    codigo: p.nfeDetails?.codigo || p.codigo,
+                                    nome: p.nfeDetails?.nome || p.nome,
+                                    unidade: p.nfeDetails?.unidade || p.unidade,
+                                    categoria: p.nfeDetails?.categoria || p.categoria,
+                                    classificacao: p.nfeDetails?.classificacao ?? p.classificacao,
+                                    grupoId: p.nfeDetails?.grupoId ?? p.grupoId,
+                                    fornecedor: p.nfeDetails?.fornecedor || p.fornecedor,
+                                    cnpjFornecedor: p.nfeDetails?.cnpjFornecedor || p.emitente?.CNPJ || p.emitente?.CPF || '',
+                                    dataRecebimento:
+                                      normalizarDataRecebimentoInput(p.nfeDetails?.dataRecebimento) ||
+                                      new Date().toISOString().slice(0, 10),
+                                    localizacao: p.nfeDetails?.localizacao || p.localizacao,
+                                    lote: p.nfeDetails?.lote || p.lote,
+                                    validade: p.nfeDetails?.validade || p.validade,
+                                  });
+                                }}
+                                className="rounded-xl border border-[#C7D2FE] px-4 py-2 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF]"
+                              >
+                                Abrir ficha
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {produtosInspecao.length === 0 ? (
+                  <div className="p-12 text-center text-sm text-gray-500">
+                    Nenhum produto encontrado para inspeção com os filtros atuais.
+                  </div>
+                ) : null}
+              </section>
+            </div>
+
+            <div className="shrink-0 border-t border-[#E5E8F0] px-6 py-4">
+              <button
+                onClick={fecharModalInspecao}
+                className="w-full rounded-lg bg-[#4169E1] py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8]"
+              >
+                Fechar inspeção
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {resumoCadastro && (
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-3xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
@@ -4661,12 +4844,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
+            <div className="grid shrink-0 grid-cols-1 gap-3 border-t border-[#E5E8F0] px-6 py-4 md:grid-cols-2">
               <button
                 onClick={() => setResumoCadastro(null)}
-                className="w-full py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition"
+                className="w-full rounded-lg border border-[#D7DCEC] bg-white py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
               >
-                Ok
+                Fechar resumo
+              </button>
+              <button
+                onClick={() => setResumoCadastro(null)}
+                className="w-full rounded-lg bg-[#4169E1] py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8]"
+              >
+                Continuar na inspeção
               </button>
             </div>
           </div>

@@ -20,8 +20,7 @@ import Equipamentos from './pages/app/Equipamentos';
 import Equipe from './pages/app/Equipe';
 import Relatorios from './pages/app/Relatorios';
 import Amostras from './pages/app/Amostras';
-import AmostrasUnidades from './pages/app/AmostrasUnidades';
-import AmostrasUsuarios from './pages/app/AmostrasUsuarios';
+import AmostrasHistorico from './pages/app/AmostrasHistorico';
 import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
@@ -209,10 +208,18 @@ export const router = createBrowserRouter([
     ),
   },
   {
+    path: '/app/amostras/historico',
+    element: (
+      <RequireRole allow={['gestor', 'unidade']} moduleKey="amostras">
+        <AmostrasHistorico />
+      </RequireRole>
+    ),
+  },
+  {
     path: '/app/amostras/unidades',
     element: (
       <RequireRole allow={['gestor']}>
-        <AmostrasUnidades />
+        <Navigate to="/app/configuracoes/unidades" replace />
       </RequireRole>
     ),
   },
@@ -220,7 +227,7 @@ export const router = createBrowserRouter([
     path: '/app/amostras/usuarios',
     element: (
       <RequireRole allow={['gestor']}>
-        <AmostrasUsuarios />
+        <Navigate to="/app/configuracoes/equipe" replace />
       </RequireRole>
     ),
   },

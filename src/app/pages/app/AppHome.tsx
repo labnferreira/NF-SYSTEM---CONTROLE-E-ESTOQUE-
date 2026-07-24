@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LAB_INFO } from '../../data/labInfo';
 import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
 import { rankNavigationItemsByUsage, registerNavigationVisit } from '../../utils/appNavigationStats';
 import { getSession, UserRole } from '../../utils/session';
-import { listarUnidades } from '../../utils/unidadesApi';
 
 type AtalhoOperacional = {
   key: string;
@@ -14,7 +13,6 @@ type AtalhoOperacional = {
   subtitle: string;
   iconPath: string;
   accent: string;
-  visits?: number;
 };
 
 const roleName = (role?: UserRole) => {
@@ -85,18 +83,15 @@ const renderLink = (
   );
 };
 
-const MaisVisitadoCard = ({ item, fallback = false }: { item: AtalhoOperacional; fallback?: boolean }) =>
+const MaisVisitadoCard = ({ item }: { item: AtalhoOperacional }) =>
   renderLink(
     item,
     'group relative overflow-hidden rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#4169E1]/30 hover:shadow-md',
     <>
       <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${item.accent}`} />
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start gap-3">
         <span className={`flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br ${item.accent} text-white`}>
           <Icon path={item.iconPath} />
-        </span>
-        <span className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-1 text-[11px] font-medium text-gray-500">
-          {fallback ? 'Sugestão inicial' : `${item.visits || 0} acesso${item.visits === 1 ? '' : 's'}`}
         </span>
       </div>
       <div className="mt-4">
@@ -130,7 +125,7 @@ const AcessoRapidoCard = ({ item }: { item: AtalhoOperacional }) =>
   );
 
 const mapMenuItemToAtalho = (
-  item: Pick<LabMenuItem, 'key' | 'label' | 'path' | 'iconPath'> & { visits?: number },
+  item: Pick<LabMenuItem, 'key' | 'label' | 'path' | 'iconPath'>,
 ): AtalhoOperacional => ({
   key: item.key,
   label: item.label,
@@ -138,7 +133,6 @@ const mapMenuItemToAtalho = (
   iconPath: item.iconPath,
   subtitle: moduleMeta[item.key]?.subtitle || 'Acesso rápido ao módulo.',
   accent: moduleMeta[item.key]?.accent || 'from-[#3558C8] to-[#6B8CFF]',
-  visits: item.visits,
 });
 
 export default function AppHome() {
@@ -147,26 +141,6 @@ export default function AppHome() {
   const perfilAtual = roleName(role);
   const sessionName = session?.nome || 'Equipe operacional';
   const contextoSessao = session?.matrizNome || session?.unidadeSlug || LAB_INFO.nome;
-  const [unidadesCount, setUnidadesCount] = useState(LAB_INFO.unidades.total);
-
-  useEffect(() => {
-    let active = true;
-
-    (async () => {
-      try {
-        const unidades = await listarUnidades();
-        if (!active) return;
-        setUnidadesCount(Array.isArray(unidades) ? unidades.length : 0);
-      } catch {
-        if (!active) return;
-        setUnidadesCount(LAB_INFO.unidades.total);
-      }
-    })();
-
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const atalhosBase = useMemo(() => {
     if (role === 'unidade') {
@@ -207,8 +181,7 @@ export default function AppHome() {
   );
 
   const maisVisitadosBrutos = rankingPorUso.filter((item) => item.visits > 0).slice(0, 3);
-  const usandoFallbackMaisVisitados = maisVisitadosBrutos.length === 0;
-  const maisVisitados = (usandoFallbackMaisVisitados
+  const maisVisitados = (maisVisitadosBrutos.length === 0
     ? atalhosBase.filter((item) => item.key !== 'inicio').slice(0, 3)
     : maisVisitadosBrutos
   ).map((item) => mapMenuItemToAtalho(item));
@@ -240,50 +213,42 @@ export default function AppHome() {
               Perfil ativo: {perfilAtual}
             </div>
             <h1 className="mt-3 text-2xl font-semibold leading-tight text-gray-900 sm:text-3xl">
-              Um início mais direto para abrir o que você mais usa no sistema.
+              NF System, Precisão em cada etapa da sua rotina.
             </h1>
             <p className="mt-2 text-sm leading-6 text-gray-600 sm:text-base">
-              Esta tela agora prioriza os acessos mais usados por você e mantém atalhos rápidos
-              para a rotina diária, deixando a navegação mais leve e dinâmica.
+              Reunimos aqui os caminhos que você mais usa e os atalhos que ajudam no dia a dia,
+              para deixar a navegação mais prática, leve e natural.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:min-w-[430px]">
+          <div className="grid grid-cols-1 gap-3 xl:min-w-[260px]">
             <ResumoCard label="Responsável" value={sessionName} detail={contextoSessao} />
-            <ResumoCard label="Rede ativa" value={String(unidadesCount)} detail="Unidades disponíveis na operação." />
-            <ResumoCard label="Suporte" value="WhatsApp" detail="Canal rápido para continuidade do atendimento." />
           </div>
         </div>
       </section>
 
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1.1fr_0.9fr]">
         <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
             <div>
               <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Mais acessadas por você</div>
               <h2 className="mt-1 text-xl font-semibold text-gray-900">Páginas que acompanham sua rotina</h2>
-            </div>
-            <div className="text-sm text-gray-500">
-              {usandoFallbackMaisVisitados
-                ? 'Esses atalhos vão se ajustar automaticamente conforme seu uso.'
-                : 'Ranking pessoal baseado na sua navegação recente.'}
             </div>
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
             {maisVisitados.map((item) => (
-              <MaisVisitadoCard key={item.key} item={item} fallback={usandoFallbackMaisVisitados} />
+              <MaisVisitadoCard key={item.key} item={item} />
             ))}
           </div>
         </div>
 
         <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
             <div>
               <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Acesso rápido</div>
               <h2 className="mt-1 text-xl font-semibold text-gray-900">Entradas principais do sistema</h2>
             </div>
-            <div className="text-sm text-gray-500">{acessosRapidos.length} atalhos prontos para abrir</div>
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -59,7 +59,7 @@ const adminMenu = [
   },
 ];
 
-const APP_NAME = 'CircleLABs';
+const APP_NAME = 'NF System - Controle e Estoque';
 
 const normalizeCnpj = (value: string) => String(value || '').replace(/\D/g, '');
 const formatCnpj = (value: string) => {

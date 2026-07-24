@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { COTACAO_FINAL_STATUS_LABEL, type CotacaoFinalPdfItem, type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
-import { limparCotacaoFinalPdfs, listarCotacaoFinalPdfs } from '../../utils/cotacaoFinalPdfs';
-import { limparVinculosCotacaoFinalBiblioteca, listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
+import { listarCotacaoFinalPdfs } from '../../utils/cotacaoFinalPdfs';
+import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
 import { listarCotacoesFinaisPorGrupo } from '../../utils/cotacaoGruposHistorico';
 
 const formatarData = (value: string) => {
@@ -23,8 +23,6 @@ export default function CotacaoGruposHistorico() {
   const [fornecedorEmFoco, setFornecedorEmFoco] = useState('');
   const [termoPesquisa, setTermoPesquisa] = useState('');
   const [gruposMinimizados, setGruposMinimizados] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [limpezaHistoricoAberta, setLimpezaHistoricoAberta] = useState(false);
   const [detalheAberto, setDetalheAberto] = useState(false);
   const [cotacaoDetalhe, setCotacaoDetalhe] = useState<CotacaoFinalPdfItem | null>(null);
 
@@ -37,12 +35,6 @@ export default function CotacaoGruposHistorico() {
     const state = (location.state as { fornecedorNome?: string } | null) || null;
     setFornecedorEmFoco(String(state?.fornecedorNome || '').trim());
   }, [location.state]);
-
-  useEffect(() => {
-    if (!feedback) return;
-    const timeoutId = window.setTimeout(() => setFeedback(null), 3000);
-    return () => window.clearTimeout(timeoutId);
-  }, [feedback]);
 
   const grupos = useMemo(() => {
     const gruposBase = listarCotacoesFinaisPorGrupo(preVisualizacoes, cotacoesFinais);
@@ -96,18 +88,6 @@ export default function CotacaoGruposHistorico() {
     setGruposMinimizados((current) => Array.from(new Set([...current, ...gruposFiltrados.map((grupo) => grupo.grupoId)])));
   };
 
-  const handleLimparHistorico = () => {
-    limparCotacaoFinalPdfs();
-    const bibliotecaAtualizada = limparVinculosCotacaoFinalBiblioteca();
-    setCotacoesFinais([]);
-    setPreVisualizacoes(bibliotecaAtualizada);
-    setFornecedorEmFoco('');
-    setTermoPesquisa('');
-    setGruposMinimizados([]);
-    setLimpezaHistoricoAberta(false);
-    setFeedback('Histórico limpo com sucesso.');
-  };
-
   return (
     <div className="min-h-screen bg-[#F5F7FB]">
       <header className="bg-white border-b border-[#E5E8F0]">
@@ -133,10 +113,6 @@ export default function CotacaoGruposHistorico() {
 
       <div className="p-6 space-y-6">
         <CotacaoTabsNav value="grupos" />
-
-        {feedback ? (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">{feedback}</div>
-        ) : null}
 
         {fornecedorEmFoco ? (
           <section className="flex flex-col gap-3 rounded-xl border border-[#D9E2FF] bg-[#F8FAFF] p-4 md:flex-row md:items-center md:justify-between">
@@ -173,14 +149,6 @@ export default function CotacaoGruposHistorico() {
               className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-3 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {todosGruposMinimizados ? 'Ampliar grupos' : 'Minimizar grupos'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setLimpezaHistoricoAberta(true)}
-              disabled={cotacoesFinais.length === 0}
-              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Limpar histórico
             </button>
           </div>
         </section>
@@ -311,34 +279,6 @@ export default function CotacaoGruposHistorico() {
             )})}
           </section>
         )}
-
-        <Dialog open={limpezaHistoricoAberta} onOpenChange={setLimpezaHistoricoAberta}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Limpar histórico?</DialogTitle>
-              <DialogDescription>
-                Ao confirmar, todas as cotações finalizadas serão removidas do Histórico e os vínculos delas voltarão para a
-                pré-visualização.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setLimpezaHistoricoAberta(false)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleLimparHistorico}
-                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 transition"
-              >
-                Confirmar limpeza
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
 
         <Dialog
           open={detalheAberto}

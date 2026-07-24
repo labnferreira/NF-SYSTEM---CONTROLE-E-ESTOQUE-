@@ -168,8 +168,25 @@ export default function AppLayout() {
                   <SidebarMenuButton
                     asChild
                     isActive={active}
-                    tooltip={item.label}
                     size="lg"
+                    tooltip={{
+                      hidden: false,
+                      side: 'right',
+                      align: 'center',
+                      sideOffset: 10,
+                      className:
+                        'max-w-[230px] rounded-xl border border-[#DCE5FF] bg-[#4169E1] px-3 py-2 text-white shadow-lg',
+                      children: (
+                        <>
+                          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/75">
+                            {item.label}
+                          </div>
+                          <div className="mt-1 text-xs leading-5 text-white/95">
+                            {moduleDescriptions[item.key] || 'Acesso rápido ao fluxo operacional.'}
+                          </div>
+                        </>
+                      ),
+                    }}
                     className="rounded-xl px-3 text-gray-600 hover:text-gray-900 data-[active=true]:bg-[#EEF2FF] data-[active=true]:text-[#3558C8] data-[active=true]:shadow-sm"
                   >
                     <Link
@@ -184,10 +201,7 @@ export default function AppLayout() {
                       <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F5F7FB] text-[#3558C8]">
                         <Icon path={item.iconPath} />
                       </span>
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium">{item.label}</span>
-                        <span className="truncate text-[11px] text-gray-400">{moduleDescriptions[item.key] || 'Acessar módulo'}</span>
-                      </span>
+                      <span className="truncate font-medium">{item.label}</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

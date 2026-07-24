@@ -215,26 +215,8 @@ const recalcularValorTotal = (quantidade: string, valorUnitario: string, valorAt
   return formatarValorTotalCotacao(quantidadeNumero * valorUnitarioNumero);
 };
 
-const obterNomeFornecedorPorArquivo = (fileName: string) => {
-  const base = String(fileName || '')
-    .replace(/\.pdf$/i, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return base || 'Fornecedor não informado';
-};
-
 const obterRotuloSlot = (slot: Pick<PdfComparacaoSlot, 'nome' | 'fornecedorVinculadoNome'>) =>
   String(slot.fornecedorVinculadoNome || '').trim() || slot.nome;
-
-const normalizarIdentificador = (value: string) =>
-  String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^\w]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
 
 export default function CotacaoFinal() {
   const navigate = useNavigate();
@@ -885,6 +867,13 @@ export default function CotacaoFinal() {
       return;
     }
 
+    const fornecedorNome = String(slotSelecionado.fornecedorVinculadoNome || '').trim();
+    const fornecedorId = String(slotSelecionado.fornecedorVinculadoId || '').trim();
+    if (!fornecedorNome || !fornecedorId) {
+      setErro('Vincule o fornecedor do pedido antes de gerar a cotação final.');
+      return;
+    }
+
     const itensSelecionados = slotSelecionado.itensExtraidos.filter((item) => item.selecionado);
     if (itensSelecionados.length === 0) {
       setErro('Selecione ao menos um item para montar o PDF da cotação final.');
@@ -895,7 +884,6 @@ export default function CotacaoFinal() {
       setErro(null);
       setPdfTabelaAtivoId(slotSelecionado.id);
       setGerandoPdfFinalId(slotSelecionado.id);
-      const fornecedorNome = String(slotSelecionado.fornecedorVinculadoNome || '').trim() || obterNomeFornecedorPorArquivo(slotSelecionado.arquivo.name);
       const titulo = `Pedidos - ${obterRotuloSlot(slotSelecionado)}`;
       const pdfGerado = await gerarPdfCotacaoFinalSelecionada({
         titulo,
@@ -907,7 +895,7 @@ export default function CotacaoFinal() {
 
       const registroFinal = salvarOuAtualizarCotacaoFinalPdf({
         nome: `${cotacaoVinculada.nome} - ${slotSelecionado.nome} - ${fornecedorNome}`,
-        fornecedorId: normalizarIdentificador(fornecedorNome) || `fornecedor-${slotSelecionado.id}`,
+        fornecedorId,
         fornecedorNome,
         cotacaoPdfId: cotacaoVinculada.id,
         cotacaoPdfNome: cotacaoVinculada.nome,

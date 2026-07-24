@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
-import { ArrowLeft, Building2, LayoutDashboard, Users } from 'lucide-react';
+import { ArrowLeft, History, LayoutDashboard } from 'lucide-react';
 import { AmostrasUser } from '../utils/amostrasApi';
+import { registerNavigationVisit } from '../utils/appNavigationStats';
 import { getSession } from '../utils/session';
 import { resolverCapacidadesAmostras } from '../utils/amostrasPermissoes';
 
@@ -12,8 +14,7 @@ type Props = {
 
 const navItems = [
   { key: 'dashboard', to: '/app/amostras', label: 'Dashboard', icon: LayoutDashboard },
-  { key: 'unidades', to: '/app/amostras/unidades', label: 'Unidades', icon: Building2 },
-  { key: 'usuarios', to: '/app/amostras/usuarios', label: 'Usuários', icon: Users },
+  { key: 'historico', to: '/app/amostras/historico', label: 'Histórico de envios', icon: History },
 ];
 
 export default function AmostrasShell({ title, user, children }: Props) {
@@ -29,8 +30,22 @@ export default function AmostrasShell({ title, user, children }: Props) {
       ...item,
       to: withContext(item.to),
     }));
+  const currentNavItem =
+    visibleNavItems.find((item) => location.pathname === item.to.split('?')[0]) ||
+    visibleNavItems.find((item) => location.pathname.startsWith(item.to.split('?')[0])) ||
+    null;
   const voltarParaDashboard = fromUnidadeSlug ? `/dashboard-unidade/${encodeURIComponent(fromUnidadeSlug)}` : '/app';
   const voltarParaDashboardLabel = fromUnidadeSlug ? 'Voltar ao dashboard da unidade' : 'Voltar ao dashboard';
+
+  useEffect(() => {
+    if (!currentNavItem) return;
+    const pathBase = currentNavItem.to.split('?')[0];
+    registerNavigationVisit({
+      key: 'amostras',
+      label: 'Amostras',
+      path: pathBase,
+    });
+  }, [currentNavItem]);
 
   return (
     <div className="min-h-[calc(100vh-140px)] bg-zinc-50">
@@ -62,14 +77,6 @@ export default function AmostrasShell({ title, user, children }: Props) {
                 </Link>
               );
             })}
-          </div>
-
-          <div className="px-4 pb-4">
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Telas liberadas</div>
-              <div className="mt-2 text-sm font-medium text-zinc-900">{visibleNavItems.map((item) => item.label).join(' • ')}</div>
-              <div className="mt-1 text-xs text-zinc-500">{capacidades.resumoPermissoes}</div>
-            </div>
           </div>
 
           <div className="p-4 border-t border-zinc-200 mt-2">

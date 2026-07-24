@@ -105,13 +105,21 @@ export default function Login() {
 
         {/* Logo + Título */}
         <div className="text-center">
-          <div className="w-14 h-14 bg-[#4169E1] rounded-xl mx-auto mb-4 flex items-center justify-center shadow-md">
-            <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+          <div className="relative mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-[24px] bg-gradient-to-br from-[#1E4ED8] via-[#4169E1] to-[#7AA2FF] shadow-[0_16px_32px_rgba(65,105,225,0.28)] ring-1 ring-white/60">
+            <div className="absolute inset-[7px] rounded-[20px] border border-white/18 bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.22),_transparent_55%)]" />
+            <svg className="relative h-10 w-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M6.75 7.75h10.5a1.5 1.5 0 011.5 1.5v7a2 2 0 01-2 2h-9.5a2 2 0 01-2-2v-7a1.5 1.5 0 011.5-1.5z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M9 7.75V6.5A2.5 2.5 0 0111.5 4h1A2.5 2.5 0 0115 6.5v1.25" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M8.5 12h7" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M9.25 15h3.5" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M15.25 14.25l1.25 1.25 2.25-2.75" />
             </svg>
+            <div className="absolute -right-1.5 -top-1.5 flex h-7 min-w-7 items-center justify-center rounded-full border border-white/70 bg-white px-1.5 text-[10px] font-semibold tracking-[0.18em] text-[#3558C8] shadow-sm">
+              NF
+            </div>
           </div>
-          <h1 className="text-gray-900">CircleLABs</h1>
-          <p className="text-gray-400 mt-1 text-sm">Operações laboratoriais com unidades dinâmicas</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-gray-900">NF System - Controle e Estoque</h1>
+          <p className="mt-1 text-sm text-gray-500">Controle inteligente de estoque, entradas e operação em um só lugar.</p>
         </div>
 
         {/* Card de login */}

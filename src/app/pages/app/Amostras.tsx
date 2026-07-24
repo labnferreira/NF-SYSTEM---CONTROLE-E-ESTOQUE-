@@ -1,18 +1,16 @@
 import { jsPDF } from 'jspdf';
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AmostrasDiscrepancy,
   AmostrasSampleBatchCreate,
   AmostrasSampleEvent,
-  AmostrasSendDateCount,
   AmostrasUnit,
   AmostrasUser,
   amostrasCreateBatch,
   amostrasListDiscrepancies,
   amostrasListEvents,
-  amostrasListSendDates,
   amostrasListUnits,
   amostrasMe,
 } from '../../utils/amostrasApi';
@@ -37,11 +35,15 @@ const formatDateBr = (iso: string) => {
   return `${m[3]}/${m[2]}/${m[1]}`;
 };
 
+const serializarStatusCaixa = (
+  envio: '' | 'sent' | 'not_sent',
+  recebimento: '' | 'received' | 'not_received',
+) => [envio, recebimento].filter(Boolean).join('|') || null;
+
 export default function Amostras() {
   const navigate = useNavigate();
   const session = getSession();
   const [user, setUser] = useState<AmostrasUser | null>(null);
-  const isUnidade = String(user?.role || '') === 'unidade';
 
   const [loading, setLoading] = useState(false);
   const [registering, setRegistering] = useState(false);
@@ -49,13 +51,11 @@ export default function Amostras() {
   const [error, setError] = useState<string | null>(null);
 
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
-  const [sendDates, setSendDates] = useState<AmostrasSendDateCount[]>([]);
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
 
   const [registerUnitId, setRegisterUnitId] = useState<string | ''>('');
-  const [boxStatus, setBoxStatus] = useState<
-    '' | 'sent' | 'received' | 'not_sent' | 'not_received'
-  >('');
+  const [boxStatusEnvio, setBoxStatusEnvio] = useState<'' | 'sent' | 'not_sent'>('');
+  const [boxStatusRecebimento, setBoxStatusRecebimento] = useState<'' | 'received' | 'not_received'>('');
   const [barcodesText, setBarcodesText] = useState('');
 
   const [startDate, setStartDate] = useState(isoFirstDayOfMonth());
@@ -88,9 +88,8 @@ export default function Amostras() {
 
   const refreshBase = async () => {
     const me = await amostrasMe();
-    const [unitsData, datesData, eventsData] = await Promise.all([
+    const [unitsData, eventsData] = await Promise.all([
       amostrasListUnits(),
-      amostrasListSendDates(),
       amostrasListEvents({ end_date: isoToday() }),
     ]);
     setUser(me);
@@ -98,7 +97,6 @@ export default function Amostras() {
     const unidadeDoUsuario = me?.unit_id ? unitsArray.find((unit) => String(unit.id) === String(me.unit_id)) : null;
     const unitsVisiveis = String(me?.role || '') === 'unidade' && unidadeDoUsuario ? [unidadeDoUsuario] : unitsArray;
     setUnits(unitsVisiveis);
-    setSendDates(Array.isArray(datesData) ? datesData : []);
     setEvents(Array.isArray(eventsData) ? eventsData : []);
     if (String(me?.role || '') === 'unidade' && me?.unit_id) {
       setRegisterUnitId(String(me.unit_id));
@@ -156,10 +154,12 @@ export default function Amostras() {
         unit_id: String(registerUnitId),
         event_type: 'sent',
         barcodes: parsedBarcodes,
-        box_status: boxStatus || null,
+        box_status: serializarStatusCaixa(boxStatusEnvio, boxStatusRecebimento),
       };
       await amostrasCreateBatch(payload);
       setBarcodesText('');
+      setBoxStatusEnvio('');
+      setBoxStatusRecebimento('');
       await refreshAll();
     } catch (e) {
       setError(String(e));
@@ -298,42 +298,12 @@ export default function Amostras() {
     );
   }
 
-  const historico = sendDates.slice(0, 10);
   const lastEvents = events.slice(0, 10);
   const capacidades = resolverCapacidadesAmostras(session, user);
 
   return (
     <AmostrasShell title="Dashboard" user={user}>
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 shadow-sm">{error}</div> : null}
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Perfil atual</p>
-          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.perfilLabel}</p>
-          <p className="mt-1 text-sm text-zinc-500">{capacidades.escopoLabel}</p>
-        </div>
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Permissão em amostras</p>
-          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.resumoPermissoes}</p>
-          <p className="mt-1 text-sm text-zinc-500">{capacidades.descricaoPerfil}</p>
-        </div>
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Telas disponíveis</p>
-          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.telasDisponiveis.length}</p>
-          <p className="mt-1 text-sm text-zinc-500">{capacidades.telasDisponiveis.join(' • ')}</p>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-        <div className="text-sm font-semibold text-zinc-900">Responsabilidades do perfil</div>
-        <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
-          {capacidades.responsabilidades.map((item) => (
-            <div key={item} className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
-              {item}
-            </div>
-          ))}
-        </div>
-      </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
         <div className="rounded-xl bg-white p-6 shadow-sm border border-zinc-200">
@@ -361,17 +331,27 @@ export default function Amostras() {
                 ) : null}
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-zinc-600">Status da Caixa</label>
+                <label className="text-xs font-medium text-zinc-600">Status de envio da caixa</label>
                 <select
-                  value={boxStatus}
-                  onChange={(e) => setBoxStatus(e.target.value as any)}
+                  value={boxStatusEnvio}
+                  onChange={(e) => setBoxStatusEnvio(e.target.value as '' | 'sent' | 'not_sent')}
                   className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
                 >
                   <option value="">Selecione...</option>
-                  <option value="sent">CAIXA</option>
-                  <option value="not_sent">CAIXA NÃO ENVIADO</option>
-                  <option value="received">RECEBIDA</option>
-                  <option value="not_received">NÃO RECEBIDA</option>
+                  <option value="sent">Caixa enviado</option>
+                  <option value="not_sent">Caixa não enviado</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Controle de fluxo de recebimento</label>
+                <select
+                  value={boxStatusRecebimento}
+                  onChange={(e) => setBoxStatusRecebimento(e.target.value as '' | 'received' | 'not_received')}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  <option value="received">Recebido</option>
+                  <option value="not_received">Não recebido</option>
                 </select>
               </div>
             </div>
@@ -451,30 +431,6 @@ export default function Amostras() {
             {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
             {!capacidades.podeExportarDiscrepancias ? 'Exportação disponível na matriz' : 'Exportar Relatório PDF'}
           </button>
-        </div>
-      </div>
-
-      <div className="rounded-xl bg-white p-6 shadow-sm border border-zinc-200">
-        <div className="flex items-center justify-between">
-          <div className="text-sm font-semibold text-zinc-900">Histórico de Envios</div>
-          <button
-            type="button"
-            onClick={() => refreshAll()}
-            disabled={loading}
-            className="flex items-center justify-center rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-            Atualizar
-          </button>
-        </div>
-        <div className="mt-4 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
-          {historico.map((d) => (
-            <div key={d.send_date} className="rounded-lg border border-zinc-200 px-3 py-3 text-center">
-              <div className="text-sm font-semibold text-zinc-900">{d.send_date}</div>
-              <div className="text-xs text-zinc-500 mt-1">{d.count} itens</div>
-            </div>
-          ))}
-          {historico.length === 0 ? <div className="text-sm text-zinc-500">Nenhuma data encontrada.</div> : null}
         </div>
       </div>
 
