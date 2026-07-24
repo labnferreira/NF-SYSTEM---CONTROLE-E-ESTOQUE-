@@ -143,18 +143,11 @@ export default function AppLayout() {
                   <div className="mt-1 text-xs text-white/80">{LAB_INFO.nome}</div>
                 </div>
               </div>
-              <div className="mt-4 rounded-xl border border-white/15 bg-white/10 px-3 py-3">
-                <div className="text-[11px] uppercase tracking-[0.12em] text-white/70">Perfil ativo</div>
-                <div className="mt-1 text-sm font-semibold">{roleName}</div>
-                <div className="mt-1 text-xs text-white/80">
-                  Fluxo preparado para acompanhar a rotina com clareza e agilidade.
-                </div>
-              </div>
             </div>
           </div>
         </SidebarHeader>
 
-        <SidebarContent className="px-2">
+        <SidebarContent className="px-3 pl-4">
           <div className="px-2 pb-2">
             <div className="rounded-xl border border-[#E5E8F0] bg-white/90 px-3 py-2">
               <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Área atual</div>

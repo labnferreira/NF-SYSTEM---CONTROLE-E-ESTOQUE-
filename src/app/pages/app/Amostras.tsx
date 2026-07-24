@@ -18,6 +18,8 @@ import {
 } from '../../utils/amostrasApi';
 import { useNavigate } from 'react-router';
 import { setSession } from '../../utils/session';
+import { getSession } from '../../utils/session';
+import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
 
 const isoToday = () => new Date().toISOString().slice(0, 10);
 
@@ -37,6 +39,7 @@ const formatDateBr = (iso: string) => {
 
 export default function Amostras() {
   const navigate = useNavigate();
+  const session = getSession();
   const [user, setUser] = useState<AmostrasUser | null>(null);
   const isUnidade = String(user?.role || '') === 'unidade';
 
@@ -297,10 +300,40 @@ export default function Amostras() {
 
   const historico = sendDates.slice(0, 10);
   const lastEvents = events.slice(0, 10);
+  const capacidades = resolverCapacidadesAmostras(session, user);
 
   return (
     <AmostrasShell title="Dashboard" user={user}>
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 shadow-sm">{error}</div> : null}
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Perfil atual</p>
+          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.perfilLabel}</p>
+          <p className="mt-1 text-sm text-zinc-500">{capacidades.escopoLabel}</p>
+        </div>
+        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Permissão em amostras</p>
+          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.resumoPermissoes}</p>
+          <p className="mt-1 text-sm text-zinc-500">{capacidades.descricaoPerfil}</p>
+        </div>
+        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Telas disponíveis</p>
+          <p className="mt-2 text-lg font-semibold text-zinc-900">{capacidades.telasDisponiveis.length}</p>
+          <p className="mt-1 text-sm text-zinc-500">{capacidades.telasDisponiveis.join(' • ')}</p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+        <div className="text-sm font-semibold text-zinc-900">Responsabilidades do perfil</div>
+        <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+          {capacidades.responsabilidades.map((item) => (
+            <div key={item} className="rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
+              {item}
+            </div>
+          ))}
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
         <div className="rounded-xl bg-white p-6 shadow-sm border border-zinc-200">
@@ -313,8 +346,8 @@ export default function Amostras() {
                 <label className="text-xs font-medium text-zinc-600">Unidade</label>
                 <select
                   value={registerUnitId}
-                  onChange={(e) => setRegisterUnitId(e.target.value ? Number(e.target.value) : '')}
-                  disabled={isUnidade}
+                  onChange={(e) => setRegisterUnitId(e.target.value)}
+                  disabled={!capacidades.podeSelecionarOutraUnidade}
                   className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
                 >
                   {units.map((u) => (
@@ -323,6 +356,9 @@ export default function Amostras() {
                     </option>
                   ))}
                 </select>
+                {!capacidades.podeSelecionarOutraUnidade ? (
+                  <p className="text-xs text-zinc-500">A unidade fica travada no perfil operacional vinculado ao usuário.</p>
+                ) : null}
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium text-zinc-600">Status da Caixa</label>
@@ -409,11 +445,11 @@ export default function Amostras() {
           <button
             type="button"
             onClick={exportDiscrepanciesPdf}
-            disabled={exporting || isUnidade}
+            disabled={exporting || !capacidades.podeExportarDiscrepancias}
             className="mt-6 w-full flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-zinc-900 hover:bg-zinc-50 disabled:opacity-60 transition-all"
           >
             {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            {isUnidade ? 'Exportação disponível na matriz' : 'Exportar Relatório PDF'}
+            {!capacidades.podeExportarDiscrepancias ? 'Exportação disponível na matriz' : 'Exportar Relatório PDF'}
           </button>
         </div>
       </div>
