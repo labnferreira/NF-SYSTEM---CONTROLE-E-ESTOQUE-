@@ -448,8 +448,6 @@ export default function CotacaoFinal() {
                 ...slot,
                 arquivo: null,
                 dataUrl: null,
-                fornecedorVinculadoId: '',
-                fornecedorVinculadoNome: '',
                 itensExtraidos: [],
               }
             : slot,
@@ -466,8 +464,6 @@ export default function CotacaoFinal() {
                 ...slot,
                 arquivo: file,
                 dataUrl,
-                fornecedorVinculadoId: '',
-                fornecedorVinculadoNome: '',
                 itensExtraidos: [],
               }
             : slot,
@@ -484,8 +480,6 @@ export default function CotacaoFinal() {
                 ...slot,
                 arquivo: null,
                 dataUrl: null,
-                fornecedorVinculadoId: '',
-                fornecedorVinculadoNome: '',
                 itensExtraidos: [],
               }
             : slot,
@@ -500,12 +494,6 @@ export default function CotacaoFinal() {
   };
 
   const handleAbrirVinculoFornecedor = async (slotId: number) => {
-    const slotSelecionado = pdfSlots.find((slot) => slot.id === slotId) || null;
-    if (!slotSelecionado?.arquivo) {
-      setErro('Carregue um PDF do fornecedor antes de vincular o fornecedor.');
-      return;
-    }
-
     setErro(null);
     const fornecedores = await carregarFornecedoresDisponiveis();
     if (fornecedores === null) return;
@@ -1104,9 +1092,9 @@ export default function CotacaoFinal() {
         <div className="grid grid-cols-1 xl:grid-cols-[0.42fr_1fr] gap-6 items-start">
           <section className="bg-white border border-[#E5E8F0] rounded-xl p-6">
             <div>
-              <h2 className="text-base font-semibold text-gray-900">Arquivos PDF</h2>
+              <h2 className="text-base font-semibold text-gray-900">Arquivos da cotação</h2>
               <p className="text-sm text-gray-500 mt-1">
-                Mantenha o pedido principal e adicione até mais 2 arquivos para comparação.
+                Vincule a cotação, escolha o fornecedor e adicione até mais 2 arquivos para comparação.
               </p>
             </div>
 
@@ -1178,18 +1166,9 @@ export default function CotacaoFinal() {
                     <button
                       type="button"
                       onClick={() => void handleAbrirVinculoFornecedor(slot.id)}
-                      disabled={!slot.arquivo}
-                      className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#3558C8] transition hover:bg-[#E0E7FF]"
                     >
                       Vincular fornecedor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPdfPendenteDownloadId(slot.id)}
-                      disabled={!slotPodeBaixarPdfFinal(slot) || gerandoPdfFinalId === slot.id}
-                      className="rounded-xl bg-[#4169E1] px-3 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-[#3558C8] disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {gerandoPdfFinalId === slot.id ? 'Gerando PDF final...' : 'Baixar PDF final'}
                     </button>
                     <button
                       type="button"
@@ -1285,7 +1264,7 @@ export default function CotacaoFinal() {
                 <button
                   type="button"
                   onClick={() => handleAdicionarItemManual(slotTabelaAtivo?.id || 0)}
-                  disabled={!slotTabelaAtivo?.arquivo}
+                  disabled={!slotTabelaAtivo}
                   className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   Adicionar item manual
@@ -1648,7 +1627,7 @@ export default function CotacaoFinal() {
             <DialogHeader>
               <DialogTitle>Vincular fornecedor</DialogTitle>
               <DialogDescription>
-                Selecione um fornecedor cadastrado para associar ao PDF atual. Se não existir cadastro, use a tela de fornecedores.
+                Selecione um fornecedor cadastrado para associar a este slot da cotação. Se não existir cadastro, use a tela de fornecedores.
               </DialogDescription>
             </DialogHeader>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import CotacaoFlowGuide from '../../components/CotacaoFlowGuide';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
@@ -25,7 +25,6 @@ import {
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, type EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
-import { gerarBackupCotacao, importarBackupCotacao, resumirBackupCotacao, type CotacaoBackupPayload } from '../../utils/cotacaoBackup';
 
 const lerSubgruposSalvos = (): CotacaoSubgrupo[] => {
   try {
@@ -84,10 +83,6 @@ export default function CotacaoBibliotecaPdfs() {
   const [erroGruposDisponiveis, setErroGruposDisponiveis] = useState<string | null>(null);
   const [grupoIdsAdicionar, setGrupoIdsAdicionar] = useState<string[]>([]);
   const [termoPesquisaGrupo, setTermoPesquisaGrupo] = useState('');
-  const [backupAberto, setBackupAberto] = useState(false);
-  const [backupResumo, setBackupResumo] = useState<ReturnType<typeof resumirBackupCotacao> | null>(null);
-  const [backupErro, setBackupErro] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pdfsPendentes = pdfs.filter((pdf) => (pdf.status || 'pendente') === 'pendente').length;
   const pdfsVisiveis = pdfs.filter((pdf) => !pdf.cotacaoFinalVinculada && (pdf.status || 'pendente') === 'pendente');
   const proximaAcaoBiblioteca =
@@ -101,18 +96,6 @@ export default function CotacaoBibliotecaPdfs() {
     setPdfs(listarCotacaoPdfBiblioteca());
     setSubgruposDisponiveis(lerSubgruposSalvos());
   }, []);
-
-  useEffect(() => {
-    if (!backupAberto) return;
-    try {
-      const payload = gerarBackupCotacao();
-      setBackupResumo(resumirBackupCotacao(payload));
-      setBackupErro(null);
-    } catch (error) {
-      setBackupResumo(null);
-      setBackupErro(error instanceof Error ? error.message : 'Não foi possível preparar o resumo do backup.');
-    }
-  }, [backupAberto]);
 
   useEffect(() => {
     const state = (location.state as { cadastrarAtuais?: boolean } | null) || null;
@@ -215,52 +198,6 @@ export default function CotacaoBibliotecaPdfs() {
     fecharModalAdicionarGrupos();
   };
 
-  const baixarBackup = () => {
-    try {
-      const payload = gerarBackupCotacao();
-      const summary = resumirBackupCotacao(payload);
-      const stamp = String(summary.createdAt || new Date().toISOString())
-        .replace(/[:.]/g, '-')
-        .replace('T', '_')
-        .replace('Z', '');
-      const fileName = `cotacao-backup-${summary.scope}-${stamp}.json`;
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      a.click();
-      URL.revokeObjectURL(url);
-      setFeedback('Backup exportado com sucesso.');
-      setBackupErro(null);
-    } catch (error) {
-      setBackupErro(error instanceof Error ? error.message : 'Não foi possível exportar o backup agora.');
-    }
-  };
-
-  const handleImportarBackup = async (file: File) => {
-    try {
-      const raw = await file.text();
-      const parsed = JSON.parse(raw) as CotacaoBackupPayload;
-      if (!parsed || parsed.version !== 1 || typeof parsed.scope !== 'string') {
-        throw new Error('Arquivo de backup inválido ou versão incompatível.');
-      }
-      const result = importarBackupCotacao(parsed, { merge: true, restoreSession: false });
-      if (!result.ok) {
-        throw new Error(result.error);
-      }
-      setPdfs(listarCotacaoPdfBiblioteca());
-      setFeedback('Backup importado com sucesso.');
-      setBackupErro(null);
-    } catch (error) {
-      setBackupErro(error instanceof Error ? error.message : 'Não foi possível importar este backup.');
-    } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#F5F7FB]">
       <header className="bg-white border-b border-[#E5E8F0]">
@@ -316,21 +253,10 @@ export default function CotacaoBibliotecaPdfs() {
 
         <section className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-[#E5E8F0]">
-            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-gray-900">Pré-visualização</h2>
-                <p className="text-sm text-gray-500 mt-1">
-                  Cada COTAÇÃO cadastrada fica salvo aqui com acesso rápido para abrir, revisar e gerar novamente.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBackupAberto(true)}
-                className="self-start rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
-              >
-                Backup do /cotacao
-              </button>
-            </div>
+            <h2 className="text-base font-semibold text-gray-900">Pré-visualização</h2>
+            <p className="text-sm text-gray-500 mt-1">
+              Cada COTAÇÃO cadastrada fica salvo aqui com acesso rápido para abrir, revisar e gerar novamente.
+            </p>
           </div>
 
           {loadingCriacao ? (
@@ -550,73 +476,6 @@ export default function CotacaoBibliotecaPdfs() {
           </DialogContent>
         </Dialog>
 
-        <Dialog open={backupAberto} onOpenChange={setBackupAberto}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Backup do /cotacao</DialogTitle>
-              <DialogDescription>
-                Exporta e importa os dados locais desta matriz (pré-visualização, histórico/pedidos e numeradores locais). Não altera o Supabase.
-              </DialogDescription>
-            </DialogHeader>
-
-            {backupErro ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{backupErro}</div>
-            ) : null}
-
-            {backupResumo ? (
-              <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] p-4 text-sm text-gray-700">
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Escopo</p>
-                    <p className="mt-1 font-semibold text-gray-900">{backupResumo.scope}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Chaves locais</p>
-                    <p className="mt-1 font-semibold text-gray-900">{backupResumo.localKeys}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Tamanho</p>
-                    <p className="mt-1 font-semibold text-gray-900">{(backupResumo.bytes / 1024).toFixed(1)} KB</p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="text-sm text-gray-500">Preparando resumo do backup...</div>
-            )}
-
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              Se o navegador for limpo/reinstalado, esses dados podem sumir. O backup garante restauração rápida.
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleImportarBackup(file);
-              }}
-            />
-
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Importar backup
-              </button>
-              <button
-                type="button"
-                onClick={baixarBackup}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition"
-              >
-                Exportar backup
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </div>
     </div>
   );

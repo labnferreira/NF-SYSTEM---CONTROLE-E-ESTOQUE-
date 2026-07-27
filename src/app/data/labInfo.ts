@@ -7,9 +7,9 @@ export const LAB_INFO = {
     observacao: 'Convênios aceitos em todas as unidades',
   },
   contato: {
-    telefone: '(83) 98767-7807',
+    telefone: '(83) 99847-8952',
     email: 'laboratorio_bioanalise@hotmail.com',
-    whatsappUrl: 'https://api.whatsapp.com/send/?phone=5583998475982&text&type=phone_number&app_absent=0',
+    whatsappUrl: 'https://api.whatsapp.com/send/?phone=5583998478952&text&type=phone_number&app_absent=0',
   },
   endereco: {
     logradouro: 'Rua Peregrino Filho, 215',
