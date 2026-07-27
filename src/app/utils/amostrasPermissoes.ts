@@ -10,6 +10,7 @@ export type AmostrasCapacidades = {
   escopoLabel: string;
   descricaoPerfil: string;
   podeRegistrarAmostras: boolean;
+  podeControlarRecebimento: boolean;
   podeSelecionarOutraUnidade: boolean;
   podeExportarDiscrepancias: boolean;
   podeVerUnidades: boolean;
@@ -57,6 +58,7 @@ export const resolverCapacidadesAmostras = (
       escopoLabel: 'Opera apenas a unidade vinculada',
       descricaoPerfil: 'Consulta o próprio fluxo de amostras e registra movimentações da unidade atual.',
       podeRegistrarAmostras: true,
+      podeControlarRecebimento: false,
       podeSelecionarOutraUnidade: false,
       podeExportarDiscrepancias: false,
       podeVerUnidades: false,
@@ -65,7 +67,7 @@ export const resolverCapacidadesAmostras = (
       permissoesModulo,
       resumoPermissoes: 'Registro operacional da própria unidade',
       responsabilidades: [
-        'Registrar envios e recebimentos da unidade vinculada',
+        'Registrar envios da unidade vinculada',
         'Acompanhar apenas eventos e discrepâncias do próprio posto',
         'Sem acesso à administração global do módulo',
       ],
@@ -80,6 +82,7 @@ export const resolverCapacidadesAmostras = (
     escopoLabel: 'Acompanha e configura toda a operação',
     descricaoPerfil: 'Visualiza todas as unidades, consolida discrepâncias e administra usuários e permissões do módulo.',
     podeRegistrarAmostras: Boolean(permissoesModulo.read || permissoesModulo.write || podeGerenciarUsuarios),
+    podeControlarRecebimento: true,
     podeSelecionarOutraUnidade: true,
     podeExportarDiscrepancias: true,
     podeVerUnidades: true,

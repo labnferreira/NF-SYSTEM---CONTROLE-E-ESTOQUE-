@@ -508,52 +508,54 @@ export default function AmostrasHistorico() {
           </div>
         </div>
 
-        <div className="mt-5 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-            <ClipboardCheck className="h-4 w-4 text-[#4F46E5]" />
-            Registro de Recebimento
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[240px_1fr]">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Unidade</label>
-              <select
-                value={selectedUnitId}
-                onChange={(e) => setSelectedUnitId(e.target.value)}
-                disabled={String(user.role || '').trim().toLowerCase() === 'unidade'}
-                className="w-full rounded-xl border border-[#6366F1] bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:ring-2 focus:ring-[#6366F1]/20"
-              >
-                {units.map((unit) => (
-                  <option key={unit.id} value={unit.id}>
-                    {unit.name}
-                  </option>
-                ))}
-              </select>
+        {capacidades.podeControlarRecebimento ? (
+          <div className="mt-5 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-sm">
+            <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+              <ClipboardCheck className="h-4 w-4 text-[#4F46E5]" />
+              Registro de Recebimento
             </div>
 
-            <div className="space-y-3">
-              <label className="text-xs font-medium text-zinc-600">Códigos Recebidos</label>
-              <textarea
-                value={receivedCodesText}
-                onChange={(e) => setReceivedCodesText(e.target.value)}
-                placeholder="Cole ou escaneie os códigos recebidos aqui (um por linha)..."
-                className="min-h-[92px] w-full rounded-xl border border-[#D1D5DB] px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:border-[#6366F1] focus:ring-1 focus:ring-[#6366F1]"
-              />
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-xs text-zinc-500">{codigosRecebidos.length} código(s) preparado(s) para conferência.</div>
-                <button
-                  type="button"
-                  onClick={registrarRecebidos}
-                  disabled={registeringReceived || !selectedUnitId || codigosRecebidos.length === 0}
-                  className="inline-flex min-w-[220px] items-center justify-center rounded-lg bg-[#635BFF] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#5548F3] disabled:cursor-not-allowed disabled:opacity-60"
+            <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[240px_1fr]">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Unidade</label>
+                <select
+                  value={selectedUnitId}
+                  onChange={(e) => setSelectedUnitId(e.target.value)}
+                  disabled={String(user.role || '').trim().toLowerCase() === 'unidade'}
+                  className="w-full rounded-xl border border-[#6366F1] bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:ring-2 focus:ring-[#6366F1]/20"
                 >
-                  {registeringReceived ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Registrar Recebidos
-                </button>
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-3">
+                <label className="text-xs font-medium text-zinc-600">Códigos Recebidos</label>
+                <textarea
+                  value={receivedCodesText}
+                  onChange={(e) => setReceivedCodesText(e.target.value)}
+                  placeholder="Cole ou escaneie os códigos recebidos aqui (um por linha)..."
+                  className="min-h-[92px] w-full rounded-xl border border-[#D1D5DB] px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:border-[#6366F1] focus:ring-1 focus:ring-[#6366F1]"
+                />
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="text-xs text-zinc-500">{codigosRecebidos.length} código(s) preparado(s) para conferência.</div>
+                  <button
+                    type="button"
+                    onClick={registrarRecebidos}
+                    disabled={registeringReceived || !selectedUnitId || codigosRecebidos.length === 0}
+                    className="inline-flex min-w-[220px] items-center justify-center rounded-lg bg-[#635BFF] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#5548F3] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {registeringReceived ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Registrar Recebidos
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        ) : null}
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
@@ -610,15 +612,17 @@ export default function AmostrasHistorico() {
                       </td>
                       <td className="px-5 py-4">
                         <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => adicionarCodigoAoRascunho(linha.barcode)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#C7D2FE] bg-white text-[#4F46E5] transition hover:bg-[#EEF2FF]"
-                            title="Adicionar código ao recebimento"
-                            aria-label={`Adicionar código ${linha.barcode} ao recebimento`}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
+                          {capacidades.podeControlarRecebimento ? (
+                            <button
+                              type="button"
+                              onClick={() => adicionarCodigoAoRascunho(linha.barcode)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#C7D2FE] bg-white text-[#4F46E5] transition hover:bg-[#EEF2FF]"
+                              title="Adicionar código ao recebimento"
+                              aria-label={`Adicionar código ${linha.barcode} ao recebimento`}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() =>

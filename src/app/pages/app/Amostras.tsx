@@ -377,18 +377,20 @@ export default function Amostras() {
                   <option value="not_sent">Caixa não enviado</option>
                 </select>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-zinc-600">Controle de fluxo de recebimento</label>
-                <select
-                  value={boxStatusRecebimento}
-                  onChange={(e) => setBoxStatusRecebimento(e.target.value as '' | 'received' | 'not_received')}
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
-                >
-                  <option value="">Selecione...</option>
-                  <option value="received">Recebido</option>
-                  <option value="not_received">Não recebido</option>
-                </select>
-              </div>
+              {capacidades.podeControlarRecebimento ? (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-zinc-600">Controle de fluxo de recebimento</label>
+                  <select
+                    value={boxStatusRecebimento}
+                    onChange={(e) => setBoxStatusRecebimento(e.target.value as '' | 'received' | 'not_received')}
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                  >
+                    <option value="">Selecione...</option>
+                    <option value="received">Recebido</option>
+                    <option value="not_received">Não recebido</option>
+                  </select>
+                </div>
+              ) : null}
             </div>
             <div className="space-y-2">
               <label className="text-xs font-medium text-zinc-600">Códigos de barras</label>
