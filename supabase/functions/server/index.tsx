@@ -2505,6 +2505,45 @@ app.post("/make-server-6f68749b/amostras/samples/batch", async (c) => {
   }
 });
 
+app.delete("/make-server-6f68749b/amostras/samples", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "unidade"]);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const { unidade } = await getAmostrasActorContext(actor, store);
+    const unit_id = actor?.role === "unidade" && unidade?.id
+      ? String(unidade.id)
+      : String(body?.unit_id || "").trim();
+    const barcode = String(body?.barcode || "").trim();
+    const send_date = String(body?.send_date || "").trim();
+
+    if (!unit_id) return c.json({ error: "unit_id obrigatório." }, 400);
+    if (!barcode) return c.json({ error: "barcode obrigatório." }, 400);
+    if (!send_date) return c.json({ error: "send_date obrigatório." }, 400);
+
+    const events = await listAmostrasEvents(store);
+    const matches = events.filter((event: any) => {
+      const eventUnitId = String(event?.unit_id || "").trim();
+      const eventBarcode = String(event?.barcode || "").trim();
+      const ts = String(event?.event_timestamp || "").trim();
+      const eventDay = String(event?.send_date || "").trim() || (ts ? ts.slice(0, 10) : "");
+      return eventUnitId === unit_id && eventBarcode === barcode && eventDay === send_date;
+    });
+
+    if (!matches.length) return c.json({ deleted: 0 });
+
+    await Promise.all(
+      matches.map((event: any) => store.del(amostrasEventKey(String(event?.id || ""))))
+    );
+
+    return c.json({ deleted: matches.length });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
 type FinanceiroCatalogos = {
   custo: string[];
   fonte_financeira: string[];

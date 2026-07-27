@@ -2,7 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck, Loader2, MessageSquareText, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../components/ui/alert-dialog';
+import {
   amostrasCreateBatch,
+  amostrasDeleteSample,
   amostrasListEvents,
   amostrasListSendDates,
   amostrasListUnits,
@@ -29,6 +40,13 @@ type ObservacaoSessao = {
   texto: string;
   autor: string;
   criadoEm: string;
+};
+
+type ExclusaoAmostraPendente = {
+  unitId: string;
+  unitName: string;
+  barcode: string;
+  sendDate: string;
 };
 
 const isoToday = () => new Date().toISOString().slice(0, 10);
@@ -110,7 +128,7 @@ const obterMetaStatusCaixa = (token: string, tipo: 'envio' | 'recebimento') => {
 const obterMetaLinha = (status: LinhaConferencia['status'], diferenca: number) => {
   if (status === 'confirmed') {
     return {
-      label: 'Confirmado',
+      label: 'Conferido',
       rowClassName: 'bg-[#F4FBF6]',
       badgeClassName: 'bg-[#DFF5E5] text-[#2F855A]',
     };
@@ -144,12 +162,15 @@ export default function AmostrasHistorico() {
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [registeringReceived, setRegisteringReceived] = useState(false);
+  const [deletingSample, setDeletingSample] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [conferenceDate, setConferenceDate] = useState('');
   const [selectedUnitId, setSelectedUnitId] = useState('');
   const [receivedCodesText, setReceivedCodesText] = useState('');
   const [observationDraft, setObservationDraft] = useState('');
   const [observationsByContext, setObservationsByContext] = useState<Record<string, ObservacaoSessao[]>>({});
+  const [samplePendingDelete, setSamplePendingDelete] = useState<ExclusaoAmostraPendente | null>(null);
 
   const carregar = async () => {
     const targetDate = conferenceDate || isoToday();
@@ -196,6 +217,12 @@ export default function AmostrasHistorico() {
   useEffect(() => {
     void carregar();
   }, [conferenceDate]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   const selectedUnit = useMemo(
     () => units.find((unit) => String(unit.id) === String(selectedUnitId)) || null,
@@ -313,9 +340,31 @@ export default function AmostrasHistorico() {
     setReceivedCodesText((prev) => `${prev.trim() ? `${prev.trim()}\n` : ''}${barcode}`);
   };
 
-  const removerCodigoDoRascunho = (barcode: string) => {
-    const next = normalizarCodigos(receivedCodesText).filter((item) => item !== barcode);
-    setReceivedCodesText(next.join('\n'));
+  const confirmarExclusaoAmostra = async () => {
+    if (!samplePendingDelete) return;
+
+    setDeletingSample(true);
+    setError(null);
+    try {
+      const response = await amostrasDeleteSample({
+        unit_id: samplePendingDelete.unitId,
+        barcode: samplePendingDelete.barcode,
+        send_date: samplePendingDelete.sendDate,
+      });
+
+      if (!response.deleted) {
+        setError('Nenhum registro dessa amostra foi encontrado para exclusão.');
+        return;
+      }
+
+      setFeedback(`A amostra ${samplePendingDelete.barcode} foi excluída com sucesso.`);
+      setSamplePendingDelete(null);
+      await carregar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível excluir a amostra selecionada.');
+    } finally {
+      setDeletingSample(false);
+    }
   };
 
   const registrarRecebidos = async () => {
@@ -376,6 +425,7 @@ export default function AmostrasHistorico() {
 
   return (
     <AmostrasShell title="Histórico de Envios" user={user}>
+      {feedback ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 shadow-sm">{feedback}</div> : null}
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 shadow-sm">{error}</div> : null}
 
       <section className="rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-sm">
@@ -511,7 +561,7 @@ export default function AmostrasHistorico() {
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">Tabela de Conferência</div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-semibold text-[#15803D]">
-              {resumoStatus.confirmed} OK
+              {resumoStatus.confirmed} Conferido
             </span>
             <span className="inline-flex items-center rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-semibold text-[#B45309]">
               {resumoStatus.pending} Pendente
@@ -571,10 +621,17 @@ export default function AmostrasHistorico() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => removerCodigoDoRascunho(linha.barcode)}
+                            onClick={() =>
+                              setSamplePendingDelete({
+                                unitId: linha.unitId,
+                                unitName: linha.unitName,
+                                barcode: linha.barcode,
+                                sendDate: conferenceDate || isoToday(),
+                              })
+                            }
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#FECACA] bg-white text-[#DC2626] transition hover:bg-[#FEF2F2]"
-                            title="Remover código do rascunho"
-                            aria-label={`Remover código ${linha.barcode} do rascunho`}
+                            title="Excluir amostra da conferência"
+                            aria-label={`Excluir amostra ${linha.barcode} da conferência`}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -634,6 +691,32 @@ export default function AmostrasHistorico() {
           </div>
         </div>
       </section>
+
+      <AlertDialog open={Boolean(samplePendingDelete)} onOpenChange={(open) => (!open && !deletingSample ? setSamplePendingDelete(null) : undefined)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir esta amostra?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Confirme se deseja excluir a amostra <strong>{samplePendingDelete?.barcode || '-'}</strong> da unidade{' '}
+              <strong>{samplePendingDelete?.unitName || '-'}</strong> na data{' '}
+              <strong>{formatarDataBr(samplePendingDelete?.sendDate || '')}</strong>.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingSample}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmarExclusaoAmostra();
+              }}
+              disabled={deletingSample}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {deletingSample ? 'Excluindo...' : 'Confirmar exclusão'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AmostrasShell>
   );
 }

@@ -118,3 +118,10 @@ export const amostrasListDiscrepancies = (
 
 export const amostrasCreateBatch = (payload: AmostrasSampleBatchCreate) =>
   requestJson<AmostrasSampleEvent[]>('POST', '/samples/batch', payload);
+
+export const amostrasDeleteSample = (payload: {
+  unit_id?: string | null;
+  barcode: string;
+  send_date: string;
+}) =>
+  requestJson<{ deleted: number }>('DELETE', '/samples', payload);
