@@ -163,6 +163,7 @@ export default function ConfiguracoesMatriz() {
           ...currentSession,
           nome: matriz.gestorNome || currentSession.nome,
           matrizNome: matriz.nome || currentSession.matrizNome,
+            matrizGestorNome: matriz.gestorNome || currentSession.matrizGestorNome,
         });
       }
 

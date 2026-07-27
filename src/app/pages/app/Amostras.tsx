@@ -35,6 +35,42 @@ const formatDateBr = (iso: string) => {
   return `${m[3]}/${m[2]}/${m[1]}`;
 };
 
+const formatarDataHoraRegistro = (value: string) => {
+  const iso = String(value || '').trim();
+  if (!iso) return '-';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date);
+};
+
+const obterMetaTipoRegistro = (eventType: string) => {
+  if (eventType === 'received') {
+    return {
+      label: 'Recebido',
+      className: 'bg-[#F2E8FF] text-[#7C3AED]',
+    };
+  }
+
+  if (eventType === 'sent') {
+    return {
+      label: 'Enviado',
+      className: 'bg-[#DBEAFE] text-[#2563EB]',
+    };
+  }
+
+  return {
+    label: eventType || '-',
+    className: 'bg-zinc-100 text-zinc-600',
+  };
+};
+
 const serializarStatusCaixa = (
   envio: '' | 'sent' | 'not_sent',
   recebimento: '' | 'received' | 'not_received',
@@ -78,7 +114,6 @@ export default function Amostras() {
   const clearState = () => {
     setUser(null);
     setUnits([]);
-    setSendDates([]);
     setEvents([]);
     setFilteredDiscrepancies([]);
     setSummaryTotal(null);
@@ -435,21 +470,21 @@ export default function Amostras() {
       </div>
 
       <div className="rounded-xl bg-white shadow-sm border border-zinc-200 overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-200 bg-zinc-50/50">
-          <div className="text-sm font-semibold text-zinc-900">Últimos registros</div>
+        <div className="px-5 py-4 bg-[#F2F2F2]">
+          <div className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-900">Últimos registros</div>
         </div>
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-zinc-200">
-            <thead className="bg-zinc-50">
+          <table className="min-w-full">
+            <thead className="bg-[#E8E8E8]">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Código</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Tipo</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Unidade</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Usuário</th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Data/Hora</th>
+                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Código</th>
+                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Tipo</th>
+                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Unidade</th>
+                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Usuário</th>
+                <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Data/Hora</th>
               </tr>
             </thead>
-            <tbody className="bg-white divide-y divide-zinc-200">
+            <tbody className="bg-white">
               {lastEvents.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-10 text-center text-sm text-zinc-500">
@@ -457,15 +492,23 @@ export default function Amostras() {
                   </td>
                 </tr>
               ) : (
-                lastEvents.map((e) => (
-                  <tr key={e.id} className="hover:bg-zinc-50 transition-colors">
-                    <td className="px-6 py-4 text-sm font-medium text-zinc-900">{e.barcode}</td>
-                    <td className="px-6 py-4 text-sm text-zinc-600">{e.event_type}</td>
-                    <td className="px-6 py-4 text-sm text-zinc-600">{e.unit_name || '-'}</td>
-                    <td className="px-6 py-4 text-sm text-zinc-600">{e.user_name || '-'}</td>
-                    <td className="px-6 py-4 text-sm text-zinc-600">{e.event_timestamp}</td>
-                  </tr>
-                ))
+                lastEvents.map((e) => {
+                  const tipoMeta = obterMetaTipoRegistro(e.event_type);
+
+                  return (
+                    <tr key={e.id} className="border-b border-[#E5E7EB] last:border-b-0">
+                      <td className="px-4 py-4 text-[15px] font-medium text-[#111827]">{e.barcode}</td>
+                      <td className="px-4 py-4">
+                        <span className={`inline-flex rounded-md px-2.5 py-1 text-[11px] font-semibold ${tipoMeta.className}`}>
+                          {tipoMeta.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-4 text-[15px] text-[#334155]">{e.unit_name || '-'}</td>
+                      <td className="px-4 py-4 text-[15px] text-[#334155]">{e.user_name || '-'}</td>
+                      <td className="px-4 py-4 text-[14px] text-[#6B7280]">{formatarDataHoraRegistro(e.event_timestamp)}</td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

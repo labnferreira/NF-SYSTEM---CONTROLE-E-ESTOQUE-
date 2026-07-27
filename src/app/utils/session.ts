@@ -19,33 +19,74 @@ export type Session = {
   matrizId?: string;
   matrizSlug?: string;
   matrizNome?: string;
+  matrizGestorNome?: string;
   matrizCodigo?: string;
   organizationalLevel?: string;
   permissions?: UserPermissions;
 };
 
 const SESSION_KEY = 'labstock.session';
+let memorySession: Session | null = null;
 
-export const getSession = (): Session | null => {
+const canUseWindow = () => typeof window !== 'undefined';
+
+const getStorage = (kind: 'localStorage' | 'sessionStorage'): Storage | null => {
+  if (!canUseWindow()) return null;
+
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as Session;
-    if (!s?.role) return null;
-    return s;
+    const storage = window[kind];
+    const probeKey = `${SESSION_KEY}.probe`;
+    storage.setItem(probeKey, '1');
+    storage.removeItem(probeKey);
+    return storage;
   } catch {
     return null;
   }
 };
 
-export const setSession = (session: Session | null) => {
+const readSessionFromStorage = (storage: Storage | null): Session | null => {
+  if (!storage) return null;
+
   try {
-    if (!session) {
-      localStorage.removeItem(SESSION_KEY);
-      return;
-    }
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    const raw = storage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const session = JSON.parse(raw) as Session;
+    return session?.role ? session : null;
   } catch {
-    return;
+    return null;
+  }
+};
+
+export const getSession = (): Session | null => {
+  const localSession = readSessionFromStorage(getStorage('localStorage'));
+  if (localSession) {
+    memorySession = localSession;
+    return localSession;
+  }
+
+  const sessionStorageSession = readSessionFromStorage(getStorage('sessionStorage'));
+  if (sessionStorageSession) {
+    memorySession = sessionStorageSession;
+    return sessionStorageSession;
+  }
+
+  return memorySession;
+};
+
+export const setSession = (session: Session | null) => {
+  memorySession = session;
+
+  const storages = [getStorage('localStorage'), getStorage('sessionStorage')].filter(Boolean) as Storage[];
+
+  for (const storage of storages) {
+    try {
+      if (!session) {
+        storage.removeItem(SESSION_KEY);
+      } else {
+        storage.setItem(SESSION_KEY, JSON.stringify(session));
+      }
+    } catch {
+      continue;
+    }
   }
 };

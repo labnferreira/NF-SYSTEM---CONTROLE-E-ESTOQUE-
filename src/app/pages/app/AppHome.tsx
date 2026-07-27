@@ -1,10 +1,11 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { LAB_INFO } from '../../data/labInfo';
 import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
 import { rankNavigationItemsByUsage, registerNavigationVisit } from '../../utils/appNavigationStats';
-import { getSession, UserRole } from '../../utils/session';
+import { buscarContextoMinhaMatriz } from '../../utils/matrizConfiguracoesApi';
+import { getSession, setSession, UserRole } from '../../utils/session';
 
 type AtalhoOperacional = {
   key: string;
@@ -139,8 +140,56 @@ export default function AppHome() {
   const session = getSession();
   const role = session?.role as UserRole | undefined;
   const perfilAtual = roleName(role);
-  const sessionName = session?.nome || 'Equipe operacional';
-  const contextoSessao = session?.matrizNome || session?.unidadeSlug || LAB_INFO.nome;
+  const [matrizContexto, setMatrizContexto] = useState(() => ({
+    nome: session?.matrizNome || '',
+    gestorNome: session?.matrizGestorNome || '',
+  }));
+  const responsavelLab = matrizContexto.gestorNome || session?.matrizGestorNome || session?.nome || 'Equipe operacional';
+  const contextoSessao = matrizContexto.nome || session?.matrizNome || session?.unidadeSlug || LAB_INFO.nome;
+
+  useEffect(() => {
+    if (!session || session.role === 'admin' || session.matrizGestorNome || (!session.matrizSlug && !session.email)) {
+      return;
+    }
+
+    let active = true;
+
+    const carregarContextoMatriz = async () => {
+      try {
+        const matriz = await buscarContextoMinhaMatriz();
+        if (!active || !matriz) return;
+
+        setMatrizContexto({
+          nome: matriz.nome || session.matrizNome || '',
+          gestorNome: matriz.gestorNome || session.matrizGestorNome || '',
+        });
+
+        setSession({
+          ...session,
+          matrizSlug: matriz.slug || session.matrizSlug,
+          matrizCodigo: matriz.codigo || session.matrizCodigo,
+          matrizNome: matriz.nome || session.matrizNome,
+          matrizGestorNome: matriz.gestorNome || session.matrizGestorNome,
+        });
+      } catch {
+        return;
+      }
+    };
+
+    void carregarContextoMatriz();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    session,
+    session?.email,
+    session?.matrizCodigo,
+    session?.matrizGestorNome,
+    session?.matrizNome,
+    session?.matrizSlug,
+    session?.role,
+  ]);
 
   const atalhosBase = useMemo(() => {
     if (role === 'unidade') {
@@ -222,40 +271,23 @@ export default function AppHome() {
           </div>
 
           <div className="grid grid-cols-1 gap-3 xl:min-w-[260px]">
-            <ResumoCard label="Responsável" value={sessionName} detail={contextoSessao} />
+            <ResumoCard label="Responsável" value={responsavelLab} detail={contextoSessao} />
           </div>
         </div>
       </section>
 
-      <section className="grid grid-cols-1 gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+      <section className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+        <div>
           <div>
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Mais acessadas por você</div>
-              <h2 className="mt-1 text-xl font-semibold text-gray-900">Páginas que acompanham sua rotina</h2>
-            </div>
-          </div>
-
-          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-            {maisVisitados.map((item) => (
-              <MaisVisitadoCard key={item.key} item={item} />
-            ))}
+            <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Mais acessadas por você</div>
+            <h2 className="mt-1 text-xl font-semibold text-gray-900">Páginas que acompanham sua rotina</h2>
           </div>
         </div>
 
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div>
-            <div>
-              <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Acesso rápido</div>
-              <h2 className="mt-1 text-xl font-semibold text-gray-900">Entradas principais do sistema</h2>
-            </div>
-          </div>
-
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {acessosRapidos.map((item) => (
-              <AcessoRapidoCard key={item.key} item={item} />
-            ))}
-          </div>
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {maisVisitados.map((item) => (
+            <MaisVisitadoCard key={item.key} item={item} />
+          ))}
         </div>
       </section>
 

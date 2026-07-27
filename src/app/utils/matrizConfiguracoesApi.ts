@@ -16,6 +16,13 @@ export type MatrizConfiguracaoResumo = {
   organizationalLevels?: string[];
 };
 
+export type MatrizContextoResumo = {
+  slug: string;
+  codigo: string;
+  nome: string;
+  gestorNome: string;
+};
+
 export type MatrizConfiguracaoPayload = {
   nome: string;
   cidade: string;
@@ -53,6 +60,17 @@ export const buscarMinhaMatrizConfiguracao = async (): Promise<MatrizConfiguraca
     throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
   }
   return (json as any)?.matriz as MatrizConfiguracaoResumo;
+};
+
+export const buscarContextoMinhaMatriz = async (): Promise<MatrizContextoResumo> => {
+  const res = await fetch(`${API_BASE}/matriz/contexto`, {
+    headers: authHeaders(),
+  });
+  const { json, text } = await parseBody(res);
+  if (!res.ok) {
+    throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
+  }
+  return (json as any)?.matriz as MatrizContextoResumo;
 };
 
 export const salvarMinhaMatrizConfiguracao = async (

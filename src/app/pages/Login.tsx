@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { ADMIN_USERS } from '../data/authUsers';
 import { setSession } from '../utils/session';
 import { loginUsuarioRegistrado } from '../utils/usuarioCadastro';
@@ -8,6 +9,7 @@ const DEMO_MATRIZ_SESSION = {
   matrizId: 'demo-matriz',
   matrizSlug: 'demo-matriz',
   matrizNome: 'Matriz Demonstracao',
+  matrizGestorNome: 'Rafael',
   matrizCodigo: '0001',
 };
 
@@ -16,6 +18,8 @@ export default function Login() {
   const [loginId, setLoginId] = useState('');
   const [nome, setNome] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -77,6 +81,7 @@ export default function Login() {
           matrizId: user.matrizId,
           matrizSlug: user.matrizSlug,
           matrizNome: user.matrizNome,
+          matrizGestorNome: user.matrizGestorNome,
           matrizCodigo: user.matrizCodigo,
           permissions: user.permissions,
         });
@@ -150,13 +155,32 @@ export default function Login() {
             </div>
             <div>
               <label className="block text-sm text-gray-500 mb-1.5">Senha</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => { setPassword(e.target.value); setError(''); }}
-                className="w-full px-4 py-3 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none transition bg-[#F5F7FB]"
-                placeholder="••••••••"
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => { setPassword(e.target.value); setError(''); }}
+                  className="w-full rounded-lg border border-[#E5E8F0] bg-[#F5F7FB] px-4 py-3 pr-12 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E1]/30"
+                  placeholder="••••••••"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                  className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-gray-400 transition hover:text-[#4169E1]"
+                >
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
+              </div>
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowForgotPassword(true)}
+                  className="text-sm font-medium text-[#4169E1] transition hover:text-[#3558C8]"
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
             </div>
 
             {error && (
@@ -217,6 +241,42 @@ export default function Login() {
         </div>
 
       </div>
+
+      {showForgotPassword ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[#E5E8F0] bg-white p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#4169E1]">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-gray-900">Esqueceu sua senha?</h3>
+                <p className="mt-1 text-sm leading-6 text-gray-600">
+                  Se você não lembra a senha, peça um novo link de redefinição ou uma senha temporária ao gestor responsável ou ao administrador do sistema.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-4 py-3 text-sm text-gray-600">
+              O acesso é liberado com segurança por link temporário. Assim a senha antiga não precisa ser exposta e a nova senha só é criada pelo próprio usuário.
+            </div>
+
+            <div className="mt-4 rounded-xl border border-dashed border-[#D7DCEC] px-4 py-3 text-sm text-gray-600">
+              Se você já recebeu um link de redefinição, abra esse link para cadastrar a nova senha. Caso contrário, solicite um novo envio ao responsável da matriz ou ao administrador.
+            </div>
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowForgotPassword(false)}
+                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

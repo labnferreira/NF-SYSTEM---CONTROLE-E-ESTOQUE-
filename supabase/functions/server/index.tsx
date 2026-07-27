@@ -1199,6 +1199,9 @@ app.post("/make-server-6f68749b/usuarios/login", async (c) => {
       }
     }
 
+    const matrizSlug = String(usuario?.matrizSlug || "").trim();
+    const matriz = matrizSlug ? await getMatrizBySlug(matrizSlug) : null;
+
     return c.json({
       ok: true,
       user: {
@@ -1209,6 +1212,7 @@ app.post("/make-server-6f68749b/usuarios/login", async (c) => {
         matrizId: usuario.matrizId ? String(usuario.matrizId) : undefined,
         matrizSlug: usuario.matrizSlug ? String(usuario.matrizSlug) : undefined,
         matrizNome: usuario.matrizNome ? String(usuario.matrizNome) : undefined,
+        matrizGestorNome: String(matriz?.gestorNome || ""),
         matrizCodigo: usuario.matrizCodigo ? String(usuario.matrizCodigo) : undefined,
         organizationalLevel: usuario.organizationalLevel ? String(usuario.organizationalLevel) : undefined,
         permissions: normalizePermissions(usuario?.permissions),
@@ -1285,6 +1289,31 @@ app.get("/make-server-6f68749b/matriz/me", async (c) => {
           ? (matriz as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
         createdAt: matriz?.createdAt ? String(matriz.createdAt) : undefined,
+      },
+    });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.get("/make-server-6f68749b/matriz/contexto", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'tecnico', 'recepcao', 'auditoria', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const actorUser = await getActorUser(actor);
+    const matrizSlug = normalizeSlug(String(actorUser?.matrizSlug || actor?.matrizSlug || ""));
+    if (!matrizSlug) return c.json({ error: "Matriz não identificada." }, 400);
+
+    const matriz = await getMatrizBySlug(matrizSlug);
+    if (!matriz) return c.json({ error: "Matriz não encontrada." }, 404);
+
+    return c.json({
+      matriz: {
+        slug: String(matriz?.slug || matrizSlug),
+        codigo: String(matriz?.codigo || actorUser?.matrizCodigo || actor?.matrizCodigo || ""),
+        nome: String(matriz?.nome || actorUser?.matrizNome || ""),
+        gestorNome: String(matriz?.gestorNome || actorUser?.nome || ""),
       },
     });
   } catch (err) {
@@ -2459,7 +2488,7 @@ app.post("/make-server-6f68749b/amostras/samples/batch", async (c) => {
         unit_id,
         barcode,
         event_type,
-        send_date: event_type === "sent" ? send_date : null,
+        send_date,
         event_timestamp: now,
         user_id: actorEmail || null,
         unit_name,
