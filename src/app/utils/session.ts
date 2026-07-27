@@ -57,12 +57,19 @@ const readSessionFromStorage = (storage: Storage | null): Session | null => {
   }
 };
 
-export const getSession = (): Session | null => {
-  const localSession = readSessionFromStorage(getStorage('localStorage'));
-  if (localSession) {
-    memorySession = localSession;
-    return localSession;
+const clearLegacyLocalSession = () => {
+  const localStorageRef = getStorage('localStorage');
+  if (!localStorageRef) return;
+
+  try {
+    localStorageRef.removeItem(SESSION_KEY);
+  } catch {
+    return;
   }
+};
+
+export const getSession = (): Session | null => {
+  clearLegacyLocalSession();
 
   const sessionStorageSession = readSessionFromStorage(getStorage('sessionStorage'));
   if (sessionStorageSession) {
@@ -75,18 +82,18 @@ export const getSession = (): Session | null => {
 
 export const setSession = (session: Session | null) => {
   memorySession = session;
+  clearLegacyLocalSession();
 
-  const storages = [getStorage('localStorage'), getStorage('sessionStorage')].filter(Boolean) as Storage[];
+  const sessionStorageRef = getStorage('sessionStorage');
+  if (!sessionStorageRef) return;
 
-  for (const storage of storages) {
-    try {
-      if (!session) {
-        storage.removeItem(SESSION_KEY);
-      } else {
-        storage.setItem(SESSION_KEY, JSON.stringify(session));
-      }
-    } catch {
-      continue;
+  try {
+    if (!session) {
+      sessionStorageRef.removeItem(SESSION_KEY);
+    } else {
+      sessionStorageRef.setItem(SESSION_KEY, JSON.stringify(session));
     }
+  } catch {
+    return;
   }
 };

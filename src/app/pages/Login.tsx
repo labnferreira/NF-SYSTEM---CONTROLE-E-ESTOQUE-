@@ -197,49 +197,6 @@ export default function Login() {
           </form>
         </div>
 
-        {/* Acesso rápido */}
-        <div className="bg-white rounded-xl border border-[#E5E8F0] shadow-sm p-5">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-sm font-medium text-gray-600">Acesso rápido</p>
-            <span className="text-xs bg-[#EEF2FF] text-[#4169E1] px-2 py-0.5 rounded-full">DEMONSTRAÇÃO</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-            {ADMIN_USERS.map((user) => (
-              <button
-                key={user.email}
-                onClick={() => {
-                  const isAdmin = user.role === 'admin';
-                  setSession({
-                    role: user.role,
-                    nome: user.label,
-                    email: user.email,
-                    ...(isAdmin ? {} : DEMO_MATRIZ_SESSION),
-                    permissions: {
-                      manageStock: user.role === 'gestor',
-                    },
-                  });
-                  navigate(user.role === 'admin' ? user.route : '/app');
-                }}
-                className="flex items-center gap-3 bg-[#F5F7FB] hover:bg-[#EEF2FF] border border-[#E5E8F0] hover:border-[#4169E1]/30 text-gray-700 hover:text-[#4169E1] rounded-lg px-3 py-2.5 transition text-left group"
-              >
-                <div className="w-7 h-7 bg-[#EEF2FF] group-hover:bg-[#4169E1] text-[#4169E1] group-hover:text-white rounded-md flex items-center justify-center shrink-0 transition">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={user.iconPath} />
-                  </svg>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium leading-tight truncate">{user.label}</div>
-                  <div className="text-xs text-gray-400 leading-tight truncate">ID {(user as any).loginId}</div>
-                </div>
-              </button>
-            ))}
-
-          </div>
-
-          <p className="text-xs text-gray-400 text-center">Todas as senhas de demonstração: <span className="font-mono font-medium text-gray-500">123456</span></p>
-        </div>
-
       </div>
 
       {showForgotPassword ? (
