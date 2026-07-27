@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { COTACAO_FINAL_STATUS_LABEL, type CotacaoFinalPdfItem, type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { listarCotacaoFinalPdfs } from '../../utils/cotacaoFinalPdfs';
 import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
