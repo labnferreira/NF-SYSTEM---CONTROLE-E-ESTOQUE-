@@ -47,6 +47,7 @@ import {
 } from '../utils/supabaseResilience';
 import { calcularResumoGrupos } from '../utils/estoqueGrupos';
 import {
+  atualizarDataPrevistaPedidoRecebimento,
   conferirPedidoRecebimentoComProdutos,
   criarPedidoRecebimentoPendenteComItens,
   listarPedidosRecebimentoPendentes,
@@ -260,6 +261,13 @@ function formatarDataHoraHistorico(value?: string) {
   }).format(data);
 }
 
+function formatarDataCurta(value?: string) {
+  if (!value) return '-';
+  const data = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(data.getTime())) return value;
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' }).format(data);
+}
+
 function getNomeActor(evento: EstoqueHistoricoEvento) {
   return evento.actor?.name || evento.actor?.email || 'Usuário não identificado';
 }
@@ -307,8 +315,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [filtroGrupo, setFiltroGrupo] = useState('Todos');
   const [statusFiltro, setStatusFiltro] = useState('Todos');
   const [abaAtiva, setAbaAtiva] = useState<AbaEstoque>(() => {
-    const abaInicial = normalizarAbaEstoque(searchParams.get('aba'));
-    return abaInicial === 'inspecao' ? 'estoque' : abaInicial;
+    return normalizarAbaEstoque(searchParams.get('aba'));
   });
   const [abaResumoAtiva, setAbaResumoAtiva] = useState<'reposicao' | 'validade'>('reposicao');
   const [modal, setModal] = useState<ModalTipo>(null);
@@ -417,6 +424,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setServerStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'degraded');
   };
 
+  const recarregarPaginaAposMudanca = () => {
+    if (typeof window === 'undefined') return;
+    window.setTimeout(() => {
+      window.location.reload();
+    }, 120);
+  };
+
   const syncPendingQueue = async () => {
     if (syncInFlightRef.current) return false;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -484,13 +498,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     }
   };
 
-  const deletarProduto = (produtoId: string) => {
+  const deletarProduto = async (produtoId: string) => {
     if (!canManageStock) return;
     if (confirm('Tem certeza que deseja deletar este produto?')) {
       const produtoExcluido = produtos.find(p => p.id === produtoId) || null;
       const novaLista = produtos.filter(p => p.id !== produtoId);
       setProdutos(novaLista);
-      void salvarLote(novaLista);
+      await salvarLote(novaLista);
       if (!isUnidade) {
         const deletePath = `/produtos/${encodeURIComponent(produtoId)}`;
         void (async () => {
@@ -514,6 +528,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setModal(null);
       setProdutoSelecionado(null);
       alert(`Produto ${produtoExcluido?.nome ? `"${produtoExcluido.nome}" ` : ''}deletado com sucesso!`);
+      recarregarPaginaAposMudanca();
     }
   };
 
@@ -784,14 +799,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   };
 
   const trocarAba = (aba: AbaEstoque) => {
-    if (aba === 'inspecao') {
-      setInspecaoModalAberta(true);
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.set('aba', 'inspecao');
-      setSearchParams(nextParams, { replace: true });
-      return;
-    }
-
     setAbaAtiva(aba);
     const nextParams = new URLSearchParams(searchParams);
     if (aba === 'estoque') {
@@ -813,13 +820,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   useEffect(() => {
     const abaDaUrl = normalizarAbaEstoque(searchParams.get('aba'));
-    if (abaDaUrl === 'inspecao') {
-      setInspecaoModalAberta(true);
-      if (abaAtiva === 'inspecao') {
-        setAbaAtiva('estoque');
-      }
-      return;
-    }
     if (abaDaUrl !== abaAtiva) {
       setAbaAtiva(abaDaUrl);
     }
@@ -925,6 +925,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       ],
     });
     setModal(null);
+    recarregarPaginaAposMudanca();
   };
 
   const normalizarTexto = (v: unknown) => String(v ?? '').trim().toLowerCase();
@@ -1402,7 +1403,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         if (itensFaltantesPedido.length > 0) {
           const pedidoFaltantes = criarPedidoRecebimentoPendenteComItens({
             pedidoBase: pedidoRecebimentoSelecionado,
-            itensEsperados: itensFaltantesPedido.map((registro) => registro.item),
+            itensEsperados: itensFaltantesPedido.map((registro) => ({
+              ...registro.item,
+              quantidade:
+                registro.quantidadeFaltante > 0
+                  ? String(Number(registro.quantidadeFaltante.toFixed(2)).toString()).replace('.', ',')
+                  : registro.item.quantidade,
+            })),
             nome: `${pedidoRecebimentoSelecionado.nome} - Faltantes`,
             valorTotal: pedidoRecebimentoSelecionado.valorTotal,
           });
@@ -1442,20 +1449,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setProdutosLeitura([]);
       setPedidoRecebimentoSelecionadoId('');
       setModal(null);
-      setResumoCadastro({
-        total: produtosLeitura.length,
-        novos,
-        somados,
-        fornecedor: emitenteAtual?.xNome,
-        totalItensConsolidado,
-        totalItensOrigem: 'Derivado da soma dos totais individuais (Qtd. x Qtd. por Apres.) dos itens do movimento.',
-        itens: itensResumo,
-      });
-      setInspecaoModalAberta(true);
+      setResumoCadastro(null);
       setEmitenteAtual(undefined);
-      if (mensagemPendencia) {
-        alert(mensagemPendencia);
-      }
+      alert(
+        mensagemPendencia
+          ? `Entrada registrada com sucesso. ${mensagemPendencia}`
+          : 'Entrada registrada com sucesso.',
+      );
+      recarregarPaginaAposMudanca();
     } catch (err) {
       console.error('[finalizarEntrada] Erro:', err);
       alert('Erro ao finalizar a entrada.');
@@ -1534,10 +1535,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     filtroClassificacao !== 'Todas' ||
     filtroGrupo !== 'Todos' ||
     statusFiltro !== 'Todos';
+  const produtosInspecaoBase = useMemo(
+    () => produtos.filter((produto) => Boolean(produto.nfeDetails)),
+    [produtos],
+  );
   const produtosInspecao = useMemo(() => {
     const termo = search.trim().toLowerCase();
-    return produtos.filter((produto) => {
+    return produtosInspecaoBase.filter((produto) => {
       const detalhe = produto.nfeDetails;
+      if (detalhe?.aprovacaoUso === 'Aprovado') return false;
       const campos = [
         produto.nome,
         produto.codigo,
@@ -1551,8 +1557,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         .join(' ');
       return !termo || campos.includes(termo);
     });
-  }, [produtos, search]);
-  const inspecoesAprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Aprovado').length;
+  }, [produtosInspecaoBase, search]);
+  const inspecoesAprovadas = produtosInspecaoBase.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Aprovado').length;
   const inspecoesPendentes = produtosInspecao.filter((produto) => !produto.nfeDetails?.aprovacaoUso || produto.nfeDetails?.aprovacaoUso === 'Pendente').length;
   const inspecoesReprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Reprovado').length;
 
@@ -2054,6 +2060,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           <div>
                             <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Pedido</p>
                             <p className="mt-1 text-sm font-semibold text-gray-900">{pedido.nome}</p>
+                            <p className="mt-1 text-xs text-gray-500">Previsto: {formatarDataCurta(pedido.dataPrevistaChegada)}</p>
                           </div>
                           <div>
                             <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Fornecedor</p>
@@ -2063,6 +2070,19 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Itens esperados</p>
                             <p className="mt-1 text-sm font-semibold text-[#3558C8]">{pedido.itensEsperados.length}</p>
                           </div>
+                        </div>
+                        <div className="w-full md:max-w-[190px]">
+                          <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Previsão de chegada</p>
+                          <input
+                            type="date"
+                            value={pedido.dataPrevistaChegada || ''}
+                            onChange={(e) =>
+                              setPedidosRecebimentoPendentes(
+                                atualizarDataPrevistaPedidoRecebimento(pedido.id, e.target.value),
+                              )
+                            }
+                            className="mt-1 w-full rounded-xl border border-[#E5E8F0] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          />
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <button
@@ -2075,7 +2095,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             }}
                             className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
                           >
-                            Receber itens
+                            Receber e conferir
                           </button>
                         </div>
                       </div>
@@ -2306,7 +2326,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               </div>
                               <button
                                 type="button"
-                                onClick={() => trocarAba('configuracoes')}
+                                onClick={() => navigate('/cotacao')}
                                 className="px-3 py-2 rounded-lg border border-white/70 bg-white text-xs font-medium text-[#3558C8] hover:bg-[#EEF2FF]"
                               >
                                 Ajustar grupo
@@ -3012,6 +3032,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       })),
                     });
                     setModal(null);
+                    recarregarPaginaAposMudanca();
                   } catch (err) {
                     console.error('[inventario] Erro:', err);
                   }
@@ -3132,17 +3153,22 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 </p>
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                    registro.encontrado
+                                    registro.encontrado && registro.quantidadeFaltante <= 0
                                       ? 'border border-green-200 bg-green-50 text-green-700'
                                       : 'border border-red-200 bg-red-50 text-red-700'
                                   }`}
                                 >
-                                  {registro.encontrado ? 'OK' : 'Faltando'}
+                                  {registro.encontrado && registro.quantidadeFaltante <= 0 ? 'Conferido' : 'Faltando'}
                                 </span>
                               </div>
                               <p className="mt-1 text-xs text-gray-500">
-                                Esperado: {registro.item.quantidade || '-'} {registro.item.unidade || ''} • {registro.item.nomeProduto || '-'}
+                                Esperado: {registro.quantidadeEsperada || registro.item.quantidade || '-'} {registro.item.unidade || ''} • Recebido: {registro.quantidadeRecebida || 0} {registro.item.unidade || ''}
                               </p>
+                              {registro.quantidadeFaltante > 0 ? (
+                                <p className="mt-1 text-xs font-medium text-red-600">
+                                  Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
+                                </p>
+                              ) : null}
                             </div>
                             <div className="text-xs text-gray-500 lg:text-right">
                               {registro.produtosRelacionados.length
@@ -3817,13 +3843,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               <div className="flex items-center justify-end gap-1">
                                 <button
                                   onClick={() => { setProdutoDetalheEstoqueId(null); setProdutoDetalheIndex(idx); setProdutoDetalheSelecionado({ ...p }); }}
-                                  className="p-1.5 text-gray-400 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded transition"
-                                  title="Ver detalhes da NF-e"
+                                  className="rounded-lg border border-[#C7D2FE] px-2.5 py-1.5 text-xs font-medium text-[#3558C8] transition hover:bg-[#EEF2FF]"
+                                  title="Conferir item"
                                 >
-                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                                  </svg>
+                                  Conferir item
                                 </button>
                                 <button
                                   onClick={() => removerProdutoLeitura(idx)}
@@ -4462,6 +4485,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       setProdutoDetalheSelecionado(null);
                       setProdutoDetalheIndex(null);
                       setProdutoDetalheEstoqueId(null);
+                      recarregarPaginaAposMudanca();
                     }
                   }}
                   disabled={!canManageStock || (produtoDetalheIndex === null && !produtoDetalheEstoqueId)}

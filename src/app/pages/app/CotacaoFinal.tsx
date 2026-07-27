@@ -1286,7 +1286,7 @@ export default function CotacaoFinal() {
                   }
                   className="inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#3558C8] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {gerandoPdfFinalId === slotTabelaAtivo?.id ? 'Gerando PDF final...' : 'Baixar PDF final'}
+                  {gerandoPdfFinalId === slotTabelaAtivo?.id ? 'Gerando pedido...' : 'Baixar pedido'}
                 </button>
               </div>
             </div>

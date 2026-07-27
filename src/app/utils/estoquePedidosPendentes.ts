@@ -23,6 +23,7 @@ export type PedidoRecebimentoPendente = {
   status: 'pendente' | 'finalizado';
   itensEsperados: PedidoRecebimentoPendenteItem[];
   pedidoOrigemId?: string;
+  dataPrevistaChegada?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -30,6 +31,9 @@ export type PedidoRecebimentoPendente = {
 export type PedidoRecebimentoConferenciaItem = {
   item: PedidoRecebimentoPendenteItem;
   encontrado: boolean;
+  quantidadeEsperada: number;
+  quantidadeRecebida: number;
+  quantidadeFaltante: number;
   produtosRelacionados: Array<{
     codigo: string;
     nome: string;
@@ -136,6 +140,7 @@ const normalizarPedido = (item: any): PedidoRecebimentoPendente => ({
       }))
     : [],
   pedidoOrigemId: item?.pedidoOrigemId ? String(item.pedidoOrigemId) : undefined,
+  dataPrevistaChegada: item?.dataPrevistaChegada ? String(item.dataPrevistaChegada) : undefined,
   createdAt: String(item?.createdAt || new Date().toISOString()),
   updatedAt: String(item?.updatedAt || new Date().toISOString()),
 });
@@ -217,6 +222,22 @@ export const marcarPedidoRecebimentoFinalizado = (id: string) => {
   return next;
 };
 
+export const atualizarDataPrevistaPedidoRecebimento = (id: string, dataPrevistaChegada?: string) => {
+  const now = new Date().toISOString();
+  const valorNormalizado = String(dataPrevistaChegada || '').trim();
+  const next = listarPedidosRecebimentoPendentes().map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          dataPrevistaChegada: valorNormalizado || undefined,
+          updatedAt: now,
+        }
+      : item,
+  );
+  salvarPedidosRecebimentoPendentes(next);
+  return next;
+};
+
 export const criarPedidoRecebimentoPendenteComItens = (input: {
   pedidoBase: PedidoRecebimentoPendente;
   itensEsperados: PedidoRecebimentoPendenteItem[];
@@ -248,6 +269,7 @@ export const criarPedidoRecebimentoPendenteComItens = (input: {
       palavrasChave: Array.isArray(item.palavrasChave) ? item.palavrasChave : [],
     })),
     pedidoOrigemId: input.pedidoBase.id,
+    dataPrevistaChegada: input.pedidoBase.dataPrevistaChegada,
     createdAt: now,
     updatedAt: now,
   };
@@ -295,9 +317,18 @@ export const conferirPedidoRecebimentoComProdutos = (
 ): PedidoRecebimentoConferencia => {
   const itensConferidos = pedido.itensEsperados.map<PedidoRecebimentoConferenciaItem>((item) => {
     const relacionados = produtos.filter((produto) => produtoCorrespondeAoItem(item, produto));
+    const quantidadeEsperada = Number(String(item.quantidade || '').replace(',', '.')) || 0;
+    const quantidadeRecebida = relacionados.reduce(
+      (acc, produto) => acc + (Number(produto.quantidade || produto.qCom || 0) || 0),
+      0,
+    );
+    const quantidadeFaltante = Math.max(quantidadeEsperada - quantidadeRecebida, 0);
     return {
       item,
       encontrado: relacionados.length > 0,
+      quantidadeEsperada,
+      quantidadeRecebida,
+      quantidadeFaltante,
       produtosRelacionados: relacionados.map((produto) => ({
         codigo: String(produto.codigo || produto.cProd || ''),
         nome: String(produto.nome || produto.xProd || ''),
@@ -306,8 +337,8 @@ export const conferirPedidoRecebimentoComProdutos = (
     };
   });
 
-  const itensEncontrados = itensConferidos.filter((item) => item.encontrado);
-  const itensFaltantes = itensConferidos.filter((item) => !item.encontrado);
+  const itensEncontrados = itensConferidos.filter((item) => item.encontrado && item.quantidadeFaltante <= 0);
+  const itensFaltantes = itensConferidos.filter((item) => item.quantidadeFaltante > 0 || !item.encontrado);
 
   return {
     pedido,
