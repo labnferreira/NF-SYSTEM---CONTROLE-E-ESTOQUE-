@@ -1,0 +1,157 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Cotacao from './Cotacao';
+
+const navigateMock = vi.fn();
+const listarCotacaoFornecedoresMock = vi.fn();
+const listarCotacaoPdfBibliotecaMock = vi.fn();
+const listarConfiguracoesEstoqueMock = vi.fn();
+const fetchSupabaseJsonMock = vi.fn();
+
+vi.mock('react-router', async () => {
+  const actual = await vi.importActual<typeof import('react-router')>('react-router');
+  return {
+    ...actual,
+    useNavigate: () => navigateMock,
+  };
+});
+
+vi.mock('../../components/CotacaoTabsNav', () => ({
+  default: () => <div>Cotacao Tabs Mock</div>,
+}));
+
+vi.mock('../../components/ui/dialog', () => ({
+  Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock('../../utils/cotacaoFornecedoresApi', () => ({
+  listarCotacaoFornecedores: (...args: unknown[]) => listarCotacaoFornecedoresMock(...args),
+}));
+
+vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
+  listarCotacaoPdfBiblioteca: (...args: unknown[]) => listarCotacaoPdfBibliotecaMock(...args),
+}));
+
+vi.mock('../../utils/estoqueConfiguracoesApi', () => ({
+  listarConfiguracoesEstoque: (...args: unknown[]) => listarConfiguracoesEstoqueMock(...args),
+}));
+
+vi.mock('../../utils/supabaseResilience', () => ({
+  fetchSupabaseJson: (...args: unknown[]) => fetchSupabaseJsonMock(...args),
+}));
+
+const renderPage = () =>
+  render(
+    <MemoryRouter>
+      <Cotacao />
+    </MemoryRouter>,
+  );
+
+describe('Cotacao', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    navigateMock.mockReset();
+    listarCotacaoFornecedoresMock.mockReset();
+    listarCotacaoPdfBibliotecaMock.mockReset();
+    listarConfiguracoesEstoqueMock.mockReset();
+    fetchSupabaseJsonMock.mockReset();
+
+    vi.stubGlobal('crypto', { randomUUID: () => 'uuid-cotacao' });
+
+    listarCotacaoFornecedoresMock.mockResolvedValue({
+      fornecedores: [{ id: 'f1', nome: 'Fornecedor 1' }],
+    });
+    listarCotacaoPdfBibliotecaMock.mockReturnValue([
+      {
+        id: 'pdf-1',
+        nome: 'Cotação pendente',
+        status: 'pendente',
+        subgrupo: {
+          id: 'sub-1',
+          nome: 'Seleção atual',
+          grupos: [{ id: 'g1', nome: 'Luvas' }],
+        },
+      },
+    ]);
+    listarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        grupos: [
+          { id: 'g1', nome: 'Luvas', descricao: 'Luvas estéreis', estoqueMinimo: 10, unidade: 'cx' },
+          { id: 'g2', nome: 'Seringas', descricao: 'Seringas 10ml', estoqueMinimo: 8, unidade: 'un' },
+        ],
+      },
+    });
+    fetchSupabaseJsonMock.mockResolvedValue({
+      data: {
+        produtos: [
+          { id: 'p1', codigo: '1', nome: 'Luva A', grupoId: 'g1', qtdDisponivel: 2 },
+          { id: 'p2', codigo: '2', nome: 'Seringa B', grupoId: 'g2', qtdDisponivel: 12 },
+        ],
+      },
+    });
+  });
+
+  it('carrega grupos, filtra pesquisa e navega para cadastro de fornecedores', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+    expect(screen.getByText('Seringas')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Digite o nome ou a descrição do grupo'), {
+      target: { value: 'luvas' },
+    });
+
+    expect(screen.getByText('Luvas')).toBeInTheDocument();
+    expect(screen.queryByText('Seringas')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Cadastrar fornecedores'));
+    expect(navigateMock).toHaveBeenCalledWith('/cotacao/fornecedores');
+  });
+
+  it('abre o modal, valida nome obrigatório e envia a seleção para a pré-visualização', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /luvas/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' })[0]);
+
+    expect(screen.getByPlaceholderText('Ex.: Cotação mensal de reposição')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' }).at(-1) as HTMLElement);
+    await waitFor(() => {
+      expect(screen.getByText('Informe um nome para a nova cotação.')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('Ex.: Cotação mensal de reposição'), {
+      target: { value: 'Cotação mensal de reposição' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' }).at(-1) as HTMLElement);
+
+    await waitFor(() => {
+      expect(JSON.parse(sessionStorage.getItem('cotacao-subgrupos-selecionados') || '[]')).toEqual([
+        {
+          id: 'cotacao-selecao-direta-uuid-cotacao',
+          nome: 'Cotação mensal de reposição',
+          grupos: [
+            expect.objectContaining({
+              id: 'g1',
+              nome: 'Luvas',
+            }),
+          ],
+        },
+      ]);
+      expect(navigateMock).toHaveBeenCalledWith('/cotacao/pdfs', {
+        state: {
+          cadastrarAtuais: true,
+          fluxoDireto: true,
+        },
+      });
+    });
+  });
+});

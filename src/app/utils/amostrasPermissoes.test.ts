@@ -20,7 +20,7 @@ describe('resolverCapacidadesAmostras', () => {
     expect(resultado.perfil).toBe('matriz');
     expect(resultado.podeGerenciarUsuarios).toBe(true);
     expect(resultado.podeExportarDiscrepancias).toBe(true);
-    expect(resultado.telasDisponiveis).toEqual(['dashboard', 'unidades', 'usuarios']);
+    expect(resultado.telasDisponiveis).toEqual(['dashboard', 'historico']);
     expect(resultado.resumoPermissoes).toBe('Administração total do módulo');
   });
 
@@ -40,7 +40,7 @@ describe('resolverCapacidadesAmostras', () => {
     expect(resultado.perfil).toBe('unidade');
     expect(resultado.podeSelecionarOutraUnidade).toBe(false);
     expect(resultado.podeExportarDiscrepancias).toBe(false);
-    expect(resultado.telasDisponiveis).toEqual(['dashboard']);
+    expect(resultado.telasDisponiveis).toEqual(['dashboard', 'historico']);
     expect(resultado.resumoPermissoes).toBe('Registro operacional da própria unidade');
   });
 });

@@ -128,9 +128,9 @@ export default function RedefinirSenhaGestor() {
           <div className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4169E1] mb-4">
             Redefinicao de senha
           </div>
-          <h1 className="text-2xl font-semibold text-gray-900">Defina sua nova senha de gestor</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">Defina sua nova senha de acesso</h1>
           <p className="text-sm text-gray-500 mt-2">
-            Esse link e temporario e permite atualizar com seguranca a senha do gestor master da matriz.
+            Esse link e temporario e permite atualizar com seguranca a senha vinculada a este acesso.
           </p>
         </div>
 

@@ -15,6 +15,7 @@ import { buscarMinhaMatrizConfiguracao } from '../../utils/matrizConfiguracoesAp
 import { getSession } from '../../utils/session';
 import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
 import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels } from '../../utils/organizationalLevels';
+import { normalizarEmail, validarEmail } from '../../utils/usuarioCadastro';
 
 const roleLabel = (role: string) => {
   if (role === 'gestor') return 'Gestor';
@@ -205,6 +206,7 @@ export default function Equipe() {
   const [manualCreated, setManualCreated] = useState<{ login: string; usuario: string } | null>(null);
   const [manualForm, setManualForm] = useState({
     nome: '',
+    email: '',
     unidadeSlug: '',
     nivel: '',
     senha: '',
@@ -414,6 +416,12 @@ export default function Equipe() {
         setManualErro('Informe o usuário.');
         return;
       }
+      const emailNormalizado = normalizarEmail(manualForm.email);
+      const emailErro = validarEmail(emailNormalizado);
+      if (emailErro) {
+        setManualErro(emailErro);
+        return;
+      }
       if (!String(manualForm.nivel || '').trim()) {
         setManualErro('Selecione o nível do usuário.');
         return;
@@ -438,13 +446,14 @@ export default function Equipe() {
       const user = await criarUsuarioUnidade({
         unidadeSlug: manualForm.unidadeSlug,
         nome: manualForm.nome,
+        email: emailNormalizado,
         senha: manualForm.senha,
         role: rolePorNivel(manualForm.nivel),
         organizationalLevel: manualForm.nivel,
       });
       if (user?.login && user?.usuario) setManualCreated({ login: user.login, usuario: user.usuario });
       setManualFeedback('Usuário criado com sucesso.');
-      setManualForm((prev) => ({ ...prev, nome: '', senha: '', confirmarSenha: '' }));
+      setManualForm((prev) => ({ ...prev, nome: '', email: '', senha: '', confirmarSenha: '' }));
       carregarUsuarios();
     } catch (e) {
       setManualErro(formatarErro(e));
@@ -694,8 +703,8 @@ export default function Equipe() {
               </div>
             ) : null}
 
-            <form onSubmit={onSubmitManual} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+              <form onSubmit={onSubmitManual} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+               <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-4 gap-4">
                 <label className="block">
                   <span className="text-sm text-gray-700">Usuário</span>
                   <input
@@ -706,6 +715,21 @@ export default function Equipe() {
                     disabled={manualSalvando}
                   />
                 </label>
+
+                 <label className="block md:col-span-2">
+                   <span className="text-sm text-gray-700">E-mail válido</span>
+                   <input
+                     type="email"
+                     value={manualForm.email}
+                     onChange={(e) => setManualForm((prev) => ({ ...prev, email: e.target.value }))}
+                     placeholder="ex.: usuario@laboratorio.com"
+                     className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                     disabled={manualSalvando}
+                   />
+                   <p className="mt-2 text-xs text-gray-500">
+                     Este e-mail será usado como identificador real do usuário no sistema.
+                   </p>
+                 </label>
 
                 <label className="block">
                   <span className="text-sm text-gray-700">Nível</span>

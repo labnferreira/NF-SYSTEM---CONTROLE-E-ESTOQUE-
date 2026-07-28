@@ -32,7 +32,22 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: ['./src/test/setup.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/e2e/**', '**/*.e2e.spec.*', '**/playwright-report/**', '**/test-results/**'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json-summary'],
+      reportsDirectory: './coverage',
+      exclude: [
+        '**/node_modules/**',
+        '**/dist/**',
+        '**/e2e/**',
+        '**/*.e2e.spec.*',
+        '**/playwright-report/**',
+        '**/test-results/**',
+        '**/*.d.ts',
+      ],
+    },
   },
 
   // File types to support raw imports. Never add .css, .tsx, or .ts files to this.

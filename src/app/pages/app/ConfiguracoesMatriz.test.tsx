@@ -1,0 +1,198 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import ConfiguracoesMatriz from './ConfiguracoesMatriz';
+
+const buscarMinhaMatrizConfiguracaoMock = vi.fn();
+const salvarMinhaMatrizConfiguracaoMock = vi.fn();
+const atualizarMinhaSenhaMock = vi.fn();
+const getSessionMock = vi.fn();
+const setSessionMock = vi.fn();
+
+vi.mock('../../components/ConfiguracoesTabsNav', () => ({
+  default: () => <div>Tabs Nav Mock</div>,
+}));
+
+vi.mock('../../components/ConfiguracoesAcessoRestrito', () => ({
+  default: ({ descricao }: { descricao: string }) => <div>{descricao}</div>,
+}));
+
+vi.mock('../../components/ui/dialog', () => ({
+  Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock('../../components/ui/tabs', () => ({
+  Tabs: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  TabsList: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  TabsTrigger: ({ children, value, className }: { children: React.ReactNode; value: string; className?: string }) => (
+    <button type="button" data-value={value} className={className}>
+      {children}
+    </button>
+  ),
+  TabsContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+vi.mock('../../utils/matrizConfiguracoesApi', () => ({
+  buscarMinhaMatrizConfiguracao: (...args: unknown[]) => buscarMinhaMatrizConfiguracaoMock(...args),
+  salvarMinhaMatrizConfiguracao: (...args: unknown[]) => salvarMinhaMatrizConfiguracaoMock(...args),
+  atualizarMinhaSenha: (...args: unknown[]) => atualizarMinhaSenhaMock(...args),
+}));
+
+vi.mock('../../utils/session', () => ({
+  getSession: () => getSessionMock(),
+  setSession: (...args: unknown[]) => setSessionMock(...args),
+}));
+
+describe('ConfiguracoesMatriz', () => {
+  beforeEach(() => {
+    buscarMinhaMatrizConfiguracaoMock.mockReset();
+    salvarMinhaMatrizConfiguracaoMock.mockReset();
+    atualizarMinhaSenhaMock.mockReset();
+    getSessionMock.mockReset();
+    setSessionMock.mockReset();
+  });
+
+  it('carrega os dados da matriz e salva atualizando a sessão atual', async () => {
+    getSessionMock.mockReturnValue({
+      role: 'gestor',
+      nome: 'Angelica',
+      email: 'angelica@lab.com',
+      matrizNome: 'NF Antigo',
+      matrizGestorNome: 'Angelica',
+    });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      slug: 'laboratorio-nf',
+      codigo: '0001',
+      gestorEmail: 'rafael@lab.com',
+      createdAt: '2026-07-28T10:00:00Z',
+      organizationalLevels: ['Diretoria', 'Coordenação'],
+    });
+    salvarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF Atualizado',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael Souza',
+      slug: 'laboratorio-nf',
+      codigo: '0001',
+      gestorEmail: 'rafael@lab.com',
+      createdAt: '2026-07-28T10:00:00Z',
+      organizationalLevels: ['Diretoria', 'Coordenação'],
+    });
+
+    render(<ConfiguracoesMatriz />);
+
+    expect(await screen.findByDisplayValue('Laboratório NF')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Nome principal do laboratório'), {
+      target: { value: 'Laboratório NF Atualizado' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Nome do gestor responsável'), {
+      target: { value: 'Rafael Souza' },
+    });
+    fireEvent.click(screen.getByText('Salvar alterações'));
+
+    await waitFor(() => {
+      expect(salvarMinhaMatrizConfiguracaoMock).toHaveBeenCalledWith({
+        nome: 'Laboratório NF Atualizado',
+        cidade: 'Patos',
+        cnpj: '00.000.000/0001-00',
+        gestorNome: 'Rafael Souza',
+        organizationalLevels: ['Diretoria', 'Coordenação'],
+      });
+      expect(setSessionMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nome: 'Rafael Souza',
+          matrizNome: 'Laboratório NF Atualizado',
+          matrizGestorNome: 'Rafael Souza',
+        }),
+      );
+    });
+
+    expect(screen.getByText('Configurações da matriz atualizadas com sucesso.')).toBeInTheDocument();
+  });
+
+  it('permite adicionar e excluir um nível organizacional com confirmação em etapas', async () => {
+    getSessionMock.mockReturnValue({ role: 'gestor', nome: 'Angelica' });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Diretoria'],
+    });
+
+    render(<ConfiguracoesMatriz />);
+
+    await screen.findByDisplayValue('Laboratório NF');
+
+    fireEvent.change(screen.getByPlaceholderText('Adicionar novo nível...'), {
+      target: { value: 'Operacional' },
+    });
+    fireEvent.click(screen.getByText('Adicionar'));
+    expect(screen.getByText('Operacional')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByText('Excluir').find((node) => node.closest('button')) as HTMLElement);
+    expect(screen.getByText('Excluir nível organizacional')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByText('Continuar').at(-1) as HTMLElement);
+    fireEvent.change(screen.getByPlaceholderText('Diretoria'), { target: { value: 'Diretoria' } });
+    fireEvent.click(screen.getAllByText('Continuar').at(-1) as HTMLElement);
+    fireEvent.click(screen.getAllByText('Excluir').at(-1) as HTMLElement);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Diretoria')).not.toBeInTheDocument();
+    });
+  });
+
+  it('valida a troca de senha e envia a alteração quando os requisitos são atendidos', async () => {
+    getSessionMock.mockReturnValue({ role: 'gestor', nome: 'Angelica', email: 'angelica@lab.com' });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Diretoria'],
+    });
+    atualizarMinhaSenhaMock.mockResolvedValue({ ok: true });
+
+    render(<ConfiguracoesMatriz />);
+
+    await screen.findByDisplayValue('Laboratório NF');
+
+    fireEvent.click(screen.getByText('Salvar nova senha'));
+    expect(screen.getByText('Informe a senha atual.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Digite sua senha atual'), { target: { value: 'Atual@123' } });
+    fireEvent.change(screen.getByPlaceholderText('Digite a nova senha'), { target: { value: 'NovaSenha@123' } });
+    fireEvent.change(screen.getByPlaceholderText('Repita a nova senha'), { target: { value: 'NovaSenha@123' } });
+    fireEvent.click(screen.getByText('Salvar nova senha'));
+
+    await waitFor(() => {
+      expect(atualizarMinhaSenhaMock).toHaveBeenCalledWith({
+        senhaAtual: 'Atual@123',
+        novaSenha: 'NovaSenha@123',
+      });
+    });
+
+    expect(screen.getByText('Sua senha foi atualizada com sucesso.')).toBeInTheDocument();
+  });
+
+  it('mostra acesso restrito para perfis sem permissão de gestor', () => {
+    getSessionMock.mockReturnValue({ role: 'unidade', nome: 'Paloma' });
+
+    render(<ConfiguracoesMatriz />);
+
+    expect(
+      screen.getByText(
+        'O seu perfil atual não possui acesso aos dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal.',
+      ),
+    ).toBeInTheDocument();
+  });
+});

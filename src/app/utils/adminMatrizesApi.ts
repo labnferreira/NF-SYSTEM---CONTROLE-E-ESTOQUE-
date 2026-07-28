@@ -30,6 +30,12 @@ export type ResetLinkGestorResumo = {
   expiresAt: string;
 };
 
+export type SolicitarResetSenhaAcessoPayload = {
+  login: string;
+  usuario: string;
+  email: string;
+};
+
 export type CriarMatrizAdminPayload = {
   nomeLaboratorio: string;
   cidade: string;
@@ -164,6 +170,33 @@ export const enviarLinkResetSenhaMatriz = async (slug: string) => {
   }
 
   return (json as any)?.convite as ResetLinkGestorResumo;
+};
+
+export const solicitarLinkResetSenhaAcesso = async (payload: SolicitarResetSenhaAcessoPayload) => {
+  const res = await fetch(`${API_BASE}/usuarios/forgot-password-link`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${publicAnonKey}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const { json, text } = await parseBody(res);
+  if (!res.ok) {
+    const msg =
+      String((json as any)?.error || '').trim() ||
+      (text ? text.slice(0, 180) : '') ||
+      `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+
+  return (json as any)?.convite as {
+    email: string;
+    matrizNome: string;
+    matrizCodigo: string;
+    expiresAt: string;
+  };
 };
 
 export const criarConviteLaboratorio = async (email: string) => {

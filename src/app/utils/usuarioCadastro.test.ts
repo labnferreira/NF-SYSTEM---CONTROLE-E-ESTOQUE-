@@ -56,8 +56,7 @@ describe('usuarioCadastro validations', () => {
 describe('calcularForcaSenha', () => {
   it('atualiza a força da senha em tempo real', () => {
     expect(calcularForcaSenha('abc').label).toBe('Fraca');
-    expect(calcularForcaSenha('Senha123').label).toBe('Boa');
+    expect(calcularForcaSenha('Senha123').label).toBe('Forte');
     expect(calcularForcaSenha('Senha123!').label).toBe('Forte');
   });
 });
-

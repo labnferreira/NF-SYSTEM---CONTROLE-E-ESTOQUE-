@@ -4,6 +4,7 @@ import { buildAuthHeaders } from './requestAuth';
 export type CriarUsuarioUnidadePayload = {
   unidadeSlug: string;
   nome: string;
+  email: string;
   senha: string;
   role?: string;
   organizationalLevel?: string;
@@ -79,6 +80,7 @@ export const criarUsuarioUnidade = async (payload: CriarUsuarioUnidadePayload) =
     },
     body: JSON.stringify({
       nome: payload.nome,
+      email: payload.email,
       senha: payload.senha,
       role: payload.role,
       organizationalLevel: payload.organizationalLevel,

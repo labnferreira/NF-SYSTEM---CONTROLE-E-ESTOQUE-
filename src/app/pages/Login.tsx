@@ -4,6 +4,8 @@ import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { ADMIN_USERS } from '../data/authUsers';
 import { setSession } from '../utils/session';
 import { loginUsuarioRegistrado } from '../utils/usuarioCadastro';
+import { solicitarLinkResetSenhaAcesso } from '../utils/adminMatrizesApi';
+import { normalizarEmail, validarEmail } from '../utils/usuarioCadastro';
 
 const DEMO_MATRIZ_SESSION = {
   matrizId: 'demo-matriz',
@@ -22,6 +24,14 @@ export default function Login() {
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotFeedback, setForgotFeedback] = useState('');
+  const [forgotForm, setForgotForm] = useState({
+    login: '',
+    usuario: '',
+    email: '',
+  });
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,6 +111,50 @@ export default function Login() {
       setError('Não foi possível acessar o servidor de autenticação. Tente novamente.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (forgotLoading) return;
+
+    const loginValue = String(forgotForm.login || '').replace(/\D/g, '').slice(0, 4);
+    const usuarioValue = String(forgotForm.usuario || '').trim();
+    const emailValue = normalizarEmail(forgotForm.email);
+    const emailErro = validarEmail(emailValue);
+
+    if (!loginValue || loginValue.length !== 4) {
+      setForgotError('Informe um ID de laboratório válido.');
+      setForgotFeedback('');
+      return;
+    }
+    if (!usuarioValue) {
+      setForgotError('Informe o usuário.');
+      setForgotFeedback('');
+      return;
+    }
+    if (emailErro) {
+      setForgotError(emailErro);
+      setForgotFeedback('');
+      return;
+    }
+
+    try {
+      setForgotLoading(true);
+      setForgotError('');
+      setForgotFeedback('');
+      const result = await solicitarLinkResetSenhaAcesso({
+        login: loginValue,
+        usuario: usuarioValue,
+        email: emailValue,
+      });
+      setForgotFeedback(`Link de redefinição enviado para ${result.email}. Verifique sua caixa de entrada.`);
+      setForgotForm({ login: '', usuario: '', email: '' });
+    } catch (e) {
+      setForgotError(e instanceof Error ? e.message : 'Não foi possível enviar o link de redefinição.');
+      setForgotFeedback('');
+    } finally {
+      setForgotLoading(false);
     }
   };
 
@@ -207,30 +261,93 @@ export default function Login() {
                 <KeyRound className="h-5 w-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-lg font-semibold text-gray-900">Esqueceu sua senha?</h3>
+                <h3 className="text-lg font-semibold text-gray-900">Redefinir senha</h3>
                 <p className="mt-1 text-sm leading-6 text-gray-600">
-                  Se você não lembra a senha, peça um novo link de redefinição ou uma senha temporária ao gestor responsável ou ao administrador do sistema.
+                  Informe os dados do acesso para receber um link seguro de redefinição no e-mail cadastrado.
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-4 py-3 text-sm text-gray-600">
-              O acesso é liberado com segurança por link temporário. Assim a senha antiga não precisa ser exposta e a nova senha só é criada pelo próprio usuário.
-            </div>
+            <form onSubmit={handleForgotPassword} className="mt-5 space-y-4">
+              <label className="block">
+                <span className="block text-sm text-gray-600 mb-1.5">ID do laboratório</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={forgotForm.login}
+                  onChange={(e) => {
+                    setForgotForm((prev) => ({ ...prev, login: e.target.value.replace(/\D/g, '').slice(0, 4) }));
+                    setForgotError('');
+                    setForgotFeedback('');
+                  }}
+                  placeholder="id do laboratório"
+                  className="w-full px-4 py-3 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none transition bg-[#F5F7FB]"
+                />
+              </label>
 
-            <div className="mt-4 rounded-xl border border-dashed border-[#D7DCEC] px-4 py-3 text-sm text-gray-600">
-              Se você já recebeu um link de redefinição, abra esse link para cadastrar a nova senha. Caso contrário, solicite um novo envio ao responsável da matriz ou ao administrador.
-            </div>
+              <label className="block">
+                <span className="block text-sm text-gray-600 mb-1.5">Usuário</span>
+                <input
+                  type="text"
+                  value={forgotForm.usuario}
+                  onChange={(e) => {
+                    setForgotForm((prev) => ({ ...prev, usuario: e.target.value }));
+                    setForgotError('');
+                    setForgotFeedback('');
+                  }}
+                  placeholder="nome de usuário"
+                  className="w-full px-4 py-3 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none transition bg-[#F5F7FB]"
+                />
+              </label>
 
-            <div className="mt-6 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowForgotPassword(false)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
-              >
-                Fechar
-              </button>
-            </div>
+              <label className="block">
+                <span className="block text-sm text-gray-600 mb-1.5">Email</span>
+                <input
+                  type="email"
+                  value={forgotForm.email}
+                  onChange={(e) => {
+                    setForgotForm((prev) => ({ ...prev, email: e.target.value }));
+                    setForgotError('');
+                    setForgotFeedback('');
+                  }}
+                  placeholder="email"
+                  className="w-full px-4 py-3 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none transition bg-[#F5F7FB]"
+                />
+              </label>
+
+              {forgotError ? (
+                <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{forgotError}</p>
+              ) : null}
+
+              {forgotFeedback ? (
+                <p className="text-sm text-green-700 bg-green-50 border border-green-100 rounded-lg px-3 py-2">{forgotFeedback}</p>
+              ) : null}
+
+              <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-4 py-3 text-sm text-gray-600">
+                O link é temporário e será enviado apenas se os dados informados corresponderem ao acesso cadastrado.
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowForgotPassword(false);
+                    setForgotError('');
+                    setForgotFeedback('');
+                  }}
+                  className="flex-1 rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotLoading}
+                  className="flex-1 rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8] disabled:opacity-70"
+                >
+                  {forgotLoading ? 'Enviando...' : 'Enviar link'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       ) : null}

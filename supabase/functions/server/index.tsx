@@ -2090,6 +2090,112 @@ app.post("/make-server-6f68749b/admin/matrizes/:slug/reset-password-link", async
   }
 });
 
+app.post("/make-server-6f68749b/usuarios/forgot-password-link", async (c) => {
+  try {
+    const body = await c.req.json();
+    const codigo = String(body?.login || "").trim();
+    const usuarioInformado = String(body?.usuario || "").trim();
+    const email = normalizeEmail(String(body?.email || ""));
+
+    if (!/^\d{4}$/.test(codigo)) return c.json({ error: "Informe um ID de laboratório válido." }, 400);
+    if (!usuarioInformado || firstName(usuarioInformado).length < 2) {
+      return c.json({ error: "Informe um usuário válido." }, 400);
+    }
+    if (!isValidEmail(email)) return c.json({ error: "Informe um e-mail válido." }, 400);
+
+    const matrizIndex = await hubKv.get(matrizCodigoKey(codigo));
+    const matrizSlug = normalizeSlug(String(matrizIndex?.matrizSlug || ""));
+    if (!matrizSlug) return c.json({ error: "Laboratório não encontrado." }, 404);
+
+    const matriz = await getMatrizBySlug(matrizSlug);
+    if (!matriz) return c.json({ error: "Laboratório não encontrado." }, 404);
+
+    const loginMap = await hubKv.get(loginUserKey(codigo, usuarioInformado));
+    const loginEmail = normalizeEmail(String(loginMap?.email || ""));
+    if (!loginEmail) {
+      return c.json({ error: "Não encontramos esse usuário para o laboratório informado." }, 404);
+    }
+    if (loginEmail !== email) {
+      return c.json({ error: "O e-mail informado não corresponde a este usuário." }, 400);
+    }
+
+    const usuario = await hubKv.get(emailKey(email));
+    if (!usuario) return c.json({ error: "Usuário não encontrado." }, 404);
+    if (String(usuario?.matrizCodigo || "").trim() !== codigo) {
+      return c.json({ error: "O usuário informado não pertence a este laboratório." }, 400);
+    }
+
+    const indexKey = gestorResetInviteEmailKey(matrizSlug, email);
+    const resetIndex = await hubKv.get(indexKey);
+    if (resetIndex?.tokenHash) {
+      const resetEmAberto = await hubKv.get(gestorResetInviteKey(String(resetIndex.tokenHash || "")));
+      if (resetEmAberto && !resetEmAberto?.usedAt && !isInviteExpired(String(resetEmAberto?.expiresAt || ""))) {
+        return c.json({ error: "Já existe um link de redefinição ativo para este usuário." }, 409);
+      }
+    }
+
+    const token = generateInviteToken();
+    const tokenHash = await hashOpaqueToken(token);
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + TERCEIRO_INVITE_TTL_MS).toISOString();
+    const convite = {
+      tokenHash,
+      email,
+      matrizSlug,
+      matrizNome: String(matriz?.nome || usuario?.matrizNome || ""),
+      matrizCodigo: codigo,
+      createdAt,
+      expiresAt,
+      usedAt: null,
+      createdBy: "self-service",
+    };
+
+    await hubKv.set(gestorResetInviteKey(tokenHash), convite);
+    await hubKv.set(indexKey, {
+      tokenHash,
+      email,
+      createdAt,
+      expiresAt,
+      usedAt: null,
+    });
+    await writeAudit({
+      type: "usuario_link_reset_senha_solicitado",
+      actor: { role: "public", email, name: usuarioInformado },
+      matrizSlug,
+      gestorEmail: email,
+    }, hubKv);
+
+    try {
+      const inviteUrl = `${getAppBaseUrl(c.req.header("origin"))}/redefinir-senha-gestor?convite=${encodeURIComponent(token)}`;
+      const emailContent = buildGestorPasswordResetEmail({
+        inviteUrl,
+        laboratorioNome: String(matriz?.nome || usuario?.matrizNome || ""),
+        expiresAt,
+      });
+      await sendEmail({ to: email, ...emailContent });
+    } catch (mailErr) {
+      await hubKv.del(gestorResetInviteKey(tokenHash));
+      await hubKv.del(indexKey);
+      throw mailErr;
+    }
+
+    return c.json({
+      ok: true,
+      convite: {
+        email,
+        matrizSlug,
+        matrizNome: String(matriz?.nome || usuario?.matrizNome || ""),
+        matrizCodigo: codigo,
+        expiresAt,
+      },
+    }, 201);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const status = /válido|corresponde|encontrado|laboratório|usuário/i.test(message) ? 400 : 500;
+    return c.json({ error: message }, status as any);
+  }
+});
+
 app.get("/make-server-6f68749b/gestor-reset-senha/:token", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
@@ -3567,10 +3673,12 @@ app.post("/make-server-6f68749b/unidades/:slug/usuarios", async (c) => {
 
     const body = await c.req.json();
     const nome = String(body?.nome || "").trim();
+    const email = normalizeEmail(String(body?.email || ""));
     const senha = String(body?.senha || "");
     const role = String(body?.role || "unidade").trim() || "unidade";
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
     if (nome.length < 2 || nome.length > 100) return c.json({ error: "Nome inválido." }, 400);
+    if (!isValidEmail(email)) return c.json({ error: "Informe um e-mail válido." }, 400);
     if (!isStrongPassword(senha)) return c.json({ error: "Senha fora do padrão exigido." }, 400);
     if (!["gestor", "tecnico", "recepcao", "auditoria", "unidade"].includes(role)) {
       return c.json({ error: "Perfil inválido." }, 400);
@@ -3593,18 +3701,8 @@ app.post("/make-server-6f68749b/unidades/:slug/usuarios", async (c) => {
     const loginMapKey = loginUserKey(codigo, nomeKey);
     const loginExistente = await hubKv.get(loginMapKey);
     if (loginExistente) return c.json({ error: "Já existe um usuário com este login neste laboratório." }, 409);
-
-    const emailBase = `${codigo}.${nomeKey}`;
-    let email = normalizeEmail(`${emailBase}@circlelabs.local`);
-    for (let i = 0; i < 50; i++) {
-      const attempt = i === 0 ? email : normalizeEmail(`${emailBase}${i + 1}@circlelabs.local`);
-      const usuarioExistente = await hubKv.get(emailKey(attempt));
-      if (!usuarioExistente) {
-        email = attempt;
-        break;
-      }
-      if (i === 49) return c.json({ error: "Não foi possível gerar um identificador único para o usuário." }, 409);
-    }
+    const usuarioExistente = await hubKv.get(emailKey(email));
+    if (usuarioExistente) return c.json({ error: "Já existe um usuário com este e-mail." }, 409);
 
     const createdAt = new Date().toISOString();
     const permissions = buildPermissionsFromOrganizationalLevel(organizationalLevel);
@@ -4448,6 +4546,7 @@ app.post("/make-server-6f68749b/produtos/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
+    await store.delByPrefix("produto:");
     await Promise.all(filtrados.map((p: any) => store.set(`produto:${p.id}`, p)));
     await writeStockAuditFromMeta({
       store,
@@ -4569,6 +4668,7 @@ app.post("/make-server-6f68749b/estoque-unidade/:slug/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
+    await store.delByPrefix(unidadeStockPrefix(unidade));
     await Promise.all(filtrados.map((p: any) => store.set(`${unidadeStockPrefix(unidade)}${p.id}`, p)));
     await writeStockAuditFromMeta({
       store,

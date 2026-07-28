@@ -23,6 +23,8 @@ import {
   type AmostrasUnit,
   type AmostrasUser,
 } from '../../utils/amostrasApi';
+import { getSession } from '../../utils/session';
+import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
 
 type LinhaConferencia = {
   unitId: string;
@@ -156,6 +158,7 @@ const normalizarCodigos = (value: string) =>
     .filter(Boolean);
 
 export default function AmostrasHistorico() {
+  const session = getSession();
   const [user, setUser] = useState<AmostrasUser | null>(null);
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [sendDates, setSendDates] = useState<AmostrasSendDateCount[]>([]);
@@ -414,6 +417,7 @@ export default function AmostrasHistorico() {
     );
   }
 
+  const capacidades = resolverCapacidadesAmostras(session, user);
   const metaEnvio = obterMetaStatusCaixa(statusCaixa.envio, 'envio');
   const metaRecebimento = obterMetaStatusCaixa(statusCaixa.recebimento, 'recebimento');
   const tituloStatusCaixa =

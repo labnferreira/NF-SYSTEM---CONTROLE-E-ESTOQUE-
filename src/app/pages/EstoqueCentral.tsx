@@ -505,10 +505,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       const produtoExcluido = produtos.find(p => p.id === produtoId) || null;
       const novaLista = produtos.filter(p => p.id !== produtoId);
       setProdutos(novaLista);
-      await salvarLote(novaLista);
-      if (!isUnidade) {
-        const deletePath = `/produtos/${encodeURIComponent(produtoId)}`;
-        void (async () => {
+      try {
+        await salvarLote(novaLista);
+        if (!isUnidade) {
+          const deletePath = `/produtos/${encodeURIComponent(produtoId)}`;
           try {
             await fetchSupabaseJson(deletePath, { method: 'DELETE' }, { retries: 2 });
             setServerStatus('online');
@@ -520,16 +520,20 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 requestPath: deletePath,
                 method: 'DELETE',
               });
-              return;
+            } else {
+              throw err;
             }
-            console.error('[estoque] Erro ao excluir produto:', err);
           }
-        })();
+        }
+        setModal(null);
+        setProdutoSelecionado(null);
+        alert(`Produto ${produtoExcluido?.nome ? `"${produtoExcluido.nome}" ` : ''}deletado com sucesso!`);
+        recarregarPaginaAposMudanca();
+      } catch (err) {
+        console.error('[estoque] Erro ao excluir produto:', err);
+        setProdutos(produtos);
+        alert('Não foi possível excluir o produto do estoque.');
       }
-      setModal(null);
-      setProdutoSelecionado(null);
-      alert(`Produto ${produtoExcluido?.nome ? `"${produtoExcluido.nome}" ` : ''}deletado com sucesso!`);
-      recarregarPaginaAposMudanca();
     }
   };
 
@@ -1562,7 +1566,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       statusPorGrupoId,
     });
 
-  const filtradosBase = produtos.filter(p => {
+  const produtosComSaldo = useMemo(
+    () =>
+      produtos.filter((produto) => {
+        const qtdDisponivel = Number(produto.qtdDisponivel || 0) || 0;
+        const qtdReservada = Number(produto.qtdReservada || 0) || 0;
+        return qtdDisponivel + qtdReservada > 0;
+      }),
+    [produtos],
+  );
+
+  const filtradosBase = produtosComSaldo.filter(p => {
     const matchSearch = p.nome.toLowerCase().includes(search.toLowerCase()) || p.codigo.toLowerCase().includes(search.toLowerCase());
     const matchCat = filtroClassificacao === 'Todas' || (p.classificacao || '') === filtroClassificacao;
     const grupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
@@ -1612,12 +1626,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     [filtrados],
   );
 
-  const valorTotalEstoque = produtos.reduce((acc, p) => {
+  const valorTotalEstoque = produtosComSaldo.reduce((acc, p) => {
     const valorUnitario = p.nfeDetails?.valorUnitario || 0;
     return acc + (p.qtdDisponivel * valorUnitario);
   }, 0);
-  const totalProdutos = produtos.length;
-  const totalItensEstoque = produtos.reduce((acc, p) => {
+  const totalProdutos = produtosComSaldo.length;
+  const totalItensEstoque = produtosComSaldo.reduce((acc, p) => {
     const qtdPorApresentacao = (p as any)?.qtdPorApresentacao ?? p.nfeDetails?.qtdPorApresentacao;
     const unidadesPorConteudo = (p as any)?.unidadesPorConteudo ?? (p.nfeDetails as any)?.unidadesPorConteudo;
     return acc + calcularTotalItemConsolidado(p.qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo);
@@ -1628,18 +1642,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   );
   const gruposComAlerta = gruposResumo.filter((grupo) => grupo.status !== 'ok');
   const produtosVencendo = useMemo(
-    () => produtos.filter((produto) => getStatusProduto(produto) === 'vencendo'),
-    [produtos, statusPorGrupoId, itensConfiguracaoLookup],
+    () => produtosComSaldo.filter((produto) => getStatusProduto(produto) === 'vencendo'),
+    [produtosComSaldo, statusPorGrupoId, itensConfiguracaoLookup],
   );
   const produtosVencidos = useMemo(
-    () => produtos.filter((produto) => getStatusProduto(produto) === 'vencido'),
-    [produtos, statusPorGrupoId, itensConfiguracaoLookup],
+    () => produtosComSaldo.filter((produto) => getStatusProduto(produto) === 'vencido'),
+    [produtosComSaldo, statusPorGrupoId, itensConfiguracaoLookup],
   );
   const classificacoesDisponiveis = useMemo(() => {
     const base = [
       ...CLASSIFICACOES_LIST,
       ...(catalogoConfig?.classificacoes || []),
-      ...produtos.map((produto) => String(produto.classificacao || '')),
+      ...produtosComSaldo.map((produto) => String(produto.classificacao || '')),
     ];
     const unicos = new Set<string>();
     const result: string[] = [];
@@ -1651,7 +1665,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       result.push(nome);
     }
     return result.sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [catalogoConfig?.classificacoes, produtos]);
+  }, [catalogoConfig?.classificacoes, produtosComSaldo]);
   const opcoesFiltroClassificacao = useMemo(
     () => ['Todas', ...classificacoesDisponiveis],
     [classificacoesDisponiveis],
@@ -1673,13 +1687,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       gruposMap.set(grupoId, grupoNome);
     }
 
-    for (const produto of produtos) {
+    for (const produto of produtosComSaldo) {
       const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup);
       if (!grupoId || gruposMap.has(grupoId)) continue;
       gruposMap.set(grupoId, 'Grupo sem nome');
     }
 
-    const hasSemGrupo = produtos.some((produto) => !getProdutoGrupoId(produto, itensConfiguracaoLookup));
+    const hasSemGrupo = produtosComSaldo.some((produto) => !getProdutoGrupoId(produto, itensConfiguracaoLookup));
     const opcoes = Array.from(gruposMap.entries())
       .map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
@@ -1689,7 +1703,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       ...(hasSemGrupo ? [{ value: '__sem_grupo__', label: 'Sem grupo' }] : []),
       ...opcoes,
     ];
-  }, [gruposPersonalizadosDisponiveis, produtos, itensConfiguracaoLookup]);
+  }, [gruposPersonalizadosDisponiveis, produtosComSaldo, itensConfiguracaoLookup]);
   useEffect(() => {
     if (filtroGrupo === 'Todos') return;
     if (opcoesFiltroGrupo.some((opcao) => opcao.value === filtroGrupo)) return;
@@ -3098,195 +3112,229 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       {/* Modal Leitura de Código de Barras */}
       {modal === 'leitura-codigo' && (
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-7xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
-            <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+          <div className="bg-white rounded-2xl w-full max-w-[97vw] shadow-xl flex flex-col" style={{ maxHeight: '95vh' }}>
+            <div className="px-5 py-4 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
-                <h2 className="text-gray-900">Adicionar Produto</h2>
-                <p className="text-xs text-gray-400 mt-0.5">Importe NF-e, leia código de barras ou adicione produtos</p>
+                <h2 className="text-gray-900 text-lg font-semibold">Adicionar Produto</h2>
+                <p className="text-xs text-gray-400 mt-0.5">Receba, confira e organize os itens em um fluxo mais direto.</p>
               </div>
               <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
-            <div className="overflow-y-auto flex-1 p-6 space-y-6">
-              <div className="rounded-2xl border border-[#D9E2FF] bg-[#F8FAFF] p-4 space-y-3">
-                <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-gray-900">Vincular pedido pendente</h3>
-                    <p className="text-xs text-gray-500 mt-1">
-                      Selecione um pedido enviado para Histórico em `Pedidos` para conferir automaticamente os itens recebidos.
-                    </p>
-                  </div>
-                  <div className="w-full lg:w-[420px]">
-                    <select
-                      value={pedidoRecebimentoSelecionadoId}
-                      onChange={(e) => setPedidoRecebimentoSelecionadoId(e.target.value)}
-                      className="w-full rounded-xl border border-[#C7D2FE] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                    >
-                      <option value="">Sem pedido vinculado</option>
-                      {pedidosRecebimentoDisponiveis.map((pedido) => (
-                        <option key={pedido.id} value={pedido.id}>
-                          {pedido.nome} • {pedido.fornecedorNome || 'Fornecedor não informado'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+            <div className="overflow-y-auto flex-1 p-4 xl:p-5">
+              <div className="space-y-4">
+                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(330px,0.75fr)]">
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-[#D9E2FF] bg-[#F8FAFF] p-3.5 space-y-3">
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-900">Pedido vinculado e conferência</h3>
+                          <p className="text-xs text-gray-500 mt-1">
+                            Vincule um pedido para conferir automaticamente os itens esperados contra o XML recebido.
+                          </p>
+                        </div>
+                        <div className="w-full lg:w-[420px]">
+                          <select
+                            value={pedidoRecebimentoSelecionadoId}
+                            onChange={(e) => setPedidoRecebimentoSelecionadoId(e.target.value)}
+                            className="w-full rounded-xl border border-[#C7D2FE] bg-white px-3 py-2.5 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          >
+                            <option value="">Sem pedido vinculado</option>
+                            {pedidosRecebimentoDisponiveis.map((pedido) => (
+                              <option key={pedido.id} value={pedido.id}>
+                                {pedido.nome} • {pedido.fornecedorNome || 'Fornecedor não informado'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
 
-                {pedidoRecebimentoSelecionado ? (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-3">
-                      <p className="text-xs text-gray-400">Itens esperados</p>
-                      <p className="mt-1 text-sm font-semibold text-gray-900">
-                        {pedidoRecebimentoSelecionado.itensEsperados.length}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
-                      <p className="text-xs text-green-700">Itens conferidos</p>
-                      <p className="mt-1 text-sm font-semibold text-green-800">
-                        {conferenciaPedidoSelecionado?.itensEncontrados.length || 0}
-                      </p>
-                    </div>
-                    <div className={`rounded-xl px-4 py-3 border ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}`}>
-                      <p className={`text-xs ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-600' : 'text-green-700'}`}>
-                        Conferência do pedido
-                      </p>
-                      <p className={`mt-1 text-sm font-semibold ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-700' : 'text-green-800'}`}>
-                        {conferenciaPedidoSelecionado?.itensFaltantes.length
-                          ? `${conferenciaPedidoSelecionado.itensFaltantes.length} item(ns) ainda faltam`
-                          : 'Todos os itens do pedido foram localizados'}
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
-
-                {conferenciaPedidoSelecionado?.itensFaltantes.length ? (
-                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-                    <p className="text-sm font-semibold text-red-700">Itens pendentes de conferência</p>
-                    <p className="text-xs text-red-600 mt-1">
-                      Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => (
-                        <span
-                          key={registro.item.id}
-                          className="rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
-                        >
-                          {registro.item.grupo || registro.item.nomeProduto}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                {conferenciaPedidoSelecionado ? (
-                  <div className="rounded-xl border border-[#E5E8F0] bg-white">
-                    <div className="border-b border-[#E5E8F0] px-4 py-3">
-                      <p className="text-sm font-semibold text-gray-900">Conferência dos itens</p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        A lista abaixo é refeita sempre que trocar o pedido vinculado ou importar outro XML.
-                      </p>
-                    </div>
-                    <div className="divide-y divide-[#F1F3F9]">
-                      {conferenciaPedidoSelecionado.itensConferidos.map((registro) => (
-                        <div key={registro.item.id} className="px-4 py-3">
-                          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="truncate text-sm font-semibold text-gray-900">
-                                  {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
-                                </p>
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                    registro.encontrado && registro.quantidadeFaltante <= 0
-                                      ? 'border border-green-200 bg-green-50 text-green-700'
-                                      : 'border border-red-200 bg-red-50 text-red-700'
-                                  }`}
-                                >
-                                  {registro.encontrado && registro.quantidadeFaltante <= 0 ? 'Conferido' : 'Faltando'}
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-gray-500">
-                                Esperado: {registro.quantidadeEsperada || registro.item.quantidade || '-'} {registro.item.unidade || ''} • Recebido: {registro.quantidadeRecebida || 0} {registro.item.unidade || ''}
+                      {pedidoRecebimentoSelecionado ? (
+                        <>
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                            <div className="rounded-xl border border-[#E5E8F0] bg-white px-3 py-2.5">
+                              <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens esperados</p>
+                              <p className="mt-1 text-lg font-semibold text-gray-900">
+                                {pedidoRecebimentoSelecionado.itensEsperados.length}
                               </p>
-                              {registro.quantidadeFaltante > 0 ? (
-                                <p className="mt-1 text-xs font-medium text-red-600">
-                                  Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
-                                </p>
-                              ) : null}
                             </div>
-                            <div className="text-xs text-gray-500 lg:text-right">
-                              {registro.produtosRelacionados.length
-                                ? `${registro.produtosRelacionados.length} item(ns) relacionado(s) no XML`
-                                : 'Nenhum item relacionado no XML'}
+                            <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2.5">
+                              <p className="text-[11px] uppercase tracking-[0.12em] text-green-700">Conferidos</p>
+                              <p className="mt-1 text-lg font-semibold text-green-800">
+                                {conferenciaPedidoSelecionado?.itensEncontrados.length || 0}
+                              </p>
+                            </div>
+                            <div className={`rounded-xl px-3 py-2.5 border ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}`}>
+                              <p className={`text-[11px] uppercase tracking-[0.12em] ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-600' : 'text-green-700'}`}>
+                                Status do pedido
+                              </p>
+                              <p className={`mt-1 text-sm font-semibold ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-700' : 'text-green-800'}`}>
+                                {conferenciaPedidoSelecionado?.itensFaltantes.length
+                                  ? `${conferenciaPedidoSelecionado.itensFaltantes.length} item(ns) ainda faltam`
+                                  : 'Todos os itens do pedido foram localizados'}
+                              </p>
                             </div>
                           </div>
 
-                          {registro.produtosRelacionados.length ? (
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
-                                <span
-                                  key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
-                                  className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
-                                >
-                                  {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
-                                </span>
-                              ))}
-                              {registro.produtosRelacionados.length > 3 ? (
-                                <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
-                                  +{registro.produtosRelacionados.length - 3} item(ns)
-                                </span>
-                              ) : null}
+                          {conferenciaPedidoSelecionado?.itensFaltantes.length ? (
+                            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
+                              <p className="text-sm font-semibold text-red-700">Itens pendentes de conferência</p>
+                              <p className="text-xs text-red-600 mt-1">
+                                Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
+                              </p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => (
+                                  <span
+                                    key={registro.item.id}
+                                    className="rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
+                                  >
+                                    {registro.item.grupo || registro.item.nomeProduto}
+                                  </span>
+                                ))}
+                              </div>
                             </div>
                           ) : null}
+
+                          {conferenciaPedidoSelecionado ? (
+                            <div className="rounded-xl border border-[#E5E8F0] bg-white">
+                              <div className="border-b border-[#E5E8F0] px-3 py-2.5">
+                                <p className="text-sm font-semibold text-gray-900">Resumo da conferência</p>
+                                <p className="mt-1 text-xs text-gray-500">
+                                  A lista é atualizada automaticamente ao trocar o pedido vinculado ou importar outro XML.
+                                </p>
+                              </div>
+                              <div className="max-h-52 divide-y divide-[#F1F3F9] overflow-y-auto">
+                                {conferenciaPedidoSelecionado.itensConferidos.map((registro) => (
+                                  <div key={registro.item.id} className="px-3 py-2.5">
+                                    <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <p className="truncate text-sm font-semibold text-gray-900">
+                                            {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
+                                          </p>
+                                          <span
+                                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                              registro.encontrado && registro.quantidadeFaltante <= 0
+                                                ? 'border border-green-200 bg-green-50 text-green-700'
+                                                : 'border border-red-200 bg-red-50 text-red-700'
+                                            }`}
+                                          >
+                                            {registro.encontrado && registro.quantidadeFaltante <= 0 ? 'Conferido' : 'Faltando'}
+                                          </span>
+                                        </div>
+                                        <p className="mt-1 text-xs text-gray-500">
+                                          Esperado: {registro.quantidadeEsperada || registro.item.quantidade || '-'} {registro.item.unidade || ''} • Recebido: {registro.quantidadeRecebida || 0} {registro.item.unidade || ''}
+                                        </p>
+                                        {registro.quantidadeFaltante > 0 ? (
+                                          <p className="mt-1 text-xs font-medium text-red-600">
+                                            Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
+                                          </p>
+                                        ) : null}
+                                      </div>
+                                      <div className="text-xs text-gray-500 lg:text-right">
+                                        {registro.produtosRelacionados.length
+                                          ? `${registro.produtosRelacionados.length} item(ns) relacionado(s) no XML`
+                                          : 'Nenhum item relacionado no XML'}
+                                      </div>
+                                    </div>
+
+                                    {registro.produtosRelacionados.length ? (
+                                      <div className="mt-2 flex flex-wrap gap-2">
+                                        {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
+                                          <span
+                                            key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
+                                            className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
+                                          >
+                                            {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
+                                          </span>
+                                        ))}
+                                        {registro.produtosRelacionados.length > 3 ? (
+                                          <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
+                                            +{registro.produtosRelacionados.length - 3} item(ns)
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white px-4 py-4 text-sm text-gray-500">
+                          Selecione um pedido pendente para ativar a conferência automática dos itens recebidos.
                         </div>
-                      ))}
+                      )}
+                    </div>
+
+                    <div className="rounded-2xl border border-[#E5E8F0] bg-white p-3.5">
+                      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-900">Importação por NF-e e XML</h3>
+                          <p className="text-xs text-gray-500 mt-1">Use a chave de acesso, o arquivo XML ou o leitor para montar o recebimento.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={abrirCriacaoGrupo}
+                          className="inline-flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
+                        >
+                          <span className="text-base leading-none">+</span>
+                          <span>Configurações de Estoque</span>
+                        </button>
+                      </div>
+                      <BarcodeScanner
+                        onProdutoEncontrado={handleProdutoEncontrado}
+                        onVariosProdutosEncontrados={handleVariosProdutosEncontrados}
+                      />
                     </div>
                   </div>
-                ) : null}
-              </div>
 
-              <div className="flex justify-start">
-                <button
-                  type="button"
-                  onClick={abrirCriacaoGrupo}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
-                >
-                  <span className="text-base leading-none">+</span>
-                  <span>Configurações de Estoque</span>
-                </button>
-              </div>
+                  <div className="space-y-5">
+                    <div className="rounded-2xl border border-[#E5E8F0] bg-white p-3.5">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-2.5">
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens na lista</p>
+                          <p className="mt-1 text-lg font-semibold text-gray-900">{produtosLeitura.length}</p>
+                        </div>
+                        <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-2.5">
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Total consolidado</p>
+                          <p className="mt-1 text-lg font-semibold text-[#7C3AED]">
+                            {Number.isInteger(totalItensMovimento) ? String(totalItensMovimento) : totalItensMovimento.toFixed(2).replace('.', ',')}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
 
-              <BarcodeScanner 
-                onProdutoEncontrado={handleProdutoEncontrado} 
-                onVariosProdutosEncontrados={handleVariosProdutosEncontrados} 
-              />
+                    <div className="rounded-2xl border border-green-200 bg-green-50 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-900">Adicionar Manualmente</h3>
+                          <p className="mt-1 text-xs text-gray-500">Use quando o recebimento vier por recibo ou sem XML.</p>
+                        </div>
+                        <button
+                          onClick={() => setMostrarFormManual(!mostrarFormManual)}
+                          className="flex items-center gap-2 px-3 py-1.5 bg-white border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
+                        >
+                          {mostrarFormManual ? (
+                            <>
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
+                              Fechar
+                            </>
+                          ) : (
+                            <>
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                              Adicionar item
+                            </>
+                          )}
+                        </button>
+                      </div>
 
-              <div className="border-t border-[#E5E8F0] pt-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-sm font-semibold text-gray-700">Adicionar Manualmente (Recibo)</h3>
-                  <button
-                    onClick={() => setMostrarFormManual(!mostrarFormManual)}
-                    className="flex items-center gap-2 px-3 py-1.5 bg-green-50 border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
-                  >
-                    {mostrarFormManual ? (
-                      <>
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
-                        Fechar
-                      </>
-                    ) : (
-                      <>
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                        Adicionar Item
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {mostrarFormManual && (
-                  <div className="bg-green-50 border border-green-200 rounded-xl p-4 space-y-4">
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      <div className="md:col-span-2 lg:col-span-1">
+                      {mostrarFormManual ? (
+                        <div className="bg-white border border-green-200 rounded-xl p-3.5 space-y-3.5">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                      <div className="xl:col-span-2">
                         <label className="block text-xs font-medium text-gray-600 mb-1">Nome do Produto *</label>
                         <input
                           type="text"
@@ -3483,7 +3531,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           <p className="text-xs text-red-600 mt-1">{errosManual.unidadesPorConteudo}</p>
                         ) : null}
                       </div>
-                      <div className="md:col-span-2 lg:col-span-3">
+                      <div className="md:col-span-2 xl:col-span-4">
                         <div className="px-3 py-2 bg-white border border-green-200 rounded-lg">
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-gray-600">Total (calculado)</span>
@@ -3553,7 +3601,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           className="w-full px-3 py-2 bg-gray-100 border border-green-300 rounded-lg text-sm text-gray-600 cursor-not-allowed"
                         />
                       </div>
-                      <div className="md:col-span-2 lg:col-span-3">
+                      <div className="md:col-span-2 xl:col-span-4">
                         <div className="flex items-center justify-between mb-2">
                           <label className="block text-xs font-medium text-gray-600">Qtd./Lote/Validade</label>
                           <button
@@ -3572,9 +3620,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             Adicionar Lote
                           </button>
                         </div>
-                        <div className="space-y-2">
+                         <div className="space-y-2">
                           {(formManual.lotes || []).map((l, idxLote) => (
-                            <div key={idxLote} className="grid grid-cols-12 gap-2 items-center">
+                             <div key={idxLote} className="grid grid-cols-12 gap-2 items-center">
                               <input
                                 type="number"
                                 value={l.quantidade}
@@ -3588,7 +3636,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   });
                                 }}
                                 placeholder="Qtd"
-                                className="col-span-2 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                                className="col-span-2 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
                               />
                               <input
                                 type="text"
@@ -3601,7 +3649,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   }));
                                 }}
                                 placeholder="Lote"
-                                className="col-span-5 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                                className="col-span-5 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
                               />
                               <input
                                 type="text"
@@ -3614,7 +3662,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   }));
                                 }}
                                 placeholder="DD/MM/AAAA"
-                                className="col-span-4 px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                                className="col-span-4 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
                               />
                               <button
                                 type="button"
@@ -3648,11 +3696,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       </button>
                     </div>
                   </div>
-                )}
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-green-300 bg-white/80 px-4 py-6 text-sm text-gray-600">
+                          Abra este bloco quando precisar incluir item manual, lote ou validade sem depender do XML.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {produtosLeitura.length > 0 && (
-                <div className="space-y-4">
+                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-gray-700">Produtos Adicionados</h3>
                     <div className="flex items-center gap-2">
@@ -3666,8 +3721,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 border border-[#E5E8F0]">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 border border-[#E5E8F0]">
                       <p className="text-xs text-gray-400">Total consolidado dos itens</p>
                       <p className="text-sm font-semibold text-[#7C3AED] mt-1">
                         {Number.isInteger(totalItensMovimento) ? String(totalItensMovimento) : totalItensMovimento.toFixed(2).replace('.', ',')}
@@ -3676,7 +3731,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         Referência automática: soma dos totais individuais (Qtd. x Qtd. por Apres.).
                       </p>
                     </div>
-                    <div className={`rounded-lg px-4 py-3 border ${itensMovimentoInvalidos.length ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
+                    <div className={`rounded-lg px-3 py-2.5 border ${itensMovimentoInvalidos.length ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
                       <p className={`text-xs ${itensMovimentoInvalidos.length ? 'text-red-500' : 'text-green-600'}`}>Validação do movimento</p>
                       <p className={`text-sm font-semibold mt-1 ${itensMovimentoInvalidos.length ? 'text-red-700' : 'text-green-700'}`}>
                         {itensMovimentoInvalidos.length
@@ -3686,16 +3741,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     </div>
                   </div>
                   {itensComGrupoSemClassificacao.length > 0 ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
                       <p className="font-semibold">Grupo sem classificação vinculada</p>
                       <p className="mt-1">
                         {itensComGrupoSemClassificacao.length} item(ns) estão vinculados a grupo, mas o grupo ainda não possui classificação cadastrada. Ajuste o grupo em Configurações de Estoque antes de finalizar a entrada.
                       </p>
                     </div>
                   ) : null}
-                  <div className="border border-[#E5E8F0] rounded-lg overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-[#F5F7FB]">
+                  <div className="border border-[#E5E8F0] rounded-lg overflow-hidden">
+                    <div className="max-h-[36vh] overflow-auto">
+                    <table className="w-full min-w-[1180px] text-sm">
+                      <thead className="sticky top-0 z-10 bg-[#F5F7FB] shadow-[0_1px_0_0_#E5E8F0]">
                         <tr>
                           <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Código</th>
                           <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Produto</th>
@@ -3778,9 +3834,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           const estadoGrupoLinha = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId);
                           return (
                           <tr key={idx} className="hover:bg-[#F8F9FC]">
-                            <td className="px-3 py-2 font-mono text-xs text-gray-600">{p.codigo}</td>
-                            <td className="px-3 py-2">{p.nome}</td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2 font-mono text-xs text-gray-600">{p.codigo}</td>
+                            <td className="px-2.5 py-2 min-w-[220px]">{p.nome}</td>
+                            <td className="px-2.5 py-2">
                               <div className="space-y-1">
                                 <input
                                   type="text"
@@ -3788,18 +3844,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   readOnly
                                   disabled
                                   placeholder={p.grupoId ? 'Sem classificação' : '—'}
-                                  className="w-32 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-[#F8FAFC] text-gray-600 outline-none disabled:opacity-100"
+                                    className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-[#F8FAFC] text-gray-600 outline-none disabled:opacity-100"
                                 />
                                 {estadoGrupoLinha.alerta ? (
                                   <p className="max-w-32 text-[10px] leading-4 text-red-600">{estadoGrupoLinha.alerta}</p>
                                 ) : null}
                               </div>
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <select
                                 value={p.grupoId || ''}
                                 onChange={(e) => atualizarGrupoProdutoLeitura(idx, p, e.target.value)}
-                                className="w-40 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                                className="w-36 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                               >
                                 <option value="">Sem grupo</option>
                                 {gruposPersonalizadosDisponiveis.map((grupo) => (
@@ -3807,10 +3863,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 ))}
                               </select>
                             </td>
-                            <td className="px-3 py-2 text-xs text-gray-600 whitespace-nowrap">
+                            <td className="px-2.5 py-2 text-xs text-gray-600 whitespace-nowrap">
                               {labelApresentacao(p.unidade)}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <input
                                 type="number"
                                 value={p.quantidade || 1}
@@ -3822,7 +3878,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 className="w-16 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <input
                                 type="number"
                                 value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
@@ -3837,7 +3893,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <select
                                 value={p.unidadesPorConteudo || ''}
                                 onChange={(e) => {
@@ -3853,7 +3909,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 <option value="ML">mL</option>
                               </select>
                             </td>
-                            <td className="px-3 py-2 text-xs text-gray-700 whitespace-nowrap">
+                            <td className="px-2.5 py-2 text-xs text-gray-700 whitespace-nowrap">
                               {(() => {
                                 const qtd = Number(p.quantidade || 0) || 0;
                                 const por = Number(p.qtdPorApresentacao || 0) || 0;
@@ -3865,7 +3921,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 return `${fmt}${uni}`;
                               })()}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <input
                                 type="text"
                                 value={p.lote || ''}
@@ -3879,7 +3935,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 className="w-24 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="px-2.5 py-2">
                               <input
                                 type="text"
                                 value={p.validade || ''}
@@ -3893,7 +3949,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="px-2.5 py-2 text-right">
                               <div className="flex items-center justify-end gap-1">
                                 <button
                                   onClick={() => removerProdutoLeitura(idx)}
@@ -3910,11 +3966,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         )})}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
-            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0 flex gap-3">
+            <div className="px-5 py-3.5 border-t border-[#E5E8F0] shrink-0 flex gap-3">
               <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
                 Cancelar
               </button>
