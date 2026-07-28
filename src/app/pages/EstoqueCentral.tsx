@@ -506,24 +506,30 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       const novaLista = produtos.filter(p => p.id !== produtoId);
       setProdutos(novaLista);
       try {
-        await salvarLote(novaLista);
-        if (!isUnidade) {
-          const deletePath = `/produtos/${encodeURIComponent(produtoId)}`;
-          try {
+        if (isUnidade) {
+          await salvarLote(novaLista);
+        } else {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(storageKey, JSON.stringify(novaLista));
+          }
+          clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
+          const deletePath = novaLista.length === 0
+            ? '/produtos'
+            : `/produtos/${encodeURIComponent(produtoId)}`;
+
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            enqueueSyncRequest({
+              kind: 'delete_produto',
+              requestPath: deletePath,
+              method: 'DELETE',
+            });
+          } else {
             await fetchSupabaseJson(deletePath, { method: 'DELETE' }, { retries: 2 });
             setServerStatus('online');
-            await carregarHistorico();
-          } catch (err) {
-            if (isTransientSupabaseError(err)) {
-              enqueueSyncRequest({
-                kind: 'delete_produto',
-                requestPath: deletePath,
-                method: 'DELETE',
-              });
-            } else {
-              throw err;
-            }
+            clearPendingEstoqueSyncKind(queueScope, 'delete_produto', unidadeSlug);
           }
+          refreshPendingSyncCount();
+          await carregarHistorico();
         }
         setModal(null);
         setProdutoSelecionado(null);

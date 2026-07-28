@@ -67,8 +67,8 @@ export const validateAndNormalizeStockProduct = (input: unknown) => {
 export const validateAndNormalizeStockBatch = (input: unknown) => {
   if (!isPlainObject(input)) return { ok: false as const, error: "Payload inválido." };
   const produtos = input.produtos;
-  if (!Array.isArray(produtos) || produtos.length === 0) {
-    return { ok: false as const, error: "produtos deve ser um array não vazio." };
+  if (!Array.isArray(produtos)) {
+    return { ok: false as const, error: "produtos deve ser um array." };
   }
   if (produtos.length > 500) {
     return { ok: false as const, error: "produtos excede o limite máximo de 500 itens por lote." };

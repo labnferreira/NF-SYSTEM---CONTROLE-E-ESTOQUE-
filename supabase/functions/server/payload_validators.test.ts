@@ -46,6 +46,15 @@ describe("payload_validators", () => {
     });
   });
 
+  it("permite salvar lote vazio para zerar o estoque", () => {
+    expect(validateAndNormalizeStockBatch({ produtos: [] })).toEqual({
+      ok: true,
+      value: {
+        produtos: [],
+      },
+    });
+  });
+
   it("normaliza despesa financeira válida", () => {
     const result = validateAndNormalizeFinanceiroExpense({
       data_transacao: "2026-06-30",
