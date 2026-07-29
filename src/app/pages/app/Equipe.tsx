@@ -6,6 +6,7 @@ import {
   criarConviteTerceirizado,
   criarUsuarioUnidade,
   EquipeUsuarioResumo,
+  excluirUsuarioEquipe,
   listarUsuariosEquipe,
   MATRIZ_UNIDADE_VALUE,
 } from '../../utils/equipeApi';
@@ -221,6 +222,10 @@ export default function Equipe() {
     unidadeSlug: '',
     email: '',
   });
+
+  const [excluirUsuario, setExcluirUsuario] = useState<EquipeUsuarioResumo | null>(null);
+  const [excluirErro, setExcluirErro] = useState<string | null>(null);
+  const [excluirSalvando, setExcluirSalvando] = useState(false);
 
   const senha = String(manualForm.senha || '');
   const confirmarSenha = String(manualForm.confirmarSenha || '');
@@ -501,6 +506,21 @@ export default function Equipe() {
     }
   };
 
+  const confirmarExclusaoUsuario = async () => {
+    if (!excluirUsuario || excluirSalvando) return;
+    try {
+      setExcluirSalvando(true);
+      setExcluirErro(null);
+      await excluirUsuarioEquipe(excluirUsuario.email);
+      setUsuarios((prev) => prev.filter((item) => item.email !== excluirUsuario.email));
+      setExcluirUsuario(null);
+    } catch (e) {
+      setExcluirErro(formatarErro(e));
+    } finally {
+      setExcluirSalvando(false);
+    }
+  };
+
   return (
     <div className="bg-white border border-[#E5E8F0] rounded-xl p-6">
       <div className="flex items-start justify-between gap-4">
@@ -622,14 +642,14 @@ export default function Equipe() {
 
               <div className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-sm">
+                  <table className="w-full min-w-[860px] text-sm">
                     <thead className="bg-[#F5F7FB] text-xs uppercase text-gray-500">
                       <tr>
                         <th className="px-4 py-3 text-left font-medium">Usuário</th>
                         <th className="px-4 py-3 text-left font-medium">Perfil</th>
                         <th className="px-4 py-3 text-left font-medium">Nível</th>
                         <th className="px-4 py-3 text-left font-medium">Unidade</th>
-                        <th className="px-4 py-3 text-right font-medium">Config.</th>
+                        <th className="px-4 py-3 text-right font-medium">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#F1F3F9]">
@@ -641,6 +661,7 @@ export default function Equipe() {
                         </tr>
                       ) : usuarios.length ? (
                         usuarios.map((usuario) => {
+                          const isProprioUsuario = session?.email && normalizarEmail(String(session.email)) === normalizarEmail(usuario.email);
                           return (
                             <tr key={usuario.email} className="hover:bg-[#F8F9FC]">
                               <td className="px-4 py-3">
@@ -653,13 +674,30 @@ export default function Equipe() {
                               <td className="px-4 py-3 text-gray-700">{usuario.organizationalLevel || '-'}</td>
                               <td className="px-4 py-3 text-gray-700">{unidadeLabel(usuario)}</td>
                               <td className="px-4 py-3 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => abrirConfiguracao(usuario)}
-                                  className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
-                                >
-                                  Configurar
-                                </button>
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirConfiguracao(usuario)}
+                                    className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC]"
+                                  >
+                                    Configurar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isProprioUsuario}
+                                    title={isProprioUsuario ? 'Você não pode excluir o próprio usuário.' : 'Excluir usuário'}
+                                    onClick={() => {
+                                      setExcluirUsuario(usuario);
+                                      setExcluirErro(null);
+                                    }}
+                                    className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    <svg className="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3" />
+                                    </svg>
+                                    Excluir
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1078,6 +1116,47 @@ export default function Equipe() {
               disabled={configSalvando}
             >
               {configSalvando ? 'Salvando...' : 'Salvar'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(excluirUsuario)}
+        onOpenChange={(open) => {
+          if (!open && !excluirSalvando) setExcluirUsuario(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Excluir colaborador</DialogTitle>
+            <DialogDescription>
+              {excluirUsuario
+                ? `Você está prestes a excluir "${excluirUsuario.nome || excluirUsuario.email}" (${excluirUsuario.email}). Esta ação não pode ser desfeita e o login deixa de funcionar imediatamente.`
+                : 'Confirme a exclusão do colaborador.'}
+            </DialogDescription>
+          </DialogHeader>
+          {excluirErro ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+              {excluirErro}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setExcluirUsuario(null)}
+              disabled={excluirSalvando}
+              className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition disabled:opacity-60"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={confirmarExclusaoUsuario}
+              disabled={excluirSalvando}
+              className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 transition disabled:opacity-60"
+            >
+              {excluirSalvando ? 'Excluindo...' : 'Sim, excluir usuário'}
             </button>
           </DialogFooter>
         </DialogContent>

@@ -995,10 +995,36 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       dataRecebimento:
         normalizarDataRecebimentoInput(String(base.dataRecebimento || '')) ||
         new Date().toISOString().slice(0, 10),
+      dataEmissao: String(base.dataEmissao || ''),
+      dataSaidaEntrada: String(base.dataSaidaEntrada || ''),
+      naturezaOperacao: String(base.naturezaOperacao || ''),
+      serieNotaFiscal: String(base.serieNotaFiscal || ''),
+      chaveAcesso: String(base.chaveAcesso || ''),
       notaFiscal: String(base.notaFiscal || ''),
       fabricante: String(base.fabricante || ''),
-      fornecedor: String(base.fornecedor || emitenteAtual?.xNome || ''),
+      fornecedor: String(base.fornecedor || emitenteAtual?.xFant || emitenteAtual?.xNome || ''),
       cnpjFornecedor: String(base.cnpjFornecedor || emitenteAtual?.CNPJ || emitenteAtual?.CPF || ''),
+      enderecoFornecedor: String(base.enderecoFornecedor || ''),
+      cidadeFornecedor: String(base.cidadeFornecedor || ''),
+      estadoFornecedor: String(base.estadoFornecedor || ''),
+      cepFornecedor: String(base.cepFornecedor || ''),
+      foneFornecedor: String(base.foneFornecedor || ''),
+      emailFornecedor: String(base.emailFornecedor || ''),
+      transportador: String(base.transportador || ''),
+      modalidadeFrete: String(base.modalidadeFrete || ''),
+      qtdVolumes: Number.isFinite(Number(base.qtdVolumes)) ? Number(base.qtdVolumes) : undefined,
+      pesoBrutoKg: Number.isFinite(Number(base.pesoBrutoKg)) ? Number(base.pesoBrutoKg) : undefined,
+      pesoLiquidoKg: Number.isFinite(Number(base.pesoLiquidoKg)) ? Number(base.pesoLiquidoKg) : undefined,
+      valorTotalNota: Number.isFinite(Number(base.valorTotalNota)) ? Number(base.valorTotalNota) : undefined,
+      valorTotalProdutos: Number.isFinite(Number(base.valorTotalProdutos)) ? Number(base.valorTotalProdutos) : undefined,
+      valorTotalFrete: Number.isFinite(Number(base.valorTotalFrete)) ? Number(base.valorTotalFrete) : undefined,
+      valorTotalSeguro: Number.isFinite(Number(base.valorTotalSeguro)) ? Number(base.valorTotalSeguro) : undefined,
+      valorTotalDesconto: Number.isFinite(Number(base.valorTotalDesconto)) ? Number(base.valorTotalDesconto) : undefined,
+      valorTotalOutros: Number.isFinite(Number(base.valorTotalOutros)) ? Number(base.valorTotalOutros) : undefined,
+      valorTotalICMS: Number.isFinite(Number(base.valorTotalICMS)) ? Number(base.valorTotalICMS) : undefined,
+      valorTotalIPI: Number.isFinite(Number(base.valorTotalIPI)) ? Number(base.valorTotalIPI) : undefined,
+      valorTotalPIS: Number.isFinite(Number(base.valorTotalPIS)) ? Number(base.valorTotalPIS) : undefined,
+      valorTotalCOFINS: Number.isFinite(Number(base.valorTotalCOFINS)) ? Number(base.valorTotalCOFINS) : undefined,
       responsavelRecebimento: String(base.responsavelRecebimento || session?.nome || ''),
       condicaoTransporte: String(base.condicaoTransporte || ''),
       temperaturaChegada: String(base.temperaturaChegada || ''),
@@ -1016,10 +1042,62 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       prev.map((item) => ({
         ...item,
         dataRecebimento: String(inspecaoRecebimentoDraft.dataRecebimento || ''),
+        dataEmissao: String(inspecaoRecebimentoDraft.dataEmissao || item.dataEmissao || ''),
+        dataSaidaEntrada: String(inspecaoRecebimentoDraft.dataSaidaEntrada || item.dataSaidaEntrada || ''),
+        naturezaOperacao: String(inspecaoRecebimentoDraft.naturezaOperacao || item.naturezaOperacao || ''),
+        serieNotaFiscal: String(inspecaoRecebimentoDraft.serieNotaFiscal || item.serieNotaFiscal || ''),
+        chaveAcesso: String(inspecaoRecebimentoDraft.chaveAcesso || item.chaveAcesso || ''),
         notaFiscal: String(inspecaoRecebimentoDraft.notaFiscal || ''),
         fabricante: String(inspecaoRecebimentoDraft.fabricante || ''),
         fornecedor: String(inspecaoRecebimentoDraft.fornecedor || item.fornecedor || ''),
         cnpjFornecedor: String(inspecaoRecebimentoDraft.cnpjFornecedor || ''),
+        enderecoFornecedor: String(inspecaoRecebimentoDraft.enderecoFornecedor || item.enderecoFornecedor || ''),
+        cidadeFornecedor: String(inspecaoRecebimentoDraft.cidadeFornecedor || item.cidadeFornecedor || ''),
+        estadoFornecedor: String(inspecaoRecebimentoDraft.estadoFornecedor || item.estadoFornecedor || ''),
+        cepFornecedor: String(inspecaoRecebimentoDraft.cepFornecedor || item.cepFornecedor || ''),
+        foneFornecedor: String(inspecaoRecebimentoDraft.foneFornecedor || item.foneFornecedor || ''),
+        emailFornecedor: String(inspecaoRecebimentoDraft.emailFornecedor || item.emailFornecedor || ''),
+        transportador: String(inspecaoRecebimentoDraft.transportador || item.transportador || ''),
+        modalidadeFrete: String(inspecaoRecebimentoDraft.modalidadeFrete || item.modalidadeFrete || ''),
+        qtdVolumes: Number.isFinite(Number(inspecaoRecebimentoDraft.qtdVolumes))
+          ? Number(inspecaoRecebimentoDraft.qtdVolumes)
+          : item.qtdVolumes,
+        pesoBrutoKg: Number.isFinite(Number(inspecaoRecebimentoDraft.pesoBrutoKg))
+          ? Number(inspecaoRecebimentoDraft.pesoBrutoKg)
+          : item.pesoBrutoKg,
+        pesoLiquidoKg: Number.isFinite(Number(inspecaoRecebimentoDraft.pesoLiquidoKg))
+          ? Number(inspecaoRecebimentoDraft.pesoLiquidoKg)
+          : item.pesoLiquidoKg,
+        valorTotalNota: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalNota))
+          ? Number(inspecaoRecebimentoDraft.valorTotalNota)
+          : item.valorTotalNota,
+        valorTotalProdutos: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalProdutos))
+          ? Number(inspecaoRecebimentoDraft.valorTotalProdutos)
+          : item.valorTotalProdutos,
+        valorTotalFrete: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalFrete))
+          ? Number(inspecaoRecebimentoDraft.valorTotalFrete)
+          : item.valorTotalFrete,
+        valorTotalSeguro: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalSeguro))
+          ? Number(inspecaoRecebimentoDraft.valorTotalSeguro)
+          : item.valorTotalSeguro,
+        valorTotalDesconto: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalDesconto))
+          ? Number(inspecaoRecebimentoDraft.valorTotalDesconto)
+          : item.valorTotalDesconto,
+        valorTotalOutros: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalOutros))
+          ? Number(inspecaoRecebimentoDraft.valorTotalOutros)
+          : item.valorTotalOutros,
+        valorTotalICMS: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalICMS))
+          ? Number(inspecaoRecebimentoDraft.valorTotalICMS)
+          : item.valorTotalICMS,
+        valorTotalIPI: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalIPI))
+          ? Number(inspecaoRecebimentoDraft.valorTotalIPI)
+          : item.valorTotalIPI,
+        valorTotalPIS: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalPIS))
+          ? Number(inspecaoRecebimentoDraft.valorTotalPIS)
+          : item.valorTotalPIS,
+        valorTotalCOFINS: Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalCOFINS))
+          ? Number(inspecaoRecebimentoDraft.valorTotalCOFINS)
+          : item.valorTotalCOFINS,
         responsavelRecebimento: String(inspecaoRecebimentoDraft.responsavelRecebimento || ''),
         condicaoTransporte: String(inspecaoRecebimentoDraft.condicaoTransporte || ''),
         temperaturaChegada: String(inspecaoRecebimentoDraft.temperaturaChegada || ''),
@@ -1736,9 +1814,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const conferenciaPedidoSelecionado = useMemo(
     () =>
       pedidoRecebimentoSelecionado
-        ? conferirPedidoRecebimentoComProdutos(pedidoRecebimentoSelecionado, produtosLeitura)
+        ? conferirPedidoRecebimentoComProdutos(
+            pedidoRecebimentoSelecionado,
+            produtosLeitura,
+            gruposPersonalizadosDisponiveis,
+          )
         : null,
-    [pedidoRecebimentoSelecionado, produtosLeitura],
+    [pedidoRecebimentoSelecionado, produtosLeitura, gruposPersonalizadosDisponiveis],
   );
   const pedidosRecebimentoDisponiveis = useMemo(
     () => pedidosRecebimentoPendentes.filter((pedido) => pedido.status === 'pendente'),
@@ -3190,14 +3272,26 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
                               </p>
                               <div className="mt-2 flex flex-wrap gap-2">
-                                {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => (
-                                  <span
-                                    key={registro.item.id}
-                                    className="rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
-                                  >
-                                    {registro.item.grupo || registro.item.nomeProduto}
-                                  </span>
-                                ))}
+                                {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => {
+                                  const motivos: string[] = [];
+                                  if (!registro.encontrado) motivos.push('GP ausente');
+                                  if (registro.quantidadeFaltante > 0) motivos.push('Qtd. menor');
+                                  if (registro.divergenciaValorUnitario) motivos.push('Vlr. unitário divergente');
+                                  if (registro.divergenciaValorTotal) motivos.push('Vlr. total divergente');
+                                  return (
+                                    <div
+                                      key={registro.item.id}
+                                      className="flex flex-wrap items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
+                                    >
+                                      <span>{registro.item.grupo || registro.item.nomeProduto}</span>
+                                      {motivos.length > 0 ? (
+                                        <span className="rounded-full bg-red-100 text-red-700 px-1.5 py-0.5 text-[10px]">
+                                          {motivos.join(' • ')}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
                           ) : null}
@@ -3207,63 +3301,103 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               <div className="border-b border-[#E5E8F0] px-3 py-2.5">
                                 <p className="text-sm font-semibold text-gray-900">Resumo da conferência</p>
                                 <p className="mt-1 text-xs text-gray-500">
-                                  A lista é atualizada automaticamente ao trocar o pedido vinculado ou importar outro XML.
+                                  Conferência por GP + quantidade + valores (unitário e total). Atualizada ao trocar pedido ou importar XML.
                                 </p>
                               </div>
                               <div className="max-h-52 divide-y divide-[#F1F3F9] overflow-y-auto">
-                                {conferenciaPedidoSelecionado.itensConferidos.map((registro) => (
-                                  <div key={registro.item.id} className="px-3 py-2.5">
-                                    <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                                      <div className="min-w-0">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          <p className="truncate text-sm font-semibold text-gray-900">
-                                            {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
-                                          </p>
-                                          <span
-                                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                              registro.encontrado && registro.quantidadeFaltante <= 0
-                                                ? 'border border-green-200 bg-green-50 text-green-700'
-                                                : 'border border-red-200 bg-red-50 text-red-700'
-                                            }`}
-                                          >
-                                            {registro.encontrado && registro.quantidadeFaltante <= 0 ? 'Conferido' : 'Faltando'}
-                                          </span>
+                                {conferenciaPedidoSelecionado.itensConferidos.map((registro) => {
+                                  const statusText = registro.conferenciaOk ? 'Conferido' : 'Faltando';
+                                  const statusCls = registro.conferenciaOk
+                                    ? 'border-green-200 bg-green-50 text-green-700'
+                                    : 'border-red-200 bg-red-50 text-red-700';
+                                  const fmt = (v: number) =>
+                                    Number.isFinite(v) && v !== 0
+                                      ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                                      : '-';
+                                  return (
+                                    <div key={registro.item.id} className="px-3 py-2.5">
+                                      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                                        <div className="min-w-0 space-y-1">
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <p className="truncate text-sm font-semibold text-gray-900">
+                                              {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
+                                            </p>
+                                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold border ${statusCls}`}>
+                                              {statusText}
+                                            </span>
+                                            {registro.divergenciaValorUnitario ? (
+                                              <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
+                                                Vlr. unitário divergente
+                                              </span>
+                                            ) : null}
+                                            {registro.divergenciaValorTotal ? (
+                                              <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
+                                                Vlr. total divergente
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
+                                            <span>
+                                              Qtd. esperada:{' '}
+                                              <b className="text-gray-700">{registro.quantidadeEsperada || registro.item.quantidade || '-'}</b>{' '}
+                                              {registro.item.unidade || ''}
+                                            </span>
+                                            <span>
+                                              Qtd. recebida:{' '}
+                                              <b className="text-gray-700">{registro.quantidadeRecebida || 0}</b>{' '}
+                                              {registro.item.unidade || ''}
+                                            </span>
+                                            {registro.valorUnitarioEsperado > 0 || registro.valorUnitarioRecebido > 0 ? (
+                                              <span>
+                                                Vlr. un. esp.:{' '}
+                                                <b className="text-gray-700">{fmt(registro.valorUnitarioEsperado)}</b>
+                                                {' • '}rec.: <b className={registro.divergenciaValorUnitario ? 'text-orange-700 font-semibold' : 'text-gray-700'}>{fmt(registro.valorUnitarioRecebido)}</b>
+                                              </span>
+                                            ) : null}
+                                            {registro.valorTotalEsperado > 0 || registro.valorTotalRecebido > 0 ? (
+                                              <span>
+                                                Vlr. tot. esp.:{' '}
+                                                <b className="text-gray-700">{fmt(registro.valorTotalEsperado)}</b>
+                                                {' • '}rec.: <b className={registro.divergenciaValorTotal ? 'text-orange-700 font-semibold' : 'text-gray-700'}>{fmt(registro.valorTotalRecebido)}</b>
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                          {registro.quantidadeFaltante > 0 ? (
+                                            <p className="text-xs font-medium text-red-600">
+                                              Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
+                                            </p>
+                                          ) : null}
                                         </div>
-                                        <p className="mt-1 text-xs text-gray-500">
-                                          Esperado: {registro.quantidadeEsperada || registro.item.quantidade || '-'} {registro.item.unidade || ''} • Recebido: {registro.quantidadeRecebida || 0} {registro.item.unidade || ''}
-                                        </p>
-                                        {registro.quantidadeFaltante > 0 ? (
-                                          <p className="mt-1 text-xs font-medium text-red-600">
-                                            Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
-                                          </p>
-                                        ) : null}
+                                        <div className="text-xs text-gray-500 lg:text-right">
+                                          {registro.produtosRelacionados.length
+                                            ? `${registro.produtosRelacionados.length} produto(s) neste GP`
+                                            : 'GP não localizado nos produtos adicionados'}
+                                        </div>
                                       </div>
-                                      <div className="text-xs text-gray-500 lg:text-right">
-                                        {registro.produtosRelacionados.length
-                                          ? `${registro.produtosRelacionados.length} item(ns) relacionado(s) no XML`
-                                          : 'Nenhum item relacionado no XML'}
-                                      </div>
-                                    </div>
 
-                                    {registro.produtosRelacionados.length ? (
-                                      <div className="mt-2 flex flex-wrap gap-2">
-                                        {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
-                                          <span
-                                            key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
-                                            className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
-                                          >
-                                            {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
-                                          </span>
-                                        ))}
-                                        {registro.produtosRelacionados.length > 3 ? (
-                                          <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
-                                            +{registro.produtosRelacionados.length - 3} item(ns)
-                                          </span>
-                                        ) : null}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                ))}
+                                      {registro.produtosRelacionados.length ? (
+                                        <div className="mt-2 flex flex-wrap gap-2">
+                                          {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
+                                            <span
+                                              key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
+                                              className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
+                                            >
+                                              {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
+                                              {produtoRelacionado.valorTotal && produtoRelacionado.valorTotal > 0
+                                                ? ` • ${fmt(produtoRelacionado.valorTotal)}`
+                                                : ''}
+                                            </span>
+                                          ))}
+                                          {registro.produtosRelacionados.length > 3 ? (
+                                            <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
+                                              +{registro.produtosRelacionados.length - 3} item(ns)
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
                           ) : null}
@@ -4018,156 +4152,385 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
-            <div className="overflow-y-auto flex-1 p-6 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Data de recebimento</p>
-                  <input
-                    type="date"
-                    value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataRecebimento || ''))}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataRecebimento: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
+            <div className="overflow-y-auto flex-1 p-6 space-y-7">
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Documento (NF-e)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de recebimento</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataRecebimento || ''))}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataRecebimento: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de emissão</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataEmissao || ''))}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataEmissao: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data saída/entrada</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataSaidaEntrada || ''))}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataSaidaEntrada: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Nota fiscal</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.notaFiscal || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), notaFiscal: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Série</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.serieNotaFiscal || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), serieNotaFiscal: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Natureza da operação</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.naturezaOperacao || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), naturezaOperacao: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Chave de acesso</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.chaveAcesso || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), chaveAcesso: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                 </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Nota fiscal</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.notaFiscal || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), notaFiscal: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Fornecedor</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Fornecedor / Emitente</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.fornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">CNPJ/CPF</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.cnpjFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cnpjFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Endereço</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.enderecoFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), enderecoFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Cidade</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.cidadeFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cidadeFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">UF</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.estadoFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), estadoFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">CEP</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.cepFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cepFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Telefone</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.foneFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), foneFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">E-mail</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.emailFornecedor || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), emailFornecedor: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Fabricante</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.fabricante || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fabricante: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                 </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Fabricante</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.fabricante || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fabricante: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Transporte e Volumes</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Transportador</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.transportador || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), transportador: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Modalidade do frete</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.modalidadeFrete || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), modalidadeFrete: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Qtd. de volumes</p>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={Number.isFinite(Number(inspecaoRecebimentoDraft.qtdVolumes)) ? String(inspecaoRecebimentoDraft.qtdVolumes) : ''}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), qtdVolumes: e.target.value ? Number(e.target.value) : undefined }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Peso bruto (kg)</p>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={Number.isFinite(Number(inspecaoRecebimentoDraft.pesoBrutoKg)) ? String(inspecaoRecebimentoDraft.pesoBrutoKg) : ''}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), pesoBrutoKg: e.target.value ? Number(e.target.value) : undefined }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Peso líquido (kg)</p>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={Number.isFinite(Number(inspecaoRecebimentoDraft.pesoLiquidoKg)) ? String(inspecaoRecebimentoDraft.pesoLiquidoKg) : ''}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), pesoLiquidoKg: e.target.value ? Number(e.target.value) : undefined }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                 </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Fornecedor</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.fornecedor || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fornecedor: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Totais da NF-e</h3>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Total produtos', key: 'valorTotalProdutos' as const },
+                    { label: 'Frete', key: 'valorTotalFrete' as const },
+                    { label: 'Seguro', key: 'valorTotalSeguro' as const },
+                    { label: 'Desconto', key: 'valorTotalDesconto' as const },
+                    { label: 'Outros', key: 'valorTotalOutros' as const },
+                    { label: 'Total ICMS', key: 'valorTotalICMS' as const },
+                    { label: 'Total IPI', key: 'valorTotalIPI' as const },
+                    { label: 'Total PIS', key: 'valorTotalPIS' as const },
+                    { label: 'Total COFINS', key: 'valorTotalCOFINS' as const },
+                  ].map(({ label, key }) => (
+                    <div key={key} className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-gray-400">{label} (R$)</p>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={Number.isFinite(Number(inspecaoRecebimentoDraft[key])) ? String(inspecaoRecebimentoDraft[key]) : ''}
+                        onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), [key]: e.target.value ? Number(e.target.value) : undefined }))}
+                        disabled={!canManageStock}
+                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      />
+                    </div>
+                  ))}
+                  <div className="bg-[#4169E1]/10 rounded-lg px-3 py-2.5 border border-[#4169E1]/20">
+                    <p className="text-xs text-[#4169E1] font-medium">Valor total NF (R$)</p>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalNota)) ? String(inspecaoRecebimentoDraft.valorTotalNota) : ''}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), valorTotalNota: e.target.value ? Number(e.target.value) : undefined }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E1]/30 rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                 </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">CNPJ do fornecedor</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.cnpjFornecedor || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cnpjFornecedor: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Responsável pelo recebimento</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.responsavelRecebimento || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), responsavelRecebimento: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Condição de transporte</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.condicaoTransporte || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), condicaoTransporte: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Temperatura na chegada (°C)</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.temperaturaChegada || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), temperaturaChegada: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Faixa aceitável</p>
-                  <input
-                    type="text"
-                    value={String(inspecaoRecebimentoDraft.faixaTemperatura || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), faixaTemperatura: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Embalagem intacta?</p>
-                  <select
-                    value={String(inspecaoRecebimentoDraft.embalagemIntacta || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), embalagemIntacta: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  >
-                    <option value="">Não informado</option>
-                    <option value="Sim">Sim</option>
-                    <option value="Não">Não</option>
-                  </select>
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Integridade do lacre?</p>
-                  <select
-                    value={String(inspecaoRecebimentoDraft.lacreIntegro || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), lacreIntegro: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  >
-                    <option value="">Não informado</option>
-                    <option value="Sim">Sim</option>
-                    <option value="Não">Não</option>
-                  </select>
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Aprovação para uso</p>
-                  <select
-                    value={String(inspecaoRecebimentoDraft.aprovacaoUso || 'Pendente')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), aprovacaoUso: e.target.value }))}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
-                  >
-                    <option value="Pendente">Pendente</option>
-                    <option value="Aprovado">Aprovado</option>
-                    <option value="Reprovado">Reprovado</option>
-                  </select>
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
-                  <p className="text-xs text-gray-400">Observações</p>
-                  <textarea
-                    value={String(inspecaoRecebimentoDraft.observacoesRecebimento || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), observacoesRecebimento: e.target.value }))}
-                    rows={2}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
-                </div>
-                <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
-                  <p className="text-xs text-gray-400">Ação em caso de NC</p>
-                  <textarea
-                    value={String(inspecaoRecebimentoDraft.acaoNc || '')}
-                    onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), acaoNc: e.target.value }))}
-                    rows={2}
-                    disabled={!canManageStock}
-                    className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
-                  />
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Inspeção do Recebimento</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Responsável pelo recebimento</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.responsavelRecebimento || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), responsavelRecebimento: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Condição de transporte</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.condicaoTransporte || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), condicaoTransporte: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Temperatura na chegada (°C)</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.temperaturaChegada || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), temperaturaChegada: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Faixa aceitável</p>
+                    <input
+                      type="text"
+                      value={String(inspecaoRecebimentoDraft.faixaTemperatura || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), faixaTemperatura: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Embalagem intacta?</p>
+                    <select
+                      value={String(inspecaoRecebimentoDraft.embalagemIntacta || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), embalagemIntacta: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Integridade do lacre?</p>
+                    <select
+                      value={String(inspecaoRecebimentoDraft.lacreIntegro || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), lacreIntegro: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Aprovação para uso</p>
+                    <select
+                      value={String(inspecaoRecebimentoDraft.aprovacaoUso || 'Pendente')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), aprovacaoUso: e.target.value }))}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    >
+                      <option value="Pendente">Pendente</option>
+                      <option value="Aprovado">Aprovado</option>
+                      <option value="Reprovado">Reprovado</option>
+                    </select>
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Observações</p>
+                    <textarea
+                      value={String(inspecaoRecebimentoDraft.observacoesRecebimento || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), observacoesRecebimento: e.target.value }))}
+                      rows={2}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Ação em caso de NC</p>
+                    <textarea
+                      value={String(inspecaoRecebimentoDraft.acaoNc || '')}
+                      onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), acaoNc: e.target.value }))}
+                      rows={2}
+                      disabled={!canManageStock}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -4507,7 +4870,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Inspeção de registro</h3>
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Documento (NF-e)</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
                     <p className="text-xs text-gray-400">Data de recebimento</p>
@@ -4515,6 +4878,26 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       type="date"
                       value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataRecebimento)}
                       onChange={(e) => atualizarProdutoDetalhe({ dataRecebimento: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data de emissão</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataEmissao)}
+                      onChange={(e) => atualizarProdutoDetalhe({ dataEmissao: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Data saída/entrada</p>
+                    <input
+                      type="date"
+                      value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataSaidaEntrada)}
+                      onChange={(e) => atualizarProdutoDetalhe({ dataSaidaEntrada: e.target.value })}
                       disabled={!podeEditarDetalhe}
                       className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
@@ -4530,17 +4913,43 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                    <p className="text-xs text-gray-400">Fabricante</p>
+                    <p className="text-xs text-gray-400">Série</p>
                     <input
                       type="text"
-                      value={produtoDetalheSelecionado.fabricante || ''}
-                      onChange={(e) => atualizarProdutoDetalhe({ fabricante: e.target.value })}
+                      value={produtoDetalheSelecionado.serieNotaFiscal || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ serieNotaFiscal: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Natureza operação</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.naturezaOperacao || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ naturezaOperacao: e.target.value })}
                       disabled={!podeEditarDetalhe}
                       className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
-                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                    <p className="text-xs text-gray-400">Fornecedor</p>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Chave de acesso</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.chaveAcesso || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ chaveAcesso: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Fornecedor</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Fornecedor / Emitente</p>
                     <input
                       type="text"
                       value={produtoDetalheSelecionado.fornecedor || ''}
@@ -4550,7 +4959,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
-                    <p className="text-xs text-gray-400">CNPJ do fornecedor</p>
+                    <p className="text-xs text-gray-400">CNPJ/CPF</p>
                     <input
                       type="text"
                       value={produtoDetalheSelecionado.cnpjFornecedor || ''}
@@ -4559,7 +4968,187 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Endereço</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.enderecoFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ enderecoFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Cidade</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cidadeFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cidadeFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">UF</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.estadoFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ estadoFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">CEP</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.cepFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ cepFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Telefone</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.foneFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ foneFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">E-mail</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.emailFornecedor || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ emailFornecedor: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
+                    <p className="text-xs text-gray-400">Fabricante</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.fabricante || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ fabricante: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Transporte e Volumes</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
+                    <p className="text-xs text-gray-400">Transportador</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.transportador || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ transportador: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Modalidade frete</p>
+                    <input
+                      type="text"
+                      value={produtoDetalheSelecionado.modalidadeFrete || ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ modalidadeFrete: e.target.value })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Qtd. volumes</p>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={Number.isFinite(Number(produtoDetalheSelecionado.qtdVolumes)) ? String(produtoDetalheSelecionado.qtdVolumes) : ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ qtdVolumes: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Peso bruto (kg)</p>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={Number.isFinite(Number(produtoDetalheSelecionado.pesoBrutoKg)) ? String(produtoDetalheSelecionado.pesoBrutoKg) : ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ pesoBrutoKg: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                    <p className="text-xs text-gray-400">Peso líquido (kg)</p>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      value={Number.isFinite(Number(produtoDetalheSelecionado.pesoLiquidoKg)) ? String(produtoDetalheSelecionado.pesoLiquidoKg) : ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ pesoLiquidoKg: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Totais da NF-e</h3>
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Total produtos', key: 'valorTotalProdutos' as const },
+                    { label: 'Frete', key: 'valorTotalFrete' as const },
+                    { label: 'Seguro', key: 'valorTotalSeguro' as const },
+                    { label: 'Desconto', key: 'valorTotalDesconto' as const },
+                    { label: 'Outros', key: 'valorTotalOutros' as const },
+                    { label: 'Total ICMS', key: 'valorTotalICMS' as const },
+                    { label: 'Total IPI', key: 'valorTotalIPI' as const },
+                    { label: 'Total PIS', key: 'valorTotalPIS' as const },
+                    { label: 'Total COFINS', key: 'valorTotalCOFINS' as const },
+                  ].map(({ label, key }) => (
+                    <div key={key} className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-gray-400">{label} (R$)</p>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={Number.isFinite(Number(produtoDetalheSelecionado[key])) ? String(produtoDetalheSelecionado[key]) : ''}
+                        onChange={(e) => atualizarProdutoDetalhe({ [key]: e.target.value ? Number(e.target.value) : undefined })}
+                        disabled={!podeEditarDetalhe}
+                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      />
+                    </div>
+                  ))}
+                  <div className="bg-[#4169E1]/10 rounded-lg px-3 py-2.5 border border-[#4169E1]/20">
+                    <p className="text-xs text-[#4169E1] font-medium">Valor total NF (R$)</p>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={Number.isFinite(Number(produtoDetalheSelecionado.valorTotalNota)) ? String(produtoDetalheSelecionado.valorTotalNota) : ''}
+                      onChange={(e) => atualizarProdutoDetalhe({ valorTotalNota: e.target.value ? Number(e.target.value) : undefined })}
+                      disabled={!podeEditarDetalhe}
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E1]/30 rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Inspeção de recebimento</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
                     <p className="text-xs text-gray-400">Responsável pelo recebimento</p>
                     <input
                       type="text"

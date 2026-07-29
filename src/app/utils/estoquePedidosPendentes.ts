@@ -10,6 +10,8 @@ export type PedidoRecebimentoPendenteItem = {
   quantidade: string;
   unidade: string;
   palavrasChave: string[];
+  valorUnitario?: string;
+  valorTotal?: string;
 };
 
 export type PedidoRecebimentoPendente = {
@@ -34,10 +36,19 @@ export type PedidoRecebimentoConferenciaItem = {
   quantidadeEsperada: number;
   quantidadeRecebida: number;
   quantidadeFaltante: number;
+  valorUnitarioEsperado: number;
+  valorUnitarioRecebido: number;
+  valorTotalEsperado: number;
+  valorTotalRecebido: number;
+  divergenciaValorUnitario: boolean;
+  divergenciaValorTotal: boolean;
+  conferenciaOk: boolean;
   produtosRelacionados: Array<{
     codigo: string;
     nome: string;
     quantidade: number;
+    valorUnitario?: number;
+    valorTotal?: number;
   }>;
 };
 
@@ -109,6 +120,8 @@ const normalizarItemEsperado = (item: CotacaoFinalPdfItem['itensSelecionados'][n
     quantidade: String(item.quantidade || ''),
     unidade: String(item.unidade || ''),
     palavrasChave: Array.from(new Set([...tokenizarTexto(grupo), ...tokenizarTexto(nomeProduto)])),
+    valorUnitario: String((item as any).valorUnitario || ''),
+    valorTotal: String((item as any).valorTotal || ''),
   };
 };
 
@@ -129,6 +142,8 @@ const normalizarPedido = (item: any): PedidoRecebimentoPendente => ({
         grupo: String(current?.grupo || ''),
         quantidade: String(current?.quantidade || ''),
         unidade: String(current?.unidade || ''),
+        valorUnitario: current?.valorUnitario != null ? String(current.valorUnitario) : undefined,
+        valorTotal: current?.valorTotal != null ? String(current.valorTotal) : undefined,
         palavrasChave: Array.isArray(current?.palavrasChave)
           ? current.palavrasChave.map((token: unknown) => String(token || '')).filter(Boolean)
           : Array.from(
@@ -279,66 +294,141 @@ export const criarPedidoRecebimentoPendenteComItens = (input: {
   return { saved: payload, items: next, created: true };
 };
 
-const montarTextoBuscaProduto = (produto: ProdutoLeitura) =>
-  normalizarTexto(
-    [
-      produto.codigo,
-      produto.cProd,
-      produto.nome,
-      produto.xProd,
-      produto.classificacao,
-      produto.fornecedor,
-      produto.fabricante,
-    ]
-      .filter(Boolean)
-      .join(' '),
-  );
-
-const produtoCorrespondeAoItem = (item: PedidoRecebimentoPendenteItem, produto: ProdutoLeitura) => {
-  const codigoItem = normalizarTexto(item.codigo);
-  const codigoProduto = normalizarTexto(String(produto.codigo || produto.cProd || ''));
-  if (codigoItem && codigoProduto && codigoItem === codigoProduto) {
-    return true;
-  }
-
-  const textoProduto = montarTextoBuscaProduto(produto);
-  const palavrasGrupo = tokenizarTexto(item.grupo);
-  if (palavrasGrupo.length > 0 && palavrasGrupo.some((token) => textoProduto.includes(token))) {
-    return true;
-  }
-
-  const palavrasNome = tokenizarTexto(item.nomeProduto);
-  return palavrasNome.some((token) => textoProduto.includes(token));
+export type GrupoReferencia = {
+  id: string;
+  nome: string;
+  [key: string]: unknown;
 };
 
 export const conferirPedidoRecebimentoComProdutos = (
   pedido: PedidoRecebimentoPendente,
   produtos: ProdutoLeitura[],
+  grupos: GrupoReferencia[] = [],
 ): PedidoRecebimentoConferencia => {
+  const gruposLookup = new Map<string, GrupoReferencia>();
+  const gruposPorNomeNormalizado = new Map<string, GrupoReferencia>();
+  for (const gp of grupos) {
+    const id = String(gp.id || '').trim();
+    const nomeNormalizado = normalizarTexto(gp.nome || '');
+    if (id) gruposLookup.set(id, gp);
+    if (nomeNormalizado) gruposPorNomeNormalizado.set(nomeNormalizado, gp);
+  }
+
+  const qtdPorGrupoId = new Map<string, number>();
+  const totalPorGrupoId = new Map<string, number>();
+  const unitariosPorGrupoId = new Map<string, number[]>();
+  const produtosPorGrupoId = new Map<string, ProdutoLeitura[]>();
+  for (const produto of produtos) {
+    const grupoId = String(produto.grupoId || '').trim();
+    if (!grupoId) continue;
+    const qtd = Number(produto.quantidade || produto.qCom || 0) || 0;
+    const vUnit =
+      Number(produto.valorUnitario ?? produto.vUnCom ?? 0) || 0;
+    const vTotal =
+      Number(produto.valorTotal ?? produto.vProd ?? 0) ||
+      (qtd > 0 ? qtd * vUnit : 0);
+    qtdPorGrupoId.set(grupoId, (qtdPorGrupoId.get(grupoId) || 0) + qtd);
+    totalPorGrupoId.set(grupoId, (totalPorGrupoId.get(grupoId) || 0) + vTotal);
+    if (vUnit > 0) {
+      const arr = unitariosPorGrupoId.get(grupoId) || [];
+      arr.push(vUnit);
+      unitariosPorGrupoId.set(grupoId, arr);
+    }
+    if (!produtosPorGrupoId.has(grupoId)) {
+      produtosPorGrupoId.set(grupoId, []);
+    }
+    produtosPorGrupoId.get(grupoId)!.push(produto);
+  }
+
+  const parseValor = (raw: unknown): number => {
+    const str = String(raw || '').trim();
+    if (!str) return NaN;
+    const normalizado = str.replace(/\./g, '').replace(',', '.');
+    const n = Number(normalizado);
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const quaseIgual = (a: number, b: number, tolerancia: number = 0.02) => {
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return true;
+    if (a === 0 && b === 0) return true;
+    if (a === 0 || b === 0) return false;
+    const diffPct = Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
+    return diffPct <= tolerancia;
+  };
+  const media = (arr: number[]) =>
+    arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0;
+
   const itensConferidos = pedido.itensEsperados.map<PedidoRecebimentoConferenciaItem>((item) => {
-    const relacionados = produtos.filter((produto) => produtoCorrespondeAoItem(item, produto));
+    const nomeGrupoItemNormalizado = normalizarTexto(item.grupo || '');
+    const grupoDoItem = nomeGrupoItemNormalizado
+      ? gruposPorNomeNormalizado.get(nomeGrupoItemNormalizado) || undefined
+      : undefined;
+    const grupoId = grupoDoItem ? String(grupoDoItem.id || '').trim() : '';
+
+    const produtosRelacionados: ProdutoLeitura[] = grupoId && produtosPorGrupoId.has(grupoId)
+      ? produtosPorGrupoId.get(grupoId)!
+      : [];
+    const quantidadeRecebida = grupoId && qtdPorGrupoId.has(grupoId) ? qtdPorGrupoId.get(grupoId)! : 0;
     const quantidadeEsperada = Number(String(item.quantidade || '').replace(',', '.')) || 0;
-    const quantidadeRecebida = relacionados.reduce(
-      (acc, produto) => acc + (Number(produto.quantidade || produto.qCom || 0) || 0),
-      0,
-    );
     const quantidadeFaltante = Math.max(quantidadeEsperada - quantidadeRecebida, 0);
+    const grupoExisteEmProdutosAdicionados = grupoId ? qtdPorGrupoId.has(grupoId) : false;
+
+    const valorUnitarioEsperado = parseValor(item.valorUnitario);
+    const valorTotalEsperado = parseValor(item.valorTotal);
+
+    const mediaUnitarioRecebido = grupoId && unitariosPorGrupoId.has(grupoId)
+      ? media(unitariosPorGrupoId.get(grupoId)!)
+      : 0;
+    const somaTotalRecebida = grupoId && totalPorGrupoId.has(grupoId) ? totalPorGrupoId.get(grupoId)! : 0;
+
+    const valorUnitarioRecebido = Number.isFinite(valorUnitarioEsperado)
+      ? mediaUnitarioRecebido
+      : mediaUnitarioRecebido;
+    const valorTotalRecebido = Number.isFinite(valorTotalEsperado)
+      ? somaTotalRecebida
+      : somaTotalRecebida;
+
+    const divergenciaValorUnitario = Number.isFinite(valorUnitarioEsperado)
+      ? !quaseIgual(valorUnitarioRecebido, valorUnitarioEsperado)
+      : false;
+    const divergenciaValorTotal = Number.isFinite(valorTotalEsperado)
+      ? !quaseIgual(valorTotalRecebido, valorTotalEsperado)
+      : false;
+
+    const encontrado = grupoExisteEmProdutosAdicionados;
+    const valoresOk = !divergenciaValorUnitario && !divergenciaValorTotal;
+    const quantidadeOk = quantidadeFaltante <= 0;
+
     return {
       item,
-      encontrado: relacionados.length > 0,
+      encontrado,
       quantidadeEsperada,
       quantidadeRecebida,
       quantidadeFaltante,
-      produtosRelacionados: relacionados.map((produto) => ({
+      valorUnitarioEsperado: Number.isFinite(valorUnitarioEsperado) ? valorUnitarioEsperado : 0,
+      valorUnitarioRecebido,
+      valorTotalEsperado: Number.isFinite(valorTotalEsperado) ? valorTotalEsperado : 0,
+      valorTotalRecebido,
+      divergenciaValorUnitario,
+      divergenciaValorTotal,
+      conferenciaOk: encontrado && quantidadeOk && valoresOk,
+      produtosRelacionados: produtosRelacionados.map((produto) => ({
         codigo: String(produto.codigo || produto.cProd || ''),
         nome: String(produto.nome || produto.xProd || ''),
         quantidade: Number(produto.quantidade || produto.qCom || 0) || 0,
+        valorUnitario:
+          Number(produto.valorUnitario ?? produto.vUnCom ?? 0) || undefined,
+        valorTotal:
+          Number(produto.valorTotal ?? produto.vProd ?? 0) || undefined,
       })),
     };
   });
 
-  const itensEncontrados = itensConferidos.filter((item) => item.encontrado && item.quantidadeFaltante <= 0);
-  const itensFaltantes = itensConferidos.filter((item) => item.quantidadeFaltante > 0 || !item.encontrado);
+  const itensEncontrados = itensConferidos.filter(
+    (item) => (item as any).conferenciaOk === true,
+  );
+  const itensFaltantes = itensConferidos.filter(
+    (item) => (item as any).conferenciaOk !== true,
+  );
 
   return {
     pedido,

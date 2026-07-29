@@ -22,6 +22,73 @@ export interface Emitente {
   email?: string;
 }
 
+export interface DocumentoEndereco {
+  xLgr?: string;
+  nro?: string;
+  xCpl?: string;
+  xBairro?: string;
+  cMun?: string;
+  xMun?: string;
+  UF?: string;
+  CEP?: string;
+  cPais?: string;
+  xPais?: string;
+  fone?: string;
+  email?: string;
+}
+
+export interface NFeIdentificacaoBasica {
+  chaveAcesso?: string;
+  idNFe?: string;
+  versao?: string;
+  naturezaOperacao?: string;
+  numeroNota?: string;
+  serie?: string;
+  modelo?: string;
+  dataEmissao?: string;
+  dataSaidaEntrada?: string;
+  tipoOperacao?: string;
+  idDestino?: string;
+  codigoMunicipioFatoGerador?: string;
+  baseCalculoICMS?: number;
+  valorTotalICMS?: number;
+  valorTotalICMSST?: number;
+  valorTotalProdutos?: number;
+  valorTotalFrete?: number;
+  valorTotalSeguro?: number;
+  valorTotalDesconto?: number;
+  valorTotalOutros?: number;
+  valorTotalNota?: number;
+  valorTotalIPI?: number;
+  valorTotalPIS?: number;
+  valorTotalCOFINS?: number;
+}
+
+export interface NFeTransporteVolumes {
+  qtdVolumes?: number;
+  especie?: string;
+  marca?: string;
+  numeracao?: string;
+  pesoLiquidoKg?: number;
+  pesoBrutoKg?: number;
+}
+
+export interface NFeTransporte {
+  modalidadeFrete?: string;
+  transportadorCNPJ?: string;
+  transportadorCPF?: string;
+  transportadorNome?: string;
+  transportadorIE?: string;
+  transportadorEnderecoCompleto?: string;
+  transportadorMunicipio?: string;
+  transportadorUF?: string;
+  veiculoPlaca?: string;
+  veiculoUF?: string;
+  veiculoRNTC?: string;
+  volumes?: NFeTransporteVolumes;
+  valorFrete?: number;
+}
+
 export interface NFeProdutoDetalhes {
   // Dados Básicos
   cProd?: string;
@@ -63,8 +130,36 @@ export interface NFeProdutoDetalhes {
 export interface FichaRecebimentoInspecao {
   dataRecebimento?: string;
   notaFiscal?: string;
+  serieNotaFiscal?: string;
+  chaveAcesso?: string;
+  dataEmissao?: string;
+  dataSaidaEntrada?: string;
+  numeroPedidoCompra?: string;
+  naturezaOperacao?: string;
+  modalidadeFrete?: string;
+  qtdVolumes?: number;
+  pesoBrutoKg?: number;
+  pesoLiquidoKg?: number;
+  valorTotalNota?: number;
+  valorTotalProdutos?: number;
+  valorTotalFrete?: number;
+  valorTotalSeguro?: number;
+  valorTotalDesconto?: number;
+  valorTotalOutros?: number;
+  valorTotalICMS?: number;
+  valorTotalIPI?: number;
+  valorTotalPIS?: number;
+  valorTotalCOFINS?: number;
   fabricante?: string;
+  fornecedor?: string;
   cnpjFornecedor?: string;
+  enderecoFornecedor?: string;
+  cidadeFornecedor?: string;
+  estadoFornecedor?: string;
+  cepFornecedor?: string;
+  foneFornecedor?: string;
+  emailFornecedor?: string;
+  transportador?: string;
   condicaoTransporte?: string;
   temperaturaChegada?: string;
   faixaTemperatura?: string;
@@ -100,6 +195,15 @@ export interface DocumentoEntrada {
   data: Date;
   produtos: ProdutoLeitura[];
   emitente?: Emitente;
+  identificacao?: NFeIdentificacaoBasica;
+  transporte?: NFeTransporte;
+  destinatario?: DocumentoEndereco & {
+    CNPJ?: string;
+    CPF?: string;
+    xNome?: string;
+    IE?: string;
+  };
   totalItensConsolidado: number;
   totalItensOrigem: string;
 }
+

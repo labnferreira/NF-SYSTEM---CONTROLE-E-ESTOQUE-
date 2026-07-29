@@ -196,3 +196,15 @@ export const atualizarPermissoesUsuario = async (
   }
   return (data?.usuario || null) as EquipeUsuarioResumo | null;
 };
+
+export const excluirUsuarioEquipe = async (email: string) => {
+  const res = await fetch(`${API_BASE}/equipe/usuarios/${encodeURIComponent(email)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  const data = await parseJson(res);
+  if (!res.ok) {
+    throw new Error(String(data?.error || 'Não foi possível excluir o usuário.'));
+  }
+  return { ok: Boolean(data?.ok), email: String(data?.email || email) };
+};
