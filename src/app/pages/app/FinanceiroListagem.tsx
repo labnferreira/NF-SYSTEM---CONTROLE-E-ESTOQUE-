@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { Download, Filter, Loader2, Search, Trash2 } from 'lucide-react';
+import { Download, Filter, Loader2, Pencil, Search, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   FinanceiroCatalogos,
   FinanceiroDespesa,
+  FinanceiroDespesaPayload,
+  financeiroAtualizarDespesa,
   financeiroExcluirDespesa,
   financeiroListarCatalogos,
   financeiroListarDespesas,
@@ -57,6 +59,38 @@ const formatDateForExport = (value?: string | null) => String(value || '').trim(
 
 const csvEscape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
+const currencyFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const parseCurrencyInput = (value: string) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits) return null;
+  const parsed = Number(digits) / 100;
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const formatCurrencyInput = (value: unknown) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return '';
+  return currencyFormatter.format(parsed);
+};
+
+const toCompetenciaInput = (value: unknown) => {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text.slice(0, 7);
+  if (/^\d{4}-\d{2}$/.test(text)) return text;
+  return '';
+};
+
+const toCompetenciaApi = (value: unknown) => {
+  const text = toCompetenciaInput(value);
+  if (!text) return '';
+  return `${text}-01`;
+};
+
 export default function FinanceiroListagem() {
   const [items, setItems] = useState<FinanceiroDespesa[]>([]);
   const [catalogos, setCatalogos] = useState<FinanceiroCatalogos>({
@@ -70,6 +104,8 @@ export default function FinanceiroListagem() {
   const [filtros, setFiltros] = useState<FinanceiroFiltros>(filtrosIniciais);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string }) | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -191,6 +227,65 @@ export default function FinanceiroListagem() {
       await load();
     } catch (e) {
       setError(String(e));
+    }
+  };
+
+  const onEdit = (item: FinanceiroDespesa) => {
+    setEdicao({
+      id: item.id,
+      data_transacao: item.data_transacao || '',
+      custo: item.custo || '',
+      fonte_financeira: item.fonte_financeira || '',
+      unidade: item.unidade || '',
+      tipo: item.tipo || '',
+      descricao: item.descricao || '',
+      valor: Number.isFinite(Number(item.valor)) ? Number(item.valor) : null,
+      competenciaInput: toCompetenciaInput(item.competencia || ''),
+      competencia: item.competencia || '',
+      vencimento: item.vencimento || '',
+      data_pagamento: item.data_pagamento || '',
+      forma_pagamento: item.forma_pagamento || '',
+    });
+  };
+
+  const setEdicaoField = (key: keyof FinanceiroDespesaPayload | 'competenciaInput', value: string) => {
+    setEdicao((current) => {
+      if (!current) return current;
+      if (key === 'valor') {
+        return { ...current, valor: parseCurrencyInput(value) };
+      }
+      if (key === 'competenciaInput') {
+        return { ...current, competenciaInput: value, competencia: toCompetenciaApi(value) || '' };
+      }
+      return { ...current, [key]: value };
+    });
+  };
+
+  const salvarEdicao = async () => {
+    if (!edicao) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const payload: FinanceiroDespesaPayload = {
+        data_transacao: edicao.data_transacao || null,
+        custo: edicao.custo || null,
+        fonte_financeira: edicao.fonte_financeira || null,
+        unidade: edicao.unidade || null,
+        tipo: edicao.tipo || null,
+        descricao: edicao.descricao || null,
+        valor: Number.isFinite(Number(edicao.valor)) ? Number(edicao.valor) : null,
+        competencia: toCompetenciaApi(edicao.competenciaInput || edicao.competencia) || null,
+        vencimento: edicao.vencimento || null,
+        data_pagamento: edicao.data_pagamento || null,
+        forma_pagamento: edicao.forma_pagamento || null,
+      };
+      await financeiroAtualizarDespesa(edicao.id, payload);
+      setEdicao(null);
+      await load();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -373,14 +468,24 @@ export default function FinanceiroListagem() {
                     <td className="px-4 py-3 text-sm text-zinc-600">{item.tipo || '—'}</td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{formatMoney(item.valor)}</td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDelete(item.id)}
-                        className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition"
-                      >
-                        <Trash2 className="h-4 w-4 mr-2" />
-                        Excluir
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onEdit(item)}
+                          className="inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] transition"
+                        >
+                          <Pencil className="h-4 w-4 mr-2" />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDelete(item.id)}
+                          className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition"
+                        >
+                          <Trash2 className="h-4 w-4 mr-2" />
+                          Excluir
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -389,6 +494,177 @@ export default function FinanceiroListagem() {
           </table>
         </div>
       </div>
+
+      {edicao ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+          <div className="w-full max-w-4xl rounded-2xl bg-white p-6 shadow-xl space-y-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-[#101828]">Editar despesa</h3>
+                <p className="text-sm text-[#667085]">Atualize os campos financeiros da despesa selecionada.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEdicao(null)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] transition"
+              >
+                Fechar
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Data da transação</label>
+                <input
+                  type="date"
+                  value={String(edicao.data_transacao || '')}
+                  onChange={(e) => setEdicaoField('data_transacao', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Competência</label>
+                <input
+                  type="month"
+                  value={String(edicao.competenciaInput || '')}
+                  onChange={(e) => setEdicaoField('competenciaInput', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Valor</label>
+                <input
+                  inputMode="numeric"
+                  value={formatCurrencyInput(edicao.valor)}
+                  onChange={(e) => setEdicaoField('valor', e.target.value)}
+                  placeholder="0,00"
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Unidade</label>
+                <select
+                  value={String(edicao.unidade || '')}
+                  onChange={(e) => setEdicaoField('unidade', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  {unidadesOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Tipo</label>
+                <select
+                  value={String(edicao.tipo || '')}
+                  onChange={(e) => setEdicaoField('tipo', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  {catalogos.tipo.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Categoria (Custo)</label>
+                <select
+                  value={String(edicao.custo || '')}
+                  onChange={(e) => setEdicaoField('custo', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  {catalogos.custo.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Fonte Financeira</label>
+                <select
+                  value={String(edicao.fonte_financeira || '')}
+                  onChange={(e) => setEdicaoField('fonte_financeira', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  {catalogos.fonte_financeira.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Forma de Pagamento</label>
+                <select
+                  value={String(edicao.forma_pagamento || '')}
+                  onChange={(e) => setEdicaoField('forma_pagamento', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+                >
+                  <option value="">Selecione...</option>
+                  {catalogos.forma_pagamento.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Vencimento</label>
+                <input
+                  type="date"
+                  value={String(edicao.vencimento || '')}
+                  onChange={(e) => setEdicaoField('vencimento', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-600">Data de pagamento</label>
+                <input
+                  type="date"
+                  value={String(edicao.data_pagamento || '')}
+                  onChange={(e) => setEdicaoField('data_pagamento', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1 md:col-span-2 lg:col-span-2">
+                <label className="text-xs font-medium text-zinc-600">Descrição</label>
+                <input
+                  value={String(edicao.descricao || '')}
+                  onChange={(e) => setEdicaoField('descricao', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#EAECF0]">
+              <button
+                type="button"
+                onClick={() => setEdicao(null)}
+                className="rounded-lg border border-[#D0D5DD] bg-white px-4 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={salvarEdicao}
+                disabled={savingEdit}
+                className="inline-flex items-center justify-center rounded-lg bg-[#2952F3] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1F46DE] disabled:opacity-60 transition-all"
+              >
+                {savingEdit ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Salvar alterações
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

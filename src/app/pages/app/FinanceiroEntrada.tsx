@@ -6,7 +6,9 @@ import {
   FinanceiroCatalogos,
   FinanceiroDespesaPayload,
   FinanceiroRegraImportacao,
+  FinanceiroRegraImportacaoPayload,
   financeiroCriarDespesa,
+  financeiroCriarRegraImportacao,
   financeiroIngestArquivo,
   financeiroIngestTexto,
   financeiroListarCatalogos,
@@ -97,6 +99,8 @@ export default function FinanceiroEntrada() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [regraAplicada, setRegraAplicada] = useState<string | null>(null);
+  const [regraPendenteCriacao, setRegraPendenteCriacao] = useState<FinanceiroRegraImportacaoPayload | null>(null);
+  const [criandoRegra, setCriandoRegra] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
 
   useEffect(() => {
@@ -156,6 +160,23 @@ export default function FinanceiroEntrada() {
     );
   };
 
+  const regraPayloadFromSuggestion = (raw: Record<string, unknown>, sourceText?: string): FinanceiroRegraImportacaoPayload | null => {
+    const descricaoNormalizada = String(getSuggestedValue(raw.descricao) || '').trim();
+    const nomeArquivo = sourceText ? String(sourceText).replace(/\.[^.]+$/, '').trim() : '';
+    const palavraChave = descricaoNormalizada || nomeArquivo;
+    if (!palavraChave) return null;
+    const regraExistente = encontrarRegraAplicavel({ descricao: palavraChave, custo: getSuggestedValue(raw.custo), unidade: getSuggestedValue(raw.unidade), tipo: getSuggestedValue(raw.tipo), fonte_financeira: getSuggestedValue(raw.fonte_financeira), forma_pagamento: getSuggestedValue(raw.forma_pagamento) }, sourceText);
+    if (regraExistente) return null;
+    return {
+      palavra_chave: palavraChave,
+      custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
+      fonte_financeira: String(getSuggestedValue(raw.fonte_financeira) || '').trim() || null,
+      unidade: String(getSuggestedValue(raw.unidade) || '').trim() || null,
+      tipo: String(getSuggestedValue(raw.tipo) || '').trim() || null,
+      forma_pagamento: String(getSuggestedValue(raw.forma_pagamento) || '').trim() || null,
+    };
+  };
+
   const applySuggestions = (raw: Record<string, unknown>, sourceText?: string) => {
     const next: FinanceiroDespesaPayload = { ...form };
     const mapKeys: Array<keyof FinanceiroDespesaPayload> = [
@@ -192,8 +213,10 @@ export default function FinanceiroEntrada() {
       if (regra.tipo) next.tipo = regra.tipo;
       if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
       setRegraAplicada(`Regra aplicada automaticamente: ${regra.palavra_chave}`);
+      setRegraPendenteCriacao(null);
     } else {
       setRegraAplicada(null);
+      setRegraPendenteCriacao(regraPayloadFromSuggestion(raw, sourceText));
     }
     setForm(next);
   };
@@ -248,11 +271,39 @@ export default function FinanceiroEntrada() {
         ...form,
         competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
       };
+
+      if (regraPendenteCriacao?.palavra_chave.trim()) {
+        setCriandoRegra(true);
+        try {
+          const regraPayload: FinanceiroRegraImportacaoPayload = {
+            palavra_chave: regraPendenteCriacao.palavra_chave.trim(),
+            custo: payload.custo || regraPendenteCriacao.custo || null,
+            fonte_financeira: payload.fonte_financeira || regraPendenteCriacao.fonte_financeira || null,
+            unidade: payload.unidade || regraPendenteCriacao.unidade || null,
+            tipo: payload.tipo || regraPendenteCriacao.tipo || null,
+            forma_pagamento: payload.forma_pagamento || regraPendenteCriacao.forma_pagamento || null,
+          };
+          const createdRule = await financeiroCriarRegraImportacao(regraPayload);
+          setRegrasImportacao((current) =>
+            [...current, createdRule].sort((a, b) =>
+              a.palavra_chave.localeCompare(b.palavra_chave, 'pt-BR'),
+            ),
+          );
+          setSuccess(`Regra "${createdRule.palavra_chave}" criada automaticamente e despesa lançada.`);
+        } catch (ruleError) {
+          setError(formatarErro(ruleError));
+          return;
+        } finally {
+          setCriandoRegra(false);
+        }
+      }
+
       await financeiroCriarDespesa(payload);
       setForm(initialForm);
       setTextoLivre('');
       setRegraAplicada(null);
-      setSuccess('Despesa lançada com sucesso.');
+      setRegraPendenteCriacao(null);
+      if (!success) setSuccess('Despesa lançada com sucesso.');
     } catch (e) {
       setError(formatarErro(e));
     } finally {
@@ -305,6 +356,20 @@ export default function FinanceiroEntrada() {
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}
       {regraAplicada ? <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">{regraAplicada}</div> : null}
+      {regraPendenteCriacao ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2">
+          <div className="font-semibold">Nova regra de importação detectada</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+            <div><span className="text-amber-700 font-medium">Palavra-chave:</span> {regraPendenteCriacao.palavra_chave}</div>
+            <div><span className="text-amber-700 font-medium">Categoria (Custo):</span> {String(form.custo || regraPendenteCriacao.custo || '—')}</div>
+            <div><span className="text-amber-700 font-medium">Fonte Financeira:</span> {String(form.fonte_financeira || regraPendenteCriacao.fonte_financeira || '—')}</div>
+            <div><span className="text-amber-700 font-medium">Unidade:</span> {String(form.unidade || regraPendenteCriacao.unidade || '—')}</div>
+            <div><span className="text-amber-700 font-medium">Tipo:</span> {String(form.tipo || regraPendenteCriacao.tipo || '—')}</div>
+            <div><span className="text-amber-700 font-medium">Forma de Pagamento:</span> {String(form.forma_pagamento || regraPendenteCriacao.forma_pagamento || '—')}</div>
+          </div>
+          <div className="text-amber-800">Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada nas próximas importações.</div>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
         <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
@@ -355,11 +420,11 @@ export default function FinanceiroEntrada() {
             <button
               type="button"
               onClick={onSave}
-              disabled={saving}
+              disabled={saving || criandoRegra}
               className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all"
             >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              Salvar despesa
+              {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              {regraPendenteCriacao ? 'Criar regra e salvar despesa' : 'Salvar despesa'}
             </button>
           </div>
         </div>
