@@ -57,6 +57,7 @@ import {
 import { notificarFaltaPedido } from '../utils/estoqueFaltasApi';
 import { getSession } from '../utils/session';
 import { validarConteudoManual } from '../utils/validarConteudoManual';
+import ModalAdicionarEntrada from './ModalAdicionarEntrada';
 
 interface Produto {
   id: string;
@@ -330,6 +331,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [produtosLeitura, setProdutosLeitura] = useState<ProdutoLeitura[]>([]);
   const [pedidosRecebimentoPendentes, setPedidosRecebimentoPendentes] = useState<PedidoRecebimentoPendente[]>([]);
   const [pedidoRecebimentoSelecionadoId, setPedidoRecebimentoSelecionadoId] = useState('');
+  const [etapaModalAdicionarProduto, setEtapaModalAdicionarProduto] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [tabelaRecolhida, setTabelaRecolhida] = useState(false);
+  const [etapa1MensagemErro, setEtapa1MensagemErro] = useState<string>('');
+  const [etapa3MensagemErro, setEtapa3MensagemErro] = useState<string>('');
+  const [grupoEditarGlobalId, setGrupoEditarGlobalId] = useState<string | null>(null);
+  const abrirModalEditarGrupoPorId = (grupoId: string | null | undefined) => {
+    if (!grupoId) return;
+    setGrupoEditarGlobalId(grupoId);
+    trocarAba('configuracoes');
+  };
+  const onGrupoAutoAbertoHandler = () => setGrupoEditarGlobalId(null);
   const [documentos, setDocumentos] = useState<DocumentoEntrada[]>([]);
   const [emitenteAtual, setEmitenteAtual] = useState<Emitente | undefined>();
   const [produtoDetalheSelecionado, setProdutoDetalheSelecionado] = useState<ProdutoLeitura | null>(null);
@@ -2034,21 +2046,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         placeholder="Buscar por nome ou código..."
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                        className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                       <select
                         value={filtroClassificacao}
                         onChange={(e) => setFiltroClassificacao(e.target.value)}
-                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                       >
                         {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                       <select
                         value={filtroGrupo}
                         onChange={(e) => setFiltroGrupo(e.target.value)}
-                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                       >
                         {opcoesFiltroGrupo.map((opcao) => (
                           <option key={opcao.value} value={opcao.value}>
@@ -2311,7 +2323,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     placeholder="Buscar por produto, NF, fornecedor..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                    className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                   />
                 </div>
               </div>
@@ -2641,6 +2653,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 produtosBase={produtos}
                 canManageStock={canManageStock}
                 onConfiguracaoAtualizada={setCatalogoConfig}
+                grupoParaAutoAbrirId={grupoEditarGlobalId}
+                onGrupoAutoAberto={onGrupoAutoAbertoHandler}
               />
             </TabsContent>
           </Tabs>
@@ -2679,21 +2693,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   placeholder="Buscar por nome ou código..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                 <select
                   value={filtroClassificacao}
                   onChange={(e) => setFiltroClassificacao(e.target.value)}
-                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 >
                   {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <select
                   value={filtroGrupo}
                   onChange={(e) => setFiltroGrupo(e.target.value)}
-                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 >
                   {opcoesFiltroGrupo.map((opcao) => (
                     <option key={opcao.value} value={opcao.value}>
@@ -2830,7 +2844,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal Movimentação */}
       {modal === 'movimentacao' && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-md shadow-xl">
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
               <h2 className="text-gray-900">Movimentar Estoque</h2>
@@ -2844,7 +2858,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <select
                   value={movCodigo}
                   onChange={(e) => setMovCodigo(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 >
                   <option value="">Selecione um produto</option>
                   {produtos.map(p => (
@@ -2874,7 +2888,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   type="number"
                   value={movQtd}
                   onChange={(e) => setMovQtd(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 />
               </div>
               <div>
@@ -2883,7 +2897,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   value={movJustificativa}
                   onChange={(e) => setMovJustificativa(e.target.value)}
                   rows={3}
-                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none"
+                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none"
                 />
               </div>
               <div className="flex gap-3 pt-1">
@@ -2906,7 +2920,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const totalDisp = p.qtdDisponivel;
         const totalRes = p.qtdReservada;
         return (
-          <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl w-full max-w-md shadow-xl">
               <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
                 <h2 className="text-gray-900">Detalhes do Produto</h2>
@@ -3070,11 +3084,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal Inventário/Novo Item */}
       {modal === 'inventario' && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
             <div className="px-6 py-4 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
-                <h2 className="text-gray-900">Novo Item / Inventário</h2>
+                <h2 className="text-gray-900">Novo Item • Inventário</h2>
                 <p className="text-xs text-gray-400 mt-0.5">Adicione ou edite materiais no estoque</p>
               </div>
               <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
@@ -3107,7 +3121,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               novos[idx].nome = e.target.value;
                               setProdutos(novos);
                             }}
-                            className="w-48 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                            className="w-48 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -3119,7 +3133,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               novos[idx].qtdDisponivel = parseInt(e.target.value) || 0;
                               setProdutos(novos);
                             }}
-                            className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                            className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -3130,7 +3144,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               novos[idx].classificacao = e.target.value;
                               setProdutos(novos);
                             }}
-                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                           >
                             <option value="">—</option>
                             {classificacoesDisponiveis.map(c => (
@@ -3147,7 +3161,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               novos[idx].lote = e.target.value;
                               setProdutos(novos);
                             }}
-                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                            className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                           />
                         </td>
                       </tr>
@@ -3196,947 +3210,75 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           </div>
         </div>
       )}
-
-      {/* Modal Leitura de Código de Barras */}
-      {modal === 'leitura-codigo' && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-[97vw] shadow-xl flex flex-col" style={{ maxHeight: '95vh' }}>
-            <div className="px-5 py-4 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
-              <div>
-                <h2 className="text-gray-900 text-lg font-semibold">Adicionar Produto</h2>
-                <p className="text-xs text-gray-400 mt-0.5">Receba, confira e organize os itens em um fluxo mais direto.</p>
-              </div>
-              <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
-            </div>
-            <div className="overflow-y-auto flex-1 p-4 xl:p-5">
-              <div className="space-y-4">
-                <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(330px,0.75fr)]">
-                  <div className="space-y-4">
-                    <div className="rounded-2xl border border-[#D9E2FF] bg-[#F8FAFF] p-3.5 space-y-3">
-                      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                        <div>
-                          <h3 className="text-sm font-semibold text-gray-900">Pedido vinculado e conferência</h3>
-                          <p className="text-xs text-gray-500 mt-1">
-                            Vincule um pedido para conferir automaticamente os itens esperados contra o XML recebido.
-                          </p>
-                        </div>
-                        <div className="w-full lg:w-[420px]">
-                          <select
-                            value={pedidoRecebimentoSelecionadoId}
-                            onChange={(e) => setPedidoRecebimentoSelecionadoId(e.target.value)}
-                            className="w-full rounded-xl border border-[#C7D2FE] bg-white px-3 py-2.5 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                          >
-                            <option value="">Sem pedido vinculado</option>
-                            {pedidosRecebimentoDisponiveis.map((pedido) => (
-                              <option key={pedido.id} value={pedido.id}>
-                                {pedido.nome} • {pedido.fornecedorNome || 'Fornecedor não informado'}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      {pedidoRecebimentoSelecionado ? (
-                        <>
-                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                            <div className="rounded-xl border border-[#E5E8F0] bg-white px-3 py-2.5">
-                              <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens esperados</p>
-                              <p className="mt-1 text-lg font-semibold text-gray-900">
-                                {pedidoRecebimentoSelecionado.itensEsperados.length}
-                              </p>
-                            </div>
-                            <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2.5">
-                              <p className="text-[11px] uppercase tracking-[0.12em] text-green-700">Conferidos</p>
-                              <p className="mt-1 text-lg font-semibold text-green-800">
-                                {conferenciaPedidoSelecionado?.itensEncontrados.length || 0}
-                              </p>
-                            </div>
-                            <div className={`rounded-xl px-3 py-2.5 border ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}`}>
-                              <p className={`text-[11px] uppercase tracking-[0.12em] ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-600' : 'text-green-700'}`}>
-                                Status do pedido
-                              </p>
-                              <p className={`mt-1 text-sm font-semibold ${conferenciaPedidoSelecionado?.itensFaltantes.length ? 'text-red-700' : 'text-green-800'}`}>
-                                {conferenciaPedidoSelecionado?.itensFaltantes.length
-                                  ? `${conferenciaPedidoSelecionado.itensFaltantes.length} item(ns) ainda faltam`
-                                  : 'Todos os itens do pedido foram localizados'}
-                              </p>
-                            </div>
-                          </div>
-
-                          {conferenciaPedidoSelecionado?.itensFaltantes.length ? (
-                            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
-                              <p className="text-sm font-semibold text-red-700">Itens pendentes de conferência</p>
-                              <p className="text-xs text-red-600 mt-1">
-                                Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
-                              </p>
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {conferenciaPedidoSelecionado.itensFaltantes.map((registro) => {
-                                  const motivos: string[] = [];
-                                  if (!registro.encontrado) motivos.push('GP ausente');
-                                  if (registro.quantidadeFaltante > 0) motivos.push('Qtd. menor');
-                                  if (registro.divergenciaValorUnitario) motivos.push('Vlr. unitário divergente');
-                                  if (registro.divergenciaValorTotal) motivos.push('Vlr. total divergente');
-                                  return (
-                                    <div
-                                      key={registro.item.id}
-                                      className="flex flex-wrap items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
-                                    >
-                                      <span>{registro.item.grupo || registro.item.nomeProduto}</span>
-                                      {motivos.length > 0 ? (
-                                        <span className="rounded-full bg-red-100 text-red-700 px-1.5 py-0.5 text-[10px]">
-                                          {motivos.join(' • ')}
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {conferenciaPedidoSelecionado ? (
-                            <div className="rounded-xl border border-[#E5E8F0] bg-white">
-                              <div className="border-b border-[#E5E8F0] px-3 py-2.5">
-                                <p className="text-sm font-semibold text-gray-900">Resumo da conferência</p>
-                                <p className="mt-1 text-xs text-gray-500">
-                                  Conferência por GP + quantidade + valores (unitário e total). Atualizada ao trocar pedido ou importar XML.
-                                </p>
-                              </div>
-                              <div className="max-h-52 divide-y divide-[#F1F3F9] overflow-y-auto">
-                                {conferenciaPedidoSelecionado.itensConferidos.map((registro) => {
-                                  const statusText = registro.conferenciaOk ? 'Conferido' : 'Faltando';
-                                  const statusCls = registro.conferenciaOk
-                                    ? 'border-green-200 bg-green-50 text-green-700'
-                                    : 'border-red-200 bg-red-50 text-red-700';
-                                  const fmt = (v: number) =>
-                                    Number.isFinite(v) && v !== 0
-                                      ? v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-                                      : '-';
-                                  return (
-                                    <div key={registro.item.id} className="px-3 py-2.5">
-                                      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                                        <div className="min-w-0 space-y-1">
-                                          <div className="flex flex-wrap items-center gap-2">
-                                            <p className="truncate text-sm font-semibold text-gray-900">
-                                              {registro.item.grupo || registro.item.nomeProduto || 'Item sem nome'}
-                                            </p>
-                                            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold border ${statusCls}`}>
-                                              {statusText}
-                                            </span>
-                                            {registro.divergenciaValorUnitario ? (
-                                              <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
-                                                Vlr. unitário divergente
-                                              </span>
-                                            ) : null}
-                                            {registro.divergenciaValorTotal ? (
-                                              <span className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
-                                                Vlr. total divergente
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
-                                            <span>
-                                              Qtd. esperada:{' '}
-                                              <b className="text-gray-700">{registro.quantidadeEsperada || registro.item.quantidade || '-'}</b>{' '}
-                                              {registro.item.unidade || ''}
-                                            </span>
-                                            <span>
-                                              Qtd. recebida:{' '}
-                                              <b className="text-gray-700">{registro.quantidadeRecebida || 0}</b>{' '}
-                                              {registro.item.unidade || ''}
-                                            </span>
-                                            {registro.valorUnitarioEsperado > 0 || registro.valorUnitarioRecebido > 0 ? (
-                                              <span>
-                                                Vlr. un. esp.:{' '}
-                                                <b className="text-gray-700">{fmt(registro.valorUnitarioEsperado)}</b>
-                                                {' • '}rec.: <b className={registro.divergenciaValorUnitario ? 'text-orange-700 font-semibold' : 'text-gray-700'}>{fmt(registro.valorUnitarioRecebido)}</b>
-                                              </span>
-                                            ) : null}
-                                            {registro.valorTotalEsperado > 0 || registro.valorTotalRecebido > 0 ? (
-                                              <span>
-                                                Vlr. tot. esp.:{' '}
-                                                <b className="text-gray-700">{fmt(registro.valorTotalEsperado)}</b>
-                                                {' • '}rec.: <b className={registro.divergenciaValorTotal ? 'text-orange-700 font-semibold' : 'text-gray-700'}>{fmt(registro.valorTotalRecebido)}</b>
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                          {registro.quantidadeFaltante > 0 ? (
-                                            <p className="text-xs font-medium text-red-600">
-                                              Faltam {registro.quantidadeFaltante} {registro.item.unidade || ''}
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                        <div className="text-xs text-gray-500 lg:text-right">
-                                          {registro.produtosRelacionados.length
-                                            ? `${registro.produtosRelacionados.length} produto(s) neste GP`
-                                            : 'GP não localizado nos produtos adicionados'}
-                                        </div>
-                                      </div>
-
-                                      {registro.produtosRelacionados.length ? (
-                                        <div className="mt-2 flex flex-wrap gap-2">
-                                          {registro.produtosRelacionados.slice(0, 3).map((produtoRelacionado, index) => (
-                                            <span
-                                              key={`${registro.item.id}-${produtoRelacionado.codigo}-${index}`}
-                                              className="rounded-full border border-[#E5E8F0] bg-[#F8FAFF] px-2.5 py-1 text-xs text-gray-700"
-                                            >
-                                              {produtoRelacionado.nome || 'Produto'} • Qtd. {produtoRelacionado.quantidade || 0}
-                                              {produtoRelacionado.valorTotal && produtoRelacionado.valorTotal > 0
-                                                ? ` • ${fmt(produtoRelacionado.valorTotal)}`
-                                                : ''}
-                                            </span>
-                                          ))}
-                                          {registro.produtosRelacionados.length > 3 ? (
-                                            <span className="rounded-full border border-[#D7DCEC] bg-white px-2.5 py-1 text-xs text-gray-500">
-                                              +{registro.produtosRelacionados.length - 3} item(ns)
-                                            </span>
-                                          ) : null}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : null}
-                        </>
-                      ) : (
-                        <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white px-4 py-4 text-sm text-gray-500">
-                          Selecione um pedido pendente para ativar a conferência automática dos itens recebidos.
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rounded-2xl border border-[#E5E8F0] bg-white p-3.5">
-                      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <h3 className="text-sm font-semibold text-gray-900">Importação por NF-e e XML</h3>
-                          <p className="text-xs text-gray-500 mt-1">Use a chave de acesso, o arquivo XML ou o leitor para montar o recebimento.</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={abrirCriacaoGrupo}
-                          className="inline-flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
-                        >
-                          <span className="text-base leading-none">+</span>
-                          <span>Configurações de Estoque</span>
-                        </button>
-                      </div>
-                      <BarcodeScanner
-                        onProdutoEncontrado={handleProdutoEncontrado}
-                        onVariosProdutosEncontrados={handleVariosProdutosEncontrados}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-5">
-                    <div className="rounded-2xl border border-[#E5E8F0] bg-white p-3.5">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-2.5">
-                          <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens na lista</p>
-                          <p className="mt-1 text-lg font-semibold text-gray-900">{produtosLeitura.length}</p>
-                        </div>
-                        <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-2.5">
-                          <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Total consolidado</p>
-                          <p className="mt-1 text-lg font-semibold text-[#7C3AED]">
-                            {Number.isInteger(totalItensMovimento) ? String(totalItensMovimento) : totalItensMovimento.toFixed(2).replace('.', ',')}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl border border-green-200 bg-green-50 p-3.5 space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-semibold text-gray-900">Adicionar Manualmente</h3>
-                          <p className="mt-1 text-xs text-gray-500">Use quando o recebimento vier por recibo ou sem XML.</p>
-                        </div>
-                        <button
-                          onClick={() => setMostrarFormManual(!mostrarFormManual)}
-                          className="flex items-center gap-2 px-3 py-1.5 bg-white border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
-                        >
-                          {mostrarFormManual ? (
-                            <>
-                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
-                              Fechar
-                            </>
-                          ) : (
-                            <>
-                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                              Adicionar item
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {mostrarFormManual ? (
-                        <div className="bg-white border border-green-200 rounded-xl p-3.5 space-y-3.5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                      <div className="xl:col-span-2">
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Nome do Produto *</label>
-                        <input
-                          type="text"
-                          value={formManual.nome}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setErrosManual(prev => {
-                              const { nome, ...rest } = prev;
-                              return rest;
-                            });
-                            setFormManual(prev => ({ ...prev, nome: v }));
-                          }}
-                          placeholder="Ex: Açúcar União 1kg"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                        {errosManual.nome ? (
-                          <p className="text-xs text-red-600 mt-1">{errosManual.nome}</p>
-                        ) : null}
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Código (opcional)</label>
-                        <input
-                          type="text"
-                          value={formManual.codigo}
-                          onChange={(e) => setFormManual(prev => ({ ...prev, codigo: e.target.value }))}
-                          placeholder="Ex: 789123456"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <label className="block text-xs font-medium text-gray-600">Classificação</label>
-                            <button
-                              type="button"
-                              onClick={abrirCriacaoClassificacao}
-                              aria-label="Criar classificação"
-                              title="Criar classificação"
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
-                            >
-                              <span className="text-sm font-semibold leading-none">+</span>
-                            </button>
-                          </div>
-                        </div>
-                        <input
-                          type="text"
-                          value={formManual.classificacao}
-                          readOnly
-                          disabled
-                          placeholder={formManual.grupoId ? 'Grupo sem classificação vinculada' : 'Selecione um grupo para preencher automaticamente'}
-                          className="w-full px-3 py-2 bg-gray-50 border border-green-200 rounded-lg text-sm text-gray-600 outline-none disabled:opacity-100"
-                        />
-                        <p className="text-[11px] text-gray-500 mt-1">
-                          Campo preenchido automaticamente pela classificação vinculada ao grupo.
-                        </p>
-                      </div>
-                      <div>
-                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <label className="block text-xs font-medium text-gray-600">Grupo personalizado</label>
-                            <button
-                              type="button"
-                              onClick={abrirCriacaoGrupo}
-                              aria-label="Criar grupo"
-                              title="Criar grupo"
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
-                            >
-                              <span className="text-sm font-semibold leading-none">+</span>
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => trocarAba('configuracoes')}
-                            className="text-xs font-medium text-[#3558C8] hover:text-[#2447B8]"
-                          >
-                            Configurações de Estoque
-                          </button>
-                        </div>
-                        <select
-                          value={formManual.grupoId}
-                          onChange={(e) => atualizarGrupoFormManual(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        >
-                          <option value="">Sem grupo</option>
-                          {gruposPersonalizadosDisponiveis.map((grupo) => (
-                            <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
-                          ))}
-                        </select>
-                        {estadoGrupoManual.alerta ? (
-                          <p className="text-xs text-red-600 mt-1">{estadoGrupoManual.alerta}</p>
-                        ) : null}
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Fornecedor (opcional)</label>
-                        <input
-                          type="text"
-                          value={formManual.fornecedor}
-                          onChange={(e) => setFormManual(prev => ({ ...prev, fornecedor: e.target.value }))}
-                          placeholder="Ex: Marca / Loja"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Localização (opcional)</label>
-                        <input
-                          type="text"
-                          value={formManual.localizacao}
-                          onChange={(e) => setFormManual(prev => ({ ...prev, localizacao: e.target.value }))}
-                          placeholder="Ex: Prateleira A2"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Quantidade Total *</label>
-                        <input
-                          type="number"
-                          value={(formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0)}
-                          onChange={(e) => {
-                            const novaQtd = parseInt(e.target.value) || 0;
-                            setErrosManual(prev => {
-                              const { quantidadeTotal, ...rest } = prev;
-                              return rest;
-                            });
-                            setFormManual(prev => {
-                              const primeiro = (prev.lotes || [])[0] || { quantidade: 0, lote: '', validade: '' };
-                              const lotes = [{ ...primeiro, quantidade: novaQtd }];
-                              const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
-                              return { ...prev, lotes, precoTotal: (vUn * novaQtd).toFixed(2).replace('.', ',') };
-                            });
-                          }}
-                          min={0}
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                        {errosManual.quantidadeTotal ? (
-                          <p className="text-xs text-red-600 mt-1">{errosManual.quantidadeTotal}</p>
-                        ) : null}
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Qtd. por Apresentação *</label>
-                        <input
-                          type="number"
-                          value={(formManual as any).qtdPorApresentacao}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setErrosManual(prev => {
-                              const { qtdPorApresentacao, ...rest } = prev;
-                              return rest;
-                            });
-                            setFormManual(prev => ({ ...prev, qtdPorApresentacao: v }));
-                          }}
-                          min={0}
-                          step="any"
-                          placeholder="Ex: 100"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                        {errosManual.qtdPorApresentacao ? (
-                          <p className="text-xs text-red-600 mt-1">{errosManual.qtdPorApresentacao}</p>
-                        ) : null}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 mb-1">
-                          <label className="block text-xs font-medium text-gray-600">Unid. por Apres. *</label>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                aria-label="Ajuda sobre Unid. por Apres."
-                                className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
-                              >
-                                ?
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
-                              Informe quantas unidades vêm na apresentação. Ex.: caixa com 10 testes → 10; frasco com 60 cápsulas → 60.
-                            </TooltipContent>
-                          </Tooltip>
-                        </div>
-                        <select
-                          value={(formManual as any).unidadesPorConteudo}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setErrosManual(prev => {
-                              const { unidadesPorConteudo, ...rest } = prev;
-                              return rest;
-                            });
-                            setFormManual(prev => ({ ...prev, unidadesPorConteudo: v }));
-                          }}
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        >
-                          <option value="UN">Unidade (UN)</option>
-                          <option value="ML">mL (ML)</option>
-                        </select>
-                        {errosManual.unidadesPorConteudo ? (
-                          <p className="text-xs text-red-600 mt-1">{errosManual.unidadesPorConteudo}</p>
-                        ) : null}
-                      </div>
-                      <div className="md:col-span-2 xl:col-span-4">
-                        <div className="px-3 py-2 bg-white border border-green-200 rounded-lg">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-gray-600">Total (calculado)</span>
-                            {(() => {
-                              const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
-                              const por = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
-                              const total = calcularTotalPorApresentacao(qtd, por);
-                              const uni = String((formManual as any).unidadesPorConteudo || '').trim();
-                              if (!total || !uni) return <span className="text-sm text-gray-400">—</span>;
-                              const fmt = Number.isInteger(total) ? String(total) : total.toFixed(2).replace('.', ',');
-                              return <span className="text-sm font-semibold text-gray-900">{fmt} {uni}</span>;
-                            })()}
-                          </div>
-                          <div className="text-xs text-gray-400 mt-0.5">
-                            {(() => {
-                              const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
-                              const por = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
-                              if (!qtd || !por) return 'Preencha quantidade total e quantidade por apresentação.';
-                              return `${qtd} × ${por}`;
-                            })()}
-                          </div>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Unidade</label>
-                        <select
-                          value={formManual.unidade}
-                          onChange={(e) => setFormManual(prev => ({ ...prev, unidade: e.target.value }))}
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        >
-                          <option value="UN">UN - Unidade</option>
-                          <option value="KG">KG - Quilograma</option>
-                          <option value="LT">LT - Litro</option>
-                          <option value="PC">PC - Peça</option>
-                          <option value="CX">CX - Caixa</option>
-                          <option value="PCT">PCT - Pacote</option>
-                          <option value="FD">FD - Fardo</option>
-                          <option value="RO">RO - Rolo</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Preço Unitário (R$)</label>
-                        <input
-                          type="text"
-                          value={formManual.precoUnitario}
-                          onChange={(e) => {
-                            const novoPrecoUnit = e.target.value;
-                            const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
-                            const totalCalculado = (parseFloat(novoPrecoUnit.replace(',', '.')) || 0) * qtd;
-                            setFormManual(prev => ({ 
-                              ...prev, 
-                              precoUnitario: novoPrecoUnit,
-                              precoTotal: totalCalculado.toFixed(2).replace('.', ',')
-                            }));
-                          }}
-                          placeholder="0,00"
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-gray-600 mb-1">Preço Total (R$)</label>
-                        <input
-                          type="text"
-                          value={formManual.precoTotal}
-                          readOnly
-                          placeholder="0,00"
-                          className="w-full px-3 py-2 bg-gray-100 border border-green-300 rounded-lg text-sm text-gray-600 cursor-not-allowed"
-                        />
-                      </div>
-                      <div className="md:col-span-2 xl:col-span-4">
-                        <div className="flex items-center justify-between mb-2">
-                          <label className="block text-xs font-medium text-gray-600">Qtd./Lote/Validade</label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormManual(prev => {
-                                const lotes = [...(prev.lotes || []), { quantidade: 1, lote: '', validade: '' }];
-                                const qtd = lotes.reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
-                                const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
-                                return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
-                              });
-                            }}
-                            className="flex items-center gap-1.5 px-2.5 py-1 bg-white border border-green-200 rounded-lg text-xs font-medium text-green-700 hover:bg-green-100 transition"
-                          >
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                            Adicionar Lote
-                          </button>
-                        </div>
-                         <div className="space-y-2">
-                          {(formManual.lotes || []).map((l, idxLote) => (
-                             <div key={idxLote} className="grid grid-cols-12 gap-2 items-center">
-                              <input
-                                type="number"
-                                value={l.quantidade}
-                                onChange={(e) => {
-                                  const novaQtd = parseInt(e.target.value) || 0;
-                                  setFormManual(prev => {
-                                    const lotes = (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, quantidade: novaQtd } : it);
-                                    const qtd = lotes.reduce((acc, lt) => acc + (parseInt(String(lt.quantidade)) || 0), 0);
-                                    const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
-                                    return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
-                                  });
-                                }}
-                                placeholder="Qtd"
-                                className="col-span-2 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                              />
-                              <input
-                                type="text"
-                                value={l.lote}
-                                onChange={(e) => {
-                                  const novoLote = e.target.value;
-                                  setFormManual(prev => ({
-                                    ...prev,
-                                    lotes: (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, lote: novoLote } : it),
-                                  }));
-                                }}
-                                placeholder="Lote"
-                                className="col-span-5 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                              />
-                              <input
-                                type="text"
-                                value={l.validade}
-                                onChange={(e) => {
-                                  const novaVal = formatarValidadeInput(e.target.value);
-                                  setFormManual(prev => ({
-                                    ...prev,
-                                    lotes: (prev.lotes || []).map((it, i) => i === idxLote ? { ...it, validade: novaVal } : it),
-                                  }));
-                                }}
-                                placeholder="DD/MM/AAAA"
-                                className="col-span-4 px-2.5 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setFormManual(prev => {
-                                    const restantes = (prev.lotes || []).filter((_, i) => i !== idxLote);
-                                    const lotes = restantes.length > 0 ? restantes : [{ quantidade: 1, lote: '', validade: '' }];
-                                    const qtd = lotes.reduce((acc, lt) => acc + (parseInt(String(lt.quantidade)) || 0), 0);
-                                    const vUn = parseFloat(prev.precoUnitario.replace(',', '.')) || 0;
-                                    return { ...prev, lotes, precoTotal: (vUn * qtd).toFixed(2).replace('.', ',') };
-                                  });
-                                }}
-                                className="col-span-1 w-10 h-10 flex items-center justify-center bg-white border border-red-200 rounded-lg text-red-500 hover:bg-red-50 transition"
-                                title="Remover lote"
-                              >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" /></svg>
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex justify-end">
-                      <button
-                        onClick={adicionarProdutoManual}
-                        disabled={!canManageStock}
-                        className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-                        Adicionar à Lista
-                      </button>
-                    </div>
-                  </div>
-                      ) : (
-                        <div className="rounded-xl border border-dashed border-green-300 bg-white/80 px-4 py-6 text-sm text-gray-600">
-                          Abra este bloco quando precisar incluir item manual, lote ou validade sem depender do XML.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {produtosLeitura.length > 0 && (
-                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-gray-700">Produtos Adicionados</h3>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-gray-400">{produtosLeitura.length} item(s)</span>
-                      <button
-                        type="button"
-                        onClick={abrirInspecaoRecebimento}
-                        className="rounded-lg border border-[#C7D2FE] px-3 py-1.5 text-xs font-medium text-[#3558C8] transition hover:bg-[#EEF2FF]"
-                      >
-                        Conferir recebimento do pedido
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 border border-[#E5E8F0]">
-                      <p className="text-xs text-gray-400">Total consolidado dos itens</p>
-                      <p className="text-sm font-semibold text-[#7C3AED] mt-1">
-                        {Number.isInteger(totalItensMovimento) ? String(totalItensMovimento) : totalItensMovimento.toFixed(2).replace('.', ',')}
-                      </p>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Referência automática: soma dos totais individuais (Qtd. x Qtd. por Apres.).
-                      </p>
-                    </div>
-                    <div className={`rounded-lg px-3 py-2.5 border ${itensMovimentoInvalidos.length ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`}>
-                      <p className={`text-xs ${itensMovimentoInvalidos.length ? 'text-red-500' : 'text-green-600'}`}>Validação do movimento</p>
-                      <p className={`text-sm font-semibold mt-1 ${itensMovimentoInvalidos.length ? 'text-red-700' : 'text-green-700'}`}>
-                        {itensMovimentoInvalidos.length
-                          ? `${itensMovimentoInvalidos.length} item(ns) com total individual inválido`
-                          : 'Todos os itens possuem total individual válido'}
-                      </p>
-                    </div>
-                  </div>
-                  {itensComGrupoSemClassificacao.length > 0 ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-                      <p className="font-semibold">Grupo sem classificação vinculada</p>
-                      <p className="mt-1">
-                        {itensComGrupoSemClassificacao.length} item(ns) estão vinculados a grupo, mas o grupo ainda não possui classificação cadastrada. Ajuste o grupo em Configurações de Estoque antes de finalizar a entrada.
-                      </p>
-                    </div>
-                  ) : null}
-                  <div className="border border-[#E5E8F0] rounded-lg overflow-hidden">
-                    <div className="max-h-[36vh] overflow-auto">
-                    <table className="w-full min-w-[1180px] text-sm">
-                      <thead className="sticky top-0 z-10 bg-[#F5F7FB] shadow-[0_1px_0_0_#E5E8F0]">
-                        <tr>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Código</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Produto</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
-                            <div className="flex items-center gap-1.5">
-                              <span>Classif.</span>
-                              <button
-                                type="button"
-                                onClick={abrirCriacaoClassificacao}
-                                aria-label="Criar classificação"
-                                title="Criar classificação"
-                                className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
-                              >
-                                <span className="text-[10px] font-semibold leading-none">+</span>
-                              </button>
-                            </div>
-                          </th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
-                            <div className="flex items-center gap-1.5">
-                              <span>Grupo</span>
-                              <button
-                                type="button"
-                                onClick={abrirCriacaoGrupo}
-                                aria-label="Criar grupo"
-                                title="Criar grupo"
-                                className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[#3558C8] transition hover:bg-[#EEF2FF] hover:text-[#2447B8]"
-                              >
-                                <span className="text-[10px] font-semibold leading-none">+</span>
-                              </button>
-                            </div>
-                          </th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Apresentação</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Qtd</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
-                            <div className="inline-flex items-center gap-2">
-                              <span>Qtd. por Apres.</span>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    aria-label="Ajuda sobre Qtd. por Apres."
-                                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
-                                  >
-                                    ?
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
-                                  Quantidade de itens por apresentação para calcular o total. Ex.: 2 caixas com 10 → total 20.
-                                </TooltipContent>
-                              </Tooltip>
-                            </div>
-                          </th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">
-                            <div className="inline-flex items-center gap-2">
-                              <span>Unid. por Apres.</span>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    aria-label="Ajuda sobre Unid. por Apres."
-                                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D7DCEC] bg-white text-[11px] font-semibold text-gray-600 hover:bg-[#F8FAFC] transition"
-                                  >
-                                    ?
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" sideOffset={6} className="max-w-[260px]">
-                                  Quantas unidades existem dentro da apresentação. Ex.: kit com 100 reações → 100; caixa com 10 → 10.
-                                </TooltipContent>
-                              </Tooltip>
-                            </div>
-                          </th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Total</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Lote</th>
-                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-400 uppercase">Validade</th>
-                          <th className="px-3 py-2 text-right text-xs font-medium text-gray-400 uppercase">Ações</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F9]">
-                        {produtosLeitura.map((p, idx) => {
-                          const estadoGrupoLinha = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId);
-                          return (
-                          <tr key={idx} className="hover:bg-[#F8F9FC]">
-                            <td className="px-2.5 py-2 font-mono text-xs text-gray-600">{p.codigo}</td>
-                            <td className="px-2.5 py-2 min-w-[220px]">{p.nome}</td>
-                            <td className="px-2.5 py-2">
-                              <div className="space-y-1">
-                                <input
-                                  type="text"
-                                  value={p.classificacao || ''}
-                                  readOnly
-                                  disabled
-                                  placeholder={p.grupoId ? 'Sem classificação' : '—'}
-                                    className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-[#F8FAFC] text-gray-600 outline-none disabled:opacity-100"
-                                />
-                                {estadoGrupoLinha.alerta ? (
-                                  <p className="max-w-32 text-[10px] leading-4 text-red-600">{estadoGrupoLinha.alerta}</p>
-                                ) : null}
-                              </div>
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <select
-                                value={p.grupoId || ''}
-                                onChange={(e) => atualizarGrupoProdutoLeitura(idx, p, e.target.value)}
-                                className="w-36 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              >
-                                <option value="">Sem grupo</option>
-                                {gruposPersonalizadosDisponiveis.map((grupo) => (
-                                  <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="px-2.5 py-2 text-xs text-gray-600 whitespace-nowrap">
-                              {labelApresentacao(p.unidade)}
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="number"
-                                value={p.quantidade || 1}
-                                onChange={(e) => {
-                                  setProdutosLeitura(prev => prev.map((prod, i) =>
-                                    i === idx ? { ...prod, quantidade: parseInt(e.target.value) || 1 } : prod
-                                  ));
-                                }}
-                                className="w-16 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="number"
-                                value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
-                                onChange={(e) => {
-                                  const t = e.target.value;
-                                  setProdutosLeitura(prev => prev.map((prod, i) =>
-                                    i === idx ? { ...prod, qtdPorApresentacao: t === '' ? undefined : (parseFloat(t) || 0) } : prod
-                                  ));
-                                }}
-                                step="any"
-                                min={0}
-                                className="w-20 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <select
-                                value={p.unidadesPorConteudo || ''}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setProdutosLeitura(prev => prev.map((prod, i) =>
-                                    i === idx ? { ...prod, unidadesPorConteudo: v || undefined } : prod
-                                  ));
-                                }}
-                                className="w-24 border border-[#E5E8F0] rounded px-2 py-1 text-xs text-center bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              >
-                                <option value="">—</option>
-                                <option value="UN">Unidade</option>
-                                <option value="ML">mL</option>
-                              </select>
-                            </td>
-                            <td className="px-2.5 py-2 text-xs text-gray-700 whitespace-nowrap">
-                              {(() => {
-                                const qtd = Number(p.quantidade || 0) || 0;
-                                const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo);
-                                if (!tot) return '—';
-                                const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
-                                const uni = uniNorm === 'ML' ? ' mL' : (p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '');
-                                const fmt = Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',');
-                                return `${fmt}${uni}`;
-                              })()}
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="text"
-                                value={p.lote || ''}
-                                onChange={(e) => {
-                                  const lote = e.target.value;
-                                  setProdutosLeitura(prev => prev.map((prod, i) =>
-                                    i === idx ? { ...prod, lote, nLote: lote } : prod
-                                  ));
-                                }}
-                                placeholder="Lote"
-                                className="w-24 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2">
-                              <input
-                                type="text"
-                                value={p.validade || ''}
-                                onChange={(e) => {
-                                  const val = formatarValidadeInput(e.target.value);
-                                  setProdutosLeitura(prev => prev.map((prod, i) =>
-                                    i === idx ? { ...prod, validade: val, dVal: val } : prod
-                                  ));
-                                }}
-                                placeholder="DD/MM/AAAA"
-                                className="w-28 border border-[#E5E8F0] rounded px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                              />
-                            </td>
-                            <td className="px-2.5 py-2 text-right">
-                              <div className="flex items-center justify-end gap-1">
-                                <button
-                                  onClick={() => removerProdutoLeitura(idx)}
-                                  className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded transition"
-                                  title="Remover"
-                                >
-                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                  </svg>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        )})}
-                      </tbody>
-                    </table>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="px-5 py-3.5 border-t border-[#E5E8F0] shrink-0 flex gap-3">
-              <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
-                Cancelar
-              </button>
-              <button
-                onClick={finalizarEntrada}
-                disabled={
-                  !canManageStock ||
-                  produtosLeitura.length === 0 ||
-                  itensMovimentoInvalidos.length > 0 ||
-                  itensComGrupoSemClassificacao.length > 0
-                }
-                className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                Finalizar Entrada ({produtosLeitura.length})
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modal Leitura de Código de Barras - Adicionar Entrada (extraído p/ arquivo separado p/ evitar bug do esbuild) */}
+      {modal === 'leitura-codigo' && ModalAdicionarEntrada({
+          ...(typeof BarcodeScanner !== 'undefined' ? { BarcodeScanner } : {}),
+          ...(typeof Tooltip !== 'undefined' ? { Tooltip } : {}),
+          ...(typeof TooltipContent !== 'undefined' ? { TooltipContent } : {}),
+          ...(typeof TooltipTrigger !== 'undefined' ? { TooltipTrigger } : {}),
+          ...(typeof abrirCriacaoClassificacao !== 'undefined' ? { abrirCriacaoClassificacao } : {}),
+          ...(typeof abrirCriacaoGrupo !== 'undefined' ? { abrirCriacaoGrupo } : {}),
+          ...(typeof abrirInspecaoRecebimento !== 'undefined' ? { abrirInspecaoRecebimento } : {}),
+          ...(typeof adicionarProdutoManual !== 'undefined' ? { adicionarProdutoManual } : {}),
+          ...(typeof atualizarGrupoFormManual !== 'undefined' ? { atualizarGrupoFormManual } : {}),
+          ...(typeof atualizarGrupoProdutoLeitura !== 'undefined' ? { atualizarGrupoProdutoLeitura } : {}),
+          ...(typeof calcularTotalItemConsolidado !== 'undefined' ? { calcularTotalItemConsolidado } : {}),
+          ...(typeof calcularTotalPorApresentacao !== 'undefined' ? { calcularTotalPorApresentacao } : {}),
+          ...(typeof canManageStock !== 'undefined' ? { canManageStock } : {}),
+          ...(typeof classificacao !== 'undefined' ? { classificacao } : {}),
+          ...(typeof conferenciaPedidoSelecionado !== 'undefined' ? { conferenciaPedidoSelecionado } : {}),
+          ...(typeof emitenteAtual !== 'undefined' ? { emitenteAtual } : {}),
+          ...(typeof errosManual !== 'undefined' ? { errosManual } : {}),
+          ...(typeof estadoGrupoManual !== 'undefined' ? { estadoGrupoManual } : {}),
+          ...(typeof etapaModalAdicionarProduto !== 'undefined' ? { etapaModalAdicionarProduto } : {}),
+          ...(typeof finalizarEntrada !== 'undefined' ? { finalizarEntrada } : {}),
+          ...(typeof formManual !== 'undefined' ? { formManual } : {}),
+          ...(typeof formatarValidadeInput !== 'undefined' ? { formatarValidadeInput } : {}),
+          ...(typeof grupoId !== 'undefined' ? { grupoId } : {}),
+          ...(typeof gruposPersonalizadosDisponiveis !== 'undefined' ? { gruposPersonalizadosDisponiveis } : {}),
+          ...(typeof handleProdutoEncontrado !== 'undefined' ? { handleProdutoEncontrado } : {}),
+          ...(typeof handleVariosProdutosEncontrados !== 'undefined' ? { handleVariosProdutosEncontrados } : {}),
+          ...(typeof id !== 'undefined' ? { id } : {}),
+          ...(typeof idx !== 'undefined' ? { idx } : {}),
+          ...(typeof itensComGrupoSemClassificacao !== 'undefined' ? { itensComGrupoSemClassificacao } : {}),
+          ...(typeof itensMovimentoInvalidos !== 'undefined' ? { itensMovimentoInvalidos } : {}),
+          ...(typeof labelApresentacao !== 'undefined' ? { labelApresentacao } : {}),
+          ...(typeof mostrarFormManual !== 'undefined' ? { mostrarFormManual } : {}),
+          ...(typeof normalizarUnidadeConteudo !== 'undefined' ? { normalizarUnidadeConteudo } : {}),
+          ...(typeof obterEstadoClassificacaoGrupo !== 'undefined' ? { obterEstadoClassificacaoGrupo } : {}),
+          ...(typeof pedidoRecebimentoSelecionado !== 'undefined' ? { pedidoRecebimentoSelecionado } : {}),
+          ...(typeof pedidoRecebimentoSelecionadoId !== 'undefined' ? { pedidoRecebimentoSelecionadoId } : {}),
+          ...(typeof pedidosRecebimentoDisponiveis !== 'undefined' ? { pedidosRecebimentoDisponiveis } : {}),
+          ...(typeof prod !== 'undefined' ? { prod } : {}),
+          ...(typeof produto !== 'undefined' ? { produto } : {}),
+          ...(typeof produtos !== 'undefined' ? { produtos } : {}),
+          ...(typeof produtosLeitura !== 'undefined' ? { produtosLeitura } : {}),
+          ...(typeof removerProdutoLeitura !== 'undefined' ? { removerProdutoLeitura } : {}),
+          ...(typeof rest !== 'undefined' ? { rest } : {}),
+          ...(typeof setErrosManual !== 'undefined' ? { setErrosManual } : {}),
+          ...(typeof setEtapaModalAdicionarProduto !== 'undefined' ? { setEtapaModalAdicionarProduto } : {}),
+          ...(typeof setFormManual !== 'undefined' ? { setFormManual } : {}),
+          ...(typeof setModal !== 'undefined' ? { setModal } : {}),
+          ...(typeof setMostrarFormManual !== 'undefined' ? { setMostrarFormManual } : {}),
+          ...(typeof setPedidoRecebimentoSelecionadoId !== 'undefined' ? { setPedidoRecebimentoSelecionadoId } : {}),
+          ...(typeof setProdutosLeitura !== 'undefined' ? { setProdutosLeitura } : {}),
+          ...(typeof target !== 'undefined' ? { target } : {}),
+          ...(typeof totalItensMovimento !== 'undefined' ? { totalItensMovimento } : {}),
+          ...(typeof trocarAba !== 'undefined' ? { trocarAba } : {}),
+          ...(typeof type !== 'undefined' ? { type } : {}),
+          ...(typeof valorUnitario !== 'undefined' ? { valorUnitario } : {}),
+          ...(typeof tabelaRecolhida !== 'undefined' ? { tabelaRecolhida } : {}),
+          ...(typeof setTabelaRecolhida !== 'undefined' ? { setTabelaRecolhida } : {}),
+          ...(typeof pedidosRecebimentoPendentes !== 'undefined' ? { pedidosRecebimentoPendentes } : {}),
+          ...(typeof abrirModalEditarGrupoPorId !== 'undefined' ? { abrirModalEditarGrupoPorId } : {}),
+          ...(typeof etapa1MensagemErro !== 'undefined' ? { etapa1MensagemErro } : {}),
+          ...(typeof setEtapa1MensagemErro !== 'undefined' ? { setEtapa1MensagemErro } : {}),
+          ...(typeof etapa3MensagemErro !== 'undefined' ? { etapa3MensagemErro } : {}),
+          ...(typeof setEtapa3MensagemErro !== 'undefined' ? { setEtapa3MensagemErro } : {}),
+        })}
 
       {inspecaoRecebimentoDraft && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-4xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
@@ -4163,7 +3305,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataRecebimento || ''))}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataRecebimento: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4173,7 +3315,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataEmissao || ''))}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataEmissao: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4183,7 +3325,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(String(inspecaoRecebimentoDraft.dataSaidaEntrada || ''))}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), dataSaidaEntrada: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4193,7 +3335,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.notaFiscal || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), notaFiscal: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4203,7 +3345,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.serieNotaFiscal || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), serieNotaFiscal: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4213,7 +3355,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.naturezaOperacao || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), naturezaOperacao: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4223,7 +3365,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.chaveAcesso || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), chaveAcesso: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4233,13 +3375,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Fornecedor</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
-                    <p className="text-xs text-gray-400">Fornecedor / Emitente</p>
+                    <p className="text-xs text-gray-400">Fornecedor • Emitente</p>
                     <input
                       type="text"
                       value={String(inspecaoRecebimentoDraft.fornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4249,7 +3391,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.cnpjFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cnpjFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4259,7 +3401,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.enderecoFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), enderecoFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4269,7 +3411,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.cidadeFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cidadeFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4279,7 +3421,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.estadoFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), estadoFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4289,7 +3431,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.cepFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), cepFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4299,7 +3441,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.foneFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), foneFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
@@ -4309,7 +3451,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.emailFornecedor || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), emailFornecedor: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4319,7 +3461,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.fabricante || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), fabricante: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4335,7 +3477,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.transportador || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), transportador: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4345,7 +3487,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.modalidadeFrete || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), modalidadeFrete: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4357,7 +3499,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(inspecaoRecebimentoDraft.qtdVolumes)) ? String(inspecaoRecebimentoDraft.qtdVolumes) : ''}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), qtdVolumes: e.target.value ? Number(e.target.value) : undefined }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4369,7 +3511,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(inspecaoRecebimentoDraft.pesoBrutoKg)) ? String(inspecaoRecebimentoDraft.pesoBrutoKg) : ''}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), pesoBrutoKg: e.target.value ? Number(e.target.value) : undefined }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4381,7 +3523,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(inspecaoRecebimentoDraft.pesoLiquidoKg)) ? String(inspecaoRecebimentoDraft.pesoLiquidoKg) : ''}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), pesoLiquidoKg: e.target.value ? Number(e.target.value) : undefined }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4410,11 +3552,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         value={Number.isFinite(Number(inspecaoRecebimentoDraft[key])) ? String(inspecaoRecebimentoDraft[key]) : ''}
                         onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), [key]: e.target.value ? Number(e.target.value) : undefined }))}
                         disabled={!canManageStock}
-                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                       />
                     </div>
                   ))}
-                  <div className="bg-[#4169E1]/10 rounded-lg px-3 py-2.5 border border-[#4169E1]/20">
+                  <div className="bg-[#4169E11A] rounded-lg px-3 py-2.5 border border-[#4169E133]">
                     <p className="text-xs text-[#4169E1] font-medium">Valor total NF (R$)</p>
                     <input
                       type="number"
@@ -4423,7 +3565,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(inspecaoRecebimentoDraft.valorTotalNota)) ? String(inspecaoRecebimentoDraft.valorTotalNota) : ''}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), valorTotalNota: e.target.value ? Number(e.target.value) : undefined }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E1]/30 rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E14D] rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4439,7 +3581,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.responsavelRecebimento || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), responsavelRecebimento: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4449,7 +3591,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.condicaoTransporte || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), condicaoTransporte: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4459,7 +3601,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.temperaturaChegada || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), temperaturaChegada: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4469,7 +3611,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.faixaTemperatura || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), faixaTemperatura: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4478,7 +3620,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.embalagemIntacta || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), embalagemIntacta: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Não informado</option>
                       <option value="Sim">Sim</option>
@@ -4491,7 +3633,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.lacreIntegro || '')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), lacreIntegro: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Não informado</option>
                       <option value="Sim">Sim</option>
@@ -4504,7 +3646,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={String(inspecaoRecebimentoDraft.aprovacaoUso || 'Pendente')}
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), aprovacaoUso: e.target.value }))}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="Pendente">Pendente</option>
                       <option value="Aprovado">Aprovado</option>
@@ -4518,7 +3660,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), observacoesRecebimento: e.target.value }))}
                       rows={2}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4528,7 +3670,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => setInspecaoRecebimentoDraft((prev) => ({ ...(prev || {}), acaoNc: e.target.value }))}
                       rows={2}
                       disabled={!canManageStock}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4555,7 +3697,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal Detalhes da NF-e */}
       {produtoDetalheSelecionado && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-5xl shadow-xl flex flex-col" style={{ maxHeight: '95vh' }}>
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
@@ -4577,7 +3719,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.codigo || produtoDetalheSelecionado.cProd || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ codigo: e.target.value, cProd: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
@@ -4587,7 +3729,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.nome || produtoDetalheSelecionado.xProd || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ nome: e.target.value, xProd: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4610,7 +3752,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.grupoId || ''}
                       onChange={(e) => atualizarGrupoProdutoDetalhe(e.target.value)}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Sem grupo vinculado</option>
                       {produtoDetalheSelecionado.grupoId && !grupoDetalheSelecionado ? (
@@ -4633,7 +3775,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cEAN || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cEAN: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4643,7 +3785,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.NCM || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ NCM: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4653,7 +3795,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.CEST || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ CEST: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4663,7 +3805,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.CFOP || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ CFOP: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4673,7 +3815,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => atualizarProdutoDetalhe({ xProd: e.target.value, nome: produtoDetalheSelecionado.nome || e.target.value })}
                       rows={2}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4689,7 +3831,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.unidade || produtoDetalheSelecionado.uCom || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ unidade: e.target.value, uCom: e.target.value, uTrib: produtoDetalheSelecionado.uTrib || e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4712,7 +3854,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         });
                       }}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4736,7 +3878,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           });
                         }}
                         disabled={!podeEditarDetalhe}
-                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                       />
                     </div>
                   </div>
@@ -4752,7 +3894,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           atualizarProdutoDetalhe({ valorTotal: v, vProd: v });
                         }}
                         disabled={!podeEditarDetalhe}
-                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                       />
                     </div>
                   </div>
@@ -4769,7 +3911,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cEANTrib || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cEANTrib: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4779,7 +3921,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.uTrib || produtoDetalheSelecionado.unidade || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ uTrib: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4789,7 +3931,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.qTrib ?? ''}
                       onChange={(e) => atualizarProdutoDetalhe({ qTrib: numeroOuUndefined(e.target.value) })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4801,7 +3943,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         value={produtoDetalheSelecionado.vUnTrib ?? ''}
                         onChange={(e) => atualizarProdutoDetalhe({ vUnTrib: numeroOuUndefined(e.target.value) })}
                         disabled={!podeEditarDetalhe}
-                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                       />
                     </div>
                   </div>
@@ -4818,7 +3960,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.lote || produtoDetalheSelecionado.nLote || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ lote: e.target.value, nLote: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4828,7 +3970,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.qLote ?? produtoDetalheSelecionado.quantidade ?? ''}
                       onChange={(e) => atualizarProdutoDetalhe({ qLote: numeroOuUndefined(e.target.value) })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4839,7 +3981,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => atualizarProdutoDetalhe({ dFab: e.target.value })}
                       placeholder="AAAA-MM-DD"
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4853,7 +3995,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       }}
                       placeholder="DD/MM/AAAA"
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4863,7 +4005,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cAgreg || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cAgreg: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4879,7 +4021,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataRecebimento)}
                       onChange={(e) => atualizarProdutoDetalhe({ dataRecebimento: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4889,7 +4031,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataEmissao)}
                       onChange={(e) => atualizarProdutoDetalhe({ dataEmissao: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4899,7 +4041,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={normalizarDataRecebimentoInput(produtoDetalheSelecionado.dataSaidaEntrada)}
                       onChange={(e) => atualizarProdutoDetalhe({ dataSaidaEntrada: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4909,7 +4051,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.notaFiscal || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ notaFiscal: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4919,7 +4061,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.serieNotaFiscal || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ serieNotaFiscal: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4929,7 +4071,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.naturezaOperacao || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ naturezaOperacao: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4939,7 +4081,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.chaveAcesso || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ chaveAcesso: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -4949,13 +4091,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <h3 className="text-sm font-semibold text-[#4169E1] border-b border-[#E5E8F0] pb-2">Fornecedor</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
-                    <p className="text-xs text-gray-400">Fornecedor / Emitente</p>
+                    <p className="text-xs text-gray-400">Fornecedor • Emitente</p>
                     <input
                       type="text"
                       value={produtoDetalheSelecionado.fornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ fornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4965,7 +4107,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cnpjFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cnpjFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -4975,7 +4117,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.enderecoFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ enderecoFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4985,7 +4127,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cidadeFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cidadeFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -4995,7 +4137,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.estadoFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ estadoFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5005,7 +4147,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.cepFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ cepFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5015,7 +4157,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.foneFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ foneFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2">
@@ -5025,7 +4167,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.emailFornecedor || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ emailFornecedor: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -5035,7 +4177,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.fabricante || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ fabricante: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -5051,7 +4193,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.transportador || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ transportador: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5061,7 +4203,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.modalidadeFrete || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ modalidadeFrete: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5073,7 +4215,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(produtoDetalheSelecionado.qtdVolumes)) ? String(produtoDetalheSelecionado.qtdVolumes) : ''}
                       onChange={(e) => atualizarProdutoDetalhe({ qtdVolumes: e.target.value ? Number(e.target.value) : undefined })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5085,7 +4227,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(produtoDetalheSelecionado.pesoBrutoKg)) ? String(produtoDetalheSelecionado.pesoBrutoKg) : ''}
                       onChange={(e) => atualizarProdutoDetalhe({ pesoBrutoKg: e.target.value ? Number(e.target.value) : undefined })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5097,7 +4239,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(produtoDetalheSelecionado.pesoLiquidoKg)) ? String(produtoDetalheSelecionado.pesoLiquidoKg) : ''}
                       onChange={(e) => atualizarProdutoDetalhe({ pesoLiquidoKg: e.target.value ? Number(e.target.value) : undefined })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -5126,11 +4268,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         value={Number.isFinite(Number(produtoDetalheSelecionado[key])) ? String(produtoDetalheSelecionado[key]) : ''}
                         onChange={(e) => atualizarProdutoDetalhe({ [key]: e.target.value ? Number(e.target.value) : undefined })}
                         disabled={!podeEditarDetalhe}
-                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                        className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                       />
                     </div>
                   ))}
-                  <div className="bg-[#4169E1]/10 rounded-lg px-3 py-2.5 border border-[#4169E1]/20">
+                  <div className="bg-[#4169E11A] rounded-lg px-3 py-2.5 border border-[#4169E133]">
                     <p className="text-xs text-[#4169E1] font-medium">Valor total NF (R$)</p>
                     <input
                       type="number"
@@ -5139,7 +4281,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={Number.isFinite(Number(produtoDetalheSelecionado.valorTotalNota)) ? String(produtoDetalheSelecionado.valorTotalNota) : ''}
                       onChange={(e) => atualizarProdutoDetalhe({ valorTotalNota: e.target.value ? Number(e.target.value) : undefined })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E1]/30 rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#4169E14D] rounded text-sm text-gray-800 font-semibold focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -5155,7 +4297,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.responsavelRecebimento || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ responsavelRecebimento: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5165,7 +4307,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.condicaoTransporte || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ condicaoTransporte: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5175,7 +4317,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.temperaturaChegada || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ temperaturaChegada: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5185,7 +4327,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.faixaTemperatura || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ faixaTemperatura: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
@@ -5194,7 +4336,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.embalagemIntacta || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ embalagemIntacta: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Não informado</option>
                       <option value="Sim">Sim</option>
@@ -5207,7 +4349,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.lacreIntegro || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ lacreIntegro: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Não informado</option>
                       <option value="Sim">Sim</option>
@@ -5220,7 +4362,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       value={produtoDetalheSelecionado.aprovacaoUso || ''}
                       onChange={(e) => atualizarProdutoDetalhe({ aprovacaoUso: e.target.value })}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                     >
                       <option value="">Não informado</option>
                       <option value="Pendente">Pendente</option>
@@ -5235,7 +4377,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => atualizarProdutoDetalhe({ observacoesRecebimento: e.target.value })}
                       rows={2}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                   <div className="bg-[#F5F7FB] rounded-lg px-3 py-2.5 md:col-span-2 lg:col-span-3">
@@ -5245,7 +4387,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       onChange={(e) => atualizarProdutoDetalhe({ acaoNc: e.target.value })}
                       rows={2}
                       disabled={!podeEditarDetalhe}
-                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
+                      className="w-full mt-1 px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none resize-none disabled:bg-gray-100 disabled:opacity-70"
                     />
                   </div>
                 </div>
@@ -5274,7 +4416,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           value={(produtoDetalheSelecionado[key] as number | undefined) ?? ''}
                           onChange={(e) => atualizarProdutoDetalhe({ [key]: numeroOuUndefined(e.target.value) } as Partial<ProdutoLeitura>)}
                           disabled={!podeEditarDetalhe}
-                          className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
+                          className="w-full px-2 py-1.5 bg-white border border-[#E5E8F0] rounded text-sm font-mono text-gray-700 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:opacity-70"
                         />
                       </div>
                     </div>
@@ -5388,7 +4530,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       )}
 
       {historicoSelecionado && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-4xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
@@ -5474,7 +4616,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       )}
 
       {inspecaoModalAberta && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0000004D] p-4 backdrop-blur-sm">
           <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
             <div className="flex shrink-0 items-center justify-between border-b border-[#E5E8F0] px-6 py-5">
               <div>
@@ -5589,7 +4731,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       placeholder="Buscar por produto, NF ou fornecedor..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      className="w-full rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] py-2 pl-10 pr-4 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E1]/30"
+                      className="w-full rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] py-2 pl-10 pr-4 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E14D]"
                     />
                   </div>
                 </div>
@@ -5682,7 +4824,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       )}
 
       {resumoCadastro && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-3xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
@@ -5708,7 +4850,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
                   <p className="text-xs text-gray-400">Resumo</p>
                   <p className="text-sm font-semibold text-gray-900">
-                    +{resumoCadastro.novos} / Σ{resumoCadastro.somados}
+                    +{resumoCadastro.novos} | Σ{resumoCadastro.somados}
                   </p>
                 </div>
                 <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-2">
@@ -5775,7 +4917,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       )}
 
       {resumoImportacao && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl overflow-hidden">
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between">
               <div>

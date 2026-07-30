@@ -41,6 +41,8 @@ type EstoqueConfiguracoesTabProps = {
   produtosBase: ProdutoBase[];
   canManageStock: boolean;
   onConfiguracaoAtualizada?: (configuracao: EstoqueConfiguracao | null) => void;
+  grupoParaAutoAbrirId?: string | null;
+  onGrupoAutoAberto?: () => void;
 };
 
 const novoGrupo = (): EstoqueGrupo => ({
@@ -119,6 +121,8 @@ export default function EstoqueConfiguracoesTab({
   produtosBase,
   canManageStock,
   onConfiguracaoAtualizada,
+  grupoParaAutoAbrirId,
+  onGrupoAutoAberto,
 }: EstoqueConfiguracoesTabProps) {
   const lastSavedSnapshotRef = useRef('');
   const lastSavedGroupSnapshotsRef = useRef<Record<string, string>>({});
@@ -293,6 +297,18 @@ export default function EstoqueConfiguracoesTab({
     setModalEditarGrupoAberto(false);
     setGrupoEditandoDraft(null);
   };
+
+  useEffect(() => {
+    if (!grupoParaAutoAbrirId) return;
+    if (loading) return;
+    const g = grupos.find((item) => item && item.id === grupoParaAutoAbrirId);
+    if (g) {
+      abrirModalEditarGrupo(g);
+    }
+    if (typeof onGrupoAutoAberto === 'function') {
+      try { onGrupoAutoAberto(); } catch {}
+    }
+  }, [grupoParaAutoAbrirId, loading, grupos]);
 
   const adicionarGrupo = () => {
     const nome = String(novoGrupoDraft.nome || '').trim();

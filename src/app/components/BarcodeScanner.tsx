@@ -7,9 +7,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 interface BarcodeScannerProps {
   onProdutoEncontrado: (produto: ProdutoLeitura) => void;
   onVariosProdutosEncontrados: (produtos: ProdutoLeitura[], emitente?: Emitente) => void;
+  layoutMode?: 'upload-only' | 'chave-only' | 'full';
 }
 
-export default function BarcodeScanner({ onProdutoEncontrado, onVariosProdutosEncontrados }: BarcodeScannerProps) {
+export default function BarcodeScanner({ onProdutoEncontrado, onVariosProdutosEncontrados, layoutMode = 'full' }: BarcodeScannerProps) {
   const [carregando, setCarregando] = useState(false);
   const [consultandoChave, setConsultandoChave] = useState(false);
   const [chaveAcesso, setChaveAcesso] = useState('');
@@ -87,110 +88,113 @@ export default function BarcodeScanner({ onProdutoEncontrado, onVariosProdutosEn
     }
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
-        <p className="text-sm text-blue-800">
-          📄 Importe a NF-e pelo arquivo XML ou consulte pela chave de acesso.
-        </p>
-      </div>
+  const formatarChaveAcesso = (valor: string) => {
+    const apenasDigitos = String(valor || '').replace(/\D/g, '').slice(0, 44);
+    return apenasDigitos.replace(/(\d{4})(?=\d)/g, '$1 ');
+  };
 
-      <div className="bg-white border border-[#E5E8F0] rounded-xl p-4">
-        <div className="flex flex-col lg:flex-row gap-3 lg:items-end">
-          <div className="flex-1">
-            <label className="block text-sm font-medium text-gray-700 mb-1">Chave de acesso da NF-e</label>
+  const handleChaveAcessoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setChaveAcesso(formatarChaveAcesso(e.target.value));
+  };
+
+  return (
+    <div className="space-y-4 h-full">
+      {layoutMode === 'full' && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
+          <p className="text-sm text-blue-800">
+            📄 Importe a NF-e pelo arquivo XML ou consulte pela chave de acesso.
+          </p>
+        </div>
+      )}
+
+      {(layoutMode === 'full' || layoutMode === 'chave-only') && (
+        <div className="bg-white border border-[#E5E8F0] rounded-xl p-4 sm:p-5 h-full">
+          <div className="flex items-start justify-between gap-3 mb-3">
+            <div>
+              <h4 className="text-sm font-semibold text-gray-900">Buscar por chave de acesso</h4>
+              <p className="text-xs text-gray-500 mt-1">Digite a chave de acesso da NF-e (44 dígitos)</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2.5 items-stretch w-full">
             <input
               type="text"
-              value={chaveAcesso}
-              onChange={(e) => setChaveAcesso(e.target.value.replace(/\D/g, '').slice(0, 44))}
-              placeholder="Digite os 44 dígitos da chave"
-              className="w-full px-4 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm font-mono focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+              value={formatarChaveAcesso(chaveAcesso)}
+              onChange={handleChaveAcessoChange}
+              placeholder="0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+              className="w-full px-4 py-3 bg-[#F5F7FB] border border-[#C7D2FE] rounded-2xl text-sm font-mono tracking-widest focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
             />
+            <button
+              type="button"
+              onClick={handleConsultarPorChave}
+              disabled={consultandoChave || carregando}
+              className="w-full px-5 py-3 rounded-2xl bg-[#4169E1] hover:bg-[#3558C8] disabled:bg-[#D0D5DD] text-white text-sm font-semibold transition flex items-center justify-center gap-2"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              {consultandoChave ? 'Buscando...' : 'Buscar XML'}
+            </button>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleConsultarPorChave}
-                disabled={consultandoChave || carregando}
-                className="px-4 py-2.5 rounded-xl bg-[#4169E1] hover:bg-[#3558C8] disabled:bg-[#D0D5DD] text-white text-sm font-medium transition"
-              >
-                {consultandoChave ? 'Consultando...' : 'Buscar XML pela chave'}
-              </button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Ajuda sobre buscar XML pela chave"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D7DCEC] bg-white text-gray-600 hover:bg-[#F8FAFC] transition"
-                  >
-                    ?
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-[280px]">
-                  Digite a chave de 44 dígitos e clique em Buscar. Se der erro/limite de consulta, use o ConsultaDanfe e importe o XML manualmente.
-                </TooltipContent>
-              </Tooltip>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void abrirConsultaDanfe()}
-                disabled={consultandoChave || carregando}
-                className="px-4 py-2.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] disabled:opacity-60 transition"
-              >
-                Abrir ConsultaDanfe
-              </button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Ajuda sobre ConsultaDanfe"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D7DCEC] bg-white text-gray-600 hover:bg-[#F8FAFC] transition"
-                  >
-                    ?
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="max-w-[280px]">
-                  Abra o site, cole a chave, gere/baixe o XML. Depois volte aqui e importe o arquivo XML.
-                </TooltipContent>
-              </Tooltip>
-            </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void abrirConsultaDanfe()}
+              disabled={consultandoChave || carregando}
+              className="px-4 py-2.5 rounded-2xl border border-[#C7D2FE] bg-[#EEF2FF] text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] disabled:opacity-60 transition flex items-center gap-2"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+              </svg>
+              Abrir Constitutende
+            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Ajuda sobre Abrir Constitutende"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-[#D7DCEC] bg-white text-gray-600 hover:bg-[#F8FAFC] transition"
+                >
+                  ?
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6} className="max-w-[280px]">
+                Abra o Constitutende, cole a chave de acesso, gere e baixe o XML da NF-e. Depois volte aqui e importe o arquivo no card à esquerda.
+              </TooltipContent>
+            </Tooltip>
           </div>
         </div>
-        <p className="text-xs text-gray-500 mt-2">
-          O XML retornado pela API terceirizada entra no mesmo fluxo de importação já usado no estoque.
-        </p>
-      </div>
+      )}
 
-      <div className="border-2 border-dashed border-[#E5E8F0] rounded-xl p-8 text-center bg-[#F5F7FB]">
-        <input
-          type="file"
-          accept=".xml"
-          ref={fileInputRef}
-          onChange={handleArquivoSelecionado}
-          className="hidden"
-        />
-        <label
-          htmlFor="file-upload"
-          onClick={() => fileInputRef.current?.click()}
-          className="cursor-pointer flex flex-col items-center gap-4"
-        >
-          <div className="w-16 h-16 bg-[#EEF2FF] rounded-full flex items-center justify-center">
-            <svg className="w-8 h-8 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-            </svg>
-          </div>
-          <div>
-            <p className="font-semibold text-gray-800 text-lg">
-              {carregando ? 'Carregando arquivo...' : 'Selecione o arquivo XML'}
-            </p>
-            <p className="text-sm text-gray-500 mt-2">
-              Clique para selecionar o arquivo .xml da NF-e
-            </p>
-          </div>
-        </label>
-      </div>
+      {(layoutMode === 'full' || layoutMode === 'upload-only') && (
+        <div className="border-2 border-dashed border-[#E5E8F0] rounded-xl p-6 sm:p-8 text-center bg-[#F5F7FB] h-full flex flex-col items-center justify-center">
+          <input
+            type="file"
+            accept=".xml"
+            ref={fileInputRef}
+            onChange={handleArquivoSelecionado}
+            className="hidden"
+          />
+          <label
+            htmlFor="file-upload"
+            onClick={() => fileInputRef.current?.click()}
+            className="cursor-pointer flex flex-col items-center gap-4 w-full"
+          >
+            <div className="w-16 h-16 bg-[#EEF2FF] rounded-full flex items-center justify-center shrink-0">
+              <svg className="w-8 h-8 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+            </div>
+            <div>
+              <p className="font-semibold text-gray-800 text-lg">
+                {carregando ? 'Carregando arquivo...' : 'Selecione o arquivo XML'}
+              </p>
+              <p className="text-sm text-gray-500 mt-2">
+                Clique para selecionar o arquivo .xml da NF-e
+              </p>
+            </div>
+          </label>
+        </div>
+      )}
     </div>
   );
 }

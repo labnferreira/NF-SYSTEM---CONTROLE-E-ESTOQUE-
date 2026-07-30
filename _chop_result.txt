@@ -1,0 +1,35 @@
+=== CHOP from END of modal backwards ===
+Total modal lines: 1671
+Kept modal L3201-L4821 (keep 1621/1671, removed 50 lines: L4822-L4871) → ✗ FAIL
+Kept modal L3201-L4771 (keep 1571/1671, removed 50 lines: L4772-L4821) → ✗ FAIL
+Kept modal L3201-L4721 (keep 1521/1671, removed 50 lines: L4722-L4771) → ✗ FAIL
+Kept modal L3201-L4671 (keep 1471/1671, removed 50 lines: L4672-L4721) → ✗ FAIL
+Kept modal L3201-L4621 (keep 1421/1671, removed 50 lines: L4622-L4671) → ✗ FAIL
+Kept modal L3201-L4571 (keep 1371/1671, removed 50 lines: L4572-L4621) → ✗ FAIL
+Kept modal L3201-L4521 (keep 1321/1671, removed 50 lines: L4522-L4571) → ✗ FAIL
+Kept modal L3201-L4471 (keep 1271/1671, removed 50 lines: L4472-L4521) → ✗ FAIL
+Kept modal L3201-L4421 (keep 1221/1671, removed 50 lines: L4422-L4471) → ✗ FAIL
+Kept modal L3201-L4371 (keep 1171/1671, removed 50 lines: L4372-L4421) → ✗ FAIL
+Kept modal L3201-L4321 (keep 1121/1671, removed 50 lines: L4322-L4371) → ✗ FAIL
+Kept modal L3201-L4271 (keep 1071/1671, removed 50 lines: L4272-L4321) → ✗ FAIL
+Kept modal L3201-L4221 (keep 1021/1671, removed 50 lines: L4222-L4271) → ✗ FAIL
+Kept modal L3201-L4171 (keep 971/1671, removed 50 lines: L4172-L4221) → ✗ FAIL
+Kept modal L3201-L4121 (keep 921/1671, removed 50 lines: L4122-L4171) → ✗ FAIL
+Kept modal L3201-L4071 (keep 871/1671, removed 50 lines: L4072-L4121) → ✗ FAIL
+Kept modal L3201-L4021 (keep 821/1671, removed 50 lines: L4022-L4071) → ✗ FAIL
+Kept modal L3201-L3971 (keep 771/1671, removed 50 lines: L3972-L4021) → ✗ FAIL
+Kept modal L3201-L3921 (keep 721/1671, removed 50 lines: L3922-L3971) → ✗ FAIL
+Kept modal L3201-L3871 (keep 671/1671, removed 50 lines: L3872-L3921) → ✗ FAIL
+Kept modal L3201-L3821 (keep 621/1671, removed 50 lines: L3822-L3871) → ✗ FAIL
+Kept modal L3201-L3771 (keep 571/1671, removed 50 lines: L3772-L3821) → ✗ FAIL
+Kept modal L3201-L3721 (keep 521/1671, removed 50 lines: L3722-L3771) → ✗ FAIL
+Kept modal L3201-L3671 (keep 471/1671, removed 50 lines: L3672-L3721) → ✗ FAIL
+Kept modal L3201-L3621 (keep 421/1671, removed 50 lines: L3622-L3671) → ✗ FAIL
+Kept modal L3201-L3571 (keep 371/1671, removed 50 lines: L3572-L3621) → ✗ FAIL
+Kept modal L3201-L3521 (keep 321/1671, removed 50 lines: L3522-L3571) → ✗ FAIL
+Kept modal L3201-L3471 (keep 271/1671, removed 50 lines: L3472-L3521) → ✗ FAIL
+Kept modal L3201-L3421 (keep 221/1671, removed 50 lines: L3422-L3471) → ✗ FAIL
+Kept modal L3201-L3371 (keep 171/1671, removed 50 lines: L3372-L3421) → ✗ FAIL
+Kept modal L3201-L3321 (keep 121/1671, removed 50 lines: L3322-L3371) → ✗ FAIL
+Kept modal L3201-L3271 (keep 71/1671, removed 50 lines: L3272-L3321) → ✗ FAIL
+Kept modal L3201-L3221 (keep 21/1671, removed 50 lines: L3222-L3271) → ✗ FAIL

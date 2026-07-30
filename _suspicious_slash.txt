@@ -1,0 +1,129 @@
+#001 L 3213:156 | 8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+             FULL:                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+#002 L 3231:111 | trokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+             FULL:                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+#003 L 3264:115 | und" strokeWidth={3} d="M5 13l4 4L19 7" />
+             FULL:                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+#004 L 3286: 25 |                         />
+             FULL:                         />
+#005 L 3309:234 |  0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+#006 L 3353: 33 |                                 />
+             FULL:                                 />
+#007 L 3457:223 | .414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+#008 L 3473:588 | .37-2.37.996.608 2.296.07 2.572-1.065z" />
+#009 L 3474:137 | 2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+             FULL:                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+#010 L 3485:194 | 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+#011 L 3495: 31 |                               />
+             FULL:                               />
+#012 L 3506: 75 | iv className="h-px bg-[#E5E8F0] flex-1" />
+             FULL:                                 <div className="h-px bg-[#E5E8F0] flex-1" />
+#013 L 3508: 75 | iv className="h-px bg-[#E5E8F0] flex-1" />
+             FULL:                                 <div className="h-px bg-[#E5E8F0] flex-1" />
+#014 L 3526: 35 |                                   />
+             FULL:                                   />
+#015 L 3530:152 | 1l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+             FULL:                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+#016 L 3538:262 | h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+#017 L 3544:262 | h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+#018 L 3554:160 | h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+#019 L 3578:169 |  3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+#020 L 3584:120 | ound" strokeWidth={2} d="M5 15l7-7 7 7" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
+#021 L 3657:131 | und" strokeWidth={3} d="M5 13l4 4L19 7" />
+             FULL:                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+#022 L 3668:234 |  0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+             FULL:                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+#023 L 3840:115 | in="round" strokeWidth={2} d="M20 12H4" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+#024 L 3847:121 | und" strokeWidth={2} d="M12 4v16m8-8H4" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+#025 L 3872: 33 |                                 />
+             FULL:                                 />
+#026 L 3885: 33 |                                 />
+             FULL:                                 />
+#027 L 3909: 33 |                                 />
+             FULL:                                 />
+#028 L 3960: 33 |                                 />
+             FULL:                                 />
+#029 L 3970: 33 |                                 />
+             FULL:                                 />
+#030 L 4003: 33 |                                 />
+             FULL:                                 />
+#031 L 4025: 33 |                                 />
+             FULL:                                 />
+#032 L 4139: 33 |                                 />
+             FULL:                                 />
+#033 L 4149: 33 |                                 />
+             FULL:                                 />
+#034 L 4177:125 | und" strokeWidth={2} d="M12 4v16m8-8H4" />
+             FULL:                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+#035 L 4208: 39 |                                       />
+             FULL:                                       />
+#036 L 4223: 39 |                                       />
+             FULL:                                       />
+#037 L 4236: 56 |                          placeholder="DD/MM/AAAA"
+             FULL:                                         placeholder="DD/MM/AAAA"
+#038 L 4236: 59 |                       placeholder="DD/MM/AAAA"
+             FULL:                                         placeholder="DD/MM/AAAA"
+#039 L 4238: 39 |                                       />
+             FULL:                                       />
+#040 L 4264:123 | in="round" strokeWidth={2} d="M20 12H4" />
+             FULL:                                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+#041 L 4279:121 | und" strokeWidth={2} d="M12 4v16m8-8H4" />
+             FULL:                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+#042 L 4466: 45 |                                         />
+             FULL:                                             />
+#043 L 4503: 43 |                                         />
+             FULL:                                           />
+#044 L 4525: 43 |                                         />
+             FULL:                                           />
+#045 L 4571: 43 |                                         />
+             FULL:                                           />
+#046 L 4587: 43 |                                         />
+             FULL:                                           />
+#047 L 4597:245 | a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+             FULL:                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+#048 L 4622:297 | 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+#049 L 4668:240 | v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+             FULL:                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+#050 L 4700:125 | idth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+#051 L 4713:117 | und" strokeWidth={2} d="M12 4v16m8-8H4" />
+             FULL:                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+#052 L 4722:217 | .414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+             FULL:                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+#053 L 4727:111 | round" strokeWidth={2} d="M9 5l7 7-7 7" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+#054 L 4733:133 | 2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+             FULL:                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+#055 L 4734:220 | 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+             FULL:                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+#056 L 4739:111 | round" strokeWidth={2} d="M9 5l7 7-7 7" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+#057 L 4749:144 | v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+#058 L 4754:111 | round" strokeWidth={2} d="M9 5l7 7-7 7" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+#059 L 4765:156 | h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+#060 L 4780: 95 | ex w-2 h-2 rounded-full bg-emerald-500" />
+             FULL:                             <span className="inline-flex w-2 h-2 rounded-full bg-emerald-500" />
+#061 L 4791:146 | v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+             FULL:                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+#062 L 4816:111 | trokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+             FULL:                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+#063 L 4830:108 | nd" strokeWidth={2} d="M15 19l-7-7 7-7" />
+             FULL:                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+#064 L 4847:119 | eWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+             FULL:                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+#065 L 4862:109 | und" strokeWidth={2} d="M5 13l4 4L19 7" />
+             FULL:                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
