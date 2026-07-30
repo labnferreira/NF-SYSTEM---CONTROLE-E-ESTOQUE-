@@ -241,6 +241,8 @@ export default function CotacaoFinal() {
   const [gerandoPdfFinalId, setGerandoPdfFinalId] = useState<number | null>(null);
   const [carregandoFornecedores, setCarregandoFornecedores] = useState(false);
   const [finalizacaoPendente, setFinalizacaoPendente] = useState<{ slotId: number; nome: string } | null>(null);
+  const [grupoComboBoxAbertoKey, setGrupoComboBoxAbertoKey] = useState<string | null>(null);
+  const [grupoComboBoxFiltro, setGrupoComboBoxFiltro] = useState<Record<string, string>>({});
 
   const carregarCotacoesDisponiveis = () => {
     setCotacoesDisponiveis(listarCotacaoPdfBiblioteca());
@@ -1344,33 +1346,157 @@ export default function CotacaoFinal() {
                           <span className="text-xs text-gray-500">Incluir</span>
                         </label>
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-700">
+                      <td className="px-4 py-3 text-sm text-gray-700 w-[420px]">
                         <input
                           type="text"
                           value={item.nomeProduto || ''}
                           onChange={(event) => handleAlterarNomeProdutoItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          className="w-56 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                          placeholder="Nome do produto"
+                          className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm font-medium text-gray-900 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] whitespace-normal break-words"
+                          placeholder="Nome completo do produto"
                         />
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-700">
+                      <td className="px-4 py-3 text-sm text-gray-700 w-[420px]">
                         {(() => {
                           const gruposDisponiveisItem = getGruposDisponiveisParaItem(slotTabelaAtivo, item.id);
+                          const comboKey = `${slotTabelaAtivo.id}-${item.id}-grupo`;
+                          const isAberto = grupoComboBoxAbertoKey === comboKey;
+                          const filtro = grupoComboBoxFiltro[comboKey] || '';
+                          const normalizar = (v: unknown): string =>
+                            String(v || '')
+                              .normalize('NFD')
+                              .replace(/[\u0300-\u036f]/g, '')
+                              .toLowerCase()
+                              .trim();
+                          const filtroNorm = normalizar(filtro);
+                          const opcoesFiltradas = gruposDisponiveisItem.filter((g) => normalizar(g).includes(filtroNorm));
+                          const temGrupos = gruposDisponiveisItem.length > 0;
+                          const valorSelecionado = item.grupo || '';
 
                           return (
-                        <select
-                          value={item.grupo || ''}
-                          onChange={(event) => handleAlterarGrupoItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          disabled={gruposDisponiveisItem.length === 0}
-                          className="w-56 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-gray-400"
-                        >
-                          <option value="">{gruposSugeridos.length ? 'Selecione um grupo' : 'Vincule uma cotação'}</option>
-                          {gruposDisponiveisItem.map((grupo) => (
-                            <option key={`${slotTabelaAtivo.id}-${item.id}-${grupo}`} value={grupo}>
-                              {grupo}
-                            </option>
-                          ))}
-                        </select>
+                            <div className="relative w-full">
+                              <div className="relative">
+                                <input
+                                  type="text"
+                                  value={isAberto ? filtro : valorSelecionado}
+                                  disabled={!temGrupos}
+                                  placeholder={temGrupos ? 'Selecione ou digite o nome do grupo...' : 'Vincule uma cotação'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!temGrupos) return;
+                                    setGrupoComboBoxAbertoKey(comboKey);
+                                    if (!grupoComboBoxFiltro[comboKey]) {
+                                      setGrupoComboBoxFiltro((prev) => ({ ...prev, [comboKey]: '' }));
+                                    }
+                                  }}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setGrupoComboBoxFiltro((prev) => ({ ...prev, [comboKey]: v }));
+                                    if (!isAberto && temGrupos) setGrupoComboBoxAbertoKey(comboKey);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      setGrupoComboBoxAbertoKey(null);
+                                    } else if (e.key === 'Enter' && isAberto) {
+                                      e.preventDefault();
+                                      const primeira = opcoesFiltradas[0];
+                                      if (primeira) {
+                                        handleAlterarGrupoItem(slotTabelaAtivo.id, item.id, primeira);
+                                        setGrupoComboBoxAbertoKey(null);
+                                        setGrupoComboBoxFiltro((prev) => {
+                                          const n = { ...prev };
+                                          delete n[comboKey];
+                                          return n;
+                                        });
+                                      }
+                                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                                      e.preventDefault();
+                                      if (!isAberto) setGrupoComboBoxAbertoKey(comboKey);
+                                    }
+                                  }}
+                                  className={`w-full rounded-xl border ${
+                                    isAberto ? 'border-[#4169E1] ring-2 ring-[#DCE6FF]' : 'border-[#D7DCEC]'
+                                  } bg-white pl-4 pr-10 py-3 text-sm text-gray-800 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] ${
+                                    temGrupos ? '' : 'cursor-not-allowed bg-[#F8FAFC] text-gray-400'
+                                  }`}
+                                />
+                                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex items-center text-gray-400">
+                                  <svg
+                                    className={`w-4 h-4 transition-transform ${isAberto ? 'rotate-180' : ''}`}
+                                    viewBox="0 0 20 20"
+                                    fill="currentColor"
+                                  >
+                                    <path
+                                      fillRule="evenodd"
+                                      d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.38a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z"
+                                      clipRule="evenodd"
+                                    />
+                                  </svg>
+                                </div>
+                              </div>
+                              {isAberto && temGrupos && (
+                                <>
+                                  <div
+                                    className="fixed inset-0 z-10"
+                                    onClick={() => {
+                                      setGrupoComboBoxAbertoKey(null);
+                                      setGrupoComboBoxFiltro((prev) => {
+                                        const n = { ...prev };
+                                        delete n[comboKey];
+                                        return n;
+                                      });
+                                    }}
+                                  />
+                                  <div className="absolute z-20 mt-1 w-full max-h-64 overflow-auto rounded-xl border border-[#E5E8F0] bg-white shadow-xl">
+                                    {opcoesFiltradas.length === 0 ? (
+                                      <div className="px-4 py-3 text-xs text-gray-500">
+                                        Nenhum grupo encontrado com o termo "{filtro}".
+                                      </div>
+                                    ) : (
+                                      <ul className="py-1">
+                                        {opcoesFiltradas.map((grupoNome) => {
+                                          const selecionado = grupoNome === valorSelecionado;
+                                          return (
+                                            <li key={`${comboKey}-${grupoNome}`}>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handleAlterarGrupoItem(slotTabelaAtivo.id, item.id, grupoNome);
+                                                  setGrupoComboBoxAbertoKey(null);
+                                                  setGrupoComboBoxFiltro((prev) => {
+                                                    const n = { ...prev };
+                                                    delete n[comboKey];
+                                                    return n;
+                                                  });
+                                                }}
+                                                className={`w-full text-left px-4 py-2.5 text-sm transition ${
+                                                  selecionado
+                                                    ? 'bg-[#EEF2FF] text-[#3558C8] font-semibold'
+                                                    : 'text-gray-800 hover:bg-[#F5F7FB]'
+                                                }`}
+                                              >
+                                                <div className="flex items-center justify-between gap-2">
+                                                  <span className="truncate">{grupoNome}</span>
+                                                  {selecionado && (
+                                                    <svg className="w-4 h-4 text-[#4169E1] shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                                                      <path
+                                                        fillRule="evenodd"
+                                                        d="M16.704 5.29a1 1 0 010 1.42l-7.5 7.5a1 1 0 01-1.42 0l-3.5-3.5a1 1 0 111.42-1.42l2.79 2.79 6.79-6.79a1 1 0 011.42 0z"
+                                                        clipRule="evenodd"
+                                                      />
+                                                    </svg>
+                                                  )}
+                                                </div>
+                                              </button>
+                                            </li>
+                                          );
+                                        })}
+                                      </ul>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
                           );
                         })()}
                       </td>
@@ -1473,142 +1599,168 @@ export default function CotacaoFinal() {
               {comparacaoGrupos.map((grupoComparado) => (
                 <div key={grupoComparado.grupo} className="rounded-2xl border border-[#E5E8F0] bg-[#FAFBFF]">
                   <div className="border-b border-[#E5E8F0] px-5 py-4">
-                    <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                      <div>
-                        <p className="text-sm font-semibold text-gray-900">Grupo: {grupoComparado.grupo}</p>
-                        <p className="mt-1 text-xs text-gray-500">
-                          Itens classificados neste grupo em {grupoComparado.slotsComparados.length} PDF(s).
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {grupoComparado.slotsComparados.map((slotComparado) => (
-                          <div
-                            key={`${grupoComparado.grupo}-${slotComparado.slotId}`}
-                            className="rounded-xl border border-[#DCE6FF] bg-white px-3 py-2 text-xs text-[#3558C8]"
-                          >
-                            <span className="font-semibold">{slotComparado.slotNome}</span>
-                            <span className="ml-2">
-                              Subtotal do grupo:{' '}
-                              {slotComparado.subtotalGrupo === null ? '-' : formatarValorTotalCotacao(slotComparado.subtotalGrupo)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900">Grupo: {grupoComparado.grupo}</p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        Itens classificados neste grupo em {grupoComparado.slotsComparados.length} PDF(s).
+                      </p>
                     </div>
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left">
-                      <thead className="bg-white">
-                        <tr>
-                          {grupoComparado.slotsComparados.map((slotComparado) => (
-                            <th
-                              key={`${grupoComparado.grupo}-cabecalho-${slotComparado.slotId}`}
-                              className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500"
-                            >
-                              {slotComparado.slotNome}
-                            </th>
-                          ))}
+                    <table className="w-full text-left border-collapse min-w-[1040px]">
+                      <thead>
+                        <tr className="bg-[#F5F7FB]">
+                          <th className="border border-[#E5E8F0] px-4 py-3 text-xs font-semibold uppercase tracking-wider text-gray-700 w-[380px] sticky left-0 z-10">
+                            Produto
+                          </th>
+                          <th className="border border-[#E5E8F0] px-4 py-3 text-xs font-semibold uppercase tracking-wider text-gray-700 w-40 text-center">
+                            Fornecedor
+                          </th>
+                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
+                            Qtd / Und.
+                          </th>
+                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
+                            Vl. Unit
+                          </th>
+                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
+                            Valor / Unid.
+                          </th>
+                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-32">
+                            Vl. Tot
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr className="bg-white align-top">
-                          {grupoComparado.slotsComparados.map((slotComparado) => (
-                            <td
-                              key={`${grupoComparado.grupo}-itens-${slotComparado.slotId}`}
-                              className="px-4 py-4 text-sm text-gray-700"
-                            >
-                              <div className="space-y-3">
-                                {slotComparado.itens.map((itemPdf) => {
-                                  const unitarioDestaque =
-                                    itemPdf.valorUnitarioNumero !== null &&
-                                    grupoComparado.menorValorUnitarioGrupo !== null &&
-                                    itemPdf.valorUnitarioNumero === grupoComparado.menorValorUnitarioGrupo;
-                                  const unitarioMaiorDestaque =
-                                    itemPdf.valorUnitarioNumero !== null &&
-                                    grupoComparado.maiorValorUnitarioGrupo !== null &&
-                                    itemPdf.valorUnitarioNumero === grupoComparado.maiorValorUnitarioGrupo;
-                                  const valorPorUnidadeDestaque =
-                                    itemPdf.valorPorUnidadeNumero !== null &&
-                                    grupoComparado.menorValorPorUnidadeGrupo !== null &&
-                                    itemPdf.valorPorUnidadeNumero === grupoComparado.menorValorPorUnidadeGrupo;
-                                  const valorPorUnidadeMaiorDestaque =
-                                    itemPdf.valorPorUnidadeNumero !== null &&
-                                    grupoComparado.maiorValorPorUnidadeGrupo !== null &&
-                                    itemPdf.valorPorUnidadeNumero === grupoComparado.maiorValorPorUnidadeGrupo;
-                                  const totalDestaque =
-                                    itemPdf.valorTotalNumero !== null &&
-                                    grupoComparado.menorValorTotalGrupo !== null &&
-                                    itemPdf.valorTotalNumero === grupoComparado.menorValorTotalGrupo;
-                                  const totalMaiorDestaque =
-                                    itemPdf.valorTotalNumero !== null &&
-                                    grupoComparado.maiorValorTotalGrupo !== null &&
-                                    itemPdf.valorTotalNumero === grupoComparado.maiorValorTotalGrupo;
+                        {(() => {
+                          const slots = Array.isArray(grupoComparado.slotsComparados) ? grupoComparado.slotsComparados : [];
+                          const nSlots = Math.max(1, slots.length);
+                          const itensPorSlot = new Map<number, ComparacaoProdutoPorPdf[]>();
+                          for (const slot of slots) {
+                            itensPorSlot.set(slot.slotId, slot.itens || []);
+                          }
+                          const totalMaxItensPorSlot = Math.max(1, ...slots.map(s => (s.itens || []).length));
+                          const rows: JSX.Element[] = [];
+                          for (let linha = 0; linha < totalMaxItensPorSlot; linha++) {
+                            const itensAgrupados: Array<{ slot: typeof slots[number]; item?: ComparacaoProdutoPorPdf }> = slots.map(slot => ({
+                              slot,
+                              item: (itensPorSlot.get(slot.slotId) || [])[linha],
+                            }));
+                            const produtoReferencia =
+                              itensAgrupados.find(g => g.item?.nomeProduto)?.item ||
+                              itensAgrupados.find(g => g.item)?.item;
+                            const keyPrefix = `${grupoComparado.grupo}-linha-${linha}`;
+                            const grupoClasseZebra = linha % 2 === 0 ? 'bg-white' : 'bg-[#FAFBFF]';
+                            itensAgrupados.forEach((grupo, idxFornecedor) => {
+                              const isPrimeiraLinhaDesseProduto = idxFornecedor === 0;
+                              const itemPdf = grupo.item;
+                              const slotComparado = grupo.slot;
 
-                                  return (
-                                    <button
-                                      key={`${slotComparado.slotId}-${itemPdf.id}`}
-                                      type="button"
-                                      onClick={() => handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id)}
-                                      className={`w-full rounded-xl border p-3 text-left transition ${
-                                        itemPdf.selecionado
-                                          ? 'border-[#9DB7FF] bg-[#EAF2FF] shadow-sm hover:bg-[#DDE9FF]'
-                                          : 'border-[#E5E8F0] bg-white hover:border-[#D7E3FF] hover:bg-white'
-                                      }`}
+                              const unitarioDestaque =
+                                itemPdf && itemPdf.valorUnitarioNumero !== null &&
+                                grupoComparado.menorValorUnitarioGrupo !== null &&
+                                itemPdf.valorUnitarioNumero === grupoComparado.menorValorUnitarioGrupo;
+                              const unitarioMaiorDestaque =
+                                itemPdf && itemPdf.valorUnitarioNumero !== null &&
+                                grupoComparado.maiorValorUnitarioGrupo !== null &&
+                                itemPdf.valorUnitarioNumero === grupoComparado.maiorValorUnitarioGrupo;
+                              const valorPorUnidadeDestaque =
+                                itemPdf && itemPdf.valorPorUnidadeNumero !== null &&
+                                grupoComparado.menorValorPorUnidadeGrupo !== null &&
+                                itemPdf.valorPorUnidadeNumero === grupoComparado.menorValorPorUnidadeGrupo;
+                              const valorPorUnidadeMaiorDestaque =
+                                itemPdf && itemPdf.valorPorUnidadeNumero !== null &&
+                                grupoComparado.maiorValorPorUnidadeGrupo !== null &&
+                                itemPdf.valorPorUnidadeNumero === grupoComparado.maiorValorPorUnidadeGrupo;
+                              const totalDestaque =
+                                itemPdf && itemPdf.valorTotalNumero !== null &&
+                                grupoComparado.menorValorTotalGrupo !== null &&
+                                itemPdf.valorTotalNumero === grupoComparado.menorValorTotalGrupo;
+                              const totalMaiorDestaque =
+                                itemPdf && itemPdf.valorTotalNumero !== null &&
+                                grupoComparado.maiorValorTotalGrupo !== null &&
+                                itemPdf.valorTotalNumero === grupoComparado.maiorValorTotalGrupo;
+                              const linhaSel = Boolean(itemPdf?.selecionado);
+                              const baseCls = (selected: boolean, destaqueMenor: boolean, destaqueMaior: boolean): string => {
+                                const selCls = selected ? 'bg-[#EAF2FF] ring-2 ring-inset ring-[#9DB7FF]' : 'hover:bg-[#F5F7FB]';
+                                return `border border-[#E5E8F0] px-3 py-2 text-center text-xs font-semibold tabular-nums cursor-pointer transition align-middle ${selCls} ${
+                                  destaqueMenor ? 'text-emerald-600' : destaqueMaior ? 'text-red-600' : 'text-gray-700'
+                                }`;
+                              };
+                              const focoCel = (e: React.MouseEvent) => e.stopPropagation();
+
+                              rows.push(
+                                <tr key={`${keyPrefix}-slot-${slotComparado.slotId}-${idxFornecedor}`} className={`${grupoClasseZebra} ${isPrimeiraLinhaDesseProduto ? 'border-t-[3px] border-t-gray-200' : ''}`}>
+                                  {isPrimeiraLinhaDesseProduto ? (
+                                    <td
+                                      rowSpan={nSlots}
+                                      className="border border-[#E5E8F0] px-3 py-2 text-sm font-semibold text-gray-900 align-top sticky left-0 z-10 bg-inherit"
                                     >
-                                      <p className="font-medium text-gray-900">{itemPdf.nomeProduto || 'Produto sem descrição'}</p>
-                                      <p className="mt-1 text-xs text-gray-500">
+                                      {produtoReferencia ? (
+                                        <div className="space-y-1">
+                                          <p className="whitespace-normal break-words">{produtoReferencia.nomeProduto || 'Produto sem descrição'}</p>
+                                          <p className="text-[11px] text-gray-500 font-normal">
+                                            {produtoReferencia.quantidade || '-'} {produtoReferencia.unidade || ''}
+                                          </p>
+                                        </div>
+                                      ) : (
+                                        <span className="text-gray-300 italic">—</span>
+                                      )}
+                                    </td>
+                                  ) : null}
+                                  <td
+                                    className={`border border-[#E5E8F0] px-3 py-2 text-xs font-semibold text-[#3558C8] text-center align-middle ${
+                                      itemPdf ? 'bg-[#EEF2FF]' : 'bg-white text-gray-300'
+                                    }`}
+                                    title={`${slotComparado.slotNome}${itemPdf ? ' • item disponível neste PDF' : ' • item não consta neste PDF'}`}
+                                  >
+                                    {itemPdf ? slotComparado.slotNome : `${slotComparado.slotNome} (sem item)`}
+                                  </td>
+                                  {!itemPdf ? (
+                                    <>
+                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
+                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
+                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
+                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <td
+                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
+                                        className={`border border-[#E5E8F0] px-3 py-2 text-center text-xs tabular-nums cursor-pointer transition align-middle ${linhaSel ? 'bg-[#EAF2FF] ring-2 ring-inset ring-[#9DB7FF]' : 'hover:bg-[#F5F7FB]'} text-gray-600`}
+                                        title={`${slotComparado.slotNome} • Clique para (des)selecionar este item`}
+                                      >
                                         {itemPdf.quantidade || '-'} {itemPdf.unidade || ''}
-                                      </p>
-                                      <div className="mt-2 flex items-center gap-2">
-                                        <span className="text-xs uppercase tracking-wider text-gray-400">Vl. Unit</span>
-                                        <span
-                                          className={`font-semibold ${
-                                            unitarioDestaque
-                                              ? 'text-emerald-600'
-                                              : unitarioMaiorDestaque
-                                                ? 'text-red-600'
-                                                : 'text-[#3558C8]'
-                                          }`}
-                                        >
-                                          {itemPdf.valorUnitario || '-'}
-                                        </span>
-                                      </div>
-                                      <div className="mt-1 flex items-center gap-2">
-                                        <span className="text-xs uppercase tracking-wider text-gray-400">Valor por Unidade</span>
-                                        <span
-                                          className={`font-semibold ${
-                                            valorPorUnidadeDestaque
-                                              ? 'text-emerald-600'
-                                              : valorPorUnidadeMaiorDestaque
-                                                ? 'text-red-600'
-                                                : 'text-[#3558C8]'
-                                          }`}
-                                        >
-                                          {itemPdf.valorPorUnidade || '-'}
-                                        </span>
-                                      </div>
-                                      <div className="mt-1 flex items-center gap-2">
-                                        <span className="text-xs uppercase tracking-wider text-gray-400">Vl. Tot</span>
-                                        <span
-                                          className={`font-semibold ${
-                                            totalDestaque
-                                              ? 'text-emerald-600'
-                                              : totalMaiorDestaque
-                                                ? 'text-red-600'
-                                                : 'text-gray-900'
-                                          }`}
-                                        >
-                                          {itemPdf.valorTotal || '-'}
-                                        </span>
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                          ))}
-                        </tr>
+                                      </td>
+                                      <td
+                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
+                                        className={baseCls(linhaSel, unitarioDestaque, unitarioMaiorDestaque)}
+                                        title={`${slotComparado.slotNome} • Vl. Unit: ${itemPdf.valorUnitario || '-'}`}
+                                      >
+                                        {itemPdf.valorUnitario || '-'}
+                                      </td>
+                                      <td
+                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
+                                        className={baseCls(linhaSel, valorPorUnidadeDestaque, valorPorUnidadeMaiorDestaque)}
+                                        title={`${slotComparado.slotNome} • Valor por Unidade: ${itemPdf.valorPorUnidade || '-'}`}
+                                      >
+                                        {itemPdf.valorPorUnidade || '-'}
+                                      </td>
+                                      <td
+                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
+                                        className={baseCls(linhaSel, totalDestaque, totalMaiorDestaque) + (totalDestaque || totalMaiorDestaque ? '' : ' text-gray-900')}
+                                        title={`${slotComparado.slotNome} • Vl. Tot: ${itemPdf.valorTotal || '-'}`}
+                                      >
+                                        {itemPdf.valorTotal || '-'}
+                                      </td>
+                                    </>
+                                  )}
+                                </tr>
+                              );
+                            });
+                          }
+                          return rows;
+                        })()}
                       </tbody>
                     </table>
                   </div>
