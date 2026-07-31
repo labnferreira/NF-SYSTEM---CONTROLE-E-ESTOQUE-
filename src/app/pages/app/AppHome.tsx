@@ -144,8 +144,6 @@ export default function AppHome() {
     nome: session?.matrizNome || '',
     gestorNome: session?.matrizGestorNome || '',
   }));
-  const responsavelLab = matrizContexto.gestorNome || session?.matrizGestorNome || session?.nome || 'Equipe operacional';
-  const contextoSessao = matrizContexto.nome || session?.matrizNome || session?.unidadeSlug || LAB_INFO.nome;
 
   useEffect(() => {
     if (!session || session.role === 'admin' || session.matrizGestorNome || (!session.matrizSlug && !session.email)) {
@@ -268,10 +266,6 @@ export default function AppHome() {
               Reunimos aqui os caminhos que você mais usa e os atalhos que ajudam no dia a dia,
               para deixar a navegação mais prática, leve e natural.
             </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 xl:min-w-[260px]">
-            <ResumoCard label="Responsável" value={responsavelLab} detail={contextoSessao} />
           </div>
         </div>
       </section>
