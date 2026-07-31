@@ -659,19 +659,10 @@ const extrairItensDasLinhas = (
       headerAnchors.unidade,
     ].filter(Boolean).length;
     if (contaHeader >= 3 && headerFlags >= 2 && ancorasIguais(headerInfo.anchors, headerAnchors)) {
-      // eslint-disable-next-line no-console
-      console.info('[PDF SKIP] Linha %d (p%s): Cabeçalho repetido', i, row.page);
       continue;
     }
 
-    if (ehRodapeOuTotalLinha(row)) {
-      // eslint-disable-next-line no-console
-      console.info('[PDF SKIP] Linha %d (p%s y=%f): Rodapé / Total / Observação "%s"', i, row.page, row.y.toFixed(1), row.tokens
-        .slice(0, 3)
-        .map((t) => t.text)
-        .join(' '));
-      continue;
-    }
+    if (ehRodapeOuTotalLinha(row)) continue;
 
     const cells = rowToCells(row, ranges);
     const temNum = rowCellsTemNumerico(cells);
@@ -687,14 +678,6 @@ const extrairItensDasLinhas = (
       const addNome = juntar(cells.nomeProduto);
       const addGrupo = juntar(cells.grupo);
       const addFabricante = juntar(cells.fabricante);
-      // eslint-disable-next-line no-console
-      console.info(
-        '[PDF ITEM] LINHA DE CONTINUAÇÃO (mesma p%s) → acrescentando nome="+%s" grupo="+%s" fabricante="+%s"',
-        row.page,
-        addNome,
-        addGrupo,
-        addFabricante,
-      );
       if (addNome) ultimo.nomeProduto = [String(ultimo.nomeProduto || ''), addNome].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
       if (addGrupo) ultimo.grupo = [String(ultimo.grupo || ''), addGrupo].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
       if (addFabricante) ultimo.fabricante = [String(ultimo.fabricante || ''), addFabricante].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
@@ -704,38 +687,75 @@ const extrairItensDasLinhas = (
     const novo = construirItemAPartirDasCells(cells);
     items.push(novo);
     itemPages.push(row.page);
-    // eslint-disable-next-line no-console
-    console.info(
-      '[PDF ITEM] LINHA NOVA #%d (p%s) → nome="%s" grupo="%s" fab="%s" qtd="%s" UN="%s" undCont="%s" vlUnit="%s" vlTot="%s"',
-      items.length,
-      row.page,
-      novo.nomeProduto,
-      novo.grupo,
-      novo.fabricante,
-      novo.quantidade,
-      novo.unidade,
-      novo.unidadeConteudo,
-      novo.valorUnitario,
-      novo.valorTotal,
-    );
   }
 
   return items.filter((it) => !itemVazioUtil(it));
 };
 
-const construirFallBackSeSemHeader = (rows: PdfRow[]): CotacaoFinalItemPreco[] => {
-  const histX = new Map<number, number>();
-  for (const r of rows) for (const t of r.tokens) histX.set(Math.round(t.x), (histX.get(Math.round(t.x)) || 0) + 1);
-  const xsSorted = Array.from(histX.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([x]) => x).sort((a, b) => a - b);
-  if (xsSorted.length < 4) return [];
+const detectarHeaderRowNaPagina = (
+  rows: PdfRow[],
+): { rowIndex: number; anchors: Partial<Record<ColumnKey, number>>; headerKeys: Set<ColumnKey> } | null => {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const anchors = encontrarAncoraHeaderPorCoordenadas(row);
+    const keysFound = Object.keys(anchors).length as number;
+    const countRelevantes = [
+      !!anchors.quantidade,
+      !!anchors.nomeProduto,
+      !!anchors.valorTotal,
+      !!anchors.unidade,
+      !!anchors.valorUnitario,
+    ].filter(Boolean).length;
+    if (keysFound >= 3 && countRelevantes >= 3) {
+      return { rowIndex: i, anchors, headerKeys: new Set(Object.keys(anchors) as ColumnKey[]) };
+    }
+  }
+  return null;
+};
+
+const tokensParaRoundsXDistintos = (rows: PdfRow[]): number[] => {
+  const hist = new Map<number, number>();
+  for (const r of rows) {
+    for (const t of r.tokens) {
+      const key = Math.round(t.x);
+      hist.set(key, (hist.get(key) || 0) + 1);
+    }
+  }
+  return Array.from(hist.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 16)
+    .map(([x]) => x)
+    .sort((a, b) => a - b);
+};
+
+const detectarTabelaPorColunasDistintas = (rows: PdfRow[]): { anchors: Partial<Record<ColumnKey, number>> } | null => {
+  const linhasRelevantes = rows.filter((r) => !ehRodapeOuTotalLinha(r));
+  if (linhasRelevantes.length < 2) return null;
+  const xs = tokensParaRoundsXDistintos(linhasRelevantes);
+  if (xs.length < 4) return null;
   const anchors: Partial<Record<ColumnKey, number>> = {
-    nomeProduto: xsSorted[0],
-    quantidade: xsSorted[Math.max(0, xsSorted.length - 4)],
-    unidade: xsSorted[Math.max(0, xsSorted.length - 3)],
-    valorUnitario: xsSorted[Math.max(0, xsSorted.length - 2)],
-    valorTotal: xsSorted[xsSorted.length - 1],
+    nomeProduto: xs[0],
+    quantidade: xs[Math.max(0, xs.length - 4)],
+    unidade: xs[Math.max(0, xs.length - 3)],
+    valorUnitario: xs[Math.max(0, xs.length - 2)],
+    valorTotal: xs[xs.length - 1],
   };
   const ranges = calcularRangesColunas(anchors);
+  let linhasComNumerico = 0;
+  for (const r of linhasRelevantes) {
+    const cells = rowToCells(r, ranges);
+    if (rowCellsTemNumerico(cells)) linhasComNumerico += 1;
+    if (linhasComNumerico >= 2) return { anchors };
+  }
+  return null;
+};
+
+const extrairItensPorFallBackColunasDistintas = (
+  rows: PdfRow[],
+  anchors: Partial<Record<ColumnKey, number>>,
+): CotacaoFinalItemPreco[] => {
+  const ranges = calcularRangesColunas(anchors);
+  if (ranges.length === 0) return [];
   const items: CotacaoFinalItemPreco[] = [];
   for (const row of rows) {
     if (ehRodapeOuTotalLinha(row)) continue;
@@ -744,11 +764,86 @@ const construirFallBackSeSemHeader = (rows: PdfRow[]): CotacaoFinalItemPreco[] =
     const ult = items[items.length - 1];
     if (rowCellsApenasTextoPesado(cells) && ult) {
       if (cells.nomeProduto.length > 0) ult.nomeProduto = juntar([String(ult.nomeProduto || ''), juntar(cells.nomeProduto)]);
+      if (cells.grupo.length > 0) ult.grupo = juntar([String(ult.grupo || ''), juntar(cells.grupo)]);
+      if (cells.fabricante.length > 0) ult.fabricante = juntar([String(ult.fabricante || ''), juntar(cells.fabricante)]);
       continue;
     }
     items.push(construirItemAPartirDasCells(cells));
   }
   return items.filter((it) => !itemVazioUtil(it));
+};
+
+const sortRowsCrescentePorYPagina = (rows: PdfRow[]): PdfRow[] =>
+  [...rows].sort((a, b) => {
+    if (a.page !== b.page) return a.page - b.page;
+    return b.y - a.y;
+  });
+
+type PaginaExtracao = {
+  tokens: PdfToken[];
+  rowsAsc: PdfRow[];
+  tabelaEncontrada: boolean;
+  produtos: CotacaoFinalItemPreco[];
+  modo: 'header' | 'fallback-colunas' | 'nenhum';
+  anchors?: Partial<Record<ColumnKey, number>>;
+  ranges?: ColumnRange[];
+};
+
+const extrairPagina = async (
+  pdf: Awaited<ReturnType<typeof import('pdfjs-dist').getDocument>['promise']>,
+  pageNumber: number,
+): Promise<PaginaExtracao> => {
+  const page = await pdf.getPage(pageNumber);
+  const textContent = await page.getTextContent();
+  const tokens: PdfToken[] = [];
+  for (const rawItem of textContent.items as Array<{ str?: string; transform?: number[] }>) {
+    const text = String(rawItem?.str || '').trim();
+    const transform = Array.isArray(rawItem?.transform) ? rawItem.transform : null;
+    if (!text || !transform) continue;
+    tokens.push({
+      text,
+      x: Number(transform[4] || 0),
+      y: Number(transform[5] || 0),
+      page: pageNumber,
+    });
+  }
+  const rowsRaw = agruparLinhas(tokens);
+  const rowsAsc = sortRowsCrescentePorYPagina(rowsRaw);
+  const headerInfo = detectarHeaderRowNaPagina(rowsAsc);
+  if (headerInfo) {
+    const produtos = extrairItensDasLinhas(rowsAsc, headerInfo);
+    const ranges = calcularRangesColunas(headerInfo.anchors);
+    return {
+      tokens,
+      rowsAsc,
+      tabelaEncontrada: true,
+      produtos,
+      modo: 'header',
+      anchors: headerInfo.anchors,
+      ranges,
+    };
+  }
+  const fallback = detectarTabelaPorColunasDistintas(rowsAsc);
+  if (fallback) {
+    const produtos = extrairItensPorFallBackColunasDistintas(rowsAsc, fallback.anchors);
+    const ranges = calcularRangesColunas(fallback.anchors);
+    return {
+      tokens,
+      rowsAsc,
+      tabelaEncontrada: produtos.length > 0,
+      produtos,
+      modo: 'fallback-colunas',
+      anchors: fallback.anchors,
+      ranges,
+    };
+  }
+  return {
+    tokens,
+    rowsAsc,
+    tabelaEncontrada: false,
+    produtos: [],
+    modo: 'nenhum',
+  };
 };
 
 const removerDuplicadosResiduais = (items: CotacaoFinalItemPreco[]): CotacaoFinalItemPreco[] => {
@@ -795,29 +890,52 @@ export const extrairItensCotacaoDoPdf = async (file: File): Promise<CotacaoFinal
   // eslint-disable-next-line no-console
   console.groupCollapsed('[PDF EXTRAÇÃO] Iniciando: "%s" (%d bytes)', file.name, file.size);
   try {
-    const tokens = await lerTokensDoPdf(file);
-    const rows = agruparLinhas(tokens);
-    const headerInfo = detectarHeaderRow(rows);
-    let items: CotacaoFinalItemPreco[] = [];
-    let ranges: ColumnRange[] = [];
-    if (headerInfo) {
-      items = extrairItensDasLinhas(rows, headerInfo);
-      ranges = calcularRangesColunas(headerInfo.anchors);
+    const buffer = await file.arrayBuffer();
+    const loadingTask = getDocument({ data: new Uint8Array(buffer) });
+    const pdf = await loadingTask.promise;
+    const totalPaginas = Number(pdf.numPages) || 0;
+    // eslint-disable-next-line no-console
+    console.info('[PDF] Total de páginas: %d', totalPaginas);
+
+    const paginas: PaginaExtracao[] = [];
+    const todosTokens: PdfToken[] = [];
+    const todosRows: PdfRow[] = [];
+    const produtosBrutos: CotacaoFinalItemPreco[] = [];
+
+    for (let pageNumber = 1; pageNumber <= totalPaginas; pageNumber += 1) {
+      const extracao = await extrairPagina(pdf, pageNumber);
+      paginas.push(extracao);
+      todosTokens.push(...extracao.tokens);
+      todosRows.push(...extracao.rowsAsc);
+      produtosBrutos.push(...extracao.produtos);
+      // eslint-disable-next-line no-console
+      console.info(
+        '[PDF] Página %d: tabela encontrada = %s',
+        pageNumber,
+        extracao.tabelaEncontrada ? 'SIM' : 'NÃO',
+      );
+      // eslint-disable-next-line no-console
+      console.info('[PDF] Página %d: produtos encontrados = %d', pageNumber, extracao.produtos.length);
     }
-    if (items.length === 0) items = construirFallBackSeSemHeader(rows);
-    const deduplicados = removerDuplicadosResiduais(items);
+
+    const deduplicados = removerDuplicadosResiduais(produtosBrutos);
     const splitValidacao = aplicarValidacaoSemantica(deduplicados);
     const validos = splitValidacao.validos;
+
     const debug: DebugInfo & {
+      paginas: PaginaExtracao[];
+      totalPaginas: number;
       splitValidacao: ValidacaoFinalSplit;
       revisao: CotacaoFinalItemPreco[];
       rejeitados: ValidacaoFinalSplit['rejeitados'];
     } = {
-      tokens,
-      rows,
-      headerInfo,
-      ranges,
+      tokens: todosTokens,
+      rows: todosRows,
+      headerInfo: null,
+      ranges: [],
       items: deduplicados,
+      paginas,
+      totalPaginas,
       splitValidacao,
       revisao: splitValidacao.revisao,
       rejeitados: splitValidacao.rejeitados,
@@ -827,19 +945,20 @@ export const extrairItensCotacaoDoPdf = async (file: File): Promise<CotacaoFinal
       (window as any).__PDF_DEBUG_LAST__ = debug;
       // eslint-disable-next-line no-console
       console.info(
-        '[PDF DEBUG] window.__PDF_DEBUG_LAST__ disponível: {tokens, rows, headerInfo, ranges, items (brutos), splitValidacao:{validos,revisao,rejeitados}, revisao, rejeitados}. validos=%d revisao=%d rejeitados=%d',
-        validos.length,
-        splitValidacao.revisao.length,
-        splitValidacao.rejeitados.length,
+        '[PDF DEBUG] window.__PDF_DEBUG_LAST__ disponível: {tokens, rows, paginas[], totalPaginas, items (brutos), splitValidacao:{validos,revisao,rejeitados}}.',
       );
     } catch (_) { /* sem-op SSR */ }
+
+    // eslint-disable-next-line no-console
+    console.info('[PDF] Total final de produtos = %d', validos.length + splitValidacao.revisao.length);
+
     if (validos.length === 0 && splitValidacao.revisao.length === 0 && splitValidacao.rejeitados.length === 0) {
       throw new Error('Não foi possível extrair itens deste PDF. Verifique se o arquivo possui texto selecionável.');
     }
     if (validos.length === 0) {
       // eslint-disable-next-line no-console
       console.warn(
-        '[PDF AVISO] Nenhum item com score  90%%. Retornando lista de REVISÃO (score < 90%%) como fallback: %d itens.',
+        '[PDF AVISO] Nenhum item com score ≥ 90%%. Retornando REVISÃO (%d itens) como fallback.',
         splitValidacao.revisao.length,
       );
       return splitValidacao.revisao;
