@@ -511,7 +511,7 @@ export default function Equipe() {
     try {
       setExcluirSalvando(true);
       setExcluirErro(null);
-      await excluirUsuarioEquipe(excluirUsuario.email);
+      await excluirUsuarioEquipe(excluirUsuario.email, excluirUsuario.unidadeSlug);
       setUsuarios((prev) => prev.filter((item) => item.email !== excluirUsuario.email));
       setExcluirUsuario(null);
     } catch (e) {

@@ -64,7 +64,23 @@ export type EquipeUsuarioResumo = {
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
 export const MATRIZ_UNIDADE_VALUE = '__matriz__';
 
-const parseJson = async (res: Response) => res.json().catch(() => ({}));
+const parseBody = async (res: Response) => {
+  const text = await res.text().catch(() => '');
+  try {
+    const json = text ? JSON.parse(text) : {};
+    return { json, text };
+  } catch {
+    return { json: {}, text };
+  }
+};
+
+const montarMensagemErro = (json: unknown, text: string, status: number, fallback: string) => {
+  const jsonErr = String((json as any)?.error || (json as any)?.message || '').trim();
+  if (jsonErr) return jsonErr;
+  if (text) return text.slice(0, 200);
+  if (status) return `Erro HTTP ${status} ao processar a solicitação.`;
+  return fallback;
+};
 
 const authHeaders = () => ({
   Authorization: `Bearer ${publicAnonKey}`,
@@ -86,11 +102,11 @@ export const criarUsuarioUnidade = async (payload: CriarUsuarioUnidadePayload) =
       organizationalLevel: payload.organizationalLevel,
     }),
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível criar o usuário.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível criar o usuário.'));
   }
-  return (data?.user || null) as CriarUsuarioUnidadeResult | null;
+  return ((json as any)?.user || null) as CriarUsuarioUnidadeResult | null;
 };
 
 export const criarConviteTerceirizado = async (payload: CriarConviteTerceirizadoPayload) => {
@@ -105,11 +121,11 @@ export const criarConviteTerceirizado = async (payload: CriarConviteTerceirizado
       email: payload.email,
     }),
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível enviar o convite.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível enviar o convite.'));
   }
-  return (data?.convite || null) as ConviteTerceirizadoResumo | null;
+  return ((json as any)?.convite || null) as ConviteTerceirizadoResumo | null;
 };
 
 export const validarConviteTerceirizado = async (token: string) => {
@@ -118,11 +134,11 @@ export const validarConviteTerceirizado = async (token: string) => {
       Authorization: `Bearer ${publicAnonKey}`,
     },
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível validar o convite.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível validar o convite.'));
   }
-  return (data?.convite || null) as ConviteTerceirizadoResumo | null;
+  return ((json as any)?.convite || null) as ConviteTerceirizadoResumo | null;
 };
 
 export const concluirConviteTerceirizado = async (
@@ -140,22 +156,22 @@ export const concluirConviteTerceirizado = async (
       body: JSON.stringify(payload),
     },
   );
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível concluir o cadastro da senha.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível concluir o cadastro da senha.'));
   }
-  return (data?.user || null) as ConcluirConviteTerceirizadoResult | null;
+  return ((json as any)?.user || null) as ConcluirConviteTerceirizadoResult | null;
 };
 
 export const listarUsuariosEquipe = async () => {
   const res = await fetch(`${API_BASE}/equipe/usuarios`, {
     headers: authHeaders(),
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível carregar os usuários.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível carregar os usuários.'));
   }
-  return Array.isArray(data?.usuarios) ? (data.usuarios as EquipeUsuarioResumo[]) : [];
+  return Array.isArray((json as any)?.usuarios) ? ((json as any).usuarios as EquipeUsuarioResumo[]) : [];
 };
 
 export const atualizarPermissaoEstoqueUsuario = async (email: string, manageStock: boolean) => {
@@ -167,11 +183,11 @@ export const atualizarPermissaoEstoqueUsuario = async (email: string, manageStoc
     },
     body: JSON.stringify({ manageStock }),
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível atualizar a permissão de estoque.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível atualizar a permissão de estoque.'));
   }
-  return (data?.usuario || null) as EquipeUsuarioResumo | null;
+  return ((json as any)?.usuario || null) as EquipeUsuarioResumo | null;
 };
 
 export const atualizarPermissoesUsuario = async (
@@ -190,21 +206,28 @@ export const atualizarPermissoesUsuario = async (
     },
     body: JSON.stringify(payload),
   });
-  const data = await parseJson(res);
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível atualizar as permissões.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível atualizar as permissões.'));
   }
-  return (data?.usuario || null) as EquipeUsuarioResumo | null;
+  return ((json as any)?.usuario || null) as EquipeUsuarioResumo | null;
 };
 
-export const excluirUsuarioEquipe = async (email: string) => {
-  const res = await fetch(`${API_BASE}/equipe/usuarios/${encodeURIComponent(email)}`, {
-    method: 'DELETE',
-    headers: authHeaders(),
-  });
-  const data = await parseJson(res);
+export const excluirUsuarioEquipe = async (
+  email: string,
+  unidadeSlug?: string | null,
+) => {
+  const slug = String(unidadeSlug || '').trim() || MATRIZ_UNIDADE_VALUE;
+  const res = await fetch(
+    `${API_BASE}/unidades/${encodeURIComponent(slug)}/usuarios/${encodeURIComponent(String(email || '').trim())}`,
+    {
+      method: 'DELETE',
+      headers: authHeaders(),
+    },
+  );
+  const { json, text } = await parseBody(res);
   if (!res.ok) {
-    throw new Error(String(data?.error || 'Não foi possível excluir o usuário.'));
+    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível excluir o usuário.'));
   }
-  return { ok: Boolean(data?.ok), email: String(data?.email || email) };
+  return { ok: Boolean((json as any)?.ok) || res.status === 204 || res.ok, email: String((json as any)?.email || email) };
 };
