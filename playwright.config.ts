@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const baseURL = process.env.E2E_BASE_URL || 'http://localhost:4173';
+const baseURL = process.env.E2E_BASE_URL || 'http://localhost:4174';
+const localPreviewPort = Number(process.env.E2E_LOCAL_PORT) || 4174;
+const useLocalWebServer = !process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: './e2e',
@@ -24,12 +26,14 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: process.env.E2E_BASE_URL
-    ? undefined
-    : {
-        command: 'npm run dev -- --port 4173 --strictPort',
+  webServer: useLocalWebServer
+    ? {
+        command: process.env.CI
+          ? `npx vite preview --host 127.0.0.1 --port ${localPreviewPort} --strictPort`
+          : `npm run dev -- --port ${localPreviewPort} --strictPort`,
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
-      },
+      }
+    : undefined,
 });

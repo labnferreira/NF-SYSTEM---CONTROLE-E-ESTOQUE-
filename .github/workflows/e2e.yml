@@ -64,21 +64,23 @@ jobs:
   e2e:
     name: E2E (chromium) · modo ${{ inputs.mode || 'full' }}
     runs-on: ubuntu-latest
-    # Tempo suficiente para: checkouts, cache, instalar PW,
-    # subir preview, rodar ~10 specs + publicar artifacts.
-    # 15min é o teto razoável; em geral deve acabar em 6-10 min.
-    timeout-minutes: 15
+    # Teto razoável: checkouts, cache, build Vite, subir preview, rodar ~10 specs,
+    # publicar 4 artifacts + summary. Limite anterior 15min matou o run #26 em 15m28s.
+    timeout-minutes: 20
 
     env:
       # Playwright / app
       E2E_BASE_URL: ${{ inputs.base_url || vars.STAGING_BASE_URL }}
       E2E_MODE: ${{ inputs.mode || 'full' }}
+      E2E_LOCAL_PORT: '4174'
       CI: true
       # Configuração do Vite obrigatória no CI (Supabase).
       VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-      # Porta padrão usada pelo webServer local.
-      PREVIEW_PORT: '4173'
+      # Porta padrão usada pelo preview NO WORKFLOW (diferente da porta padrão do
+      # playwright.config.ts, que usa 4174 via E2E_LOCAL_PORT quando não há
+      # STAGING_BASE_URL; assim evitamos conflito double-server).
+      PREVIEW_PORT: '4174'
 
     steps:
       # -------------------------------------------------------
