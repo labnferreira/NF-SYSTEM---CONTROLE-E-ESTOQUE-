@@ -17,25 +17,46 @@ type PdfRow = {
   tokens: PdfToken[];
 };
 
-type LayoutColumnKey =
+type ColumnKey =
   | 'item'
-  | 'quantidade'
-  | 'unidade'
   | 'codigo'
   | 'nomeProduto'
+  | 'grupo'
   | 'fabricante'
+  | 'quantidade'
+  | 'unidade'
+  | 'unidadeConteudo'
   | 'valorUnitario'
-  | 'valorTotal'
+  | 'valorPorUnidade'
   | 'desconto'
-  | 'ipi'
-  | 'grupo';
+  | 'valorTotal';
 
-type DetectedColumns = {
-  anchors: Record<LayoutColumnKey, number>;
-  temFabricante: boolean;
-  temDesconto: boolean;
-  temIpi: boolean;
-  temGrupo: boolean;
+const COLUNAS_NUMERICAS: ColumnKey[] = [
+  'item',
+  'codigo',
+  'quantidade',
+  'unidadeConteudo',
+  'valorUnitario',
+  'valorPorUnidade',
+  'desconto',
+  'valorTotal',
+];
+
+const COLUNAS_TEXTO_PESADO: ColumnKey[] = ['nomeProduto', 'grupo', 'fabricante'];
+
+type ColumnRange = {
+  key: ColumnKey;
+  anchor: number;
+  start: number;
+  end: number;
+};
+
+type DebugInfo = {
+  tokens: PdfToken[];
+  rows: PdfRow[];
+  headerInfo: { rowIndex: number; anchors: Partial<Record<ColumnKey, number>> } | null;
+  ranges: ColumnRange[];
+  items: CotacaoFinalItemPreco[];
 };
 
 const normalizar = (value: string) =>
@@ -45,33 +66,122 @@ const normalizar = (value: string) =>
     .toLowerCase()
     .trim();
 
-const mesmaPaginaRow = (a: PdfRow, b: PdfRow) => a.page === b.page;
-const mesmaPaginaToken = (a: { page: number }, b: { page: number }) => a.page === b.page;
+const HEADER_PADROES: Array<{ key: ColumnKey; patterns: RegExp[] }> = [
+  { key: 'item', patterns: [/^item$/i, /^#$/i] },
+  { key: 'codigo', patterns: [/^cod(?:igo)?$/i, /^ref(?:\.|erencia)?$/i, /^cod\.?$/i, /^sku$/i, /^cod\.bar(?:ras)?$/i] },
+  {
+    key: 'nomeProduto',
+    patterns: [
+      /^(produto|nome|descr(?:icao)?|descricao|especific(?:acao)?|desc(?:\.|ricao)?)$/i,
+      /^prod\.?$/i,
+    ],
+  },
+  { key: 'grupo', patterns: [/^grupo$/i, /^classif(?:icacao)?$/i, /^categ(?:oria)?$/i, /^gru\.?$/i] },
+  { key: 'fabricante', patterns: [/^(fabricante|marca|fab|fornecedor|laboratorio|lab\.?|forn\.?)$/i] },
+  { key: 'quantidade', patterns: [/^(qtd|quantidade|qtd\.|quant\.?)$/i] },
+  { key: 'unidade', patterns: [/^un$/i, /^und\.?$/i, /^unid\.?$/i, /^unidade$/i, /^unid\.?\s*med(?:ida)?\.?$/i] },
+  {
+    key: 'unidadeConteudo',
+    patterns: [
+      /^(unidade\s*de\s*conteudo|conteudo\s*unidade|conteudo|apresentacao|embalagem|volume|und\s*conteudo|und\.?\s*conteudo|conteudo.*und)$/i,
+    ],
+  },
+  {
+    key: 'valorUnitario',
+    patterns: [
+      /^(valor\s*unit[aá]rio|vl\.?\s*unit[aá]rio|pre[cç]o\s*unit[aá]rio|pre[cç]o|vl\.?\s*unit\.?|vlr\.?\s*unit[aá]rio|r\$\s*unit[aá]rio|unit[aá]rio)$/i,
+    ],
+  },
+  {
+    key: 'valorPorUnidade',
+    patterns: [
+      /^(valor\s*por\s*unidade|valor\s*\/\s*unidade|vl\.?\s*por\s*und\.?|pre[cç]o\s*por\s*unidade|vl\/un|vl\/und|custo\s*por\s*unidade|valor\s*unidade)$/i,
+    ],
+  },
+  {
+    key: 'desconto',
+    patterns: [/^(desconto|desc\.?|%|perc\.?|porcentagem|desconto\s*%|desc%|desc\s*%)$/i],
+  },
+  {
+    key: 'valorTotal',
+    patterns: [/^(valor\s*total|vl\.?\s*total|total|pre[cç]o\s*total|vlr\.?\s*total|r\$\s*total|tot\.?)$/i],
+  },
+];
 
+const RODAPE_OU_TOTAL_PATTERNS = [
+  /^totalizador/i,
+  /^sub[- ]?total/i,
+  /^total(?:\s+geral)?\s*[:=]/i,
+  /^observ(?:ac[ãa]o|oes)?/i,
+  /^obs[\.:]/i,
+  /^p[aá]gina\s*\d+(\s*de\s*\d+)?$/i,
+  /^rodape/i,
+  /^frete/i,
+  /^ip(?:i|v[ae])/i,
+  /^base\s*de\s*calculo/i,
+  /^liquido\s*a\s*pagar/i,
+  /^nota\s*fiscal/i,
+];
 
-const agruparLinhas = (tokens: PdfToken[]) => {
-  const ordenados = [...tokens].sort((a, b) => {
-      if (a.page !== b.page) return b.page - a.page;
-      return Math.abs(a.y - b.y) <= 2 ? a.x - b.x : b.y - a.y;
-    });
-  const rows: PdfRow[] = [];
+const matchHeaderText = (text: string): ColumnKey | null => {
+  const t = String(text || '').trim().replace(/[()\[\]]/g, '').replace(/\s{2,}/g, ' ');
+  for (const { key, patterns } of HEADER_PADROES) {
+    for (const re of patterns) {
+      if (re.test(t)) return key;
+    }
+  }
+  return null;
+};
 
-  for (const token of ordenados) {
-    const row = rows.find((current) => current.page === token.page && Math.abs(current.y - token.y) <= 2.5);
-    if (row) {
-      row.tokens.push(token);
-    } else {
-      rows.push({ page: token.page, y: token.y, tokens: [token] });
+const ehRodapeOuTotalLinha = (row: PdfRow): boolean => {
+  const wholeText = normalizar(row.tokens.map((t) => t.text).join(' '));
+  if (!wholeText) return false;
+  for (const re of RODAPE_OU_TOTAL_PATTERNS) {
+    if (re.test(wholeText)) return true;
+  }
+  return false;
+};
+
+const encontrarAncoraHeaderPorCoordenadas = (
+  row: PdfRow,
+): Partial<Record<ColumnKey, number>> => {
+  const anchors: Partial<Record<ColumnKey, number>> = {};
+  const tokensSorted = [...row.tokens].sort((a, b) => a.x - b.x);
+  if (tokensSorted.length === 0) return anchors;
+
+  const janelaMaxGapX = 40;
+
+  for (let i = 0; i < tokensSorted.length; i += 1) {
+    let acc = tokensSorted[i].text;
+    let anchorX = tokensSorted[i].x;
+    let finalJ = i;
+    for (let j = i + 1; j < tokensSorted.length; j += 1) {
+      const prev = tokensSorted[j - 1];
+      const curr = tokensSorted[j];
+      const gap = curr.x - (prev.x + prev.text.length * 1.8);
+      if (gap > janelaMaxGapX) break;
+      acc = `${acc} ${curr.text}`;
+      finalJ = j;
+    }
+    const key = matchHeaderText(acc);
+    if (key) {
+      if (anchors[key] === undefined) anchors[key] = anchorX;
+    }
+    for (let k = i; k <= finalJ; k += 1) {
+      const single = matchHeaderText(tokensSorted[k].text);
+      if (single && anchors[single] === undefined) {
+        anchors[single] = tokensSorted[k].x;
+      }
     }
   }
 
-  return rows.map((row) => ({
-    ...row,
-    tokens: row.tokens.sort((a, b) => a.x - b.x),
-  }));
+  // eslint-disable-next-line no-console
+  console.debug('[PDF HEADER TOKENS] page=%s y=%f tokens(coord-based matches)=%o', row.page, row.y, anchors);
+
+  return anchors;
 };
 
-const lerTokensDoPdf = async (file: File) => {
+const lerTokensDoPdf = async (file: File): Promise<PdfToken[]> => {
   const buffer = await file.arrayBuffer();
   const loadingTask = getDocument({ data: new Uint8Array(buffer) });
   const pdf = await loadingTask.promise;
@@ -84,869 +194,666 @@ const lerTokensDoPdf = async (file: File) => {
       const text = String(rawItem?.str || '').trim();
       const transform = Array.isArray(rawItem?.transform) ? rawItem.transform : null;
       if (!text || !transform) continue;
-      tokens.push({
+      const t: PdfToken = {
         text,
         x: Number(transform[4] || 0),
         y: Number(transform[5] || 0),
         page: pageNumber,
-      });
+      };
+      tokens.push(t);
+      // eslint-disable-next-line no-console
+      console.debug('[PDF TOKEN] page=%s x=%f y=%f text="%s"', t.page, t.x.toFixed(2), t.y.toFixed(2), t.text);
     }
   }
 
   return tokens;
 };
 
-const encontrarAncora = (tokens: PdfToken[], matcher: (value: string) => boolean, fallback: number) =>
-  tokens.find((token) => matcher(normalizar(token.text)))?.x ?? fallback;
-
-const encontrarAncoraOpcional = (tokens: PdfToken[], matcher: (value: string) => boolean) =>
-  tokens.find((token) => matcher(normalizar(token.text)))?.x;
-
-const detectarColunas = (rows: PdfRow[]) => {
-  const headerTokens = rows.flatMap((row) => row.tokens);
-  const item = encontrarAncoraOpcional(headerTokens, (value) => value === 'item' || value.startsWith('item ')) ?? 0;
-  const quantidade =
-    encontrarAncoraOpcional(headerTokens, (value) => value.includes('qtd') || value.includes('quant')) ?? 25;
-  const unidade =
-    encontrarAncoraOpcional(
-      headerTokens,
-      (value) => value === 'un' || value === 'und' || value.includes('unid') || value.includes('und.'),
-    ) ?? 55;
-  const codigo =
-    encontrarAncoraOpcional(headerTokens, (value) => value.includes('codigo') || value === 'cod' || value.includes('cod.')) ??
-    Math.max(unidade + 20, 75);
-  const nomeProduto =
-    encontrarAncoraOpcional(
-      headerTokens,
-      (value) => value.includes('descricao') || value.includes('produto') || value === 'nome' || value.includes('descricao '),
-    ) ?? Math.max(codigo + 20, 110);
-  const grupoEncontrado = encontrarAncoraOpcional(headerTokens, (value) =>
-    value.includes('grupo') || value === 'grp' || value.startsWith('grupo ') || value.includes('classificacao'),
-  );
-  const valorUnitario = encontrarAncora(headerTokens, (value) => value.includes('unit'), Math.max(nomeProduto + 100, 220));
-  const valorTotal = encontrarAncora(
-    headerTokens,
-    (value) => value.includes('preco total') || value.includes('valor total') || value.includes('tot'),
-    Math.max(valorUnitario + 40, 280),
-  );
-  const fabricanteEncontrado = encontrarAncoraOpcional(headerTokens, (value) => value.includes('fabricante'));
-  const descontoEncontrado = encontrarAncoraOpcional(
-    headerTokens,
-    (value) => value.includes('desconto') || value === 'desc' || value.startsWith('desc '),
-  );
-  const ipiEncontrado = encontrarAncoraOpcional(headerTokens, (value) => value.includes('ipi'));
-  const ipi = ipiEncontrado ?? Math.max(valorTotal + 25, 330);
-  const fabricante = fabricanteEncontrado ?? Math.max(nomeProduto + 240, valorTotal + 55);
-  const desconto = descontoEncontrado ?? Math.max(ipi + 25, valorTotal + 65);
-  const grupo =
-    grupoEncontrado ??
-    (() => {
-      const candidatos = [unidade + 20, Math.min(codigo - 10, nomeProduto - 20), 90].filter((n) => n < nomeProduto);
-      return candidatos.length > 0 ? Math.max(...candidatos) : Math.min(codigo - 10, 90);
-    })();
-
-  return {
-    anchors: {
-      item,
-      quantidade,
-      unidade,
-      codigo,
-      nomeProduto,
-      fabricante,
-      valorUnitario,
-      valorTotal,
-      desconto,
-      ipi,
-      grupo,
-    },
-    temFabricante: fabricanteEncontrado !== undefined,
-    temDesconto: descontoEncontrado !== undefined,
-    temIpi: ipiEncontrado !== undefined,
-    temGrupo: grupoEncontrado !== undefined,
-  } satisfies DetectedColumns & { temGrupo: boolean; anchors: DetectedColumns['anchors'] & { grupo: number } };
-};
-
-const criarMapaColunas = (detected: DetectedColumns) => {
-  const ordered = Object.entries(detected.anchors).sort((a, b) => a[1] - b[1]) as Array<[LayoutColumnKey, number]>;
-
-  return ordered.map(([key, x], index) => {
-    const next = ordered[index + 1];
-    const end = next ? (x + next[1]) / 2 : Number.POSITIVE_INFINITY;
-    return { key, start: x - 5, end };
+const agruparLinhas = (tokens: PdfToken[]): PdfRow[] => {
+  const ordenados = [...tokens].sort((a, b) => {
+    if (a.page !== b.page) return b.page - a.page;
+    if (Math.abs(a.y - b.y) <= 2) return a.x - b.x;
+    return b.y - a.y;
   });
-};
+  const rows: PdfRow[] = [];
 
-const linhaEhCabecalho = (row: PdfRow) => {
-  const text = normalizar(row.tokens.map((token) => token.text).join(' '));
-  const temDescricao = text.includes('descricao') || text.includes('produto') || text.includes('nome');
-  const temQuantidade = text.includes('qtd') || text.includes('quant');
-  const temUnidade = text.includes(' un ') || text.startsWith('un ') || text.includes(' und') || text.includes('unid');
-  const temValores = text.includes('unit') || text.includes('tot');
-  return temDescricao && temQuantidade && temValores && (temUnidade || text.includes('codigo') || text.includes('fabricante'));
-};
+  for (const token of ordenados) {
+    const row = rows.find((current) => current.page === token.page && Math.abs(current.y - token.y) <= 2.5);
+    if (row) {
+      row.tokens.push(token);
+    } else {
+      rows.push({ page: token.page, y: token.y, tokens: [token] });
+    }
+  }
 
-const linhaEhRodapeOuMeta = (row: PdfRow) => {
-  const text = normalizar(row.tokens.map((token) => token.text).join(' '));
-  if (!text) return true;
-  return (
-    text.includes('total geral') ||
-    text.includes('subtotal') ||
-    text.includes('total produtos') ||
-    text.includes('total ipi') ||
-    text.includes('outras desp') ||
-    text.includes('observacao') ||
-    text.includes('observacoes') ||
-    text.includes('prazo de entrega') ||
-    text.includes('condicao de pagamento') ||
-    text.includes('validade da proposta') ||
-    text.includes('frete') ||
-    text.includes('transportadora') ||
-    text.includes('representante') ||
-    text.includes('email') ||
-    text.includes('telefone') ||
-    text.includes('cnpj') ||
-    text.includes('inscricao estadual') ||
-    text.includes('endereco') ||
-    text.includes('bairro') ||
-    text.includes('cidade') ||
-    text.includes('cep')
-  );
-};
-
-const linhaTemEstruturaDeItem = (row: PdfRow) => {
-  const tokens = row.tokens.map((token) => String(token.text || '').trim()).filter(Boolean);
-  if (tokens.length < 3) return false;
-
-  const possuiDescricao = tokens.some((token) => /[a-z]/i.test(token) && !ehSeparadorOuRuido(token));
-  const monetarios = tokens.filter((token) => ehTokenMonetario(token)).length;
-  const numericos = tokens.filter((token) => ehTokenNumero(token) || ehTokenPercentual(token)).length;
-  const possuiQuantidade = tokens.some((token) => ehTokenNumero(token));
-  const possuiUnidade = tokens.some((token) => ehTokenUnidade(token));
-
-  if (!possuiDescricao) return false;
-  if (monetarios >= 2) return true;
-  if (monetarios >= 1 && possuiQuantidade) return true;
-  return possuiQuantidade && possuiUnidade && numericos >= 2;
-};
-
-const linhaEhDado = (row: PdfRow) => {
-  const text = normalizar(row.tokens.map((token) => token.text).join(' '));
-  if (!text) return false;
-  if (linhaEhCabecalho(row)) return false;
-  if (text.includes('pagina') || linhaEhRodapeOuMeta(row)) return false;
-  return linhaTemEstruturaDeItem(row);
-};
-
-const linhaEhPossivelContinuacao = (row: PdfRow) => {
-  const text = row.tokens.map((token) => token.text).join(' ').trim();
-  const normalized = normalizar(text);
-  if (!normalized) return false;
-  if (linhaEhCabecalho(row)) return false;
-  if (ehSeparadorOuRuido(text)) return false;
-  if (normalized.includes('pagina') || linhaEhRodapeOuMeta(row)) return false;
-  if (normalized.includes(':')) return false;
-  if (row.tokens.some((token) => ehTokenMonetario(token.text) || ehTokenNumero(token.text))) return false;
-  return row.tokens.length >= 2 && /[a-z]/i.test(text);
-};
-
-const unidadeRegex = /^(un|und|pc|pct|pcte|pact|kit|cx|cxs|fr|frasco|amp|ampola|rl|rolo|par|pcts|env|kg|g|mg|ml|lt|l|sc|sv|tb|caps?)$/i;
-const moedaRegex = /^(r\$\s*)?[\d.]+,\d{2,4}$/i;
-const percentualRegex = /^[\d.,]+(\s*%)?$/;
-const numeroRegex = /^[\d.,]+$/;
-const codigoRegex = /^[a-z0-9./-]{2,20}$/i;
-
-const ehSeparadorOuRuido = (text: string) => {
-  const normalized = normalizar(text);
-  if (!normalized) return true;
-  if (/^[-_=/.]{3,}$/.test(text)) return true;
-  return (
-    normalized.includes('codigo') ||
-    normalized.includes('descri') ||
-    normalized.includes('produto') ||
-    normalized.includes('fabricante') ||
-    normalized.includes('vl. tot') ||
-    normalized.includes('vl tot') ||
-    normalized.includes('vl. unit') ||
-    normalized.includes('valor total') ||
-    normalized.includes('valor unit') ||
-    normalized.includes('emissao') ||
-    normalized.includes('cliente') ||
-    normalized.includes('fornecedor')
-  );
-};
-
-const ehTokenMonetario = (text: string) => moedaRegex.test(String(text || '').replace(/\s+/g, ''));
-const ehTokenPercentual = (text: string) => percentualRegex.test(String(text || '').replace(/\s+/g, ''));
-const ehTokenNumero = (text: string) => numeroRegex.test(String(text || '').replace(/\s+/g, ''));
-const ehTokenUnidade = (text: string) => unidadeRegex.test(String(text || '').trim());
-const ehTokenCodigo = (text: string) => codigoRegex.test(String(text || '').trim());
-const ehTokenPercentualSimbolo = (text: string) => String(text || '').trim() === '%';
-
-const separarDescricaoEFabricante = (tokens: PdfToken[]) => {
-  if (tokens.length === 0) return { nomeProduto: '', fabricante: '' };
-  if (tokens.length === 1) return { nomeProduto: tokens[0].text, fabricante: '' };
-
-  const gaps = tokens.slice(1).map((token, index) => ({
-    index,
-    gap: token.x - tokens[index].x,
+  const rowsFinal = rows.map((row) => ({
+    ...row,
+    tokens: row.tokens.sort((a, b) => a.x - b.x),
   }));
-  const maiorGap = gaps.reduce<{ index: number; gap: number } | null>(
-    (best, current) => (best === null || current.gap > best.gap ? current : best),
-    null,
-  );
 
-  if (maiorGap && maiorGap.gap >= 18) {
-    const descricao = tokens.slice(0, maiorGap.index + 1).map((token) => token.text).join(' ').trim();
-    const fabricante = tokens.slice(maiorGap.index + 1).map((token) => token.text).join(' ').trim();
-    if (descricao) return { nomeProduto: descricao, fabricante };
+  for (let r = 0; r < rowsFinal.length; r += 1) {
+    const row = rowsFinal[r];
+    // eslint-disable-next-line no-console
+    console.debug(
+      '[PDF ROW] idx=%d page=%s y=%f tokens=[%s]',
+      r,
+      row.page,
+      row.y.toFixed(2),
+      row.tokens.map((t) => `{x:${t.x.toFixed(1)} "${t.text}"}`).join(', '),
+    );
   }
-
-  return {
-    nomeProduto: tokens.map((token) => token.text).join(' ').trim(),
-    fabricante: '',
-  };
+  return rowsFinal;
 };
 
-const parseLinhaTabular = (row: PdfRow, permitirFabricante: boolean, ignorarColunaIpi: boolean): CotacaoFinalItemPreco | null => {
-  const tokens = row.tokens
-    .map((token) => ({
-      ...token,
-      text: String(token.text || '').trim(),
-    }))
-    .filter((token) => token.text);
-  const textos = tokens.map((token) => token.text);
-  const fullText = textos.join(' ');
-  if (tokens.length < 4 || ehSeparadorOuRuido(fullText)) return null;
-
-  let end = tokens.length - 1;
-  const item: CotacaoFinalItemPreco = {
-    id: crypto.randomUUID(),
-    nomeProduto: '',
-    grupo: '',
-    fabricante: '',
-    quantidade: '',
-    unidade: '',
-    unidadeConteudo: '',
-    valorUnitario: '',
-    desconto: '',
-    valorTotal: '',
-    selecionado: true,
-  };
-
-  if (
-    ignorarColunaIpi &&
-    end >= 2 &&
-    ehTokenMonetario(tokens[end].text) &&
-    ehTokenMonetario(tokens[end - 1].text) &&
-    ehTokenMonetario(tokens[end - 2].text)
-  ) {
-    end -= 1;
-  }
-
-  if (end >= 0 && ehTokenMonetario(tokens[end].text)) {
-    item.valorTotal = tokens[end].text;
-    end -= 1;
-  }
-  if (end >= 0 && ehTokenPercentualSimbolo(tokens[end].text) && end >= 1 && ehTokenNumero(tokens[end - 1].text)) {
-    item.desconto = `${tokens[end - 1].text} %`;
-    end -= 2;
-  } else if (end >= 0 && ehTokenPercentual(tokens[end].text) && tokens[end].text.includes('%')) {
-    item.desconto = tokens[end].text;
-    end -= 1;
-  }
-  if (end >= 0 && ehTokenMonetario(tokens[end].text)) {
-    item.valorUnitario = tokens[end].text;
-    end -= 1;
-  }
-  if (end >= 0 && ehTokenUnidade(tokens[end].text)) {
-    item.unidade = tokens[end].text;
-    end -= 1;
-  }
-  if (end >= 0 && ehTokenNumero(tokens[end].text)) {
-    item.quantidade = tokens[end].text;
-    end -= 1;
-  } else if (end >= 1 && ehTokenNumero(tokens[end - 1].text) && ehTokenUnidade(tokens[end].text)) {
-    item.quantidade = tokens[end - 1].text;
-    item.unidade = tokens[end].text;
-    end -= 2;
-  }
-
-  let start = 0;
-  if (tokens.length > 0 && ehTokenCodigo(tokens[0].text) && /\d/.test(tokens[0].text)) {
-    start = 1;
-  }
-
-  let descricaoStart = start;
-  if (!item.quantidade && descricaoStart <= end && ehTokenNumero(tokens[descricaoStart].text)) {
-    item.quantidade = tokens[descricaoStart].text;
-    descricaoStart += 1;
-  }
-  if (!item.unidade && descricaoStart <= end && ehTokenUnidade(tokens[descricaoStart].text)) {
-    item.unidade = tokens[descricaoStart].text;
-    descricaoStart += 1;
-  }
-  if (descricaoStart <= end && ehTokenCodigo(tokens[descricaoStart].text) && /\d/.test(tokens[descricaoStart].text)) {
-    descricaoStart += 1;
-  }
-
-  const descricaoTokens = tokens
-    .slice(descricaoStart, end + 1)
-    .filter((token) => !ehSeparadorOuRuido(token.text));
-  if (permitirFabricante) {
-    const partes = separarDescricaoEFabricante(descricaoTokens);
-    item.nomeProduto = partes.nomeProduto;
-    item.fabricante = partes.fabricante;
-  } else {
-    item.nomeProduto = descricaoTokens.map((token) => token.text).join(' ').trim();
-    item.fabricante = '';
-  }
-
-  if (!item.nomeProduto && !item.fabricante) return null;
-  return item;
-};
-
-const temConteudoDeItem = (item: CotacaoFinalItemPreco | null) => {
-  if (!item) return false;
-  return Boolean(
-    String(item.nomeProduto || '').trim() &&
-      (String(item.quantidade || '').trim() ||
-        String(item.valorUnitario || '').trim() ||
-        String(item.valorTotal || '').trim()),
-  );
-};
-
-const quebrarTokens = (value: string) =>
-  String(value || '')
-    .replace(/\u00a0/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-
-const ehTokenMonetarioStrict = (value: string) =>
-  /^[\d.]+,\d{2,4}$/.test(String(value || '').replace(/\s+/g, ''));
-const ehTokenNumeroStrict = (value: string) =>
-  /^\d+(?:[.,]\d+)?$/.test(String(value || '').replace(/\s+/g, ''));
-const ehTokenUnidadeStrict = (value: string) => unidadeRegex.test(String(value || '').trim());
-
-const contarDigitos = (value: string) => (String(value || '').match(/\d/g) || []).length;
-
-const sanitizarCamposConcatenados = (item: CotacaoFinalItemPreco): CotacaoFinalItemPreco => {
-  const qtdToks = quebrarTokens(item.quantidade);
-  const undToks = quebrarTokens(item.unidade);
-  const unitToks = quebrarTokens(item.valorUnitario);
-  const totalToks = quebrarTokens(item.valorTotal);
-
-  const result: CotacaoFinalItemPreco = { ...item };
-
-  const qtdNumericas = qtdToks.filter(ehTokenNumeroStrict);
-  if (qtdNumericas.length === 1) {
-    result.quantidade = qtdNumericas[0];
-  } else if (qtdNumericas.length > 1) {
-    const porMenorDigitos = [...qtdNumericas].sort((a, b) => contarDigitos(a) - contarDigitos(b));
-    result.quantidade = porMenorDigitos[0];
-  }
-
-  if (undToks.length === 1 && ehTokenUnidadeStrict(undToks[0])) {
-    result.unidade = undToks[0];
-  } else if (undToks.length > 1) {
-    const validas = undToks.filter(ehTokenUnidadeStrict);
-    if (validas.length === 1) result.unidade = validas[0];
-    else if (validas.length > 1) result.unidade = validas[validas.length - 1];
-  }
-
-  const unitNumericos = unitToks.filter(ehTokenMonetarioStrict);
-  if (unitNumericos.length === 1) {
-    result.valorUnitario = unitNumericos[0];
-  } else if (unitNumericos.length > 1) {
-    const porDigitos = [...unitNumericos].sort((a, b) => contarDigitos(b) - contarDigitos(a));
-    result.valorUnitario = porDigitos[0];
-  }
-
-  const totalNumericos = totalToks.filter(ehTokenMonetarioStrict);
-  if (totalNumericos.length === 1) {
-    result.valorTotal = totalNumericos[0];
-  } else if (totalNumericos.length > 1) {
-    const porDigitos = [...totalNumericos].sort((a, b) => contarDigitos(b) - contarDigitos(a));
-    result.valorTotal = porDigitos[0];
-  }
-
-  return result;
-};
-
-const normalizarItemExtraido = (itemRaw: CotacaoFinalItemPreco): CotacaoFinalItemPreco => {
-  const item = sanitizarCamposConcatenados(itemRaw);
-  return (
-    {
-  ...item,
-  nomeProduto: String(item.nomeProduto || '').replace(/\s+/g, ' ').trim(),
-  grupo: String(item.grupo || '').replace(/\s+/g, ' ').trim(),
-  fabricante: String(item.fabricante || '').replace(/\s+/g, ' ').trim(),
-  quantidade: String(item.quantidade || '').replace(/\s+/g, ' ').trim(),
-  unidade: String(item.unidade || '').replace(/\s+/g, ' ').trim(),
-  valorUnitario: String(item.valorUnitario || '').replace(/\s+/g, ' ').trim(),
-  desconto: String(item.desconto || '').replace(/\s+/g, ' ').trim(),
-  valorTotal: String(item.valorTotal || '').replace(/\s+/g, ' ').trim(),
-}
-  );
-};
-
-const normalizarTextoComparavel = (value: string) =>
-  normalizar(String(value || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
-
-const descricaoComparavelItem = (item: CotacaoFinalItemPreco) =>
-  normalizarTextoComparavel([item.nomeProduto, item.fabricante].filter(Boolean).join(' '));
-
-const itensCompartilhamDescricao = (a: CotacaoFinalItemPreco, b: CotacaoFinalItemPreco) => {
-  const descricaoA = descricaoComparavelItem(a);
-  const descricaoB = descricaoComparavelItem(b);
-  if (!descricaoA || !descricaoB) return false;
-  if (descricaoA === descricaoB) return true;
-  if (descricaoA.includes(descricaoB) || descricaoB.includes(descricaoA)) return true;
-
-  const palavrasA = new Set(descricaoA.split(' ').filter((parte) => parte.length > 2));
-  const palavrasB = new Set(descricaoB.split(' ').filter((parte) => parte.length > 2));
-  if (palavrasA.size === 0 || palavrasB.size === 0) return false;
-
-  let intersecao = 0;
-  for (const palavra of palavrasA) {
-    if (palavrasB.has(palavra)) intersecao += 1;
-  }
-
-  const minimo = Math.min(palavrasA.size, palavrasB.size);
-  return minimo > 0 && intersecao / minimo >= 0.75;
-};
-
-const preencherComparavel = (value: string) => String(value || '').replace(/\s+/g, '').trim();
-
-const camposNumericosSaoCompativeis = (a: string, b: string) => !a || !b || a === b;
-
-const itensCompartilhamAlgumBackbone = (a: CotacaoFinalItemPreco, b: CotacaoFinalItemPreco) => {
-  const quantidadeA = preencherComparavel(a.quantidade);
-  const quantidadeB = preencherComparavel(b.quantidade);
-  const unidadeA = normalizarTextoComparavel(a.unidade);
-  const unidadeB = normalizarTextoComparavel(b.unidade);
-  const unitarioA = preencherComparavel(a.valorUnitario);
-  const unitarioB = preencherComparavel(b.valorUnitario);
-  const totalA = preencherComparavel(a.valorTotal);
-  const totalB = preencherComparavel(b.valorTotal);
-
-  const quantidadeUnidadeCompativel =
-    quantidadeA &&
-    quantidadeB &&
-    quantidadeA === quantidadeB &&
-    camposNumericosSaoCompativeis(unidadeA, unidadeB);
-
-  const unitarioCompativel = unitarioA && unitarioB && unitarioA === unitarioB;
-  const totalCompativel = totalA && totalB && totalA === totalB;
-
-  return {
-    quantidadeUnidadeCompativel,
-    unitarioCompativel,
-    totalCompativel,
-  };
-};
-
-const itemPareceDuplicado = (a: CotacaoFinalItemPreco, b: CotacaoFinalItemPreco) => {
-  if (!itensCompartilhamDescricao(a, b)) return false;
-
-  const { quantidadeUnidadeCompativel, unitarioCompativel, totalCompativel } = itensCompartilhamAlgumBackbone(a, b);
-
-  if (quantidadeUnidadeCompativel && (unitarioCompativel || totalCompativel)) return true;
-  if (unitarioCompativel && totalCompativel) return true;
-  if (totalCompativel && !preencherComparavel(a.quantidade) && !preencherComparavel(b.quantidade)) return true;
-
-  return false;
-};
-
-const pontuarItem = (item: CotacaoFinalItemPreco) =>
-  [
-    item.nomeProduto,
-    item.fabricante,
-    item.quantidade,
-    item.unidade,
-    item.valorUnitario,
-    item.desconto,
-    item.valorTotal,
-  ].reduce((acc, value) => acc + (String(value || '').trim() ? 1 : 0), 0) +
-  descricaoComparavelItem(item).length / 1000;
-
-const chaveItemExtraido = (item: CotacaoFinalItemPreco) =>
-  [
-    normalizar(item.nomeProduto),
-    normalizar(item.fabricante),
-    String(item.quantidade || '').trim(),
-    normalizar(item.unidade),
-    String(item.valorUnitario || '').trim(),
-    String(item.valorTotal || '').trim(),
-  ].join('|');
-
-const combinarItensExtraidos = (primary: CotacaoFinalItemPreco[], secondary: CotacaoFinalItemPreco[]) => {
-  const merged = [...primary, ...secondary]
-    .filter((item): item is CotacaoFinalItemPreco => temConteudoDeItem(item))
-    .map((item) => normalizarItemExtraido(item));
-
-  const seen = new Set<string>();
-  const result: CotacaoFinalItemPreco[] = [];
-
-  for (const item of merged) {
-    const key = chaveItemExtraido(item);
-    if (!key) continue;
-    if (seen.has(key)) continue;
-
-    const duplicadoIndex = result.findIndex((current) => itemPareceDuplicado(current, item));
-    if (duplicadoIndex >= 0) {
-      if (pontuarItem(item) > pontuarItem(result[duplicadoIndex])) {
-        const chaveAtual = chaveItemExtraido(result[duplicadoIndex]);
-        seen.delete(chaveAtual);
-        result[duplicadoIndex] = item;
-        seen.add(key);
-      }
-      continue;
+const detectarHeaderRow = (
+  rows: PdfRow[],
+): { rowIndex: number; anchors: Partial<Record<ColumnKey, number>>; headerKeys: Set<ColumnKey> } | null => {
+  for (let i = 0; i < Math.min(rows.length, 120); i += 1) {
+    const row = rows[i];
+    const anchors = encontrarAncoraHeaderPorCoordenadas(row);
+    const keysFound = Object.keys(anchors).length as number;
+    const hasQuantidade = !!anchors.quantidade;
+    const hasNome = !!anchors.nomeProduto;
+    const hasTotal = !!anchors.valorTotal;
+    const hasUnidade = !!anchors.unidade;
+    const hasUnitario = !!anchors.valorUnitario;
+    const countRelevantes = [hasQuantidade, hasNome, hasTotal, hasUnidade, hasUnitario].filter(Boolean).length;
+    if (keysFound >= 3 && countRelevantes >= 3) {
+      // eslint-disable-next-line no-console
+      console.info(
+        '[PDF HEADER DETECTADO] Linha %d page=%s y=%f anchors=%o keys=%d relevantes=%d',
+        i,
+        row.page,
+        row.y.toFixed(2),
+        anchors,
+        keysFound,
+        countRelevantes,
+      );
+      return { rowIndex: i, anchors, headerKeys: new Set(Object.keys(anchors) as ColumnKey[]) };
     }
-
-    seen.add(key);
-    result.push(item);
   }
-
-  return result;
+  // eslint-disable-next-line no-console
+  console.warn('[PDF HEADER] NÃO encontrado nas primeiras 120 linhas.');
+  return null;
 };
 
-const removerDuplicadosResiduais = (items: CotacaoFinalItemPreco[]) => {
-  const result: CotacaoFinalItemPreco[] = [];
-
-  for (const item of items) {
-    const duplicadoIndex = result.findIndex((current) => itemPareceDuplicado(current, item));
-    if (duplicadoIndex >= 0) {
-      if (pontuarItem(item) > pontuarItem(result[duplicadoIndex])) {
-        result[duplicadoIndex] = item;
-      }
-      continue;
-    }
-    result.push(item);
-  }
-
-  return result;
-};
-
-const itemTemNumericos = (item: CotacaoFinalItemPreco | null) =>
-  Boolean(
-    item &&
-      (String(item.quantidade || '').trim() ||
-        String(item.valorUnitario || '').trim() ||
-        String(item.valorTotal || '').trim()),
-  );
-
-const itemTemDescricao = (item: CotacaoFinalItemPreco | null) =>
-  Boolean(item && (String(item.nomeProduto || '').trim() || String(item.fabricante || '').trim()));
-
-const mesclarItens = (base: CotacaoFinalItemPreco, complemento: CotacaoFinalItemPreco): CotacaoFinalItemPreco => ({
-  ...base,
-  nomeProduto: [String(base.nomeProduto || '').trim(), String(complemento.nomeProduto || '').trim()].filter(Boolean).join(' ').trim(),
-  fabricante: [String(base.fabricante || '').trim(), String(complemento.fabricante || '').trim()].filter(Boolean).join(' ').trim(),
-  quantidade: String(base.quantidade || '').trim() || String(complemento.quantidade || '').trim(),
-  unidade: String(base.unidade || '').trim() || String(complemento.unidade || '').trim(),
-  valorUnitario: String(base.valorUnitario || '').trim() || String(complemento.valorUnitario || '').trim(),
-  desconto: String(base.desconto || '').trim() || String(complemento.desconto || '').trim(),
-  valorTotal: String(base.valorTotal || '').trim() || String(complemento.valorTotal || '').trim(),
-  selecionado: true,
-});
-
-const escolherTextoMaisCompleto = (atual: string, complemento: string) => {
-  const valorAtual = String(atual || '').trim();
-  const valorComplemento = String(complemento || '').trim();
-  if (!valorAtual) return valorComplemento;
-  if (!valorComplemento) return valorAtual;
-
-  const atualNormalizado = normalizarTextoComparavel(valorAtual);
-  const complementoNormalizado = normalizarTextoComparavel(valorComplemento);
-  if (atualNormalizado === complementoNormalizado) {
-    return valorComplemento.length > valorAtual.length ? valorComplemento : valorAtual;
-  }
-  if (complementoNormalizado.includes(atualNormalizado)) return valorComplemento;
-  if (atualNormalizado.includes(complementoNormalizado)) return valorAtual;
-  return valorComplemento.length > valorAtual.length ? valorComplemento : valorAtual;
-};
-
-const complementarItem = (base: CotacaoFinalItemPreco, complemento: CotacaoFinalItemPreco): CotacaoFinalItemPreco => ({
-  ...base,
-  nomeProduto: escolherTextoMaisCompleto(base.nomeProduto, complemento.nomeProduto),
-  fabricante: escolherTextoMaisCompleto(base.fabricante, complemento.fabricante),
-  quantidade: String(base.quantidade || '').trim() || String(complemento.quantidade || '').trim(),
-  unidade: String(base.unidade || '').trim() || String(complemento.unidade || '').trim(),
-  valorUnitario: String(base.valorUnitario || '').trim() || String(complemento.valorUnitario || '').trim(),
-  desconto: String(base.desconto || '').trim() || String(complemento.desconto || '').trim(),
-  valorTotal: String(base.valorTotal || '').trim() || String(complemento.valorTotal || '').trim(),
-  selecionado: true,
-});
-
-const consolidarItensQuebrados = (items: CotacaoFinalItemPreco[], itemPages?: number[]) => {
-  const pages = itemPages && itemPages.length === items.length ? itemPages : items.map(() => 0);
-  const result: CotacaoFinalItemPreco[] = [];
-  const resultPages: number[] = [];
-
-  for (let i = 0; i < items.length; i += 1) {
-    const current = normalizarItemExtraido(items[i]);
-    const currentPage = pages[i];
-    const last = result[result.length - 1];
-    const lastPage = resultPages[resultPages.length - 1];
-    const mesmaPagina = lastPage === 0 || currentPage === 0 || lastPage === currentPage;
-    if (!last) {
-      result.push(current);
-      resultPages.push(currentPage);
-      continue;
-    }
-
-    const lastTemDescricao = itemTemDescricao(last);
-    const lastTemNumericos = itemTemNumericos(last);
-    const currentTemDescricao = itemTemDescricao(current);
-    const currentTemNumericos = itemTemNumericos(current);
-
-    if (mesmaPagina && lastTemDescricao && !lastTemNumericos && currentTemNumericos) {
-      result[result.length - 1] = mesclarItens(last, current);
-      continue;
-    }
-
-    if (mesmaPagina && lastTemNumericos && currentTemDescricao && !currentTemNumericos) {
-      result[result.length - 1] = mesclarItens(last, current);
-      continue;
-    }
-
-    if (mesmaPagina && lastTemDescricao && currentTemDescricao && !lastTemNumericos && !currentTemNumericos) {
-      result[result.length - 1] = mesclarItens(last, current);
-      continue;
-    }
-
-    result.push(current);
-    resultPages.push(currentPage);
-  }
-
-  return result;
-};
-
-const extrairPaginaDaRow = (row: PdfRow): number => row.page ?? (row.tokens[0] as unknown as { page?: number })?.page ?? 0;
-
-const tokenNoCampo = (x: number, columns: ReturnType<typeof criarMapaColunas>) =>
-  columns.find((column) => x >= column.start && x < column.end)?.key || 'nomeProduto';
-
-const linhaTemNomeProdutoNaColuna = (row: PdfRow, columns: ReturnType<typeof criarMapaColunas>) => {
-  const colunaNomeProduto = columns.find((column) => column.key === 'nomeProduto');
-  if (!colunaNomeProduto) return false;
-
-  return row.tokens.some((token) => {
-    const text = String(token.text || '').trim();
-    if (!text || ehSeparadorOuRuido(text) || !/[a-z]/i.test(text)) return false;
-    return token.x >= colunaNomeProduto.start && token.x < colunaNomeProduto.end;
+const calcularRangesColunas = (anchors: Partial<Record<ColumnKey, number>>): ColumnRange[] => {
+  const sorted = (Object.entries(anchors) as Array<[ColumnKey, number]>)
+    .filter(([, x]) => Number.isFinite(x))
+    .sort((a, b) => a[1] - b[1]);
+  if (sorted.length === 0) return [];
+  const ranges: ColumnRange[] = sorted.map(([key, anchor], idx) => {
+    const prevAnchor = idx > 0 ? sorted[idx - 1][1] : anchor - 300;
+    const nextAnchor = idx < sorted.length - 1 ? sorted[idx + 1][1] : anchor + 300;
+    const start = (prevAnchor + anchor) / 2;
+    const end = (anchor + nextAnchor) / 2;
+    return { key, anchor, start, end };
   });
+  // eslint-disable-next-line no-console
+  console.info(
+    '[PDF COLUNAS (RANGES)] %d colunas → %o',
+    ranges.length,
+    ranges.map((r) => `${r.key} [${r.start.toFixed(1)} ← anchor ${r.anchor.toFixed(1)} → ${r.end.toFixed(1)}]`),
+  );
+  return ranges;
 };
 
-const montarItem = (
-  row: PdfRow,
-  columns: ReturnType<typeof criarMapaColunas>,
-  detected: DetectedColumns,
-): CotacaoFinalItemPreco | null => {
-  const acc: Record<string, string[]> = {
+const tokenParaColuna = (token: PdfToken, ranges: ColumnRange[]): ColumnRange | null => {
+  for (const r of ranges) {
+    if (token.x >= r.start && token.x < r.end) return r;
+  }
+  let best: ColumnRange | null = null;
+  let bestDist = Infinity;
+  for (const r of ranges) {
+    const d = Math.abs(token.x - r.anchor);
+    if (d < bestDist) {
+      bestDist = d;
+      best = r;
+    }
+  }
+  return best;
+};
+
+type RowCellValues = Record<ColumnKey, string[]>;
+
+const emptyCells = (): RowCellValues =>
+  ({
+    item: [],
+    codigo: [],
     nomeProduto: [],
+    grupo: [],
     fabricante: [],
     quantidade: [],
     unidade: [],
+    unidadeConteudo: [],
     valorUnitario: [],
+    valorPorUnidade: [],
     desconto: [],
     valorTotal: [],
-  };
+  } as RowCellValues);
 
+const rowToCells = (row: PdfRow, ranges: ColumnRange[]): RowCellValues => {
+  const cells = emptyCells();
+  const assignments: Array<{ token: string; x: number; col: ColumnKey | null }> = [];
   for (const token of row.tokens) {
-    const key = tokenNoCampo(token.x, columns);
-    if (key === 'item' || key === 'codigo' || key === 'ipi') continue;
-    if (key === 'grupo' && !detected.temGrupo) {
-      acc.nomeProduto.push(token.text);
-      continue;
-    }
-    if (key === 'fabricante' && !detected.temFabricante) continue;
-    if (key === 'desconto' && !detected.temDesconto) continue;
-    acc[key].push(token.text);
+    const col = tokenParaColuna(token, ranges);
+    if (col) cells[col.key].push(token.text);
+    assignments.push({ token: token.text, x: token.x, col: col ? col.key : null });
   }
+  // eslint-disable-next-line no-console
+  console.debug(
+    '[PDF CELL] page=%s y=%f → assignments=%o cells=%o',
+    row.page,
+    row.y.toFixed(2),
+    assignments,
+    Object.fromEntries(
+      (Object.entries(cells) as Array<[ColumnKey, string[]]>).filter(([, v]) => v.length > 0),
+    ),
+  );
+  return cells;
+};
 
-  const item: CotacaoFinalItemPreco = {
-    id: crypto.randomUUID(),
-    nomeProduto: acc.nomeProduto.join(' ').trim(),
-    grupo: '',
-    fabricante: acc.fabricante.join(' ').trim(),
-    quantidade: acc.quantidade.join(' ').trim(),
-    unidade: acc.unidade.join(' ').trim(),
-    unidadeConteudo: '',
-    valorUnitario: acc.valorUnitario.join(' ').trim(),
-    desconto: acc.desconto.join(' ').trim(),
-    valorTotal: acc.valorTotal.join(' ').trim(),
-    selecionado: true,
+const rowCellsTemNumerico = (cells: RowCellValues): boolean => COLUNAS_NUMERICAS.some((k) => cells[k].length > 0);
+
+const rowCellsApenasTextoPesado = (cells: RowCellValues): boolean => {
+  const temTexto = COLUNAS_TEXTO_PESADO.some((k) => cells[k].length > 0);
+  const temNum = rowCellsTemNumerico(cells);
+  return temTexto && !temNum;
+};
+
+const UNIDADES_VALIDAS_REGEX =
+  /^(UN|UND|CX|CAIXA|KT|KIT|RL|FR|FRASCO|BB|BEBEDOURO|PC|PECA|L|LT|LITRO|LITROS|ML|MILILITRO|GR|G|GRAMA|KG|QUILO|M|MT|METRO|CM|MM|JGO|JOGO|PAR|PR|DUZIA|DZ|POTE|POT|GAL|GALAO|SACHE|SACH|TUBO|TUB|CA|CAT|AMPOU|AMP|FLACON|FLAC|BLISTER|BLI|BLS|CAR|CARTA)$/i;
+
+const PALAVRAS_PROIBIDAS_NO_NOME: string[] = [
+  'DESCONTO', 'FRETE', 'TOTAL LÍQUIDO', 'TOTAL BRUTO', 'TOTAL', 'CLIENTE', 'RAZÃO SOCIAL', 'RAZAO SOCIAL',
+  'CPF', 'CNPJ', 'ENDEREÇO', 'ENDERECO', 'BAIRRO', 'CIDADE', 'UF', 'CEP', 'TELEFONE', 'WHATSAPP', 'WHATS APP',
+  'CONFERENTE', 'COMPROVANTE', 'PÁGINA', 'PAGINA', 'ITENS LISTADOS', 'PRÉ-VENDA', 'PRE-VENDA',
+  'CONDIÇÃO DE PAGAMENTO', 'CONDICAO DE PAGAMENTO', 'VENDEDOR', 'DATA', 'NÚMERO', 'NUMERO', 'OBSERVAÇÃO', 'OBSERVACAO',
+];
+
+const palavraEscape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const palavrasSrc = '(?<![A-Z0-9])(' + PALAVRAS_PROIBIDAS_NO_NOME.map(palavraEscape).join('|') + ')(?![A-Z0-9])';
+const PALAVRAS_PROIBIDAS_REGEX = new RegExp(palavrasSrc, 'i');
+
+const loteValRegexSrc = [
+  'LOT(?:E|Ê)?\\s*[:=]?\\s*[A-Z0-9]{2,}',
+  'LOT\\.?:\\s*[A-Z0-9]{2,}',
+  'VALID(?:A|Á)DE\\s*[:=]?\\s*\\d{1,2}[/\\-.]\\d{1,2}(?:[/\\-.]\\d{2,4})?',
+  'VAL(?:\\.)?:\\s*\\d{1,2}[/\\-.]\\d{1,4}',
+  'VCTO(?:\\.)?\\s*[:=]?\\s*\\d{1,2}[/\\-.]\\d{1,4}',
+  'VENCIMENTO\\s*[:=]?\\s*\\d{1,2}[/\\-.]\\d{1,2}(?:[/\\-.]\\d{2,4})?',
+  'CNPJ\\s*[:=]?\\s*\\d{2}[\\.\\s]?\\d{3}[\\.\\s]?\\d{3}[\\/\\s\\-]?\\d{4}[\\-\\s]?\\d{2}',
+  'C\\.N\\.P\\.J\\.?\\s*[:=]?\\s*\\d',
+  '\\d{2}\\.\\d{3}\\.\\d{3}\\/\\d{4}\\-\\d{2}',
+].join('|');
+const regexLoteValCNPJ = new RegExp(loteValRegexSrc, 'i');
+
+const extrairRacioLoteValCnpj = (nome: string): number => {
+  const texto = String(nome || '').replace(/\s+/g, ' ').trim();
+  if (!texto) return 0;
+  let caracteres = 0;
+  let cursor = 0;
+  const re = new RegExp(regexLoteValCNPJ.source, regexLoteValCNPJ.flags + 'g');
+  const matches = Array.from(texto.matchAll(re) || []);
+  for (const m of matches) {
+    const start = Number(m.index || 0);
+    const len = String(m[0]).length;
+    const end = start + len;
+    if (end <= cursor) continue;
+    const s = Math.max(cursor, start);
+    const e = end;
+    if (e > s) caracteres += (e - s);
+    cursor = Math.max(cursor, e);
+  }
+  return caracteres / texto.length;
+};
+
+const parseNumerico = (raw: string): number | null => {
+  const str = String(raw || '').replace(/\s+/g, '').trim();
+  if (!str) return null;
+  const temVirgula = /,\d{1,4}$/.test(str);
+  const temMilhar = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(str);
+  if (temMilhar || temVirgula) {
+    const n = Number(str.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    const n = Number(str);
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+(,\d+)?$/.test(str)) {
+    const n = Number(str.replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+  const dig = str.replace(/[^\d,.\-+]/g, '');
+  if (!dig) return null;
+  const n = Number(dig.replace(/\./g, '').replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+};
+
+const unidadeValida = (u: string): boolean => UNIDADES_VALIDAS_REGEX.test(String(u || '').trim());
+
+const textoContemPalavraProibida = (n: string): string | null => {
+  const m = String(n || '').match(PALAVRAS_PROIBIDAS_REGEX);
+  return m ? String(m[0]).toUpperCase() : null;
+};
+
+type ValidacaoResultado = {
+  valido: boolean;
+  paraRevisao: boolean;
+  motivoRejeicao: string | null;
+  scoreConfianca: number;
+  campos: {
+    nomeOk: boolean;
+    qtdOk: boolean;
+    qtdNumero: number | null;
+    unOk: boolean;
+    precoOk: boolean;
+    precoUnitNumero: number | null;
+    precoTotalNumero: number | null;
+    nomePalavraProibida: string | null;
+    nomeRacioLoteValCnpj: number;
   };
-
-  if (!item.nomeProduto && !item.fabricante && !item.valorTotal) return null;
-  return item;
 };
 
-const extrairLinhasDaTabela = (rows: PdfRow[]) => {
-  const headerIndex = rows.findIndex((row) => linhaEhCabecalho(row));
-  const rowsBase = headerIndex >= 0 ? rows.slice(headerIndex) : rows;
-  const linhas: PdfRow[] = [];
-  let encontrouDado = false;
-  let ultimaPaginaDado = 0;
+const avaliarItem = (it: CotacaoFinalItemPreco): ValidacaoResultado => {
+  const nome = String(it.nomeProduto || '').trim();
+  const nomeOk = nome.length >= 2;
+  const qtdNumero = parseNumerico(it.quantidade);
+  const qtdOk = qtdNumero !== null && qtdNumero > 0;
+  const unOk = unidadeValida(it.unidade);
+  const precoUnitNumero = parseNumerico(it.valorUnitario);
+  const precoTotalNumero = parseNumerico(it.valorTotal);
+  const precoOk =
+    (precoUnitNumero !== null && precoUnitNumero > 0) ||
+    (precoTotalNumero !== null && precoTotalNumero > 0);
+  const nomePalavraProibida = textoContemPalavraProibida(nome);
+  const nomeRacioLoteValCnpj = extrairRacioLoteValCnpj(nome);
 
-  for (const row of rowsBase) {
-    if (linhaEhCabecalho(row)) {
-      linhas.push(row);
-      continue;
-    }
+  let score = 1;
+  if (!nomeOk) score -= 0.3;
+  if (!qtdOk) score -= 0.3;
+  if (!unOk) score -= 0.25;
+  if (!precoOk) score -= 0.25;
+  if (nomePalavraProibida) score -= 1;
+  if (nomeRacioLoteValCnpj > 0.4) score -= 1;
+  if (nomeRacioLoteValCnpj > 0.2 && nomeRacioLoteValCnpj <= 0.4) score -= 0.15;
+  if (!it.fabricante && !it.grupo) score -= 0.05;
+  if (!it.unidadeConteudo && precoUnitNumero !== null && precoTotalNumero !== null) score -= 0.02;
+  score = Math.max(0, Math.min(1, score));
 
-    if (linhaEhRodapeOuMeta(row)) {
-      if (encontrouDado && ultimaPaginaDado > 0 && row.page === ultimaPaginaDado) break;
-      continue;
-    }
-
-    if (linhaEhDado(row)) {
-      encontrouDado = true;
-      ultimaPaginaDado = row.page;
-      linhas.push(row);
-      continue;
-    }
-
-    if (encontrouDado && linhaEhPossivelContinuacao(row) && (ultimaPaginaDado === 0 || row.page === ultimaPaginaDado)) {
-      linhas.push(row);
-    }
+  let motivo: string | null = null;
+  if (nomePalavraProibida) {
+    motivo = `NOME CONTÉM PALAVRA PROIBIDA: "${nomePalavraProibida}"`;
+  } else if (nomeRacioLoteValCnpj > 0.4) {
+    motivo = `TEXTO COM ${(nomeRacioLoteValCnpj * 100).toFixed(0)}% DE LOTES / VALIDADE / CNPJ (limite 40%)`;
+  } else if (!nomeOk) {
+    motivo = 'NOME DO PRODUTO AUSENTE';
+  } else if (!qtdOk) {
+    motivo = qtdNumero === null
+      ? `QUANTIDADE INVÁLIDA: não-numérica "${it.quantidade}"`
+      : `QUANTIDADE INVÁLIDA: zero ou negativa (${qtdNumero})`;
+  } else if (!unOk) {
+    motivo = `UNIDADE INVÁLIDA ("${it.unidade}") — aceitas UN/CX/KT/RL/FR/BB/PC/LT/ML/GR/KG/M...`;
+  } else if (!precoOk) {
+    motivo = `VALOR UNITÁRIO (${precoUnitNumero}) E VALOR TOTAL (${precoTotalNumero}) AMBOS INVÁLIDOS OU ≤ 0`;
   }
 
-  return linhas;
+  const valido = !motivo;
+  const paraRevisao = valido && score < 0.9;
+
+  return {
+    valido,
+    paraRevisao,
+    motivoRejeicao: motivo,
+    scoreConfianca: score,
+    campos: {
+      nomeOk, qtdOk, qtdNumero, unOk, precoOk, precoUnitNumero, precoTotalNumero,
+      nomePalavraProibida, nomeRacioLoteValCnpj,
+    },
+  };
 };
 
-const montarItensPorNomeProduto = (
+type ValidacaoFinalSplit = {
+  validos: CotacaoFinalItemPreco[];
+  revisao: CotacaoFinalItemPreco[];
+  rejeitados: Array<{ item: CotacaoFinalItemPreco; motivo: string; score: number; linhaDiagnostico: string }>;
+  linhasProcessadas: number;
+};
+
+const aplicarValidacaoSemantica = (items: CotacaoFinalItemPreco[]): ValidacaoFinalSplit => {
+  const validos: CotacaoFinalItemPreco[] = [];
+  const revisao: CotacaoFinalItemPreco[] = [];
+  const rejeitados: ValidacaoFinalSplit['rejeitados'] = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const it = items[i];
+    const v = avaliarItem(it);
+    const linhaDiagnostico =
+      `LINHA #${i + 1} NOME="${String(it.nomeProduto || '').slice(0, 70)}" ` +
+      `QTD="${it.quantidade}" UN="${it.unidade}" VLUNIT="${it.valorUnitario}" VLTOT="${it.valorTotal}" ` +
+      `GRUPO="${it.grupo}" FAB="${it.fabricante}" UNDCONTEUDO="${it.unidadeConteudo}" DESCONTO="${it.desconto}"`;
+    const campos =
+      `{nomeOk=${v.campos.nomeOk} qtdOk=${v.campos.qtdOk}(${v.campos.qtdNumero}) unOk=${v.campos.unOk} ` +
+      `precoOk=${v.campos.precoOk}(unit=${v.campos.precoUnitNumero}/tot=${v.campos.precoTotalNumero}) ` +
+      `palavraProibida=${JSON.stringify(v.campos.nomePalavraProibida)} loteValRatio=${(v.campos.nomeRacioLoteValCnpj * 100).toFixed(0)}%}`;
+
+    if (!v.valido) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        '%c[PDF REJECT]%c Motivo: %s\n  Linha: %s\n  Campos encontrados: %s\n  Score: %s%',
+        'background:#c00;color:#fff;font-weight:bold',
+        'font-weight:bold',
+        v.motivoRejeicao,
+        linhaDiagnostico,
+        campos,
+        (v.scoreConfianca * 100).toFixed(1),
+      );
+      rejeitados.push({
+        item: it,
+        motivo: v.motivoRejeicao || '(sem motivo)',
+        score: v.scoreConfianca,
+        linhaDiagnostico,
+      });
+      continue;
+    }
+
+    if (v.paraRevisao) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        '%c[PDF REVIEW]%c Score %s% < 90% → lista de revisão.\n  Linha: %s\n  Campos encontrados: %s',
+        'background:#f70;color:#fff;font-weight:bold',
+        '',
+        (v.scoreConfianca * 100).toFixed(1),
+        linhaDiagnostico,
+        campos,
+      );
+      revisao.push({ ...it, selecionado: false });
+      continue;
+    }
+
+    // eslint-disable-next-line no-console
+    console.info(
+      '%c[PDF ACCEPT]%c Score %s% ✓ %s UN=%s QTD=%s VLUNIT=%s VLTOTAL=%s',
+      'background:#0a0;color:#fff;font-weight:bold',
+      '',
+      (v.scoreConfianca * 100).toFixed(1),
+      String(it.nomeProduto || '').slice(0, 60),
+      it.unidade,
+      it.quantidade,
+      it.valorUnitario || '-',
+      it.valorTotal || '-',
+    );
+    validos.push(it);
+  }
+
+  // eslint-disable-next-line no-console
+  console.info(
+    '%c[PDF VALIDAÇÃO]%c processadas=%d | ✅ ACEITOS=%d | ⚠️ REVISÃO=%d | ❌ REJEITADOS=%d',
+    'background:#268;color:#fff;font-weight:bold',
+    'font-weight:bold',
+    items.length, validos.length, revisao.length, rejeitados.length,
+  );
+
+  return { validos, revisao, rejeitados, linhasProcessadas: items.length };
+};
+
+const ancorasIguais = (a: Partial<Record<ColumnKey, number>>, b: Partial<Record<ColumnKey, number>>) => {
+  const keysA = new Set(Object.keys(a));
+  const keysB = new Set(Object.keys(b));
+  if (keysA.size !== keysB.size) return false;
+  for (const k of Array.from(keysA) as ColumnKey[]) {
+    if (Math.abs((a[k] as number) - (b[k] as number)) > 18) return false;
+  }
+  return true;
+};
+
+const itemVazioUtil = (item: CotacaoFinalItemPreco): boolean => {
+  const nomeLimpo = String(item.nomeProduto || '').trim();
+  const totalLimpo = String(item.valorTotal || '').replace(/[.\s,]/g, '');
+  const qtdLimpa = String(item.quantidade || '').replace(/[.\s,]/g, '');
+  const unitLimpo = String(item.valorUnitario || '').replace(/[.\s,]/g, '');
+  if (nomeLimpo.length >= 4) return false;
+  if (totalLimpo.length >= 2 || qtdLimpa.length >= 1 || unitLimpo.length >= 2) return false;
+  return true;
+};
+
+const juntar = (parts: string[]): string =>
+  ((parts as string[] | null | undefined) ?? []).join(' ').replace(/\s+/g, ' ').trim();
+
+const construirItemAPartirDasCells = (
+  cells: RowCellValues,
+): CotacaoFinalItemPreco => ({
+  id: crypto.randomUUID(),
+  nomeProduto: juntar(cells.nomeProduto),
+  grupo: juntar(cells.grupo),
+  fabricante: juntar(cells.fabricante),
+  quantidade: juntar(cells.quantidade),
+  unidade: juntar(cells.unidade),
+  unidadeConteudo: juntar(cells.unidadeConteudo),
+  valorUnitario: juntar(cells.valorUnitario),
+  desconto: juntar(cells.desconto),
+  valorTotal: juntar(cells.valorTotal),
+  selecionado: true,
+});
+
+const extrairItensDasLinhas = (
   rows: PdfRow[],
-  columns: ReturnType<typeof criarMapaColunas>,
-  detected: DetectedColumns,
-) => {
-  const agrupados: CotacaoFinalItemPreco[] = [];
+  headerInfo: { rowIndex: number; anchors: Partial<Record<ColumnKey, number>>; headerKeys: Set<ColumnKey> },
+): CotacaoFinalItemPreco[] => {
+  const ranges = calcularRangesColunas(headerInfo.anchors);
+  if (ranges.length === 0) return [];
+
+  const items: CotacaoFinalItemPreco[] = [];
   const itemPages: number[] = [];
 
-  for (const row of rows) {
-    if (linhaEhCabecalho(row)) continue;
+  for (let i = headerInfo.rowIndex + 1; i < rows.length; i += 1) {
+    const row = rows[i];
 
-    const item = montarItem(row, columns, detected);
-    if (!item) continue;
-
-    const possuiNomeNaColuna = linhaTemNomeProdutoNaColuna(row, columns);
-    const ultimo = agrupados[agrupados.length - 1];
-    const ultimaPagina = itemPages[itemPages.length - 1] ?? 0;
-    const paginaAtual = extrairPaginaDaRow(row);
-    const paginaMudou = ultimaPagina > 0 && paginaAtual > 0 && ultimaPagina !== paginaAtual;
-
-    if (possuiNomeNaColuna || !ultimo || paginaMudou) {
-      agrupados.push(item);
-      itemPages.push(paginaAtual);
+    const headerAnchors = encontrarAncoraHeaderPorCoordenadas(row);
+    const contaHeader = Object.keys(headerAnchors).length;
+    const headerFlags = [
+      headerAnchors.quantidade,
+      headerAnchors.valorTotal,
+      headerAnchors.nomeProduto,
+      headerAnchors.unidade,
+    ].filter(Boolean).length;
+    if (contaHeader >= 3 && headerFlags >= 2 && ancorasIguais(headerInfo.anchors, headerAnchors)) {
+      // eslint-disable-next-line no-console
+      console.info('[PDF SKIP] Linha %d (p%s): Cabeçalho repetido', i, row.page);
       continue;
     }
 
-    agrupados[agrupados.length - 1] = mesclarItens(ultimo, item);
-    itemPages[itemPages.length - 1] = itemPages[itemPages.length - 1] || paginaAtual;
+    if (ehRodapeOuTotalLinha(row)) {
+      // eslint-disable-next-line no-console
+      console.info('[PDF SKIP] Linha %d (p%s y=%f): Rodapé / Total / Observação "%s"', i, row.page, row.y.toFixed(1), row.tokens
+        .slice(0, 3)
+        .map((t) => t.text)
+        .join(' '));
+      continue;
+    }
+
+    const cells = rowToCells(row, ranges);
+    const temNum = rowCellsTemNumerico(cells);
+    const apenasTexto = rowCellsApenasTextoPesado(cells);
+
+    if (!temNum && !apenasTexto) continue;
+
+    const ultimo = items[items.length - 1];
+    const ultimaItemPage = itemPages[itemPages.length - 1] || 0;
+    const mesmaPagina = ultimaItemPage === 0 || row.page === 0 || ultimaItemPage === row.page;
+
+    if (apenasTexto && ultimo && mesmaPagina && !temNum) {
+      const addNome = juntar(cells.nomeProduto);
+      const addGrupo = juntar(cells.grupo);
+      const addFabricante = juntar(cells.fabricante);
+      // eslint-disable-next-line no-console
+      console.info(
+        '[PDF ITEM] LINHA DE CONTINUAÇÃO (mesma p%s) → acrescentando nome="+%s" grupo="+%s" fabricante="+%s"',
+        row.page,
+        addNome,
+        addGrupo,
+        addFabricante,
+      );
+      if (addNome) ultimo.nomeProduto = [String(ultimo.nomeProduto || ''), addNome].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      if (addGrupo) ultimo.grupo = [String(ultimo.grupo || ''), addGrupo].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      if (addFabricante) ultimo.fabricante = [String(ultimo.fabricante || ''), addFabricante].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      continue;
+    }
+
+    const novo = construirItemAPartirDasCells(cells);
+    items.push(novo);
+    itemPages.push(row.page);
+    // eslint-disable-next-line no-console
+    console.info(
+      '[PDF ITEM] LINHA NOVA #%d (p%s) → nome="%s" grupo="%s" fab="%s" qtd="%s" UN="%s" undCont="%s" vlUnit="%s" vlTot="%s"',
+      items.length,
+      row.page,
+      novo.nomeProduto,
+      novo.grupo,
+      novo.fabricante,
+      novo.quantidade,
+      novo.unidade,
+      novo.unidadeConteudo,
+      novo.valorUnitario,
+      novo.valorTotal,
+    );
   }
 
-  return consolidarItensQuebrados(agrupados, itemPages)
-    .map((item) => normalizarItemExtraido(item))
-    .filter((item) => temConteudoDeItem(item));
+  return items.filter((it) => !itemVazioUtil(it));
+};
+
+const construirFallBackSeSemHeader = (rows: PdfRow[]): CotacaoFinalItemPreco[] => {
+  const histX = new Map<number, number>();
+  for (const r of rows) for (const t of r.tokens) histX.set(Math.round(t.x), (histX.get(Math.round(t.x)) || 0) + 1);
+  const xsSorted = Array.from(histX.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([x]) => x).sort((a, b) => a - b);
+  if (xsSorted.length < 4) return [];
+  const anchors: Partial<Record<ColumnKey, number>> = {
+    nomeProduto: xsSorted[0],
+    quantidade: xsSorted[Math.max(0, xsSorted.length - 4)],
+    unidade: xsSorted[Math.max(0, xsSorted.length - 3)],
+    valorUnitario: xsSorted[Math.max(0, xsSorted.length - 2)],
+    valorTotal: xsSorted[xsSorted.length - 1],
+  };
+  const ranges = calcularRangesColunas(anchors);
+  const items: CotacaoFinalItemPreco[] = [];
+  for (const row of rows) {
+    if (ehRodapeOuTotalLinha(row)) continue;
+    const cells = rowToCells(row, ranges);
+    if (!rowCellsTemNumerico(cells) && !rowCellsApenasTextoPesado(cells)) continue;
+    const ult = items[items.length - 1];
+    if (rowCellsApenasTextoPesado(cells) && ult) {
+      if (cells.nomeProduto.length > 0) ult.nomeProduto = juntar([String(ult.nomeProduto || ''), juntar(cells.nomeProduto)]);
+      continue;
+    }
+    items.push(construirItemAPartirDasCells(cells));
+  }
+  return items.filter((it) => !itemVazioUtil(it));
+};
+
+const removerDuplicadosResiduais = (items: CotacaoFinalItemPreco[]): CotacaoFinalItemPreco[] => {
+  const seen = new Set<string>();
+  const result: CotacaoFinalItemPreco[] = [];
+  for (const it of items) {
+    const key = [
+      String(it.nomeProduto || '').trim().toLowerCase(),
+      String(it.grupo || '').trim().toLowerCase(),
+      String(it.fabricante || '').trim().toLowerCase(),
+      String(it.quantidade || '').trim(),
+      String(it.unidade || '').trim(),
+      String(it.unidadeConteudo || '').trim(),
+      String(it.valorUnitario || '').trim(),
+      String(it.valorTotal || '').trim(),
+    ].join('||');
+    if (seen.has(key)) {
+      // eslint-disable-next-line no-console
+      console.debug('[PDF DEDUP] Removendo duplicado: "%s"', it.nomeProduto);
+      continue;
+    }
+    seen.add(key);
+    result.push(it);
+  }
+  return result;
 };
 
 const combinarItensComReferenciaNoNomeProduto = (
   referencia: CotacaoFinalItemPreco[],
   complementares: CotacaoFinalItemPreco[],
-  options?: {
-    preservarComplementaresNaoCasados?: boolean;
-  },
-) => {
-  const base = referencia
-    .map((item) => normalizarItemExtraido(item))
-    .filter((item) => temConteudoDeItem(item));
+): CotacaoFinalItemPreco[] => (complementares.length === 0 ? referencia : referencia.length === 0 ? complementares : referencia);
 
-  if (base.length === 0) {
-    return combinarItensExtraidos(complementares, []);
-  }
-
-  const secundarios = complementares
-    .map((item) => normalizarItemExtraido(item))
-    .filter((item) => temConteudoDeItem(item));
-
-  const secundariosUtilizados = new Set<number>();
-  const reconciliados = base.map((itemBase) => {
-    const correspondentes = secundarios
-      .map((itemComplementar, index) => ({ itemComplementar, index }))
-      .filter(({ itemComplementar }) => itemPareceDuplicado(itemBase, itemComplementar));
-
-    for (const correspondente of correspondentes) {
-      secundariosUtilizados.add(correspondente.index);
-    }
-
-    return correspondentes.reduce(
-      (acc, { itemComplementar }) => complementarItem(acc, itemComplementar),
-      itemBase,
-    );
-  });
-
-  if (options?.preservarComplementaresNaoCasados === false) {
-    return combinarItensExtraidos(reconciliados, []);
-  }
-
-  const secundariosRestantes = secundarios.filter((_, index) => !secundariosUtilizados.has(index));
-  return combinarItensExtraidos(reconciliados, secundariosRestantes);
-};
+const combinarItensExtraidos = (
+  tabular: CotacaoFinalItemPreco[],
+  extra: CotacaoFinalItemPreco[],
+): CotacaoFinalItemPreco[] => (tabular.length > 0 ? tabular : extra);
 
 export const combinarResultadosCotacaoFinal = (
   referencia: CotacaoFinalItemPreco[],
   complementares: CotacaoFinalItemPreco[],
-  options?: {
-    preservarComplementaresNaoCasados?: boolean;
-  },
-) => removerDuplicadosResiduais(combinarItensComReferenciaNoNomeProduto(referencia, complementares, options));
+) => removerDuplicadosResiduais(combinarItensComReferenciaNoNomeProduto(referencia, complementares));
 
-export const extrairItensCotacaoDoPdf = async (file: File) => {
-  const tokens = await lerTokensDoPdf(file);
-  const rows = agruparLinhas(tokens);
-  const linhasDaTabela = extrairLinhasDaTabela(rows);
-  const relevantRows = linhasDaTabela.length > 0 ? linhasDaTabela : rows;
-  const detectedColumns = detectarColunas(relevantRows);
-  const columns = criarMapaColunas(detectedColumns);
-  const linhasDeDados = linhasDaTabela.filter((row) => !linhaEhCabecalho(row));
-  const itensTabularesPages = linhasDeDados.map(extrairPaginaDaRow);
-  const itensTabulares = consolidarItensQuebrados(
-    linhasDeDados
-      .map((row) => parseLinhaTabular(row, detectedColumns.temFabricante, detectedColumns.temIpi))
-      .filter(Boolean) as CotacaoFinalItemPreco[],
-    itensTabularesPages,
-  );
-
-  const items = montarItensPorNomeProduto(
-    relevantRows.filter((row) => linhaEhDado(row) || linhaEhPossivelContinuacao(row)),
-    columns,
-    detectedColumns,
-  );
-  const layoutTabularComCodigoEDescricao =
-    !detectedColumns.temFabricante &&
-    detectedColumns.anchors.codigo < detectedColumns.anchors.nomeProduto &&
-    detectedColumns.anchors.valorUnitario > detectedColumns.anchors.nomeProduto;
-
-  if (layoutTabularComCodigoEDescricao && itensTabulares.length > 0) {
-    return combinarItensExtraidos(itensTabulares, []);
+export const extrairItensCotacaoDoPdf = async (file: File): Promise<CotacaoFinalItemPreco[]> => {
+  // eslint-disable-next-line no-console
+  console.groupCollapsed('[PDF EXTRAÇÃO] Iniciando: "%s" (%d bytes)', file.name, file.size);
+  try {
+    const tokens = await lerTokensDoPdf(file);
+    const rows = agruparLinhas(tokens);
+    const headerInfo = detectarHeaderRow(rows);
+    let items: CotacaoFinalItemPreco[] = [];
+    let ranges: ColumnRange[] = [];
+    if (headerInfo) {
+      items = extrairItensDasLinhas(rows, headerInfo);
+      ranges = calcularRangesColunas(headerInfo.anchors);
+    }
+    if (items.length === 0) items = construirFallBackSeSemHeader(rows);
+    const deduplicados = removerDuplicadosResiduais(items);
+    const splitValidacao = aplicarValidacaoSemantica(deduplicados);
+    const validos = splitValidacao.validos;
+    const debug: DebugInfo & {
+      splitValidacao: ValidacaoFinalSplit;
+      revisao: CotacaoFinalItemPreco[];
+      rejeitados: ValidacaoFinalSplit['rejeitados'];
+    } = {
+      tokens,
+      rows,
+      headerInfo,
+      ranges,
+      items: deduplicados,
+      splitValidacao,
+      revisao: splitValidacao.revisao,
+      rejeitados: splitValidacao.rejeitados,
+    };
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).__PDF_DEBUG_LAST__ = debug;
+      // eslint-disable-next-line no-console
+      console.info(
+        '[PDF DEBUG] window.__PDF_DEBUG_LAST__ disponível: {tokens, rows, headerInfo, ranges, items (brutos), splitValidacao:{validos,revisao,rejeitados}, revisao, rejeitados}. validos=%d revisao=%d rejeitados=%d',
+        validos.length,
+        splitValidacao.revisao.length,
+        splitValidacao.rejeitados.length,
+      );
+    } catch (_) { /* sem-op SSR */ }
+    if (validos.length === 0 && splitValidacao.revisao.length === 0 && splitValidacao.rejeitados.length === 0) {
+      throw new Error('Não foi possível extrair itens deste PDF. Verifique se o arquivo possui texto selecionável.');
+    }
+    if (validos.length === 0) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        '[PDF AVISO] Nenhum item com score  90%%. Retornando lista de REVISÃO (score < 90%%) como fallback: %d itens.',
+        splitValidacao.revisao.length,
+      );
+      return splitValidacao.revisao;
+    }
+    return validos;
+  } finally {
+    // eslint-disable-next-line no-console
+    console.groupEnd();
   }
-
-  const combinados = combinarItensComReferenciaNoNomeProduto(items, itensTabulares);
-
-  if (combinados.length > 0) {
-    return combinados;
-  }
-
-  if (items.length === 0 && itensTabulares.length === 0) {
-    throw new Error('Não foi possível extrair itens deste PDF. Verifique se o arquivo possui texto selecionável.');
-  }
-
-  return items.length > 0 ? items : itensTabulares;
 };
 
-export const extrairTextoCotacaoDoPdf = async (file: File) => {
+export const extrairTextoCotacaoDoPdf = async (file: File): Promise<string> => {
   const tokens = await lerTokensDoPdf(file);
   const rows = agruparLinhas(tokens);
+  void combinarItensExtraidos;
   return rows.map((row) => row.tokens.map((token) => token.text).join(' ')).join('\n');
 };

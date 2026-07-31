@@ -12,13 +12,8 @@ import {
 import type { CotacaoFinalItemPreco, CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { gerarPdfCotacaoFinalSelecionada } from '../../utils/cotacaoFinalPdfGerador';
 import { calcularValorTotalSelecionadoCotacaoFinal, listarCotacaoFinalPdfs, salvarOuAtualizarCotacaoFinalPdf } from '../../utils/cotacaoFinalPdfs';
-import { extrairCotacaoFinalComIa } from '../../utils/cotacaoFinalExtracaoApi';
 import { listarCotacaoFornecedores, type CotacaoFornecedor } from '../../utils/cotacaoFornecedoresApi';
-import {
-  combinarResultadosCotacaoFinal,
-  extrairItensCotacaoDoPdf,
-  extrairTextoCotacaoDoPdf,
-} from '../../utils/cotacaoFinalPdfParser';
+import { extrairItensCotacaoDoPdf } from '../../utils/cotacaoFinalPdfParser';
 import {
   COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT,
   listarCotacaoPdfBiblioteca,
@@ -356,49 +351,24 @@ export default function CotacaoFinal() {
       setErro(null);
       setFeedback(null);
       setPdfTabelaAtivoId(slotId);
-      const slotAtual = pdfSlots.find((slot) => slot.id === slotId) || null;
-      const cotacaoVinculada = cotacoesDisponiveis.find((cotacao) => cotacao.id === slotAtual?.cotacaoVinculadaId) || null;
-      const nomesEsperados = cotacaoVinculada?.subgrupo.grupos.map((grupo) => String(grupo.nome || '').trim()).filter(Boolean) || [];
+      void nomesEsperados;
 
-      const extracaoLocalPromise = extrairItensCotacaoDoPdf(file)
+      const extracaoLocal = await extrairItensCotacaoDoPdf(file)
         .then((itens) => ({ itens, erro: null as Error | null }))
         .catch((error) => ({
           itens: [] as CotacaoFinalItemPreco[],
           erro: error instanceof Error ? error : new Error('Não foi possível processar a leitura local do PDF.'),
         }));
 
-      const textoExtraido = await extrairTextoCotacaoDoPdf(file);
-      let itensIa: CotacaoFinalItemPreco[] = [];
-      let erroIa: Error | null = null;
-      let origemIa = 'IA';
-
-      try {
-        const respostaIa = await extrairCotacaoFinalComIa({
-          textoExtraido,
-          nomesEsperados,
-        });
-        itensIa = respostaIa.itens;
-        origemIa = [respostaIa.provider, respostaIa.model].filter(Boolean).join('/') || 'IA';
-      } catch (error) {
-        // Se a IA/API falhar, continuamos com a leitura local para manter a tabela disponível.
-        erroIa = error instanceof Error ? error : new Error('Não foi possível analisar o PDF com IA.');
-      }
-
-      const leituraLocal = await extracaoLocalPromise;
-      const itensLocais = leituraLocal.itens;
-      const itens =
-        itensLocais.length > 0
-          ? combinarResultadosCotacaoFinal(itensLocais, itensIa, {
-              preservarComplementaresNaoCasados: false,
-            })
-          : combinarResultadosCotacaoFinal(itensIa, itensLocais);
+      const itensLocais = extracaoLocal.itens;
+      const itens = itensLocais;
       const itensInicialmenteDesmarcados = itens.map((item) => ({
         ...item,
         selecionado: false,
       }));
 
       if (itensInicialmenteDesmarcados.length === 0) {
-        throw leituraLocal.erro || erroIa || new Error('Não foi possível analisar o PDF do fornecedor.');
+        throw extracaoLocal.erro || new Error('Não foi possível analisar o PDF do fornecedor.');
       }
 
       setPdfSlots((current) =>
@@ -411,17 +381,9 @@ export default function CotacaoFinal() {
             : item,
         ),
       );
-      if (itensIa.length > 0 && itensLocais.length > 0) {
-        setFeedback(
-          `${itensInicialmenteDesmarcados.length} item(ns) analisado(s) automaticamente no PDF ${slotId} com ${origemIa} + leitura local, ampliando a cobertura para diferentes modelos de cotação.`,
-        );
-      } else if (itensIa.length > 0) {
-        setFeedback(`${itensInicialmenteDesmarcados.length} item(ns) analisado(s) automaticamente no PDF ${slotId} com ${origemIa}.`);
-      } else {
-        setFeedback(
-          `${itensInicialmenteDesmarcados.length} item(ns) analisado(s) automaticamente no PDF ${slotId} pela leitura local do PDF.`,
-        );
-      }
+      setFeedback(
+        `${itensInicialmenteDesmarcados.length} item(ns) analisado(s) automaticamente no PDF ${slotId} pela leitura local do PDF.`,
+      );
     } catch (error) {
       setPdfSlots((current) =>
         current.map((item) =>
