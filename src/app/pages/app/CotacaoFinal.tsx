@@ -351,7 +351,6 @@ export default function CotacaoFinal() {
       setErro(null);
       setFeedback(null);
       setPdfTabelaAtivoId(slotId);
-      void nomesEsperados;
 
       const extracaoLocal = await extrairItensCotacaoDoPdf(file)
         .then((itens) => ({ itens, erro: null as Error | null }))
