@@ -1,21 +1,36 @@
 name: e2e
 
+# ============================================================
+#  E2E - Playwright
+#  Pipeline de testes fim-a-fim da aplicação.
+#
+#  Gatilhos:
+#   - pull_request para branch "main"  (avalia diff)
+#   - workflow_dispatch                (execução manual via UI/API)
+#   - workflow_call                    (chamado por outro workflow,
+#                                      ex.: security-baseline)
+#
+#  NÃO TEM MAIS trigger push:main para evitar cascata de runs
+#  a cada commit isolado.
+# ============================================================
 on:
-  push:
-    branches: [ main ]
   pull_request:
+    branches:
+      - main
+
   workflow_dispatch:
     inputs:
       base_url:
-        description: "URL do ambiente (staging) para rodar E2E. Se vazio, usa o dev server local."
+        description: 'URL do ambiente (staging) para rodar E2E. Se vazio, sobe Vite local em preview na porta 4173.'
         required: false
         type: string
       mode:
-        description: "full = toda a suíte; critical = somente cenários críticos (@critical)."
+        description: 'full = toda a suíte; critical = somente cenários @critical.'
         required: false
         default: full
         type: choice
         options: [full, critical]
+
   workflow_call:
     inputs:
       base_url:
@@ -24,40 +39,243 @@ on:
       mode:
         required: false
         type: string
+        default: full
+
+# ============================================================
+#  Controle de concorrência
+#   - Mesma branch/ref = mesmo grupo.
+#   - cancel-in-progress: true → novo push cancela o run antigo
+#     automaticamente, SEM fila de runs obsoletos.
+# ============================================================
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+# ============================================================
+#  Permissões mínimas para upload de artifacts / summaries.
+# ============================================================
+permissions:
+  contents: read
+  actions: read
+  checks: write
+  pull-requests: read
 
 jobs:
   e2e:
+    name: E2E (chromium) · modo ${{ inputs.mode || 'full' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      E2E_BASE_URL: ${{ inputs.base_url }}
-      E2E_MODE: ${{ inputs.mode }}
-      CI: true
-    steps:
-      - uses: actions/checkout@v4
+    # Tempo suficiente para: checkouts, cache, instalar PW,
+    # subir preview, rodar ~10 specs + publicar artifacts.
+    # 15min é o teto razoável; em geral deve acabar em 6-10 min.
+    timeout-minutes: 15
 
-      - uses: actions/setup-node@v4
+    env:
+      # Playwright / app
+      E2E_BASE_URL: ${{ inputs.base_url || vars.STAGING_BASE_URL }}
+      E2E_MODE: ${{ inputs.mode || 'full' }}
+      CI: true
+      # Configuração do Vite obrigatória no CI (Supabase).
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      # Porta padrão usada pelo webServer local.
+      PREVIEW_PORT: '4173'
+
+    steps:
+      # -------------------------------------------------------
+      # 1. Checkout
+      # -------------------------------------------------------
+      - name: ▶ Baixando código...
+        uses: actions/checkout@v4
+
+      # -------------------------------------------------------
+      # 2. Node.js
+      # -------------------------------------------------------
+      - name: ▶ Configurando Node.js (20.x)...
+        uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
-      - name: Install deps
-        run: npm ci
+      # -------------------------------------------------------
+      # 3. Dependências npm (uma única vez, cacheada)
+      # -------------------------------------------------------
+      - name: ▶ Restaurando cache npm...
+        id: cache-npm
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            node_modules
+          key: ${{ runner.os }}-node-20-npm-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-20-npm-
 
-      - name: Install Playwright browsers
+      - name: ▶ Instalando dependências...
+        if: steps.cache-npm.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # -------------------------------------------------------
+      # 4. Cache do Playwright (browser + system deps)
+      # -------------------------------------------------------
+      - name: ▶ Restaurando cache Playwright...
+        id: cache-playwright
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('**/playwright.config.ts') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-${{ hashFiles('**/package-lock.json') }}-
+
+      - name: ▶ Instalando navegador Playwright (chromium + deps do SO)...
+        if: steps.cache-playwright.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
 
-      - name: Run E2E
+      # -------------------------------------------------------
+      # 5. Build (apenas se E2E_BASE_URL estiver vazia)
+      # -------------------------------------------------------
+      - name: ▶ Verificando modo de execução...
+        shell: bash
+        id: decide_mode
         run: |
+          set -euo pipefail
+          if [ -n "${E2E_BASE_URL}" ]; then
+            echo "▶ Modo STAGING selecionado. Usando: ${E2E_BASE_URL}"
+            echo "mode=staging" >> "$GITHUB_OUTPUT"
+          else
+            echo "▶ Modo LOCAL selecionado. Vamos buildar + subir preview na porta ${PREVIEW_PORT}"
+            echo "mode=local" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: ▶ Buildando aplicação (modo local)...
+        if: steps.decide_mode.outputs.mode == 'local'
+        run: npm run build
+
+      # -------------------------------------------------------
+      # 6. Validação de variáveis obrigatórias.
+      # -------------------------------------------------------
+      - name: ▶ Validando variáveis obrigatórias...
+        shell: bash
+        run: |
+          set -euo pipefail
+          FALTA=()
+          [ -z "${VITE_SUPABASE_URL}" ]      && FALTA+=("VITE_SUPABASE_URL")
+          [ -z "${VITE_SUPABASE_ANON_KEY}" ] && FALTA+=("VITE_SUPABASE_ANON_KEY")
+
+          if [ "${{ steps.decide_mode.outputs.mode }}" = "staging" ]; then
+            if [ -z "${E2E_BASE_URL}" ]; then FALTA+=("STAGING_BASE_URL (via input.base_url ou vars.STAGING_BASE_URL)"); fi
+          fi
+
+          if [ ${#FALTA[@]} -gt 0 ]; then
+            echo "ERRO: Variáveis obrigatórias faltando: ${FALTA[*]}" >&2
+            echo "Configure Secrets/Vars no repositório e rode novamente." >&2
+            exit 1
+          fi
+          echo "OK: VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY definidas."
+          if [ "${{ steps.decide_mode.outputs.mode }}" = "staging" ]; then
+            echo "OK: STAGING_BASE_URL = ${E2E_BASE_URL}"
+          fi
+
+      # -------------------------------------------------------
+      # 7. Subir app local (Vite preview) se não houver STAGING
+      # -------------------------------------------------------
+      - name: ▶ Iniciando aplicação Vite (preview, modo local)...
+        if: steps.decide_mode.outputs.mode == 'local'
+        run: |
+          set -euo pipefail
+          npx vite preview --host 127.0.0.1 --port "${PREVIEW_PORT}" --strictPort > /tmp/vite-preview.log 2>&1 &
+          echo $! > /tmp/vite-preview.pid
+          echo "PID do Vite preview:"
+          cat /tmp/vite-preview.pid
+          echo "▶ Aguardando servidor HTTP responder..."
+          for i in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:${PREVIEW_PORT}/" >/dev/null 2>&1; then
+              echo "OK: servidor está acessível em http://127.0.0.1:${PREVIEW_PORT}/ (tentativa $i)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "ERRO: servidor não ficou acessível a tempo. Últimas linhas do log:" >&2
+          tail -n 80 /tmp/vite-preview.log >&2 || true
+          exit 1
+
+      # -------------------------------------------------------
+      # 8. Executar Playwright
+      # -------------------------------------------------------
+      - name: ▶ Executando testes E2E...
+        shell: bash
+        run: |
+          set -euo pipefail
           if [ "${E2E_MODE}" = "critical" ]; then
+            echo "▶ Rodando somente cenários @critical"
             npm run e2e:critical
           else
+            echo "▶ Rodando suíte completa"
             npm run e2e
           fi
 
-      - name: Upload Playwright report
+      # -------------------------------------------------------
+      # 9. Publicar artifacts (sempre, inclusive em falha)
+      # -------------------------------------------------------
+      - name: ▶ Publicando relatório HTML + JUnit...
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
           path: playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: ▶ Publicando screenshots (only-on-failure)...
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-screenshots
+          path: test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: ▶ Publicando traces (retain-on-failure)...
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: ▶ Publicando vídeos (retain-on-failure)...
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-videos
+          path: test-results/**/*.webm
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # -------------------------------------------------------
+      # 10. Summary (com quick link do relatório)
+      # -------------------------------------------------------
+      - name: ▶ Publicando sumário da execução...
+        if: always()
+        shell: bash
+        run: |
+          set +euo pipefail
+          {
+            echo "## Resumo do E2E"
+            echo ""
+            echo "- Modo: **${{ steps.decide_mode.outputs.mode }}**"
+            echo "- Suíte: **${E2E_MODE}**"
+            if [ "${{ steps.decide_mode.outputs.mode }}" = "staging" ]; then
+              echo "- Base URL: ${E2E_BASE_URL}"
+            else
+              echo "- Base URL: http://127.0.0.1:${PREVIEW_PORT}/ (Vite preview)"
+            fi
+            echo ""
+            echo "Artefatos disponíveis (mesmo em caso de falha):"
+            echo "- Relatório HTML + JUnit: veja artifact **playwright-report**"
+            echo "- Screenshots (falha): **playwright-screenshots**"
+            echo "- Traces (falha): **playwright-traces** (abra com https://trace.playwright.dev)"
+            echo "- Vídeos (falha): **playwright-videos**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          true
