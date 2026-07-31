@@ -213,21 +213,48 @@ export const atualizarPermissoesUsuario = async (
   return ((json as any)?.usuario || null) as EquipeUsuarioResumo | null;
 };
 
+const isRotaNaoEncontradaGenerica = (status: number, json: unknown, text: string) => {
+  if (status !== 404) return false;
+  const temErroJson = Boolean((json as any)?.error || (json as any)?.message);
+  if (temErroJson) return false;
+  const textoLimpo = String(text || '').trim().toLowerCase();
+  return textoLimpo.length <= 50 && (
+    textoLimpo.includes('404 not found') ||
+    textoLimpo === '404' ||
+    textoLimpo.includes('route not found') ||
+    !textoLimpo
+  );
+};
+
 export const excluirUsuarioEquipe = async (
   email: string,
   unidadeSlug?: string | null,
 ) => {
-  const slug = String(unidadeSlug || '').trim() || MATRIZ_UNIDADE_VALUE;
-  const res = await fetch(
-    `${API_BASE}/unidades/${encodeURIComponent(slug)}/usuarios/${encodeURIComponent(String(email || '').trim())}`,
-    {
-      method: 'DELETE',
-      headers: authHeaders(),
-    },
-  );
-  const { json, text } = await parseBody(res);
-  if (!res.ok) {
-    throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível excluir o usuário.'));
+  const emailNormalizado = String(email || '').trim().toLowerCase();
+
+  let res = await fetch(`${API_BASE}/equipe/usuarios/${encodeURIComponent(emailNormalizado)}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  let parsed = await parseBody(res);
+
+  if (!res.ok && isRotaNaoEncontradaGenerica(res.status, parsed.json, parsed.text)) {
+    res = await fetch(`${API_BASE}/equipe/usuarios/excluir`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ email: emailNormalizado }),
+    });
+    parsed = await parseBody(res);
   }
-  return { ok: Boolean((json as any)?.ok) || res.status === 204 || res.ok, email: String((json as any)?.email || email) };
+
+  if (!res.ok) {
+    throw new Error(montarMensagemErro(parsed.json, parsed.text, res.status, 'Não foi possível excluir o usuário.'));
+  }
+  return {
+    ok: Boolean((parsed.json as any)?.ok) || res.status === 204 || res.ok,
+    email: String((parsed.json as any)?.email || email),
+  };
 };

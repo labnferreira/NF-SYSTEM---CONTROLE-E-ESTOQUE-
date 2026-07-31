@@ -1870,6 +1870,49 @@ app.delete("/make-server-6f68749b/equipe/usuarios/:email", async (c) => {
   }
 });
 
+app.post("/make-server-6f68749b/equipe/usuarios/excluir", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ["gestor"]);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const body = await c.req.json().catch(() => ({} as any));
+    const email = normalizeEmail(String(body?.email || ""));
+    if (!isValidEmail(email)) return c.json({ error: "E-mail inválido." }, 400);
+
+    const usuario = await hubKv.get(emailKey(email));
+    if (!usuario) return c.json({ error: "Usuário não encontrado." }, 404);
+
+    const actorMatrizSlug = await getActorMatrizSlug(actor);
+    const userMatrizSlug = normalizeSlug(String(usuario?.matrizSlug || ""));
+    if (!actorMatrizSlug || actorMatrizSlug !== userMatrizSlug) {
+      return c.json({ error: "Usuário não pertence à sua matriz." }, 403);
+    }
+
+    const actorEmail = actor?.email ? normalizeEmail(String(actor.email)) : "";
+    if (actorEmail && actorEmail === email) {
+      return c.json({ error: "Você não pode excluir o próprio usuário." }, 409);
+    }
+
+    const codigo = String(usuario?.matrizCodigo || "").trim();
+    const nomeKey = firstName(String(usuario?.nome || usuario?.username || ""));
+    await hubKv.delete(emailKey(email));
+    if (codigo && nomeKey) {
+      const loginMapKey = loginUserKey(codigo, nomeKey);
+      const existingLogin = await hubKv.get(loginMapKey);
+      if (existingLogin && normalizeEmail(String((existingLogin as any)?.email || "")) === email) {
+        await hubKv.delete(loginMapKey);
+      }
+    }
+
+    const store = await getTenantKvForActor(actor);
+    await writeAudit({ type: "usuario_excluido", actor, email }, store);
+
+    return c.json({ ok: true, email });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
 app.get("/make-server-6f68749b/equipe/convites-terceirizados/:token", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
