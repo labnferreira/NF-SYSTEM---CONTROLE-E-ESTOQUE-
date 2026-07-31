@@ -8,9 +8,11 @@ type PdfToken = {
   text: string;
   x: number;
   y: number;
+  page: number;
 };
 
 type PdfRow = {
+  page: number;
   y: number;
   tokens: PdfToken[];
 };
@@ -25,13 +27,15 @@ type LayoutColumnKey =
   | 'valorUnitario'
   | 'valorTotal'
   | 'desconto'
-  | 'ipi';
+  | 'ipi'
+  | 'grupo';
 
 type DetectedColumns = {
   anchors: Record<LayoutColumnKey, number>;
   temFabricante: boolean;
   temDesconto: boolean;
   temIpi: boolean;
+  temGrupo: boolean;
 };
 
 const normalizar = (value: string) =>
@@ -41,16 +45,23 @@ const normalizar = (value: string) =>
     .toLowerCase()
     .trim();
 
+const mesmaPaginaRow = (a: PdfRow, b: PdfRow) => a.page === b.page;
+const mesmaPaginaToken = (a: { page: number }, b: { page: number }) => a.page === b.page;
+
+
 const agruparLinhas = (tokens: PdfToken[]) => {
-  const ordenados = [...tokens].sort((a, b) => (Math.abs(a.y - b.y) <= 2 ? a.x - b.x : b.y - a.y));
+  const ordenados = [...tokens].sort((a, b) => {
+      if (a.page !== b.page) return b.page - a.page;
+      return Math.abs(a.y - b.y) <= 2 ? a.x - b.x : b.y - a.y;
+    });
   const rows: PdfRow[] = [];
 
   for (const token of ordenados) {
-    const row = rows.find((current) => Math.abs(current.y - token.y) <= 2.5);
+    const row = rows.find((current) => current.page === token.page && Math.abs(current.y - token.y) <= 2.5);
     if (row) {
       row.tokens.push(token);
     } else {
-      rows.push({ y: token.y, tokens: [token] });
+      rows.push({ page: token.page, y: token.y, tokens: [token] });
     }
   }
 
@@ -77,6 +88,7 @@ const lerTokensDoPdf = async (file: File) => {
         text,
         x: Number(transform[4] || 0),
         y: Number(transform[5] || 0),
+        page: pageNumber,
       });
     }
   }
@@ -106,8 +118,11 @@ const detectarColunas = (rows: PdfRow[]) => {
   const nomeProduto =
     encontrarAncoraOpcional(
       headerTokens,
-      (value) => value.includes('descricao') || value.includes('produto') || value === 'nome',
+      (value) => value.includes('descricao') || value.includes('produto') || value === 'nome' || value.includes('descricao '),
     ) ?? Math.max(codigo + 20, 110);
+  const grupoEncontrado = encontrarAncoraOpcional(headerTokens, (value) =>
+    value.includes('grupo') || value === 'grp' || value.startsWith('grupo ') || value.includes('classificacao'),
+  );
   const valorUnitario = encontrarAncora(headerTokens, (value) => value.includes('unit'), Math.max(nomeProduto + 100, 220));
   const valorTotal = encontrarAncora(
     headerTokens,
@@ -119,9 +134,16 @@ const detectarColunas = (rows: PdfRow[]) => {
     headerTokens,
     (value) => value.includes('desconto') || value === 'desc' || value.startsWith('desc '),
   );
-  const ipi = encontrarAncoraOpcional(headerTokens, (value) => value.includes('ipi')) ?? Math.max(valorTotal + 25, 330);
-  const fabricante = fabricanteEncontrado ?? Math.max(valorTotal + 55, nomeProduto + 240);
+  const ipiEncontrado = encontrarAncoraOpcional(headerTokens, (value) => value.includes('ipi'));
+  const ipi = ipiEncontrado ?? Math.max(valorTotal + 25, 330);
+  const fabricante = fabricanteEncontrado ?? Math.max(nomeProduto + 240, valorTotal + 55);
   const desconto = descontoEncontrado ?? Math.max(ipi + 25, valorTotal + 65);
+  const grupo =
+    grupoEncontrado ??
+    (() => {
+      const candidatos = [unidade + 20, Math.min(codigo - 10, nomeProduto - 20), 90].filter((n) => n < nomeProduto);
+      return candidatos.length > 0 ? Math.max(...candidatos) : Math.min(codigo - 10, 90);
+    })();
 
   return {
     anchors: {
@@ -135,11 +157,13 @@ const detectarColunas = (rows: PdfRow[]) => {
       valorTotal,
       desconto,
       ipi,
+      grupo,
     },
     temFabricante: fabricanteEncontrado !== undefined,
     temDesconto: descontoEncontrado !== undefined,
-    temIpi: encontrarAncoraOpcional(headerTokens, (value) => value.includes('ipi')) !== undefined,
-  } satisfies DetectedColumns;
+    temIpi: ipiEncontrado !== undefined,
+    temGrupo: grupoEncontrado !== undefined,
+  } satisfies DetectedColumns & { temGrupo: boolean; anchors: DetectedColumns['anchors'] & { grupo: number } };
 };
 
 const criarMapaColunas = (detected: DetectedColumns) => {
@@ -391,7 +415,67 @@ const temConteudoDeItem = (item: CotacaoFinalItemPreco | null) => {
   );
 };
 
-const normalizarItemExtraido = (item: CotacaoFinalItemPreco): CotacaoFinalItemPreco => ({
+const quebrarTokens = (value: string) =>
+  String(value || '')
+    .replace(/\u00a0/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+const ehTokenMonetarioStrict = (value: string) =>
+  /^[\d.]+,\d{2,4}$/.test(String(value || '').replace(/\s+/g, ''));
+const ehTokenNumeroStrict = (value: string) =>
+  /^\d+(?:[.,]\d+)?$/.test(String(value || '').replace(/\s+/g, ''));
+const ehTokenUnidadeStrict = (value: string) => unidadeRegex.test(String(value || '').trim());
+
+const contarDigitos = (value: string) => (String(value || '').match(/\d/g) || []).length;
+
+const sanitizarCamposConcatenados = (item: CotacaoFinalItemPreco): CotacaoFinalItemPreco => {
+  const qtdToks = quebrarTokens(item.quantidade);
+  const undToks = quebrarTokens(item.unidade);
+  const unitToks = quebrarTokens(item.valorUnitario);
+  const totalToks = quebrarTokens(item.valorTotal);
+
+  const result: CotacaoFinalItemPreco = { ...item };
+
+  const qtdNumericas = qtdToks.filter(ehTokenNumeroStrict);
+  if (qtdNumericas.length === 1) {
+    result.quantidade = qtdNumericas[0];
+  } else if (qtdNumericas.length > 1) {
+    const porMenorDigitos = [...qtdNumericas].sort((a, b) => contarDigitos(a) - contarDigitos(b));
+    result.quantidade = porMenorDigitos[0];
+  }
+
+  if (undToks.length === 1 && ehTokenUnidadeStrict(undToks[0])) {
+    result.unidade = undToks[0];
+  } else if (undToks.length > 1) {
+    const validas = undToks.filter(ehTokenUnidadeStrict);
+    if (validas.length === 1) result.unidade = validas[0];
+    else if (validas.length > 1) result.unidade = validas[validas.length - 1];
+  }
+
+  const unitNumericos = unitToks.filter(ehTokenMonetarioStrict);
+  if (unitNumericos.length === 1) {
+    result.valorUnitario = unitNumericos[0];
+  } else if (unitNumericos.length > 1) {
+    const porDigitos = [...unitNumericos].sort((a, b) => contarDigitos(b) - contarDigitos(a));
+    result.valorUnitario = porDigitos[0];
+  }
+
+  const totalNumericos = totalToks.filter(ehTokenMonetarioStrict);
+  if (totalNumericos.length === 1) {
+    result.valorTotal = totalNumericos[0];
+  } else if (totalNumericos.length > 1) {
+    const porDigitos = [...totalNumericos].sort((a, b) => contarDigitos(b) - contarDigitos(a));
+    result.valorTotal = porDigitos[0];
+  }
+
+  return result;
+};
+
+const normalizarItemExtraido = (itemRaw: CotacaoFinalItemPreco): CotacaoFinalItemPreco => {
+  const item = sanitizarCamposConcatenados(itemRaw);
+  return (
+    {
   ...item,
   nomeProduto: String(item.nomeProduto || '').replace(/\s+/g, ' ').trim(),
   grupo: String(item.grupo || '').replace(/\s+/g, ' ').trim(),
@@ -401,7 +485,9 @@ const normalizarItemExtraido = (item: CotacaoFinalItemPreco): CotacaoFinalItemPr
   valorUnitario: String(item.valorUnitario || '').replace(/\s+/g, ' ').trim(),
   desconto: String(item.desconto || '').replace(/\s+/g, ' ').trim(),
   valorTotal: String(item.valorTotal || '').replace(/\s+/g, ' ').trim(),
-});
+}
+  );
+};
 
 const normalizarTextoComparavel = (value: string) =>
   normalizar(String(value || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
@@ -592,13 +678,20 @@ const complementarItem = (base: CotacaoFinalItemPreco, complemento: CotacaoFinal
   selecionado: true,
 });
 
-const consolidarItensQuebrados = (items: CotacaoFinalItemPreco[]) => {
+const consolidarItensQuebrados = (items: CotacaoFinalItemPreco[], itemPages?: number[]) => {
+  const pages = itemPages && itemPages.length === items.length ? itemPages : items.map(() => 0);
   const result: CotacaoFinalItemPreco[] = [];
+  const resultPages: number[] = [];
 
-  for (const current of items.map((item) => normalizarItemExtraido(item))) {
+  for (let i = 0; i < items.length; i += 1) {
+    const current = normalizarItemExtraido(items[i]);
+    const currentPage = pages[i];
     const last = result[result.length - 1];
+    const lastPage = resultPages[resultPages.length - 1];
+    const mesmaPagina = lastPage === 0 || currentPage === 0 || lastPage === currentPage;
     if (!last) {
       result.push(current);
+      resultPages.push(currentPage);
       continue;
     }
 
@@ -607,26 +700,29 @@ const consolidarItensQuebrados = (items: CotacaoFinalItemPreco[]) => {
     const currentTemDescricao = itemTemDescricao(current);
     const currentTemNumericos = itemTemNumericos(current);
 
-    if (lastTemDescricao && !lastTemNumericos && currentTemNumericos) {
+    if (mesmaPagina && lastTemDescricao && !lastTemNumericos && currentTemNumericos) {
       result[result.length - 1] = mesclarItens(last, current);
       continue;
     }
 
-    if (lastTemNumericos && currentTemDescricao && !currentTemNumericos) {
+    if (mesmaPagina && lastTemNumericos && currentTemDescricao && !currentTemNumericos) {
       result[result.length - 1] = mesclarItens(last, current);
       continue;
     }
 
-    if (lastTemDescricao && currentTemDescricao && !lastTemNumericos && !currentTemNumericos) {
+    if (mesmaPagina && lastTemDescricao && currentTemDescricao && !lastTemNumericos && !currentTemNumericos) {
       result[result.length - 1] = mesclarItens(last, current);
       continue;
     }
 
     result.push(current);
+    resultPages.push(currentPage);
   }
 
   return result;
 };
+
+const extrairPaginaDaRow = (row: PdfRow): number => row.page ?? (row.tokens[0] as unknown as { page?: number })?.page ?? 0;
 
 const tokenNoCampo = (x: number, columns: ReturnType<typeof criarMapaColunas>) =>
   columns.find((column) => x >= column.start && x < column.end)?.key || 'nomeProduto';
@@ -660,6 +756,10 @@ const montarItem = (
   for (const token of row.tokens) {
     const key = tokenNoCampo(token.x, columns);
     if (key === 'item' || key === 'codigo' || key === 'ipi') continue;
+    if (key === 'grupo' && !detected.temGrupo) {
+      acc.nomeProduto.push(token.text);
+      continue;
+    }
     if (key === 'fabricante' && !detected.temFabricante) continue;
     if (key === 'desconto' && !detected.temDesconto) continue;
     acc[key].push(token.text);
@@ -688,6 +788,7 @@ const extrairLinhasDaTabela = (rows: PdfRow[]) => {
   const rowsBase = headerIndex >= 0 ? rows.slice(headerIndex) : rows;
   const linhas: PdfRow[] = [];
   let encontrouDado = false;
+  let ultimaPaginaDado = 0;
 
   for (const row of rowsBase) {
     if (linhaEhCabecalho(row)) {
@@ -696,17 +797,18 @@ const extrairLinhasDaTabela = (rows: PdfRow[]) => {
     }
 
     if (linhaEhRodapeOuMeta(row)) {
-      if (encontrouDado) break;
+      if (encontrouDado && ultimaPaginaDado > 0 && row.page === ultimaPaginaDado) break;
       continue;
     }
 
     if (linhaEhDado(row)) {
       encontrouDado = true;
+      ultimaPaginaDado = row.page;
       linhas.push(row);
       continue;
     }
 
-    if (encontrouDado && linhaEhPossivelContinuacao(row)) {
+    if (encontrouDado && linhaEhPossivelContinuacao(row) && (ultimaPaginaDado === 0 || row.page === ultimaPaginaDado)) {
       linhas.push(row);
     }
   }
@@ -720,6 +822,7 @@ const montarItensPorNomeProduto = (
   detected: DetectedColumns,
 ) => {
   const agrupados: CotacaoFinalItemPreco[] = [];
+  const itemPages: number[] = [];
 
   for (const row of rows) {
     if (linhaEhCabecalho(row)) continue;
@@ -729,16 +832,21 @@ const montarItensPorNomeProduto = (
 
     const possuiNomeNaColuna = linhaTemNomeProdutoNaColuna(row, columns);
     const ultimo = agrupados[agrupados.length - 1];
+    const ultimaPagina = itemPages[itemPages.length - 1] ?? 0;
+    const paginaAtual = extrairPaginaDaRow(row);
+    const paginaMudou = ultimaPagina > 0 && paginaAtual > 0 && ultimaPagina !== paginaAtual;
 
-    if (possuiNomeNaColuna || !ultimo) {
+    if (possuiNomeNaColuna || !ultimo || paginaMudou) {
       agrupados.push(item);
+      itemPages.push(paginaAtual);
       continue;
     }
 
     agrupados[agrupados.length - 1] = mesclarItens(ultimo, item);
+    itemPages[itemPages.length - 1] = itemPages[itemPages.length - 1] || paginaAtual;
   }
 
-  return consolidarItensQuebrados(agrupados)
+  return consolidarItensQuebrados(agrupados, itemPages)
     .map((item) => normalizarItemExtraido(item))
     .filter((item) => temConteudoDeItem(item));
 };
@@ -802,10 +910,12 @@ export const extrairItensCotacaoDoPdf = async (file: File) => {
   const detectedColumns = detectarColunas(relevantRows);
   const columns = criarMapaColunas(detectedColumns);
   const linhasDeDados = linhasDaTabela.filter((row) => !linhaEhCabecalho(row));
+  const itensTabularesPages = linhasDeDados.map(extrairPaginaDaRow);
   const itensTabulares = consolidarItensQuebrados(
     linhasDeDados
       .map((row) => parseLinhaTabular(row, detectedColumns.temFabricante, detectedColumns.temIpi))
       .filter(Boolean) as CotacaoFinalItemPreco[],
+    itensTabularesPages,
   );
 
   const items = montarItensPorNomeProduto(

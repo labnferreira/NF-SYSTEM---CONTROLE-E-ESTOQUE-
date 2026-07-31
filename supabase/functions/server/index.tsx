@@ -1852,12 +1852,12 @@ app.delete("/server/equipe/usuarios/:email", async (c) => {
 
     const codigo = String(usuario?.matrizCodigo || "").trim();
     const nomeKey = firstName(String(usuario?.nome || usuario?.username || ""));
-    await hubKv.delete(emailKey(email));
+    await hubKv.del(emailKey(email));
     if (codigo && nomeKey) {
       const loginMapKey = loginUserKey(codigo, nomeKey);
       const existingLogin = await hubKv.get(loginMapKey);
       if (existingLogin && normalizeEmail(String((existingLogin as any)?.email || "")) === email) {
-        await hubKv.delete(loginMapKey);
+        await hubKv.del(loginMapKey);
       }
     }
 
@@ -1895,12 +1895,12 @@ app.post("/server/equipe/usuarios/excluir", async (c) => {
 
     const codigo = String(usuario?.matrizCodigo || "").trim();
     const nomeKey = firstName(String(usuario?.nome || usuario?.username || ""));
-    await hubKv.delete(emailKey(email));
+    await hubKv.del(emailKey(email));
     if (codigo && nomeKey) {
       const loginMapKey = loginUserKey(codigo, nomeKey);
       const existingLogin = await hubKv.get(loginMapKey);
       if (existingLogin && normalizeEmail(String((existingLogin as any)?.email || "")) === email) {
-        await hubKv.delete(loginMapKey);
+        await hubKv.del(loginMapKey);
       }
     }
 
