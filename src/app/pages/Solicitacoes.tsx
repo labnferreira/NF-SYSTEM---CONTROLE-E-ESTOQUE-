@@ -12,7 +12,7 @@ interface Solicitacao {
   itens: Array<{ id: string; produto: string; codigo: string; unidade: string; quantidade: number }>;
 }
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 const fmtData = (iso: string) => {
   try {

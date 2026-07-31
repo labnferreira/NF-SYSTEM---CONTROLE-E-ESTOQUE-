@@ -22,7 +22,7 @@ if (!csvPath || !matrizSlug || !matrizCodigo) {
   process.exit(1);
 }
 
-const baseUrl = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b/financeiro`;
+const baseUrl = `https://${projectId}.supabase.co/functions/v1/server/financeiro`;
 const headers = {
   Authorization: `Bearer ${anonKey}`,
   'x-user-role': 'gestor',

@@ -61,7 +61,7 @@ describe('DashboardMatriz', () => {
     expect(screen.getByText((content) => content.includes('31,50'))).toBeInTheDocument();
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://demo-project.supabase.co/functions/v1/make-server-6f68749b/produtos',
+      'https://demo-project.supabase.co/functions/v1/server/produtos',
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: 'Bearer anon-demo-key',

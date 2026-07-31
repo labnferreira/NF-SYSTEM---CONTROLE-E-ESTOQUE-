@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 const mockCadastroApi = async (page: import('@playwright/test').Page) => {
-  const base = /\/functions\/v1\/make-server-6f68749b\//;
+  const base = /\/functions\/v1\/server\//;
   const corsHeaders = {
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'GET,POST,OPTIONS',

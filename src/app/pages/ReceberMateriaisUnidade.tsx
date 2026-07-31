@@ -36,7 +36,7 @@ type ProdutoUnidade = {
   emitente?: Emitente;
 };
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 type ModalTipo = 'leitura-codigo' | null;
 

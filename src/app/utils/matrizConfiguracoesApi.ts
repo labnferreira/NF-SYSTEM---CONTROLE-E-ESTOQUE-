@@ -1,7 +1,7 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 export type MatrizConfiguracaoResumo = {
   id: string;

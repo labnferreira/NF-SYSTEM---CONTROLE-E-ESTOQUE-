@@ -11,7 +11,7 @@ test('convite terceirizado cobre envio de e-mail, cadastro de senha e login', as
     expiresAt: '2026-06-27T10:00:00.000Z',
   };
 
-  await context.route(/\/functions\/v1\/make-server-6f68749b\/.*/, async (route) => {
+  await context.route(/\/functions\/v1\/server\/.*/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();

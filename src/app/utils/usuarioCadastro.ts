@@ -1,7 +1,7 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { ADMIN_USERS } from '../data/authUsers';
 
-export const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+export const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 export type CadastroForm = {
   nome: string;

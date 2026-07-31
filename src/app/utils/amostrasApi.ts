@@ -52,7 +52,7 @@ export type AmostrasSampleBatchCreate = {
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b/amostras`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server/amostras`;
 
 const buildUrl = (path: string, query?: Record<string, string | number | undefined>) => {
   const p = String(path || '').startsWith('/') ? path : `/${path}`;

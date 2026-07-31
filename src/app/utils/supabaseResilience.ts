@@ -1,7 +1,7 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
 
-export const SUPABASE_FUNCTIONS_BASE_URL = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+export const SUPABASE_FUNCTIONS_BASE_URL = `https://${projectId}.supabase.co/functions/v1/server`;
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 

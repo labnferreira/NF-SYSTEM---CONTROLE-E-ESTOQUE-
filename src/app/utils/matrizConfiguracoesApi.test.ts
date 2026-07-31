@@ -45,7 +45,7 @@ describe('matrizConfiguracoesApi', () => {
 
     expect(result.nome).toBe('Laboratório NF');
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://sqeeplhawcucvtyjrdew.supabase.co/functions/v1/make-server-6f68749b/matriz/me',
+      'https://sqeeplhawcucvtyjrdew.supabase.co/functions/v1/server/matriz/me',
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: expect.stringContaining('Bearer '),
@@ -107,7 +107,7 @@ describe('matrizConfiguracoesApi', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://sqeeplhawcucvtyjrdew.supabase.co/functions/v1/make-server-6f68749b/matriz/me',
+      'https://sqeeplhawcucvtyjrdew.supabase.co/functions/v1/server/matriz/me',
       expect.objectContaining({
         method: 'PUT',
         headers: expect.objectContaining({

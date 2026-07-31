@@ -18,7 +18,7 @@ export type UnidadeResumo = {
   createdAt?: string;
 };
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 const parseJson = async (res: Response) => res.json().catch(() => ({}));
 

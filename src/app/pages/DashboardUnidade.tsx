@@ -37,7 +37,7 @@ export default function DashboardUnidade() {
   const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+  const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
   useEffect(() => {
     if (!slugAtual) return;

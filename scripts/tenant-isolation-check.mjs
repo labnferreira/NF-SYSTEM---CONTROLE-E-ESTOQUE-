@@ -2,7 +2,7 @@ import process from 'node:process'
 
 const API_BASE =
   process.env.API_BASE ||
-  `https://${process.env.SUPABASE_HUB_PROJECT_REF || 'vkcwymnhndhtkdbjztwu'}.supabase.co/functions/v1/make-server-6f68749b`
+  `https://${process.env.SUPABASE_HUB_PROJECT_REF || 'vkcwymnhndhtkdbjztwu'}.supabase.co/functions/v1/server`
 
 const HUB_ANON_KEY =
   process.env.SUPABASE_ANON_KEY ||

@@ -121,7 +121,7 @@ function Invoke-FinanceiroApi {
     "x-matriz-codigo" = $MatrizCodigo
   }
 
-  $uri = "https://$ProjectId.supabase.co/functions/v1/make-server-6f68749b/financeiro$Path"
+  $uri = "https://$ProjectId.supabase.co/functions/v1/server/financeiro$Path"
   if ($null -eq $Body) {
     return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers
   }

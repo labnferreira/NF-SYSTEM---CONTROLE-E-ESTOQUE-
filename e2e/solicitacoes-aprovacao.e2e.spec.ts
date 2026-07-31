@@ -3,7 +3,7 @@ import { loginGestor } from './_helpers';
 
 test('gestor: aprova e envia solicitação pendente @critical', async ({ page }) => {
   const unidadeSlug = 'jatoba';
-  const base = /\/functions\/v1\/make-server-6f68749b\//;
+  const base = /\/functions\/v1\/server\//;
 
   const state = {
     solicitacoes: [] as any[],

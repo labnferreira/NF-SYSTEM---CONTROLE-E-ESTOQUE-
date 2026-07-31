@@ -61,7 +61,7 @@ export type EquipeUsuarioResumo = {
   };
 };
 
-const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 export const MATRIZ_UNIDADE_VALUE = '__matriz__';
 
 const parseBody = async (res: Response) => {

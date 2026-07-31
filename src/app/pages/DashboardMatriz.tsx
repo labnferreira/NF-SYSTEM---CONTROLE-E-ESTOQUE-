@@ -9,7 +9,7 @@ import { calcularTotalItemConsolidado } from '../utils/conteudo';
 export default function DashboardMatriz() {
   const navigate = useNavigate();
 
-  const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-6f68749b`;
+  const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
   const [produtos, setProdutos] = useState<any[]>([]);
 

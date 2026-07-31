@@ -60,7 +60,7 @@ app.use(
 app.options("*", (c) => c.text("", 204));
 
 // ── Health ────────────────────────────────────────────────────────────────────
-app.get("/make-server-6f68749b/health", (c) => {
+app.get("/server/health", (c) => {
   return c.json({ status: "ok" });
 });
 
@@ -1110,7 +1110,7 @@ const createMatrizWithGestor = async (input: {
   return { matriz, usuario };
 };
 
-app.get("/make-server-6f68749b/usuarios/check-email", async (c) => {
+app.get("/server/usuarios/check-email", async (c) => {
   try {
     const email = normalizeEmail(c.req.query("email") || "");
     if (!email || !isValidEmail(email)) return c.json({ exists: false });
@@ -1121,7 +1121,7 @@ app.get("/make-server-6f68749b/usuarios/check-email", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/usuarios/register", async (c) => {
+app.post("/server/usuarios/register", async (c) => {
   try {
     const body = await c.req.json();
     const nome = String(body?.nome || "").trim();
@@ -1150,7 +1150,7 @@ app.post("/make-server-6f68749b/usuarios/register", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/usuarios/login", async (c) => {
+app.post("/server/usuarios/login", async (c) => {
   try {
     const body = await c.req.json();
     const login = String(body?.login || "").trim();
@@ -1223,7 +1223,7 @@ app.post("/make-server-6f68749b/usuarios/login", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/admin/matrizes", async (c) => {
+app.get("/server/admin/matrizes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['admin']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1235,7 +1235,7 @@ app.get("/make-server-6f68749b/admin/matrizes", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/admin/matrizes", async (c) => {
+app.post("/server/admin/matrizes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['admin']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1263,7 +1263,7 @@ app.post("/make-server-6f68749b/admin/matrizes", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/matriz/me", async (c) => {
+app.get("/server/matriz/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1296,7 +1296,7 @@ app.get("/make-server-6f68749b/matriz/me", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/matriz/contexto", async (c) => {
+app.get("/server/matriz/contexto", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'tecnico', 'recepcao', 'auditoria', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1321,7 +1321,7 @@ app.get("/make-server-6f68749b/matriz/contexto", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/matriz/me", async (c) => {
+app.put("/server/matriz/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1442,7 +1442,7 @@ app.put("/make-server-6f68749b/matriz/me", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/admin/laboratorio-convites", async (c) => {
+app.post("/server/admin/laboratorio-convites", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['admin']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1482,7 +1482,7 @@ app.post("/make-server-6f68749b/admin/laboratorio-convites", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/laboratorio-convites/:token", async (c) => {
+app.get("/server/laboratorio-convites/:token", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -1505,7 +1505,7 @@ app.get("/make-server-6f68749b/laboratorio-convites/:token", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/laboratorio-convites/:token/concluir", async (c) => {
+app.post("/server/laboratorio-convites/:token/concluir", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -1546,7 +1546,7 @@ app.post("/make-server-6f68749b/laboratorio-convites/:token/concluir", async (c)
   }
 });
 
-app.post("/make-server-6f68749b/equipe/convites-terceirizados", async (c) => {
+app.post("/server/equipe/convites-terceirizados", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1647,7 +1647,7 @@ app.post("/make-server-6f68749b/equipe/convites-terceirizados", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/usuarios/minha-senha", async (c) => {
+app.put("/server/usuarios/minha-senha", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["admin", "gestor", "auditoria", "tecnico", "recepcao", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1681,7 +1681,7 @@ app.put("/make-server-6f68749b/usuarios/minha-senha", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/equipe/usuarios", async (c) => {
+app.get("/server/equipe/usuarios", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1715,7 +1715,7 @@ app.get("/make-server-6f68749b/equipe/usuarios", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/equipe/usuarios/:email/permissoes/estoque", async (c) => {
+app.put("/server/equipe/usuarios/:email/permissoes/estoque", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1774,7 +1774,7 @@ app.put("/make-server-6f68749b/equipe/usuarios/:email/permissoes/estoque", async
   }
 });
 
-app.put("/make-server-6f68749b/equipe/usuarios/:email/permissoes", async (c) => {
+app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1827,7 +1827,7 @@ app.put("/make-server-6f68749b/equipe/usuarios/:email/permissoes", async (c) => 
   }
 });
 
-app.delete("/make-server-6f68749b/equipe/usuarios/:email", async (c) => {
+app.delete("/server/equipe/usuarios/:email", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1870,7 +1870,7 @@ app.delete("/make-server-6f68749b/equipe/usuarios/:email", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/equipe/usuarios/excluir", async (c) => {
+app.post("/server/equipe/usuarios/excluir", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -1913,7 +1913,7 @@ app.post("/make-server-6f68749b/equipe/usuarios/excluir", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/equipe/convites-terceirizados/:token", async (c) => {
+app.get("/server/equipe/convites-terceirizados/:token", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -1939,7 +1939,7 @@ app.get("/make-server-6f68749b/equipe/convites-terceirizados/:token", async (c) 
   }
 });
 
-app.post("/make-server-6f68749b/equipe/convites-terceirizados/:token/concluir", async (c) => {
+app.post("/server/equipe/convites-terceirizados/:token/concluir", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -2037,7 +2037,7 @@ app.post("/make-server-6f68749b/equipe/convites-terceirizados/:token/concluir", 
   }
 });
 
-app.post("/make-server-6f68749b/admin/matrizes/:slug/reset-password-temp", async (c) => {
+app.post("/server/admin/matrizes/:slug/reset-password-temp", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["admin"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2082,7 +2082,7 @@ app.post("/make-server-6f68749b/admin/matrizes/:slug/reset-password-temp", async
   }
 });
 
-app.post("/make-server-6f68749b/admin/matrizes/:slug/reset-password-link", async (c) => {
+app.post("/server/admin/matrizes/:slug/reset-password-link", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["admin"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2176,7 +2176,7 @@ app.post("/make-server-6f68749b/admin/matrizes/:slug/reset-password-link", async
   }
 });
 
-app.post("/make-server-6f68749b/usuarios/forgot-password-link", async (c) => {
+app.post("/server/usuarios/forgot-password-link", async (c) => {
   try {
     const body = await c.req.json();
     const codigo = String(body?.login || "").trim();
@@ -2282,7 +2282,7 @@ app.post("/make-server-6f68749b/usuarios/forgot-password-link", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/gestor-reset-senha/:token", async (c) => {
+app.get("/server/gestor-reset-senha/:token", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -2309,7 +2309,7 @@ app.get("/make-server-6f68749b/gestor-reset-senha/:token", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/gestor-reset-senha/:token/concluir", async (c) => {
+app.post("/server/gestor-reset-senha/:token/concluir", async (c) => {
   try {
     const token = String(c.req.param("token") || "").trim();
     if (!token) return c.json({ error: "Convite inválido." }, 400);
@@ -2370,7 +2370,7 @@ app.post("/make-server-6f68749b/gestor-reset-senha/:token/concluir", async (c) =
   }
 });
 
-app.delete("/make-server-6f68749b/admin/matrizes/:slug", async (c) => {
+app.delete("/server/admin/matrizes/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['admin']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2450,7 +2450,7 @@ const getAmostrasActorContext = async (actor: any, store: KvStore) => {
   };
 };
 
-app.get("/make-server-6f68749b/amostras/me", async (c) => {
+app.get("/server/amostras/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2479,7 +2479,7 @@ app.get("/make-server-6f68749b/amostras/me", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/amostras/units", async (c) => {
+app.get("/server/amostras/units", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2504,7 +2504,7 @@ app.get("/make-server-6f68749b/amostras/units", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/amostras/users", async (c) => {
+app.get("/server/amostras/users", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2538,7 +2538,7 @@ app.get("/make-server-6f68749b/amostras/users", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/amostras/samples/send-dates", async (c) => {
+app.get("/server/amostras/samples/send-dates", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2564,7 +2564,7 @@ app.get("/make-server-6f68749b/amostras/samples/send-dates", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/amostras/samples/events", async (c) => {
+app.get("/server/amostras/samples/events", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2599,7 +2599,7 @@ app.get("/make-server-6f68749b/amostras/samples/events", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/amostras/samples/discrepancies", async (c) => {
+app.get("/server/amostras/samples/discrepancies", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2647,7 +2647,7 @@ app.get("/make-server-6f68749b/amostras/samples/discrepancies", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/amostras/samples/batch", async (c) => {
+app.post("/server/amostras/samples/batch", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -2697,7 +2697,7 @@ app.post("/make-server-6f68749b/amostras/samples/batch", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/amostras/samples", async (c) => {
+app.delete("/server/amostras/samples", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "unidade"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3272,7 +3272,7 @@ const proxyFinanceiroIngest = async (path: string, req: Request) => {
   return { ok: res.ok, status: res.status, text };
 };
 
-app.get("/make-server-6f68749b/financeiro/catalogs", async (c) => {
+app.get("/server/financeiro/catalogs", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3285,7 +3285,7 @@ app.get("/make-server-6f68749b/financeiro/catalogs", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/financeiro/catalogs", async (c) => {
+app.put("/server/financeiro/catalogs", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3299,7 +3299,7 @@ app.put("/make-server-6f68749b/financeiro/catalogs", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/financeiro/expenses", async (c) => {
+app.get("/server/financeiro/expenses", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3316,7 +3316,7 @@ app.get("/make-server-6f68749b/financeiro/expenses", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/financeiro/expenses", async (c) => {
+app.post("/server/financeiro/expenses", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3363,7 +3363,7 @@ app.post("/make-server-6f68749b/financeiro/expenses", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/financeiro/expenses/:id", async (c) => {
+app.delete("/server/financeiro/expenses/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3378,7 +3378,7 @@ app.delete("/make-server-6f68749b/financeiro/expenses/:id", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/financeiro/expenses/:id", async (c) => {
+app.put("/server/financeiro/expenses/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3412,7 +3412,7 @@ app.put("/make-server-6f68749b/financeiro/expenses/:id", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/financeiro/import-rules", async (c) => {
+app.get("/server/financeiro/import-rules", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3426,7 +3426,7 @@ app.get("/make-server-6f68749b/financeiro/import-rules", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/financeiro/import-rules", async (c) => {
+app.post("/server/financeiro/import-rules", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3450,7 +3450,7 @@ app.post("/make-server-6f68749b/financeiro/import-rules", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/financeiro/import-rules/:id", async (c) => {
+app.put("/server/financeiro/import-rules/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3476,7 +3476,7 @@ app.put("/make-server-6f68749b/financeiro/import-rules/:id", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/financeiro/import-rules/:id", async (c) => {
+app.delete("/server/financeiro/import-rules/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3491,7 +3491,7 @@ app.delete("/make-server-6f68749b/financeiro/import-rules/:id", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/financeiro/ingest/text", async (c) => {
+app.post("/server/financeiro/ingest/text", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3518,7 +3518,7 @@ app.post("/make-server-6f68749b/financeiro/ingest/text", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/financeiro/ingest/pdf", async (c) => {
+app.post("/server/financeiro/ingest/pdf", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3535,7 +3535,7 @@ app.post("/make-server-6f68749b/financeiro/ingest/pdf", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/financeiro/ingest/image", async (c) => {
+app.post("/server/financeiro/ingest/image", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3576,7 +3576,7 @@ app.post("/make-server-6f68749b/financeiro/ingest/image", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/unidades", async (c) => {
+app.get("/server/unidades", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3589,7 +3589,7 @@ app.get("/make-server-6f68749b/unidades", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/unidades/:slug", async (c) => {
+app.get("/server/unidades/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = normalizeSlug(c.req.param("slug"));
   if (!slug) return c.json({ error: "Slug inválido." }, 400);
@@ -3607,7 +3607,7 @@ app.get("/make-server-6f68749b/unidades/:slug", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/unidades/:slug", async (c) => {
+app.put("/server/unidades/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3644,7 +3644,7 @@ app.put("/make-server-6f68749b/unidades/:slug", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/unidades/:slug", async (c) => {
+app.delete("/server/unidades/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3698,7 +3698,7 @@ app.delete("/make-server-6f68749b/unidades/:slug", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/unidades", async (c) => {
+app.post("/server/unidades", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3745,7 +3745,7 @@ app.post("/make-server-6f68749b/unidades", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/unidades/:slug/usuarios", async (c) => {
+app.post("/server/unidades/:slug/usuarios", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor"]);
   if (!auth.ok) return deny(c, auth.reason);
@@ -3841,7 +3841,7 @@ const mapCategoriaOFF = (tags: string[]) => {
 //   3. Tenta Open Food Facts
 //   4. Retorna dados encontrados ou not_found
 // ─────────────────────────────────────────────────────────────────────────────
-app.get("/make-server-6f68749b/barcode/lookup", async (c) => {
+app.get("/server/barcode/lookup", async (c) => {
   const code = (c.req.query("code") ?? "").trim().replace(/\D/g, "");
 
   if (code.length < 8) {
@@ -3929,7 +3929,7 @@ app.get("/make-server-6f68749b/barcode/lookup", async (c) => {
 
 // ── POST /barcode/salvar ──────────────────────────────────────────────────────
 // Salva um produto identificado manualmente no cache para futuras leituras.
-app.post("/make-server-6f68749b/barcode/salvar", async (c) => {
+app.post("/server/barcode/salvar", async (c) => {
   try {
     const body = await c.req.json();
     const code = (body?.code ?? "").trim().replace(/\D/g, "");
@@ -3953,7 +3953,7 @@ app.post("/make-server-6f68749b/barcode/salvar", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/nfe/xml-por-chave", async (c) => {
+app.post("/server/nfe/xml-por-chave", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   if (!actor) return deny(c, "missing_principal");
   if (!(await canManageStock(actor))) return deny(c, "stock_permission_required");
@@ -3980,7 +3980,7 @@ app.post("/make-server-6f68749b/nfe/xml-por-chave", async (c) => {
 
 // ── GET /produtos ─────────────────────────────────────────────────────────────
 // Lista todos os produtos cadastrados no estoque central
-app.get("/make-server-6f68749b/produtos", async (c) => {
+app.get("/server/produtos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4005,7 +4005,7 @@ app.get("/make-server-6f68749b/produtos", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/catalogo", async (c) => {
+app.get("/server/catalogo", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4044,7 +4044,7 @@ app.get("/make-server-6f68749b/catalogo", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/estoque-configuracoes/:slug", async (c) => {
+app.get("/server/estoque-configuracoes/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4070,7 +4070,7 @@ app.get("/make-server-6f68749b/estoque-configuracoes/:slug", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/estoque-configuracoes", async (c) => {
+app.get("/server/estoque-configuracoes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4095,7 +4095,7 @@ app.get("/make-server-6f68749b/estoque-configuracoes", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/estoque-configuracoes", async (c) => {
+app.put("/server/estoque-configuracoes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4168,7 +4168,7 @@ app.put("/make-server-6f68749b/estoque-configuracoes", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/estoque-configuracoes/:slug", async (c) => {
+app.put("/server/estoque-configuracoes/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4201,7 +4201,7 @@ app.put("/make-server-6f68749b/estoque-configuracoes/:slug", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/cotacao/fornecedores", async (c) => {
+app.get("/server/cotacao/fornecedores", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4221,7 +4221,7 @@ app.get("/make-server-6f68749b/cotacao/fornecedores", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/cotacao/fornecedores", async (c) => {
+app.post("/server/cotacao/fornecedores", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4264,7 +4264,7 @@ app.post("/make-server-6f68749b/cotacao/fornecedores", async (c) => {
   }
 });
 
-app.put("/make-server-6f68749b/cotacao/fornecedores/:id", async (c) => {
+app.put("/server/cotacao/fornecedores/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4320,7 +4320,7 @@ app.put("/make-server-6f68749b/cotacao/fornecedores/:id", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/cotacao/fornecedores/:id", async (c) => {
+app.delete("/server/cotacao/fornecedores/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4354,7 +4354,7 @@ app.delete("/make-server-6f68749b/cotacao/fornecedores/:id", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/estoque/pedidos-pendentes/notificar-falta", async (c) => {
+app.post("/server/estoque/pedidos-pendentes/notificar-falta", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4433,7 +4433,7 @@ app.post("/make-server-6f68749b/estoque/pedidos-pendentes/notificar-falta", asyn
   }
 });
 
-app.get("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => {
+app.get("/server/cotacao/especificacoes/subgrupos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4453,7 +4453,7 @@ app.get("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => {
+app.post("/server/cotacao/especificacoes/subgrupos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4494,7 +4494,7 @@ app.post("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => 
   }
 });
 
-app.put("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => {
+app.put("/server/cotacao/especificacoes/subgrupos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4527,7 +4527,7 @@ app.put("/make-server-6f68749b/cotacao/especificacoes/subgrupos", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/cotacao/pdfs/numeracao/reservar", async (c) => {
+app.post("/server/cotacao/pdfs/numeracao/reservar", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4563,7 +4563,7 @@ app.post("/make-server-6f68749b/cotacao/pdfs/numeracao/reservar", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/cotacao/final/extrair-itens", async (c) => {
+app.post("/server/cotacao/final/extrair-itens", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4585,7 +4585,7 @@ app.post("/make-server-6f68749b/cotacao/final/extrair-itens", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/estoque-historico", async (c) => {
+app.get("/server/estoque-historico", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4600,7 +4600,7 @@ app.get("/make-server-6f68749b/estoque-historico", async (c) => {
 
 // ── POST /produtos ────────────────────────────────────────────────────────────
 // Cria ou atualiza um produto pelo id
-app.post("/make-server-6f68749b/produtos", async (c) => {
+app.post("/server/produtos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4621,7 +4621,7 @@ app.post("/make-server-6f68749b/produtos", async (c) => {
 
 // ── POST /produtos/lote ───────────────────────────────────────────────────────
 // Salva múltiplos produtos de uma vez usando mset
-app.post("/make-server-6f68749b/produtos/lote", async (c) => {
+app.post("/server/produtos/lote", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4648,7 +4648,7 @@ app.post("/make-server-6f68749b/produtos/lote", async (c) => {
   }
 });
 
-app.delete("/make-server-6f68749b/produtos", async (c) => {
+app.delete("/server/produtos", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4666,7 +4666,7 @@ app.delete("/make-server-6f68749b/produtos", async (c) => {
 
 // ── GET /estoque-unidade/:slug ────────────────────────────────────────────────
 // Lista todos os produtos do estoque de uma unidade específica
-app.get("/make-server-6f68749b/estoque-unidade/:slug", async (c) => {
+app.get("/server/estoque-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
   if (actor?.role !== 'gestor') {
@@ -4692,7 +4692,7 @@ app.get("/make-server-6f68749b/estoque-unidade/:slug", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/estoque-unidade/:slug/historico", async (c) => {
+app.get("/server/estoque-unidade/:slug/historico", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
   if (actor?.role !== 'gestor') {
@@ -4710,7 +4710,7 @@ app.get("/make-server-6f68749b/estoque-unidade/:slug/historico", async (c) => {
 
 // ── POST /estoque-unidade/:slug ───────────────────────────────────────────────
 // Salva um produto no estoque de uma unidade
-app.post("/make-server-6f68749b/estoque-unidade/:slug", async (c) => {
+app.post("/server/estoque-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
   if (actor?.role !== 'gestor') {
@@ -4735,7 +4735,7 @@ app.post("/make-server-6f68749b/estoque-unidade/:slug", async (c) => {
 
 // ── POST /estoque-unidade/:slug/lote ──────────────────────────────────────────
 // Salva múltiplos produtos no estoque de uma unidade
-app.post("/make-server-6f68749b/estoque-unidade/:slug/lote", async (c) => {
+app.post("/server/estoque-unidade/:slug/lote", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
   if (actor?.role !== 'gestor') {
@@ -4771,7 +4771,7 @@ app.post("/make-server-6f68749b/estoque-unidade/:slug/lote", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/solicitacoes", async (c) => {
+app.get("/server/solicitacoes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4792,7 +4792,7 @@ app.get("/make-server-6f68749b/solicitacoes", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/solicitacoes/:id", async (c) => {
+app.get("/server/solicitacoes/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4811,7 +4811,7 @@ app.get("/make-server-6f68749b/solicitacoes/:id", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/solicitacoes/:slug", async (c) => {
+app.post("/server/solicitacoes/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   try {
     const store = await getTenantKvForActor(actor);
@@ -4888,7 +4888,7 @@ app.post("/make-server-6f68749b/solicitacoes/:slug", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/solicitacoes/:id/status", async (c) => {
+app.post("/server/solicitacoes/:id/status", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -4922,7 +4922,7 @@ app.post("/make-server-6f68749b/solicitacoes/:id/status", async (c) => {
   }
 });
 
-app.get("/make-server-6f68749b/solicitacoes-unidade/:slug", async (c) => {
+app.get("/server/solicitacoes-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
   if (actor?.role !== 'gestor') {
@@ -4946,7 +4946,7 @@ app.get("/make-server-6f68749b/solicitacoes-unidade/:slug", async (c) => {
   }
 });
 
-app.post("/make-server-6f68749b/solicitacoes/:id/enviar", async (c) => {
+app.post("/server/solicitacoes/:id/enviar", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor']);
   if (!auth.ok) return deny(c, auth.reason);
@@ -5041,7 +5041,7 @@ app.post("/make-server-6f68749b/solicitacoes/:id/enviar", async (c) => {
 });
 
 // ── DELETE /produtos/:id ──────────────────────────────────────────────────────
-app.delete("/make-server-6f68749b/produtos/:id", async (c) => {
+app.delete("/server/produtos/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
