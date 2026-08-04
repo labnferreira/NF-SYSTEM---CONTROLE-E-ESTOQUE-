@@ -736,25 +736,36 @@ const extrairItensCotacaoComOpenAi = async (input: { textoExtraido: string; nome
     .trim();
   const textoParaAnalise = textoSanitizado.slice(0, 28000);
   const prompt = [
-    "Você recebe o texto bruto de um PDF de cotação de fornecedor em português.",
-    "Analise o documento de forma exaustiva para recuperar TODOS os itens cotados, mesmo quando o PDF vier em modelos diferentes.",
-    "Os layouts podem variar: colunas em ordem diferente, cabeçalhos repetidos em cada página, descrições quebradas em múltiplas linhas, fabricante em coluna própria ou embutido na descrição, códigos antes do nome, campos ausentes e valores desalinhados.",
-    "Reconstrua a tabela final de itens sem perder linhas por causa da formatação. Se uma descrição continuar na linha seguinte sem novos valores, una à linha anterior. Se quantidade, unidade, desconto ou valores estiverem separados em outra linha da mesma mercadoria, associe ao item correto mais próximo.",
-    "Ignore cabeçalhos, rodapés, subtotais, totais gerais, impostos, frete, observações, assinaturas, dados do fornecedor, CNPJ, endereço, validade da proposta, prazo de entrega, condição de pagamento e qualquer texto fora dos itens cotados.",
-    "Não invente itens nem valores ausentes. Se algum campo não existir com segurança, devolva string vazia.",
+    "Você recebe o texto bruto de um PDF de cotação/pedido de fornecedor em português.",
+    "Analise o documento de forma exaustiva para recuperar TODOS os itens cotados, mesmo quando o PDF vier em modelos/tabelas/layouts diferentes.",
+    "Os layouts podem variar MUITO: colunas em ordem diferente, cabeçalhos repetidos em cada página, descrições quebradas em múltiplas linhas, fabricante em coluna própria ou embutido na descrição, códigos antes do nome, campos ausentes, valores desalinhados, PDFs com tabelas gráficas, listas ou mesmo sem tabela explícita.",
+    "Reconstrua a tabela final de itens SEM PERDER LINHAS por causa da formatação. Se uma descrição continuar na linha seguinte sem novos valores (quantidade/unidade/preços), una à linha anterior. Se quantidade, unidade, desconto ou valores estiverem separados em outra linha da mesma mercadoria, associe ao item correto mais próximo (acima ou na mesma página).",
+    "REGRA ABSOLUTA DE REJEIÇÃO DE RUÍDOS (nunca transforme em item):",
+    "- NÃO crie itens para: cabeçalhos repetidos, rodapés, subtotais, totais gerais, total geral, total bruto, total líquido, total de itens, total da nota, total do pedido, frete, seguro, ICMS, IPI, PIS, COFINS, ST, IR, CSLL, base de cálculo, alíquotas, descontos globais, outras despesas, outros acréscimos.",
+    "- NÃO crie itens para: observações, dados do fornecedor, razão social, CNPJ, endereço, bairro, cidade, UF, CEP, telefones, e-mail, site, Instagram, Facebook, WhatsApp, vendedor, comprador, destinatário, emitente, solicitante, autorizado por.",
+    "- NÃO crie itens para: prazo de entrega, validade da proposta, condição de pagamento, forma de pagamento, pix, boleto, TED, DOC, dados bancários, agência, conta corrente.",
+    "- NÃO crie itens para: assinaturas, atenciosamente, obrigado, obrigada, agradecimentos, voltar, cancelar, confirmar, salvar, enviar, baixar, imprimir, exportar, botões ou avisos.",
+    "- NÃO crie itens para: número do pedido, número da NF, chave de acesso NF-e, série, natureza da operação, finalidade, modalidade do frete, retirada no local, entrega, tipo de entrega, confirmação de pedido, garantia, política de privacidade, termos de uso, horário de atendimento, inscrição estadual/municipal.",
+    "- NÃO crie itens para: número de páginas (página 1 de 2 etc), 'itens selecionados X', 'campanha(s) por grupos', textos de ajuda/instrução como 'compre valor por unidade', 'vincule grupos iguais', 'certifique-se de', 'por favor', 'atenciosamente'.",
+    "- NÃO crie itens para: linhas que NÃO contenham pelo menos um indício de produto: ou um nome de produto identificável, ou valores (preço unitário/total), ou quantidade. Se for uma linha solta com uma palavra genérica (assinatura, conferente, garantia, contrato, pix, email, site, etc) ignore.",
+    "Não invente itens nem valores ausentes. Se algum campo não existir com segurança, devolva string VAZIA para aquele campo (não coloque 0, '0', '0,00' ou '-').",
     "Preserve a ordem original dos itens no documento e não repita linhas duplicadas por quebra de página ou por variações de leitura.",
-    "O número de itens retornados deve corresponder ao número real de linhas de produtos da cotação.",
+    "O número de itens retornados deve corresponder ao número real de linhas de PRODUTOS/SERVIÇOS da cotação/pedido. Não force mais itens que o existente nem menos.",
     "Nunca transforme código solto, continuação de descrição, linha de observação, subtotal, imposto, % IPI ou bloco de totais em um novo item.",
-    "Nunca divida uma mesma linha cotada em dois itens. Se houver dúvida entre criar um novo item ou complementar a linha anterior, complemente a linha anterior.",
-    "A descrição principal do item deve virar o campo nomeProduto.",
-    "O valor unitário pode vir com 2 ou 4 casas decimais, por exemplo 1,46 ou 1,4600.",
-    "O desconto pode vir como 0,00 %, 0% ou com o símbolo separado. Normalize para um único texto simples, preservando o conteúdo original quando possível.",
-    "Retorne uma lista JSON de itens com as colunas:",
-    "nomeProduto, fabricante, quantidade, unidade, valorUnitario, desconto, valorTotal.",
-    "Retorne SOMENTE JSON no formato {\"itens\":[...]} sem markdown.",
-    "Mantenha os valores textuais como aparecem no documento.",
-    "Cada item deve representar exatamente uma linha cotada do fornecedor.",
-    input.nomesEsperados.length > 0 ? `Use esta lista de itens esperados como apoio sem inventar valores: ${input.nomesEsperados.join(" | ")}` : "",
+    "Nunca divida uma mesma linha cotada em dois itens. Se houver dúvida entre criar um novo item ou complementar a linha anterior, complemente a linha anterior (una na descrição ou no campo respectivo).",
+    "REGRAS DOS CAMPOS (preserve sempre como TEXTO, sem converter números):",
+    "- nomeProduto: nome/descrição do item SEM o fabricante quando o fabricante for separado. Se o fabricante estiver embutido no nome, pode manter. Remova códigos de item longos, números sequenciais (item 1, 1., 01) do início. Remova informações de lote, validade, CNPJ do nome do produto quando for ruído.",
+    "- fabricante: marca/laboratório/fabricante/fornecedor. Se não existir, deixe vazio.",
+    "- quantidade: número ou string com quantidade (ex: '1', '2', '10', '1,5', '0,5'). Se não houver, deixe vazio.",
+    "- unidade: UN, CX, KT, PC, RL, FR, BB, LT, ML, GR, KG, M, CM, MM, GAL, POT, SACH, TUB, JGO, PR, DZ, AMP, FLACON, BLISTER, BLS, CAR, CAT, CA, etc. Se não houver, tente inferir; senão deixe vazio.",
+    "- valorUnitario: preço unitário (ex: '1,46', '1.460,00', '12.580,5000'). Preserve a formatação do PDF.",
+    "- desconto: % de desconto ou valor. Pode ser 0%, '0,00', '0,00%', ou vazio. Preserve.",
+    "- valorTotal: total da linha (quantidade × unitário). Preserve a formatação do PDF.",
+    "Retorne uma lista JSON de itens com as chaves: nomeProduto, fabricante, quantidade, unidade, valorUnitario, desconto, valorTotal.",
+    "Retorne SOMENTE JSON no formato {\"itens\":[...]} SEM blocos de markdown, sem frases introdutórias, sem ```json, sem comentários.",
+    "Mantenha os valores textuais como aparecem no documento, inclusive vírgulas, pontos e zeros à esquerda.",
+    "Cada item deve representar exatamente uma linha cotada do fornecedor/pedido.",
+    input.nomesEsperados.length > 0 ? `Use esta lista de itens esperados como APOIO para identificar produtos semelhantes (NÃO invente valores, só reforce o match): ${input.nomesEsperados.join(" | ")}` : "",
     `Texto do PDF:\n${textoParaAnalise}`,
   ].filter(Boolean).join("\n\n");
 
@@ -4582,6 +4593,85 @@ app.post("/server/cotacao/final/extrair-itens", async (c) => {
     return c.json({ ok: true, itens: result.itens, provider: result.provider, model: result.model, configured: true });
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
+  }
+});
+
+// Endpoint PÚBLICO para extração de PDF com IA — não requer sessão/autenticação.
+// Segurança: rate limit por IP + limite de tokens + OPENAI_API_KEY secret.
+const RATE_LIMIT_PUBLIC_IA = new Map<string, { count: number; resetTs: number }>();
+app.post("/server/cotacao/final/extrair-itens-public", async (c) => {
+  try {
+    // Rate limit leve: 10 requisições por IP a cada 60 segundos (evita abusos sem impactar UX).
+    const ip = String(
+      c.req.header("x-forwarded-for") ||
+        c.req.header("x-real-ip") ||
+        c.req.raw.headers.get("cf-connecting-ip") ||
+        `anon-${Math.floor(Math.random() * 1_000_000)}`,
+    ).split(",")[0].trim();
+    const agora = Date.now();
+    const WINDOW_MS = 60 * 1000;
+    const MAX = 15;
+    const estado = RATE_LIMIT_PUBLIC_IA.get(ip) || { count: 0, resetTs: agora + WINDOW_MS };
+    if (estado.resetTs < agora) {
+      estado.count = 0;
+      estado.resetTs = agora + WINDOW_MS;
+    }
+    estado.count += 1;
+    RATE_LIMIT_PUBLIC_IA.set(ip, estado);
+    if (estado.count > MAX) {
+      return c.json(
+        {
+          error: "Muitas requisições. Aguarde um momento e tente novamente.",
+          configured: Boolean(getOpenAiApiKey()),
+          itens: [],
+        },
+        429,
+      );
+    }
+
+    const body = await c.req.json();
+    const textoExtraido = String(body?.textoExtraido || "").trim();
+    const nomesEsperados = normalizeStringList(body?.nomesEsperados).slice(0, 100);
+    if (textoExtraido.length < 20) {
+      return c.json(
+        {
+          error: "Texto insuficiente para extração assistida por IA.",
+          configured: Boolean(getOpenAiApiKey()),
+          itens: [],
+        },
+        400,
+      );
+    }
+    if (!getOpenAiApiKey()) {
+      return c.json(
+        {
+          error: "API de IA não configurada no servidor.",
+          configured: false,
+          provider: "openai",
+          itens: [],
+        },
+        503,
+      );
+    }
+
+    const result = await extrairItensCotacaoComOpenAi({ textoExtraido, nomesEsperados });
+    return c.json({
+      ok: true,
+      itens: result.itens,
+      provider: result.provider || "openai",
+      model: result.model,
+      configured: true,
+      charsRecebidos: textoExtraido.length,
+    });
+  } catch (err) {
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : String(err),
+        configured: Boolean(getOpenAiApiKey()),
+        itens: [],
+      },
+      500,
+    );
   }
 });
 

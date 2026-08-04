@@ -238,6 +238,7 @@ export default function CotacaoFinal() {
   const [finalizacaoPendente, setFinalizacaoPendente] = useState<{ slotId: number; nome: string } | null>(null);
   const [grupoComboBoxAbertoKey, setGrupoComboBoxAbertoKey] = useState<string | null>(null);
   const [grupoComboBoxFiltro, setGrupoComboBoxFiltro] = useState<Record<string, string>>({});
+  const [metodoExtracaoAtual, setMetodoExtracaoAtual] = useState<string | null>(null);
 
   const carregarCotacoesDisponiveis = () => {
     setCotacoesDisponiveis(listarCotacaoPdfBiblioteca());
@@ -351,6 +352,7 @@ export default function CotacaoFinal() {
       setErro(null);
       setFeedback(null);
       setPdfTabelaAtivoId(slotId);
+      setMetodoExtracaoAtual('ia');
 
       const extracaoLocal = await extrairItensCotacaoDoPdf(file)
         .then((itens) => ({ itens, erro: null as Error | null }))
@@ -359,15 +361,27 @@ export default function CotacaoFinal() {
           erro: error instanceof Error ? error : new Error('Não foi possível processar a leitura local do PDF.'),
         }));
 
-      const itensLocais = extracaoLocal.itens;
-      const itens = itensLocais;
-      const itensInicialmenteDesmarcados = itens.map((item) => ({
+      setMetodoExtracaoAtual(null);
+
+      const itensLocais = Array.isArray(extracaoLocal.itens) ? extracaoLocal.itens.filter(Boolean) : [];
+      const itensInicialmenteDesmarcados = itensLocais.map((item) => ({
         ...item,
         selecionado: false,
       }));
 
       if (itensInicialmenteDesmarcados.length === 0) {
         throw extracaoLocal.erro || new Error('Não foi possível analisar o PDF do fornecedor.');
+      }
+
+      const primeiroItem = itensInicialmenteDesmarcados[0] as (CotacaoFinalItemPreco & { origemExtracao?: string }) | undefined;
+      const origemRaw = String(primeiroItem?.origemExtracao || '').toLowerCase();
+      let metodoExtacaoLabel = 'leitura estruturada do PDF';
+      if (origemRaw.includes('edge') || origemRaw.includes('openai') || origemRaw.includes('gpt') || origemRaw.includes('ia ')) {
+        metodoExtacaoLabel = 'Inteligência Artificial (GPT / OpenAI)';
+      } else if (origemRaw.includes('regex')) {
+        metodoExtacaoLabel = 'parser Regex (servidor Node local)';
+      } else if (origemRaw.includes('docx') || origemRaw.includes('pdf-parse')) {
+        metodoExtacaoLabel = 'parser pdf-parse (servidor Node local)';
       }
 
       setPdfSlots((current) =>
@@ -381,7 +395,7 @@ export default function CotacaoFinal() {
         ),
       );
       setFeedback(
-        `${itensInicialmenteDesmarcados.length} item(ns) analisado(s) automaticamente no PDF ${slotId} pela leitura local do PDF.`,
+        `${itensInicialmenteDesmarcados.length} item(ns) extraído(s) no PDF ${slotId} com sucesso via ${metodoExtacaoLabel}. Os dados foram organizados na Tabela de visualização.`,
       );
     } catch (error) {
       setPdfSlots((current) =>
@@ -1156,7 +1170,38 @@ export default function CotacaoFinal() {
                   </div>
 
                   {extraindoPdfId === slot.id ? (
-                    <p className="mt-4 text-xs font-medium text-[#3558C8]">Analisando {obterRotuloSlot(slot)} automaticamente...</p>
+                    <div className="mt-4 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] p-4">
+                      <div className="flex items-center gap-3">
+                        <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#4169E1] border-t-transparent" />
+                        <div>
+                          <p className="text-xs font-semibold text-[#3558C8]">
+                            {metodoExtracaoAtual === 'ia'
+                              ? '1º — Extraindo com Inteligência Artificial (GPT-4o)...'
+                              : 'Analisando estrutura do PDF...'}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#5B7BE8]">
+                            {metodoExtracaoAtual === 'ia'
+                              ? 'Identificando nome, fabricante, grupo, qtd., unidade e valores de cada linha.'
+                              : 'Aplicando parser local como fallback.'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex gap-2 text-[11px]">
+                        <span className={`rounded-full px-2 py-0.5 font-medium ${
+                          metodoExtracaoAtual === 'ia'
+                            ? 'bg-[#4169E1] text-white'
+                            : 'bg-[#D7DCEC] text-gray-500'
+                        }`}>
+                          IA GPT
+                        </span>
+                        <span className="rounded-full bg-[#D7DCEC] px-2 py-0.5 font-medium text-gray-500">
+                          Node local
+                        </span>
+                        <span className="rounded-full bg-[#D7DCEC] px-2 py-0.5 font-medium text-gray-500">
+                          Parser TS
+                        </span>
+                      </div>
+                    </div>
                   ) : null}
                 </div>
               ))}
@@ -1279,13 +1324,10 @@ export default function CotacaoFinal() {
                   <tr>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Selecionar</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome do Produto</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Grupo</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Fabricante</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">UN</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Unidade de Conteúdo</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Unit</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Valor por Unidade</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Tot</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Ação</th>
                   </tr>
@@ -1316,151 +1358,6 @@ export default function CotacaoFinal() {
                           placeholder="Nome completo do produto"
                         />
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-700 w-[420px]">
-                        {(() => {
-                          const gruposDisponiveisItem = getGruposDisponiveisParaItem(slotTabelaAtivo, item.id);
-                          const comboKey = `${slotTabelaAtivo.id}-${item.id}-grupo`;
-                          const isAberto = grupoComboBoxAbertoKey === comboKey;
-                          const filtro = grupoComboBoxFiltro[comboKey] || '';
-                          const normalizar = (v: unknown): string =>
-                            String(v || '')
-                              .normalize('NFD')
-                              .replace(/[\u0300-\u036f]/g, '')
-                              .toLowerCase()
-                              .trim();
-                          const filtroNorm = normalizar(filtro);
-                          const opcoesFiltradas = gruposDisponiveisItem.filter((g) => normalizar(g).includes(filtroNorm));
-                          const temGrupos = gruposDisponiveisItem.length > 0;
-                          const valorSelecionado = item.grupo || '';
-
-                          return (
-                            <div className="relative w-full">
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  value={isAberto ? filtro : valorSelecionado}
-                                  disabled={!temGrupos}
-                                  placeholder={temGrupos ? 'Selecione ou digite o nome do grupo...' : 'Vincule uma cotação'}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (!temGrupos) return;
-                                    setGrupoComboBoxAbertoKey(comboKey);
-                                    if (!grupoComboBoxFiltro[comboKey]) {
-                                      setGrupoComboBoxFiltro((prev) => ({ ...prev, [comboKey]: '' }));
-                                    }
-                                  }}
-                                  onChange={(e) => {
-                                    const v = e.target.value;
-                                    setGrupoComboBoxFiltro((prev) => ({ ...prev, [comboKey]: v }));
-                                    if (!isAberto && temGrupos) setGrupoComboBoxAbertoKey(comboKey);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Escape') {
-                                      setGrupoComboBoxAbertoKey(null);
-                                    } else if (e.key === 'Enter' && isAberto) {
-                                      e.preventDefault();
-                                      const primeira = opcoesFiltradas[0];
-                                      if (primeira) {
-                                        handleAlterarGrupoItem(slotTabelaAtivo.id, item.id, primeira);
-                                        setGrupoComboBoxAbertoKey(null);
-                                        setGrupoComboBoxFiltro((prev) => {
-                                          const n = { ...prev };
-                                          delete n[comboKey];
-                                          return n;
-                                        });
-                                      }
-                                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                                      e.preventDefault();
-                                      if (!isAberto) setGrupoComboBoxAbertoKey(comboKey);
-                                    }
-                                  }}
-                                  className={`w-full rounded-xl border ${
-                                    isAberto ? 'border-[#4169E1] ring-2 ring-[#DCE6FF]' : 'border-[#D7DCEC]'
-                                  } bg-white pl-4 pr-10 py-3 text-sm text-gray-800 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] ${
-                                    temGrupos ? '' : 'cursor-not-allowed bg-[#F8FAFC] text-gray-400'
-                                  }`}
-                                />
-                                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex items-center text-gray-400">
-                                  <svg
-                                    className={`w-4 h-4 transition-transform ${isAberto ? 'rotate-180' : ''}`}
-                                    viewBox="0 0 20 20"
-                                    fill="currentColor"
-                                  >
-                                    <path
-                                      fillRule="evenodd"
-                                      d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.38a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z"
-                                      clipRule="evenodd"
-                                    />
-                                  </svg>
-                                </div>
-                              </div>
-                              {isAberto && temGrupos && (
-                                <>
-                                  <div
-                                    className="fixed inset-0 z-10"
-                                    onClick={() => {
-                                      setGrupoComboBoxAbertoKey(null);
-                                      setGrupoComboBoxFiltro((prev) => {
-                                        const n = { ...prev };
-                                        delete n[comboKey];
-                                        return n;
-                                      });
-                                    }}
-                                  />
-                                  <div className="absolute z-20 mt-1 w-full max-h-64 overflow-auto rounded-xl border border-[#E5E8F0] bg-white shadow-xl">
-                                    {opcoesFiltradas.length === 0 ? (
-                                      <div className="px-4 py-3 text-xs text-gray-500">
-                                        Nenhum grupo encontrado com o termo "{filtro}".
-                                      </div>
-                                    ) : (
-                                      <ul className="py-1">
-                                        {opcoesFiltradas.map((grupoNome) => {
-                                          const selecionado = grupoNome === valorSelecionado;
-                                          return (
-                                            <li key={`${comboKey}-${grupoNome}`}>
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  handleAlterarGrupoItem(slotTabelaAtivo.id, item.id, grupoNome);
-                                                  setGrupoComboBoxAbertoKey(null);
-                                                  setGrupoComboBoxFiltro((prev) => {
-                                                    const n = { ...prev };
-                                                    delete n[comboKey];
-                                                    return n;
-                                                  });
-                                                }}
-                                                className={`w-full text-left px-4 py-2.5 text-sm transition ${
-                                                  selecionado
-                                                    ? 'bg-[#EEF2FF] text-[#3558C8] font-semibold'
-                                                    : 'text-gray-800 hover:bg-[#F5F7FB]'
-                                                }`}
-                                              >
-                                                <div className="flex items-center justify-between gap-2">
-                                                  <span className="truncate">{grupoNome}</span>
-                                                  {selecionado && (
-                                                    <svg className="w-4 h-4 text-[#4169E1] shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                                                      <path
-                                                        fillRule="evenodd"
-                                                        d="M16.704 5.29a1 1 0 010 1.42l-7.5 7.5a1 1 0 01-1.42 0l-3.5-3.5a1 1 0 111.42-1.42l2.79 2.79 6.79-6.79a1 1 0 011.42 0z"
-                                                        clipRule="evenodd"
-                                                      />
-                                                    </svg>
-                                                  )}
-                                                </div>
-                                              </button>
-                                            </li>
-                                          );
-                                        })}
-                                      </ul>
-                                    )}
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </td>
                       <td className="px-4 py-3 text-sm text-gray-700">
                         <input
                           type="text"
@@ -1489,16 +1386,6 @@ export default function CotacaoFinal() {
                           placeholder="UN"
                         />
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-700">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={item.unidadeConteudo || ''}
-                          onChange={(event) => handleAlterarUnidadeConteudoItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          className="w-28 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                          placeholder="Conteúdo"
-                        />
-                      </td>
                       <td className="px-4 py-3 text-sm font-semibold text-[#3558C8]">
                         <input
                           type="text"
@@ -1508,20 +1395,6 @@ export default function CotacaoFinal() {
                           className="w-28 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm font-semibold text-[#3558C8] outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
                           placeholder="Vl. Unit"
                         />
-                      </td>
-                      <td className="px-4 py-3 text-sm font-semibold text-[#3558C8]">
-                        {(() => {
-                          const valorAjustado = calcularValorPorUnidadeConteudo(item.unidadeConteudo, item.valorUnitario);
-
-                          return (
-                            <div>
-                              <p>{valorAjustado === null ? '-' : formatarValorUnitarioCotacao(valorAjustado)}</p>
-                              {String(item.unidadeConteudo || '').trim() ? (
-                                <p className="mt-1 text-xs font-normal text-gray-400">Resultado da divisao</p>
-                              ) : null}
-                            </div>
-                          );
-                        })()}
                       </td>
                       <td className="px-4 py-3 text-sm font-semibold text-gray-900">{item.valorTotal || '-'}</td>
                       <td className="px-4 py-3 text-sm text-gray-700">

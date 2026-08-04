@@ -16,10 +16,9 @@ export type CotacaoFinalPdfGerado = {
 };
 
 const colunas = [
-  { key: 'grupo', title: 'Grupo', width: 34 },
-  { key: 'nomeProduto', title: 'Nome do Produto', width: 64 },
-  { key: 'fabricante', title: 'Fabricante', width: 42 },
-  { key: 'quantidade', title: 'Qtd', width: 16 },
+  { key: 'nomeProduto', title: 'Nome do Produto', width: 78 },
+  { key: 'fabricante', title: 'Fabricante', width: 48 },
+  { key: 'quantidade', title: 'Qtd', width: 18 },
   { key: 'unidade', title: 'UN', width: 14 },
   { key: 'valorUnitario', title: 'Vl. Unit', width: 24 },
   { key: 'valorTotal', title: 'Vl. Tot', width: 24 },

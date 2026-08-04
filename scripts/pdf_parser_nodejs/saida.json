@@ -1,0 +1,114 @@
+[
+  {
+    "nomeProduto": "30001 ESPECULO VAGINAL TAMANHO P NAO ESTERIL",
+    "fabricante": "CRALPLAST",
+    "qtd": "50",
+    "un": "UN",
+    "vlUnit": "1,4600",
+    "vlTot": "73,00"
+  },
+  {
+    "nomeProduto": "ESPECULO VAGINAL TAMANHO M",
+    "fabricante": "DESCARTAVEL NAO ESTERIL",
+    "qtd": "50",
+    "un": "UN",
+    "vlUnit": "1,9700",
+    "vlTot": "98,50"
+  },
+  {
+    "nomeProduto": "ESPATULA DE AYRE MADEIRA CX/",
+    "fabricante": "- 19001CRAL",
+    "qtd": "1",
+    "un": "PCT",
+    "vlUnit": "19,5800",
+    "vlTot": "19,58"
+  },
+  {
+    "nomeProduto": "ESCOVA CERVICAL NAO ESTERIL PT/100",
+    "fabricante": "CRALPLAST -10 25001CRAL",
+    "qtd": "1",
+    "un": "CX",
+    "vlUnit": "40,1200",
+    "vlTot": "40,12"
+  },
+  {
+    "nomeProduto": "COPE500R CURATIVO ADESIVO ADULTO SENSÍVEL DIÂMETRO 25MM CX 500",
+    "fabricante": "CRAL",
+    "qtd": "5",
+    "un": "CX",
+    "vlUnit": "25,3600",
+    "vlTot": "126,80"
+  },
+  {
+    "nomeProduto": "02-0490252 PAPEL T. SENSIVEL 49 MM X 45 MM",
+    "fabricante": "REVISA REVISA",
+    "qtd": "15",
+    "un": "RL",
+    "vlUnit": "5,0400",
+    "vlTot": "75,60"
+  },
+  {
+    "nomeProduto": "ALGODAO HIDROFILO 500 G - NEVOA - E",
+    "fabricante": "NEVOA",
+    "qtd": "10",
+    "un": "RL",
+    "vlUnit": "19,0800",
+    "vlTot": "190,80"
+  },
+  {
+    "nomeProduto": "Gluc Up 75g Laranja frasco c/ 300mL",
+    "fabricante": "OV",
+    "qtd": "24",
+    "un": "FR",
+    "vlUnit": "6,5100",
+    "vlTot": "156,24"
+  },
+  {
+    "nomeProduto": "SOLUÇÃO DESPROTEINIZANTE SILAB P/SIST AUTO DE BIO",
+    "fabricante": "SILAB",
+    "qtd": "1",
+    "un": "UN",
+    "vlUnit": "105,7100",
+    "vlTot": "105,71"
+  },
+  {
+    "nomeProduto": "CHOLESTEROL LIQUICOLOR C/ 500 ML - IN VITRO",
+    "fabricante": "VITRO DIAGNOSTICA LTDA",
+    "qtd": "2",
+    "un": "KT",
+    "vlUnit": "186,3800",
+    "vlTot": "372,76"
+  },
+  {
+    "nomeProduto": "FOSFATASE ALCALINA LIQUICOLOR - 100 ML",
+    "fabricante": "VITRO DIAGNOSTICA LTDA",
+    "qtd": "2",
+    "un": "KT",
+    "vlUnit": "94,4800",
+    "vlTot": "188,96"
+  },
+  {
+    "nomeProduto": "2 GLICOSE ENZIMATICA 1000 ml - IN VITRO",
+    "fabricante": "2IN VITRO DIAGNOSTICA LTDA",
+    "qtd": "1",
+    "un": "UN",
+    "vlUnit": "139,6300",
+    "vlTot": "139,63"
+  },
+  {
+    "nomeProduto": "03 ETIQUETA ADESIVA BRANCA TERMICO 50x30mm 03",
+    "fabricante": "DIVERSOS",
+    "qtd": "2",
+    "un": "RL",
+    "vlUnit": "22,6000",
+    "vlTot": "45,20"
+  },
+  {
+    "nomeProduto": "HMG010606924EN HEMOTON HEMACOUNTER",
+    "fabricante": "4ENVYTTRA",
+    "qtd": "2",
+    "un": "UN",
+    "vlUnit": "230,0000",
+    "vlTot": "460,00"
+  }
+]

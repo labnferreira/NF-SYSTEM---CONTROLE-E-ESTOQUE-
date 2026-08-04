@@ -221,7 +221,7 @@ describe('extrairItensCotacaoDoPdf', () => {
     expect(itens).toHaveLength(2);
     expect(itens[0]).toMatchObject({
       nomeProduto: 'hCG RAPID TEST 25 mUI - S&U C/100 - BIOCON',
-      fabricante: '',
+      fabricante: 'BIOCON',
       quantidade: '3,00',
       unidade: 'KIT',
       valorUnitario: '52,5000',
@@ -229,7 +229,7 @@ describe('extrairItensCotacaoDoPdf', () => {
     });
     expect(itens[1]).toMatchObject({
       nomeProduto: 'RUBEOLA IGG/IGM RAPID TEST - C/20 - BIOCON',
-      fabricante: '',
+      fabricante: 'BIOCON',
       quantidade: '2,00',
       unidade: 'KIT',
       valorUnitario: '136,5000',

@@ -1,6 +1,1099 @@
-<testsuites id="" name="" tests="1" failures="0" skipped="0" errors="0" time="23.232237">
-<testsuite name="estoque-central.e2e.spec.ts" timestamp="2026-07-14T12:05:53.333Z" hostname="chromium" tests="1" failures="0" skipped="0" time="11.695" errors="0">
-<testcase name="estoque central: botão de criar classificação abre o modal existente" classname="estoque-central.e2e.spec.ts" time="11.695">
+<testsuites id="" name="" tests="26" failures="17" skipped="1" errors="1" time="236.994533">
+<testsuite name="auth.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="2" failures="2" skipped="0" time="44.907" errors="0">
+<testcase name="login gestor abre Início @critical" classname="auth.e2e.spec.ts" time="21.548">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › auth.e2e.spec.ts:4:1 › login gestor abre Início @critical ───────────────────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\auth.e2e.spec.ts:5:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\auth.e2e-login-gestor-abre-Início-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="login unidade abre Início @critical" classname="auth.e2e.spec.ts" time="23.359">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › auth.e2e.spec.ts:9:1 › login unidade abre Início @critical ──────────────────────────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\auth.e2e.spec.ts:11:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\auth.e2e-login-unidade-abre-Início-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="cadastro.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="4" failures="0" skipped="0" time="9.781" errors="0">
+<testcase name="cadastro de usuário › valida campos obrigatórios e mensagens específicas" classname="cadastro.e2e.spec.ts" time="2.128">
+</testcase>
+<testcase name="cadastro de usuário › fluxo de sucesso com redirecionamento informado @critical" classname="cadastro.e2e.spec.ts" time="2.658">
+</testcase>
+<testcase name="cadastro de usuário › trata erro amigável de duplicidade e falha de API" classname="cadastro.e2e.spec.ts" time="2.938">
+</testcase>
+<testcase name="cadastro de usuário › é responsiva em mobile" classname="cadastro.e2e.spec.ts" time="2.057">
+</testcase>
+</testsuite>
+<testsuite name="equipe-terceirizado.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="1" failures="0" skipped="0" time="60.503" errors="1">
+<testcase name="convite terceirizado cobre envio de e-mail, cadastro de senha e login" classname="equipe-terceirizado.e2e.spec.ts" time="60.503">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\trace.zip]]
+]]>
+</system-out>
+<error message="Test timeout of 60000ms exceeded." type="Error">
+<![CDATA[  [chromium] › equipe-terceirizado.e2e.spec.ts:3:1 › convite terceirizado cobre envio de e-mail, cadastro de senha e login 
+
+    Test timeout of 60000ms exceeded.
+
+    Error: locator.click: Test timeout of 60000ms exceeded.
+    Call log:
+      - waiting for getByRole('tab', { name: 'Convite terceirizado' })
+
+
+      107 |
+      108 |   await page.goto('/app/equipe');
+    > 109 |   await page.getByRole('tab', { name: 'Convite terceirizado' }).click();
+          |                                                                 ^
+      110 |   await page.getByLabel('E-mail do novo usuário').fill(conviteResponse.email);
+      111 |   await page.getByRole('button', { name: 'Enviar convite' }).click();
+      112 |
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\equipe-terceirizado.e2e.spec.ts:109:65
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\equipe-terceirizado.e2e-co-2607f-l-cadastro-de-senha-e-login-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</error>
+</testcase>
+</testsuite>
+<testsuite name="estoque-central.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="3" failures="3" skipped="0" time="56.714" errors="0">
+<testcase name="estoque central: adiciona item manual e finaliza entrada @critical" classname="estoque-central.e2e.spec.ts" time="18.362">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › estoque-central.e2e.spec.ts:13:1 › estoque central: adiciona item manual e finaliza entrada @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at abrirPaginaEstoque (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:5:3)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:14:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\estoque-central.e2e-estoqu-7e4ef-e-finaliza-entrada-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="estoque central: botão de criar grupo abre o modal existente" classname="estoque-central.e2e.spec.ts" time="18.34">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › estoque-central.e2e.spec.ts:37:1 › estoque central: botão de criar grupo abre o modal existente 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at abrirPaginaEstoque (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:5:3)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:38:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\estoque-central.e2e-estoqu-e172a-rupo-abre-o-modal-existente-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="estoque central: botão de criar classificação abre o modal existente" classname="estoque-central.e2e.spec.ts" time="20.012">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › estoque-central.e2e.spec.ts:50:1 › estoque central: botão de criar classificação abre o modal existente 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at abrirPaginaEstoque (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:5:3)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\estoque-central.e2e.spec.ts:51:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\estoque-central.e2e-estoqu-1ba7f-ação-abre-o-modal-existente-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="permissoes.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="3" failures="3" skipped="0" time="57.225" errors="0">
+<testcase name="unidade: não acessa estoque central (redirect) @critical" classname="permissoes.e2e.spec.ts" time="18.845">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › permissoes.e2e.spec.ts:4:1 › unidade: não acessa estoque central (redirect) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\permissoes.e2e.spec.ts:6:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\permissoes.e2e-unidade-não-ecd00-e-central-redirect-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="unidade: slug não pode ser trocado na URL (redirect) @critical" classname="permissoes.e2e.spec.ts" time="19.599">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › permissoes.e2e.spec.ts:12:1 › unidade: slug não pode ser trocado na URL (redirect) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\permissoes.e2e.spec.ts:14:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\permissoes.e2e-unidade-slu-52eb7-do-na-URL-redirect-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="auditoria: não acessa dashboard matriz (redirect) @critical" classname="permissoes.e2e.spec.ts" time="18.781">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › permissoes.e2e.spec.ts:20:1 › auditoria: não acessa dashboard matriz (redirect) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Solicitações' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Solicitações' })
+
+
+       at _helpers.ts:39
+
+      37 |     await page.getByRole('button', { name: 'Entrar' }).click();
+      38 |   }
+    > 39 |   await expect(page.getByRole('heading', { name: 'Solicitações' })).toBeVisible();
+         |                                                                     ^
+      40 | };
+      41 |
+      42 | export const mockApi = async (page: Page, unidadeSlug = 'jatoba') => {
+        at loginAuditoria (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:39:69)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\permissoes.e2e.spec.ts:22:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\permissoes.e2e-auditoria-n-42113-rd-matriz-redirect-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="responsividade.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="9" failures="6" skipped="0" time="118.355" errors="0">
+<testcase name="responsividade › páginas públicas sem overflow horizontal (mobile)" classname="responsividade.e2e.spec.ts" time="2.149">
+</testcase>
+<testcase name="responsividade › módulo gestor sem overflow horizontal (mobile) @critical" classname="responsividade.e2e.spec.ts" time="18.364">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:42:5 › responsividade › módulo gestor sem overflow horizontal (mobile) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:45:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-380b8--horizontal-mobile-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="responsividade › módulo unidade sem overflow horizontal (mobile) @critical" classname="responsividade.e2e.spec.ts" time="18.122">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:60:5 › responsividade › módulo unidade sem overflow horizontal (mobile) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:63:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-b0486--horizontal-mobile-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="responsividade › páginas públicas sem overflow horizontal (tablet)" classname="responsividade.e2e.spec.ts" time="2.058">
+</testcase>
+<testcase name="responsividade › módulo gestor sem overflow horizontal (tablet) @critical" classname="responsividade.e2e.spec.ts" time="18.857">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:42:5 › responsividade › módulo gestor sem overflow horizontal (tablet) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:45:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-61f4b--horizontal-tablet-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="responsividade › módulo unidade sem overflow horizontal (tablet) @critical" classname="responsividade.e2e.spec.ts" time="19.027">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:60:5 › responsividade › módulo unidade sem overflow horizontal (tablet) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:63:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-988ed--horizontal-tablet-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="responsividade › páginas públicas sem overflow horizontal (desktop)" classname="responsividade.e2e.spec.ts" time="2.403">
+</testcase>
+<testcase name="responsividade › módulo gestor sem overflow horizontal (desktop) @critical" classname="responsividade.e2e.spec.ts" time="18.658">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:42:5 › responsividade › módulo gestor sem overflow horizontal (desktop) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:45:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-8954e-horizontal-desktop-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+<testcase name="responsividade › módulo unidade sem overflow horizontal (desktop) @critical" classname="responsividade.e2e.spec.ts" time="18.717">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › responsividade.e2e.spec.ts:60:5 › responsividade › módulo unidade sem overflow horizontal (desktop) @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\responsividade.e2e.spec.ts:63:7
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\responsividade.e2e-respons-c1449-horizontal-desktop-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="solicitacoes-aprovacao.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="1" failures="1" skipped="0" time="18.753" errors="0">
+<testcase name="gestor: aprova e envia solicitação pendente @critical" classname="solicitacoes-aprovacao.e2e.spec.ts" time="18.753">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › solicitacoes-aprovacao.e2e.spec.ts:4:1 › gestor: aprova e envia solicitação pendente @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\solicitacoes-aprovacao.e2e.spec.ts:103:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\solicitacoes-aprovacao.e2e-5d1d6-licitação-pendente-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="unidade-solicitacao.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="2" failures="1" skipped="1" time="19.719" errors="0">
+<testcase name="unidade: cria solicitação e envia (staging) @critical" classname="unidade-solicitacao.e2e.spec.ts">
+<properties>
+<property name="skip" value="Requer E2E_BASE_URL apontando para staging.">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+<testcase name="unidade: adiciona item ao carrinho (mock)" classname="unidade-solicitacao.e2e.spec.ts" time="19.183">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › unidade-solicitacao.e2e.spec.ts:20:1 › unidade: adiciona item ao carrinho (mock) ────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Início' })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Início' })
+
+
+       at _helpers.ts:24
+
+      22 |   await page.getByPlaceholder('••••••••').fill('123456');
+      23 |   await page.getByRole('button', { name: 'Entrar' }).click();
+    > 24 |   await expect(page.getByRole('heading', { name: 'Início' })).toBeVisible();
+         |                                                               ^
+      25 |   await expect(page).toHaveURL(/\/app$/);
+      26 | };
+      27 |
+        at loginUnidade (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:24:63)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\unidade-solicitacao.e2e.spec.ts:22:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\unidade-solicitacao.e2e-un-3167b-iona-item-ao-carrinho-mock--chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
+</testcase>
+</testsuite>
+<testsuite name="unidades-navegacao.e2e.spec.ts" timestamp="2026-08-04T11:52:26.575Z" hostname="chromium" tests="1" failures="1" skipped="0" time="18.253" errors="0">
+<testcase name="gestor: abre estoque de uma unidade sem redirecionar para dashboard matriz @critical" classname="unidades-navegacao.e2e.spec.ts" time="18.253">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\test-failed-1.png]]
+
+[[ATTACHMENT|..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\video.webm]]
+
+[[ATTACHMENT|..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\error-context.md]]
+
+[[ATTACHMENT|..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\trace.zip]]
+]]>
+</system-out>
+<failure message="expect(locator).toBeVisible() failed" type="expect.toBeVisible">
+<![CDATA[  [chromium] › unidades-navegacao.e2e.spec.ts:4:1 › gestor: abre estoque de uma unidade sem redirecionar para dashboard matriz @critical 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: /Estoque Central|Início/ })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByRole('heading', { name: /Estoque Central|Início/ })
+
+
+       at _helpers.ts:15
+
+      13 |   }
+      14 |   await expect(page).toHaveURL(/\/(?:app(?:\/estoque)?|estoque-central)(?:$|[/?#])/);
+    > 15 |   await expect(page.getByRole('heading', { name: /Estoque Central|Início/ })).toBeVisible();
+         |                                                                               ^
+      16 | };
+      17 |
+      18 | export const loginUnidade = async (page: Page, slug = 'jatoba') => {
+        at loginGestor (C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\_helpers.ts:15:79)
+        at C:\Users\Usuário\Downloads\Sistema de transferência e rastreabilidade entre matriz e unidades\e2e\unidades-navegacao.e2e.spec.ts:6:3
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    ..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    ..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: ..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    ..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\trace.zip
+    Usage:
+
+        npx playwright show-trace ..\test-results\unidades-navegacao.e2e-ges-9f281-a-dashboard-matriz-critical-chromium\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+]]>
+</failure>
 </testcase>
 </testsuite>
 </testsuites>
