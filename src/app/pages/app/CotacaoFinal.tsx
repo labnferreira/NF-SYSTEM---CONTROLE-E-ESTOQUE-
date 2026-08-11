@@ -1219,17 +1219,27 @@ export default function CotacaoFinal() {
     if (!itemId) return;
     setErro(null);
     setSlotAtivoId(slotId);
-    atualizarSlotPorId(slotId, (slot) => ({
-      ...slot,
-      itens: slot.itens.map((item) => {
-        const mesmaLinhaComparacao =
-          opcoes?.chaveGrupo &&
-          normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || '')) === opcoes.chaveGrupo;
-        if (item.id === itemId) return { ...item, selecionado: true };
-        if (mesmaLinhaComparacao) return { ...item, selecionado: false };
-        return item;
-      }),
-    }));
+    // Atualiza TODOS os slots: seleciona o item escolhido no slot correto
+    // e desmarca itens do mesmo grupo nos demais slots
+    setOrcamentos((atuais) =>
+      atuais.map((slot) => ({
+        ...slot,
+        itens: slot.itens.map((item) => {
+          const mesmaLinhaComparacao =
+            opcoes?.chaveGrupo &&
+            normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || '')) === opcoes.chaveGrupo;
+          if (slot.slotId === slotId && item.id === itemId) {
+            // Marca o item selecionado no slot do fornecedor clicado
+            return { ...item, selecionado: true };
+          }
+          if (mesmaLinhaComparacao) {
+            // Desmarca itens do mesmo grupo em TODOS os slots (inclusive o atual se não for o itemId)
+            return { ...item, selecionado: false };
+          }
+          return item;
+        }),
+      }))
+    );
     if (opcoes?.manterModalAberto) {
       if (opcoes.proximaChave) setComparacaoLinhaAtivaChave(opcoes.proximaChave);
       return;
@@ -2257,7 +2267,7 @@ export default function CotacaoFinal() {
       </div>
 
       <Dialog open={comparacaoModalAberto} onOpenChange={setComparacaoModalAberto}>
-        <DialogContent className="flex h-[78vh] w-[94vw] max-w-5xl flex-col overflow-hidden p-0">
+        <DialogContent className="flex !h-[90vh] !w-[96vw] !max-w-7xl flex-col overflow-hidden p-0">
           <DialogHeader className="border-b border-[#E5E8F0] px-6 py-5 text-left">
             <DialogTitle>Conferir valores por grupo</DialogTitle>
             <DialogDescription className="mt-2 space-y-2 text-sm text-gray-500">
@@ -2286,7 +2296,7 @@ export default function CotacaoFinal() {
                 <div className="mt-3 text-xs text-gray-400">
                   {linhasComparacaoFiltradas.length} grupo(s) encontrado(s)
                 </div>
-                <div className="mt-3 max-h-[22rem] space-y-2 overflow-auto lg:max-h-[calc(78vh-180px)]">
+                <div className="mt-3 max-h-[22rem] space-y-2 overflow-auto lg:max-h-[calc(90vh-200px)]">
                   {linhasComparacaoFiltradas.map((linha, index) => (
                     <button
                       key={linha.chave}
