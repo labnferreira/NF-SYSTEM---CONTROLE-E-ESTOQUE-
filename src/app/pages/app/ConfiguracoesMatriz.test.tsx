@@ -7,6 +7,7 @@ const salvarMinhaMatrizConfiguracaoMock = vi.fn();
 const atualizarMinhaSenhaMock = vi.fn();
 const getSessionMock = vi.fn();
 const setSessionMock = vi.fn();
+const hasModuleAccessMock = vi.fn();
 
 vi.mock('../../components/ConfiguracoesTabsNav', () => ({
   default: () => <div>Tabs Nav Mock</div>,
@@ -47,6 +48,10 @@ vi.mock('../../utils/session', () => ({
   setSession: (...args: unknown[]) => setSessionMock(...args),
 }));
 
+vi.mock('../../utils/accessControl', () => ({
+  hasModuleAccess: (...args: unknown[]) => hasModuleAccessMock(...args),
+}));
+
 describe('ConfiguracoesMatriz', () => {
   beforeEach(() => {
     buscarMinhaMatrizConfiguracaoMock.mockReset();
@@ -54,6 +59,15 @@ describe('ConfiguracoesMatriz', () => {
     atualizarMinhaSenhaMock.mockReset();
     getSessionMock.mockReset();
     setSessionMock.mockReset();
+    hasModuleAccessMock.mockReset();
+    hasModuleAccessMock.mockImplementation((session, moduleKey, action) => {
+      if (!session || moduleKey !== 'configuracoes') return false;
+      if (session.role === 'gestor') return true;
+      const permission = session.permissions?.rights?.configuracoes || {};
+      if (action === 'write') return Boolean(permission.write);
+      if (action === 'delete') return Boolean(permission.delete);
+      return Boolean(permission.read || permission.write || permission.delete);
+    });
   });
 
   it('carrega os dados da matriz e salva atualizando a sessão atual', async () => {
@@ -184,6 +198,62 @@ describe('ConfiguracoesMatriz', () => {
     expect(screen.getByText('Sua senha foi atualizada com sucesso.')).toBeInTheDocument();
   });
 
+  it('permite que usuário não-gestor com permissão de configurações carregue os dados da matriz', async () => {
+    getSessionMock.mockReturnValue({
+      role: 'tecnico',
+      nome: 'Paulo',
+      email: 'paulo@lab.com',
+      permissions: {
+        rights: {
+          configuracoes: { read: true, write: true },
+        },
+      },
+    });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Diretoria'],
+    });
+
+    render(<ConfiguracoesMatriz />);
+
+    expect(await screen.findByDisplayValue('Laboratório NF')).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'O seu perfil atual não possui permissão para consultar os dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('mostra modo somente leitura quando o usuário não tem permissão de edição', async () => {
+    getSessionMock.mockReturnValue({
+      role: 'auditoria',
+      nome: 'Carla',
+      email: 'carla@lab.com',
+      permissions: {
+        rights: {
+          configuracoes: { read: true },
+        },
+      },
+    });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Diretoria'],
+    });
+
+    render(<ConfiguracoesMatriz />);
+
+    expect(await screen.findByDisplayValue('Laboratório NF')).toBeInTheDocument();
+    expect(screen.getByText('Seu perfil pode consultar os dados da matriz, mas está em modo somente leitura para esta área.')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Nome principal do laboratório')).toBeDisabled();
+    expect(screen.getByText('Salvar alterações')).toBeDisabled();
+  });
+
   it('mostra acesso restrito para perfis sem permissão de gestor', () => {
     getSessionMock.mockReturnValue({ role: 'unidade', nome: 'Paloma' });
 
@@ -191,7 +261,7 @@ describe('ConfiguracoesMatriz', () => {
 
     expect(
       screen.getByText(
-        'O seu perfil atual não possui acesso aos dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal.',
+        'O seu perfil atual não possui permissão para consultar os dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal.',
       ),
     ).toBeInTheDocument();
   });

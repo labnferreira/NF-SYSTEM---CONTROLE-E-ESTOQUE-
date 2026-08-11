@@ -293,6 +293,21 @@ const canManageStock = async (actor: any) => {
   const permissions = normalizePermissions(actorUser?.permissions);
   return Boolean(permissions.manageStock || permissions.rights?.estoque?.write);
 };
+const canAccessConfiguracoesMatriz = async (
+  actor: any,
+  action: "read" | "write" = "read",
+) => {
+  if (actor?.role === "gestor") return true;
+  if (!["auditoria", "tecnico", "recepcao", "unidade"].includes(String(actor?.role || ""))) {
+    return false;
+  }
+  const actorUser = await getActorUser(actor);
+  const permissions = normalizePermissions(actorUser?.permissions);
+  const configuracoes = permissions.rights?.configuracoes;
+  if (!configuracoes) return false;
+  if (action === "write") return Boolean(configuracoes.write || configuracoes.delete);
+  return Boolean(configuracoes.read || configuracoes.write || configuracoes.delete);
+};
 const normalizeAccessKey = (value: string) => String(value || "").replace(/\D/g, "").slice(0, 44);
 const decodeBase64Utf8 = (value: string) => {
   try {
@@ -1281,8 +1296,9 @@ app.post("/server/admin/matrizes", async (c) => {
 
 app.get("/server/matriz/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor']);
+  const auth = requireRole(actor, ['gestor', 'tecnico', 'recepcao', 'auditoria', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
+  if (!(await canAccessConfiguracoesMatriz(actor, "read"))) return deny(c, "matrix_settings_read_not_allowed");
   try {
     const actorUser = await getActorUser(actor);
     const matrizSlug = normalizeSlug(String(actorUser?.matrizSlug || actor?.matrizSlug || ""));
@@ -1339,8 +1355,9 @@ app.get("/server/matriz/contexto", async (c) => {
 
 app.put("/server/matriz/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor']);
+  const auth = requireRole(actor, ['gestor', 'tecnico', 'recepcao', 'auditoria', 'unidade']);
   if (!auth.ok) return deny(c, auth.reason);
+  if (!(await canAccessConfiguracoesMatriz(actor, "write"))) return deny(c, "matrix_settings_write_not_allowed");
   try {
     const actorUser = await getActorUser(actor);
     const matrizSlug = normalizeSlug(String(actorUser?.matrizSlug || actor?.matrizSlug || ""));

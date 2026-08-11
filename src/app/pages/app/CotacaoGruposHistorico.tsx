@@ -21,6 +21,7 @@ export default function CotacaoGruposHistorico() {
   const [preVisualizacoes, setPreVisualizacoes] = useState<CotacaoPdfBibliotecaItem[]>([]);
   const [cotacoesFinais, setCotacoesFinais] = useState<CotacaoFinalPdfItem[]>([]);
   const [fornecedorEmFoco, setFornecedorEmFoco] = useState('');
+  const [mensagemFluxo, setMensagemFluxo] = useState('');
   const [termoPesquisa, setTermoPesquisa] = useState('');
   const [gruposMinimizados, setGruposMinimizados] = useState<string[]>([]);
   const [detalheAberto, setDetalheAberto] = useState(false);
@@ -32,8 +33,9 @@ export default function CotacaoGruposHistorico() {
   }, []);
 
   useEffect(() => {
-    const state = (location.state as { fornecedorNome?: string } | null) || null;
+    const state = (location.state as { fornecedorNome?: string; mensagemFluxo?: string } | null) || null;
     setFornecedorEmFoco(String(state?.fornecedorNome || '').trim());
+    setMensagemFluxo(String(state?.mensagemFluxo || '').trim());
   }, [location.state]);
 
   const grupos = useMemo(() => {
@@ -113,6 +115,12 @@ export default function CotacaoGruposHistorico() {
 
       <div className="p-6 space-y-6">
         <CotacaoTabsNav value="grupos" />
+
+        {mensagemFluxo ? (
+          <section className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">
+            {mensagemFluxo}
+          </section>
+        ) : null}
 
         {fornecedorEmFoco ? (
           <section className="flex flex-col gap-3 rounded-xl border border-[#D9E2FF] bg-[#F8FAFF] p-4 md:flex-row md:items-center md:justify-between">

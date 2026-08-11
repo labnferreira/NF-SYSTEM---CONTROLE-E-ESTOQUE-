@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { buscarMinhaMatrizConfiguracao, salvarMinhaMatrizConfiguracao, atualizarMinhaSenha } from '../../utils/matrizConfiguracoesApi';
 import { getSession, setSession } from '../../utils/session';
+import { hasModuleAccess } from '../../utils/accessControl';
 import ConfiguracoesTabsNav from '../../components/ConfiguracoesTabsNav';
 import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
@@ -12,12 +13,13 @@ const inputClassName =
 
 export default function ConfiguracoesMatriz() {
   const session = getSession();
-  const canAccess = session?.role === 'gestor';
+  const canReadSettings = hasModuleAccess(session, 'configuracoes', 'read');
+  const canEditSettings = hasModuleAccess(session, 'configuracoes', 'write');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [abaInterna, setAbaInterna] = useState<'dados' | 'senha'>(canAccess ? 'dados' : 'senha');
+  const [abaInterna, setAbaInterna] = useState<'dados' | 'senha'>(canReadSettings ? 'dados' : 'senha');
   const [meta, setMeta] = useState<{ slug: string; codigo: string; gestorEmail: string; createdAt?: string }>({
     slug: '',
     codigo: '',
@@ -97,7 +99,7 @@ export default function ConfiguracoesMatriz() {
     );
 
   useEffect(() => {
-    if (!canAccess) {
+    if (!canReadSettings) {
       setLoading(false);
       return;
     }
@@ -129,11 +131,17 @@ export default function ConfiguracoesMatriz() {
     };
 
     void carregar();
-  }, [canAccess]);
+  }, [canReadSettings, niveisPadrao]);
+
+  useEffect(() => {
+    if (!canReadSettings && abaInterna === 'dados') {
+      setAbaInterna('senha');
+    }
+  }, [abaInterna, canReadSettings]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || !canEditSettings) return;
 
     try {
       setSaving(true);
@@ -278,7 +286,7 @@ export default function ConfiguracoesMatriz() {
         </TabsList>
 
         <TabsContent value="dados" className="space-y-4">
-          {canAccess ? (
+          {canReadSettings ? (
             <>
               {error ? (
                 <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
@@ -292,6 +300,12 @@ export default function ConfiguracoesMatriz() {
                 </div>
               ) : null}
 
+              {!canEditSettings ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+                  Seu perfil pode consultar os dados da matriz, mas está em modo somente leitura para esta área.
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.2fr_0.8fr]">
                 <form onSubmit={handleSubmit} className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm">
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -302,7 +316,7 @@ export default function ConfiguracoesMatriz() {
                         onChange={(e) => setForm((prev) => ({ ...prev, nome: e.target.value }))}
                         className={inputClassName}
                         placeholder="Nome principal do laboratório"
-                        disabled={loading || saving}
+                        disabled={loading || saving || !canEditSettings}
                       />
                     </label>
 
@@ -313,7 +327,7 @@ export default function ConfiguracoesMatriz() {
                         onChange={(e) => setForm((prev) => ({ ...prev, cidade: e.target.value }))}
                         className={inputClassName}
                         placeholder="Cidade da matriz"
-                        disabled={loading || saving}
+                        disabled={loading || saving || !canEditSettings}
                       />
                     </label>
 
@@ -324,7 +338,7 @@ export default function ConfiguracoesMatriz() {
                         onChange={(e) => setForm((prev) => ({ ...prev, cnpj: e.target.value }))}
                         className={inputClassName}
                         placeholder="00.000.000/0000-00"
-                        disabled={loading || saving}
+                        disabled={loading || saving || !canEditSettings}
                       />
                     </label>
 
@@ -335,7 +349,7 @@ export default function ConfiguracoesMatriz() {
                         onChange={(e) => setForm((prev) => ({ ...prev, gestorNome: e.target.value }))}
                         className={inputClassName}
                         placeholder="Nome do gestor responsável"
-                        disabled={loading || saving}
+                        disabled={loading || saving || !canEditSettings}
                       />
                     </label>
 
@@ -354,12 +368,12 @@ export default function ConfiguracoesMatriz() {
                           onChange={(e) => setNovoNivel(e.target.value)}
                           className={inputClassName}
                           placeholder="Adicionar novo nível..."
-                          disabled={loading || saving}
+                          disabled={loading || saving || !canEditSettings}
                         />
                         <button
                           type="button"
                           onClick={adicionarNivel}
-                          disabled={loading || saving || !String(novoNivel || '').trim()}
+                          disabled={loading || saving || !canEditSettings || !String(novoNivel || '').trim()}
                           className="rounded-xl bg-[#3558C8] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2947AA] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           Adicionar
@@ -377,7 +391,7 @@ export default function ConfiguracoesMatriz() {
                               <button
                                 type="button"
                                 onClick={() => abrirExcluirNivel(nivel)}
-                                disabled={loading || saving}
+                                disabled={loading || saving || !canEditSettings}
                                 className="inline-flex items-center justify-center rounded-xl border border-[#E5E8F0] bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC] disabled:opacity-60"
                               >
                                 Excluir
@@ -396,7 +410,7 @@ export default function ConfiguracoesMatriz() {
                   <div className="mt-6 flex items-center justify-end gap-3">
                     <button
                       type="submit"
-                      disabled={loading || saving}
+                      disabled={loading || saving || !canEditSettings}
                       className="rounded-xl bg-[#3558C8] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2947AA] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {saving ? 'Salvando...' : 'Salvar alterações'}
@@ -435,7 +449,7 @@ export default function ConfiguracoesMatriz() {
               </div>
             </>
           ) : (
-            <ConfiguracoesAcessoRestrito descricao="O seu perfil atual não possui acesso aos dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal." />
+            <ConfiguracoesAcessoRestrito descricao="O seu perfil atual não possui permissão para consultar os dados principais do laboratório, como nome da matriz, cidade, CNPJ e responsável principal." />
           )}
         </TabsContent>
 
