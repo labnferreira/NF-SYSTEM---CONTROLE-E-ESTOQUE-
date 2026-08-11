@@ -1,5 +1,4 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
-import { extrairTextoCotacaoDoPdf } from './cotacaoFinalPdfParser';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
 
@@ -396,15 +395,7 @@ export const financeiroIngestTexto = (texto: string) => requestJson<IngestRespon
 
 export const financeiroIngestArquivo = async (file: File) => {
   if (file.type === 'application/pdf') {
-    const textoExtraido = (await extrairTextoCotacaoDoPdf(file)).trim();
-    if (!textoExtraido) {
-      throw new Error('Não foi possível extrair texto deste PDF. Verifique se o arquivo possui texto selecionável.');
-    }
-    return requestJson<IngestResponse>('POST', '/ingest/text', {
-      texto: textoExtraido,
-      nome_arquivo: file.name,
-      origem: 'pdf',
-    });
+    throw new Error('Importação de PDF financeiro foi descontinuada. Utilize imagens ou arquivos CSV/TXT para importar transações.');
   }
   if (String(file.type || '').startsWith('image/')) {
     return buildImageSuggestionFromFileName(file);

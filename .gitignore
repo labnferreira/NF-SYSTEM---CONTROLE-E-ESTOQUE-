@@ -1,7 +1,14 @@
 node_modules/
 dist/
 build/
+coverage/
+playwright-report/
+test-results/
+.vercel/
+.dbg/
+*.log
 .env
 .env.*
+!.env.example
 **/.env
 .vscode/

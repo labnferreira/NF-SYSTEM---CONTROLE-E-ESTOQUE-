@@ -9,1031 +9,1594 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
-import type { CotacaoFinalItemPreco, CotacaoPdfBibliotecaItem } from '../../types/cotacao';
-import { gerarPdfCotacaoFinalSelecionada } from '../../utils/cotacaoFinalPdfGerador';
-import { calcularValorTotalSelecionadoCotacaoFinal, listarCotacaoFinalPdfs, salvarOuAtualizarCotacaoFinalPdf } from '../../utils/cotacaoFinalPdfs';
-import { listarCotacaoFornecedores, type CotacaoFornecedor } from '../../utils/cotacaoFornecedoresApi';
-import { extrairItensCotacaoDoPdf } from '../../utils/cotacaoFinalPdfParser';
+import type { CotacaoFinalItemPreco, CotacaoFinalPdfItem, CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import {
-  COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT,
-  listarCotacaoPdfBiblioteca,
-  vincularCotacaoFinalNaBiblioteca,
-} from '../../utils/cotacaoPdfBiblioteca';
+  importarLinhasEditaveisDoPdfArquivo,
+  type LinhaTabelaEditavel,
+  type PdfImportStage,
+} from '../../services/pdfImport/cotacaoImportArquivo';
+import { nomeProdutoPareceContaminado, parsearLinhaEditavelParaItem } from '../../services/pdfImport/LinhaParaItemParser';
+import {
+  filtrarLinhasPdfPorCotacaoReferencia,
+  type FiltroPorPalavraChaveResultado,
+  type ProdutoCotacaoReferencia,
+} from '../../services/pdfImport/FiltroPorPalavraChaveCotacao';
+import { gerarPdfCotacaoFinalSelecionada } from '../../utils/cotacaoFinalPdfGerador';
+import {
+  calcularValorTotalSelecionadoCotacaoFinal,
+  listarCotacaoFinalPdfs,
+  salvarOuAtualizarCotacaoFinalPdf,
+} from '../../utils/cotacaoFinalPdfs';
+import { listarCotacaoFornecedores, type CotacaoFornecedor } from '../../utils/cotacaoFornecedoresApi';
+import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
 import { criarOuAtualizarPedidoRecebimentoPendente } from '../../utils/estoquePedidosPendentes';
+import { normalizarTexto } from '../../utils/textos';
 
-type PdfComparacaoSlot = {
-  id: number;
-  nome: string;
-  arquivo: File | null;
-  dataUrl: string | null;
-  cotacaoVinculadaId: string;
-  fornecedorVinculadoId: string;
-  fornecedorVinculadoNome: string;
-  itensExtraidos: CotacaoFinalItemPreco[];
-};
-
-type ComparacaoProdutoPorPdf = {
-  id: string;
-  slotId: number;
-  slotNome: string;
-  nomeProduto: string;
-  quantidade: string;
-  unidade: string;
-  unidadeConteudo: string;
-  valorUnitario: string;
-  valorPorUnidade: string;
-  valorTotal: string;
-  valorUnitarioNumero: number | null;
-  valorPorUnidadeNumero: number | null;
-  valorTotalNumero: number | null;
-  selecionado: boolean;
-};
-
-type ComparacaoGrupo = {
-  grupo: string;
-  slotsComparados: Array<{
-    slotId: number;
-    slotNome: string;
-    subtotalGrupo: number | null;
-    itens: ComparacaoProdutoPorPdf[];
-  }>;
-  menorValorUnitarioGrupo: number | null;
-  maiorValorUnitarioGrupo: number | null;
-  menorValorPorUnidadeGrupo: number | null;
-  maiorValorPorUnidadeGrupo: number | null;
-  menorValorTotalGrupo: number | null;
-  maiorValorTotalGrupo: number | null;
-};
-
-type PdfComparacaoSlotPersistido = Omit<PdfComparacaoSlot, 'arquivo'> & {
-  arquivoNome: string;
-  arquivoTipo: string;
-};
-
-type CotacaoFinalEstadoInicial = {
-  pdfSlots: PdfComparacaoSlot[];
-  quantidadePdfsVisiveis: number;
-  pdfTabelaAtivoId: number;
-};
-
-const formatarTamanhoArquivo = (bytes: number) => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-};
-
-const lerArquivoComoDataUrl = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Não foi possível ler o PDF selecionado.'));
-    reader.readAsDataURL(file);
-  });
-
-const criarArquivoPorDataUrl = (dataUrl: string | null, nomeArquivo: string, tipoArquivo: string) => {
-  const valor = String(dataUrl || '').trim();
-  const nome = String(nomeArquivo || '').trim();
-  if (!valor || !nome || typeof window === 'undefined') return null;
-  if (!valor.startsWith('data:')) return null;
-
-  const [cabecalho, conteudo] = valor.split(',', 2);
-  if (!cabecalho || !conteudo) return null;
-
-  const mimeType = tipoArquivo || cabecalho.match(/^data:([^;]+)/i)?.[1] || 'application/pdf';
-  const isBase64 = /;base64/i.test(cabecalho);
-
-  try {
-    if (isBase64) {
-      const conteudoBinario = window.atob(conteudo);
-      const bytes = new Uint8Array(conteudoBinario.length);
-      for (let index = 0; index < conteudoBinario.length; index += 1) {
-        bytes[index] = conteudoBinario.charCodeAt(index);
-      }
-      return new File([bytes], nome, { type: mimeType });
-    }
-
-    return new File([decodeURIComponent(conteudo)], nome, { type: mimeType });
-  } catch {
-    return null;
-  }
-};
-
-const criarSlotPdf = (id: number): PdfComparacaoSlot => ({
-  id,
-  nome: `PDF ${id}`,
-  arquivo: null,
-  dataUrl: null,
-  cotacaoVinculadaId: '',
-  fornecedorVinculadoId: '',
-  fornecedorVinculadoNome: '',
-  itensExtraidos: [],
+// #region debug-point A:cotacao-final-debug-helper
+const DEBUG_COTACAO_URL = 'http://127.0.0.1:7777/event';
+const DEBUG_COTACAO_SESSION = 'cotacao-itens-duplicados';
+const DEBUG_COTACAO_RUN = 'post-fix';
+const resumirItemDebug = (item: Partial<CotacaoFinalItemPreco>) => ({
+  id: String(item.id || ''),
+  codigo: String(item.codigo || ''),
+  nomeProduto: String(item.nomeProduto || ''),
+  grupo: String(item.grupo || ''),
+  fabricante: String(item.fabricante || ''),
+  quantidade: String(item.quantidade || ''),
+  validade: String(item.validade || ''),
+  lote: String(item.lote || ''),
+  assinatura: [
+    String(item.codigo || '').trim().toLowerCase(),
+    normalizarTexto(item.nomeProduto),
+    normalizarTexto(item.grupo),
+    normalizarTexto(item.fabricante),
+  ].join('|'),
 });
-
-const criarEstadoInicialCotacaoFinal = (): CotacaoFinalEstadoInicial => ({
-  pdfSlots: [criarSlotPdf(1), criarSlotPdf(2), criarSlotPdf(3)],
-  quantidadePdfsVisiveis: 1,
-  pdfTabelaAtivoId: 1,
-});
-
-const calcularQuantidadePdfsVisiveis = (slots: PdfComparacaoSlot[]) => {
-  const maiorSlotEmUso = slots.reduce((maior, slot) => {
-    const possuiConteudo = Boolean(
-      slot.arquivo ||
-        slot.dataUrl ||
-        slot.cotacaoVinculadaId ||
-        slot.fornecedorVinculadoId ||
-        slot.fornecedorVinculadoNome ||
-        slot.itensExtraidos.length,
-    );
-    return possuiConteudo ? Math.max(maior, slot.id) : maior;
-  }, 1);
-
-  return Math.min(3, Math.max(1, maiorSlotEmUso));
+const reportarDebugCotacao = (
+  hypothesisId: string,
+  location: string,
+  msg: string,
+  data: Record<string, unknown>,
+) => {
+  fetch(DEBUG_COTACAO_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: DEBUG_COTACAO_SESSION,
+      runId: DEBUG_COTACAO_RUN,
+      hypothesisId,
+      location,
+      msg: `[DEBUG] ${msg}`,
+      data,
+      ts: Date.now(),
+    }),
+  }).catch(() => {});
 };
+// #endregion
 
-const criarItemManualCotacao = (): CotacaoFinalItemPreco => ({
-  id: crypto.randomUUID(),
-  nomeProduto: '',
-  grupo: '',
-  fabricante: '',
-  quantidade: '1',
-  unidade: 'UN',
-  unidadeConteudo: '',
-  valorUnitario: '',
-  desconto: '0',
-  valorTotal: '',
-  selecionado: false,
-});
-
-const parseNumeroCotacao = (value: string) => {
-  const sanitized = String(value || '')
-    .replace(/[^\d,.-]/g, '')
-    .replace(/\.(?=\d{3}(?:\D|$))/g, '')
-    .replace(',', '.')
-    .trim();
-
-  if (!sanitized || sanitized === '-' || sanitized === '.') return null;
-  const parsed = Number(sanitized);
+const parseNumeroBrasileiro = (value: string): number | null => {
+  const normalized = String(value || '')
+    .replace(/\s+/g, '')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  const parsed = Number.parseFloat(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const formatarValorTotalCotacao = (value: number) =>
-  new Intl.NumberFormat('pt-BR', {
+const formatarMoeda = (value: number | null) => {
+  if (value === null || !Number.isFinite(value)) return '';
+  return value.toLocaleString('pt-BR', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(value);
-
-const formatarValorUnitarioCotacao = (value: number) =>
-  new Intl.NumberFormat('pt-BR', {
-    minimumFractionDigits: 4,
-    maximumFractionDigits: 4,
-  }).format(value);
-
-const calcularValorPorUnidadeConteudo = (unidadeConteudo: string | undefined, valorUnitario: string) => {
-  const valorUnitarioNumero = parseNumeroCotacao(valorUnitario);
-  if (valorUnitarioNumero === null) return null;
-
-  const conteudoNumero = parseNumeroCotacao(unidadeConteudo || '');
-  if (conteudoNumero === null || conteudoNumero <= 0) return null;
-  return valorUnitarioNumero / conteudoNumero;
+  });
 };
 
-const recalcularValorTotal = (quantidade: string, valorUnitario: string, valorAtual: string) => {
-  const quantidadeNumero = parseNumeroCotacao(quantidade);
-  const valorUnitarioNumero = parseNumeroCotacao(valorUnitario);
+const criarItemVazio = (): CotacaoFinalItemPreco => ({
+  id: String(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+  codigo: '',
+  nomeProduto: '',
+  grupo: '',
+  fabricante: '',
+  quantidade: '',
+  unidade: 'UN',
+  unidadeConteudo: '',
+  valorUnitario: '',
+  desconto: '',
+  valorTotal: '',
+  lote: '',
+  validade: '',
+  selecionado: true,
+  origemExtracao: 'manual',
+});
 
-  if (quantidadeNumero === null || valorUnitarioNumero === null) {
-    return String(valorAtual || '').trim();
+const recalcularValorTotal = (quantidadeRaw: string, valorUnitarioRaw: string, descontoRaw: string, valorTotalAtualRaw: string): string => {
+  const qtd = parseNumeroBrasileiro(quantidadeRaw);
+  const vUnit = parseNumeroBrasileiro(valorUnitarioRaw);
+  const desc = parseNumeroBrasileiro(descontoRaw);
+  const vTotalAtual = parseNumeroBrasileiro(valorTotalAtualRaw);
+  if (qtd !== null && vUnit !== null) {
+    const subtotal = qtd * vUnit;
+    const descontoMonetario = desc !== null && desc >= 0 && desc <= 100 ? (subtotal * desc) / 100 : 0;
+    const novoTotal = subtotal - descontoMonetario;
+    if (vTotalAtual === null || Math.abs(novoTotal - vTotalAtual) > 0.009) {
+      return formatarMoeda(Math.max(0, novoTotal));
+    }
+  }
+  return valorTotalAtualRaw || '';
+};
+
+const CHAVE_DEDUP_CAMPOS: (keyof CotacaoFinalItemPreco)[] = [
+  'codigo',
+  'nomeProduto',
+  'grupo',
+  'fabricante',
+  'quantidade',
+  'unidade',
+  'unidadeConteudo',
+  'valorUnitario',
+  'desconto',
+  'valorTotal',
+  'lote',
+  'validade',
+];
+
+const montarChaveDedupItem = (item: CotacaoFinalItemPreco): string => {
+  const valores = CHAVE_DEDUP_CAMPOS.map((campo) => {
+    const v = item[campo];
+    if (typeof v === 'undefined' || v === null) return '';
+    return String(v);
+  });
+  return JSON.stringify(valores);
+};
+
+type DeduplicacaoResultado = {
+  itens: CotacaoFinalItemPreco[];
+  duplicatasRemovidas: number;
+};
+
+const deduplicarItensCotacaoFinal = (entrada: CotacaoFinalItemPreco[]): DeduplicacaoResultado => {
+  if (!Array.isArray(entrada) || entrada.length === 0) {
+    return { itens: [], duplicatasRemovidas: 0 };
+  }
+  const vistos = new Set<string>();
+  const unicos: CotacaoFinalItemPreco[] = [];
+  let duplicatas = 0;
+  for (const item of entrada) {
+    const chave = montarChaveDedupItem(item);
+    if (vistos.has(chave)) {
+      duplicatas += 1;
+      continue;
+    }
+    vistos.add(chave);
+    unicos.push(item);
+  }
+  return { itens: unicos, duplicatasRemovidas: duplicatas };
+};
+
+const ordenarItensPorNomeProduto = (entrada: CotacaoFinalItemPreco[]): CotacaoFinalItemPreco[] =>
+  [...(Array.isArray(entrada) ? entrada : [])].sort((a, b) => {
+    const nomeA = String(a.nomeProduto || '').trim();
+    const nomeB = String(b.nomeProduto || '').trim();
+    if (!nomeA && !nomeB) return 0;
+    if (!nomeA) return 1;
+    if (!nomeB) return -1;
+    return nomeA.localeCompare(nomeB, 'pt-BR', { sensitivity: 'base' });
+  });
+
+const STOP_WORDS_CONFERENCIA = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'para', 'por', 'com', 'sem',
+  'a', 'o', 'as', 'os', 'um', 'uma', 'na', 'no', 'nas', 'nos', 'n', 'c', 'kit',
+  'un', 'und', 'cx', 'pct', 'fr', 'ml', 'l', 'lt', 'g', 'kg', 'mg',
+]);
+
+type ReferenciaConferenciaCotacao = {
+  id: string;
+  nome: string;
+  nomeNormalizado: string;
+  tokens: string[];
+};
+
+type ItemConferenciaMatch = {
+  referencia: ReferenciaConferenciaCotacao | null;
+  score: number;
+  tipo: 'exato_nome' | 'exato_grupo' | 'contido_nome' | 'contido_grupo' | 'tokens' | 'nenhum';
+};
+
+type ConferenciaProblemaItem = {
+  etapa: 1 | 2 | 3;
+  severidade: 'erro' | 'alerta';
+  itemId?: string;
+  titulo: string;
+  detalhe: string;
+};
+
+type ConferenciaEtapaResumo = {
+  numero: 1 | 2 | 3;
+  titulo: string;
+  status: 'ok' | 'alerta' | 'erro';
+  resumo: string;
+};
+
+type ConferenciaItensPedido = {
+  etapas: ConferenciaEtapaResumo[];
+  problemas: ConferenciaProblemaItem[];
+  problemasPorItem: Map<string, ConferenciaProblemaItem[]>;
+  bloqueiaFinalizacao: boolean;
+};
+
+type OrcamentoSlotState = {
+  slotId: number;
+  slotNome: string;
+  fornecedorId: string;
+  fornecedorNome: string;
+  observacoes: string;
+  itens: CotacaoFinalItemPreco[];
+  pdfSalvo: CotacaoFinalPdfItem | null;
+  pdfImportStage: PdfImportStage;
+  pdfImportMensagem: string | null;
+  pdfImportAvisos: string[];
+  linhasExtraidasPdf: LinhaTabelaEditavel[];
+  ultimoFiltroPalavrasChave: FiltroPorPalavraChaveResultado | null;
+};
+
+type ComparacaoGrupoFornecedor = {
+  slotId: number;
+  fornecedorNome: string;
+  itemId: string | null;
+  valorUnitario: string;
+  valorTotal: string;
+  selecionado: boolean;
+};
+
+type ComparacaoGrupoLinha = {
+  chave: string;
+  grupoLabel: string;
+  itemLabel: string;
+  fornecedores: ComparacaoGrupoFornecedor[];
+};
+
+type ComparacaoValorStatus = 'menor' | 'maior' | 'igual' | 'neutro';
+
+const ORCAMENTO_SLOT_IDS = [1, 2, 3] as const;
+
+const criarOrcamentoSlotInicial = (slotId: number): OrcamentoSlotState => ({
+  slotId,
+  slotNome: `Orçamento ${slotId}`,
+  fornecedorId: '',
+  fornecedorNome: '',
+  observacoes: '',
+  itens: [],
+  pdfSalvo: null,
+  pdfImportStage: 'inicial',
+  pdfImportMensagem: null,
+  pdfImportAvisos: [],
+  linhasExtraidasPdf: [],
+  ultimoFiltroPalavrasChave: null,
+});
+
+const criarOrcamentoSlotDeCotacaoSalva = (
+  slotId: number,
+  cotacaoFinalSalva: CotacaoFinalPdfItem | null,
+): OrcamentoSlotState => {
+  if (!cotacaoFinalSalva) return criarOrcamentoSlotInicial(slotId);
+  return {
+    ...criarOrcamentoSlotInicial(slotId),
+    slotNome: String(cotacaoFinalSalva.origemPdfSlotNome || `Orçamento ${slotId}`),
+    fornecedorId: String(cotacaoFinalSalva.fornecedorId || ''),
+    fornecedorNome: String(cotacaoFinalSalva.fornecedorNome || ''),
+    observacoes: String(cotacaoFinalSalva.observacoes || ''),
+    itens:
+      Array.isArray(cotacaoFinalSalva.itensCotados) && cotacaoFinalSalva.itensCotados.length > 0
+        ? cotacaoFinalSalva.itensCotados
+        : cotacaoFinalSalva.itensSelecionados || [],
+    pdfSalvo: cotacaoFinalSalva,
+  };
+};
+
+const slotTemConteudo = (slot: OrcamentoSlotState) =>
+  Boolean(
+    String(slot.fornecedorId || '').trim() ||
+      String(slot.observacoes || '').trim() ||
+      slot.itens.length > 0 ||
+      slot.pdfSalvo,
+  );
+
+const normalizarChaveComparacaoGrupo = (grupo: string, nomeProduto: string) =>
+  normalizarTexto(String(grupo || nomeProduto || '').trim());
+
+const obterStatusComparacaoValor = (valorAtual: string, valores: string[]): ComparacaoValorStatus => {
+  const atual = parseNumeroBrasileiro(valorAtual);
+  if (atual === null) return 'neutro';
+  const numeros = valores
+    .map((valor) => parseNumeroBrasileiro(valor))
+    .filter((valor): valor is number => valor !== null);
+  if (numeros.length <= 1) return 'neutro';
+
+  const iguaisAoAtual = numeros.filter((valor) => Math.abs(valor - atual) <= 0.0001).length;
+  if (iguaisAoAtual > 1) return 'igual';
+
+  const menor = Math.min(...numeros);
+  const maior = Math.max(...numeros);
+  if (Math.abs(menor - maior) <= 0.0001) return 'igual';
+  if (Math.abs(atual - menor) <= 0.0001) return 'menor';
+  if (Math.abs(atual - maior) <= 0.0001) return 'maior';
+  return 'neutro';
+};
+
+const obterClasseComparacaoValor = (status: ComparacaoValorStatus) => {
+  if (status === 'menor') return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+  if (status === 'maior') return 'border-red-200 bg-red-50 text-red-700';
+  if (status === 'igual') return 'border-sky-200 bg-sky-50 text-sky-700';
+  return 'border-gray-200 bg-gray-50 text-gray-700';
+};
+
+const tokenizarTextoConferencia = (value: string): string[] =>
+  Array.from(
+    new Set(
+      normalizarTexto(value)
+        .split(' ')
+        .map((token) => token.trim())
+        .filter((token) => token.length >= 2 && !STOP_WORDS_CONFERENCIA.has(token)),
+    ),
+  );
+
+const montarReferenciasConferenciaCotacao = (cotacao: CotacaoPdfBibliotecaItem | null): ReferenciaConferenciaCotacao[] => {
+  if (!cotacao?.subgrupo?.grupos?.length) return [];
+  return cotacao.subgrupo.grupos
+    .map((grupo) => {
+      const nome = String(grupo.nome || '').trim();
+      return {
+        id: String(grupo.id || nome),
+        nome,
+        nomeNormalizado: normalizarTexto(nome),
+        tokens: tokenizarTextoConferencia(nome),
+      };
+    })
+    .filter((ref) => ref.nomeNormalizado);
+};
+
+const encontrarReferenciaConferencia = (
+  item: CotacaoFinalItemPreco,
+  referencias: ReferenciaConferenciaCotacao[],
+): ItemConferenciaMatch => {
+  const nome = String(item.nomeProduto || '').trim();
+  const grupo = String(item.grupo || '').trim();
+  const nomeNorm = normalizarTexto(nome);
+  const grupoNorm = normalizarTexto(grupo);
+  const tokensNome = tokenizarTextoConferencia(nome);
+  const tokensGrupo = tokenizarTextoConferencia(grupo);
+  let melhor: ItemConferenciaMatch = { referencia: null, score: 0, tipo: 'nenhum' };
+  let empate = false;
+
+  for (const referencia of referencias) {
+    let score = 0;
+    let tipo: ItemConferenciaMatch['tipo'] = 'nenhum';
+    if (nomeNorm && nomeNorm === referencia.nomeNormalizado) {
+      score = 150;
+      tipo = 'exato_nome';
+    } else if (grupoNorm && grupoNorm === referencia.nomeNormalizado) {
+      score = 145;
+      tipo = 'exato_grupo';
+    } else if (nomeNorm && nomeNorm.length >= 8 && referencia.nomeNormalizado.includes(nomeNorm)) {
+      score = 90;
+      tipo = 'contido_nome';
+    } else if (grupoNorm && grupoNorm.length >= 8 && referencia.nomeNormalizado.includes(grupoNorm)) {
+      score = 80;
+      tipo = 'contido_grupo';
+    } else {
+      const intersecaoNome = tokensNome.filter((token) => referencia.tokens.includes(token)).length;
+      const intersecaoGrupo = tokensGrupo.filter((token) => referencia.tokens.includes(token)).length;
+      const maiorIntersecao = Math.max(intersecaoNome, intersecaoGrupo);
+      if (maiorIntersecao >= 2) {
+        score = maiorIntersecao * 20 + (intersecaoGrupo > 0 ? 4 : 0);
+        tipo = 'tokens';
+      }
+    }
+    if (score <= 0) continue;
+    if (score > melhor.score) {
+      melhor = { referencia, score, tipo };
+      empate = false;
+      continue;
+    }
+    if (score === melhor.score && melhor.referencia && melhor.referencia.id !== referencia.id) {
+      empate = true;
+    }
   }
 
-  return formatarValorTotalCotacao(quantidadeNumero * valorUnitarioNumero);
+  if (empate && melhor.score < 120) {
+    return { referencia: null, score: melhor.score, tipo: 'nenhum' };
+  }
+  return melhor;
 };
 
-const obterRotuloSlot = (slot: Pick<PdfComparacaoSlot, 'nome' | 'fornecedorVinculadoNome'>) =>
-  String(slot.fornecedorVinculadoNome || '').trim() || slot.nome;
+const montarConferenciaItensPedido = (
+  itensBase: CotacaoFinalItemPreco[],
+  referencias: ReferenciaConferenciaCotacao[],
+): ConferenciaItensPedido => {
+  const itens = Array.isArray(itensBase) ? itensBase : [];
+  const problemas: ConferenciaProblemaItem[] = [];
+  const problemasPorItem = new Map<string, ConferenciaProblemaItem[]>();
+  const matches = new Map<string, ItemConferenciaMatch>();
+  const referenciasCobertas = new Set<string>();
+  const duplicadosPorChave = new Map<string, CotacaoFinalItemPreco[]>();
+
+  const adicionarProblema = (problema: ConferenciaProblemaItem) => {
+    problemas.push(problema);
+    if (!problema.itemId) return;
+    const lista = problemasPorItem.get(problema.itemId) || [];
+    lista.push(problema);
+    problemasPorItem.set(problema.itemId, lista);
+  };
+
+  for (const item of itens) {
+    const match = encontrarReferenciaConferencia(item, referencias);
+    matches.set(item.id, match);
+    if (match.referencia) referenciasCobertas.add(match.referencia.id);
+
+    const nome = String(item.nomeProduto || '').trim();
+    const grupo = String(item.grupo || '').trim();
+    const nomeNorm = normalizarTexto(nome);
+    const grupoNorm = normalizarTexto(grupo);
+    const referenciaNorm = normalizarTexto(match.referencia?.nome || '');
+
+    if (!nome && !grupo) {
+      adicionarProblema({
+        etapa: 1,
+        severidade: 'erro',
+        itemId: item.id,
+        titulo: 'Item sem identificação',
+        detalhe: 'Preencha nome do produto ou grupo para que a cotação consiga conferir esse item.',
+      });
+    } else if (!match.referencia) {
+      adicionarProblema({
+        etapa: 1,
+        severidade: 'erro',
+        itemId: item.id,
+        titulo: 'Item sem correspondência forte',
+        detalhe: `O item "${nome || grupo}" não bateu com nenhum produto/grupo da cotação de referência.`,
+      });
+    } else if (grupoNorm && grupoNorm !== referenciaNorm) {
+      adicionarProblema({
+        etapa: 1,
+        severidade: 'alerta',
+        itemId: item.id,
+        titulo: 'Grupo diferente da cotação',
+        detalhe: `O grupo atual está como "${grupo}", mas a referência reconhecida é "${match.referencia.nome}".`,
+      });
+    }
+
+    const chaveDuplicidade = `${match.referencia?.id || `SEMREF|${nomeNorm}|${grupoNorm}`}|V:${normalizarTexto(String(item.validade || ''))}|L:${normalizarTexto(String(item.lote || ''))}`;
+    const bucket = duplicadosPorChave.get(chaveDuplicidade) || [];
+    bucket.push(item);
+    duplicadosPorChave.set(chaveDuplicidade, bucket);
+  }
+
+  for (const bucket of duplicadosPorChave.values()) {
+    if (bucket.length <= 1) continue;
+    const referencia = matches.get(bucket[0].id)?.referencia;
+    const detalheDuplicado = bucket
+      .map((item) => String(item.nomeProduto || item.grupo || item.codigo || item.id))
+      .join(' | ');
+    for (const item of bucket) {
+      adicionarProblema({
+        etapa: 2,
+        severidade: 'erro',
+        itemId: item.id,
+        titulo: 'Possível duplicidade',
+        detalhe: referencia
+          ? `Existem ${bucket.length} ocorrências para "${referencia.nome}" com o mesmo lote/validade. Conferir: ${detalheDuplicado}.`
+          : `Existem ${bucket.length} ocorrências com a mesma assinatura do item. Conferir: ${detalheDuplicado}.`,
+      });
+    }
+  }
+
+  for (const referencia of referencias) {
+    if (!referenciasCobertas.has(referencia.id)) {
+      adicionarProblema({
+        etapa: 3,
+        severidade: 'erro',
+        titulo: 'Produto da cotação sem item no pedido',
+        detalhe: `Falta lançar ou corrigir o item referente a "${referencia.nome}".`,
+      });
+    }
+  }
+
+  const etapas: ConferenciaEtapaResumo[] = [1, 2, 3].map((numero) => {
+    const etapaProblemas = problemas.filter((problema) => problema.etapa === numero);
+    const temErro = etapaProblemas.some((problema) => problema.severidade === 'erro');
+    const temAlerta = etapaProblemas.some((problema) => problema.severidade === 'alerta');
+    const status: ConferenciaEtapaResumo['status'] = temErro ? 'erro' : temAlerta ? 'alerta' : 'ok';
+    const titulo =
+      numero === 1
+        ? 'Etapa 1: identificação e nome'
+        : numero === 2
+          ? 'Etapa 2: duplicidade'
+          : 'Etapa 3: cobertura da cotação';
+    const resumo =
+      numero === 1
+        ? temErro || temAlerta
+          ? `${etapaProblemas.length} divergência(s) de identificação/nome encontradas.`
+          : 'Todos os itens conferidos batem com a cotação pelo nome/grupo.'
+        : numero === 2
+          ? temErro
+            ? `${etapaProblemas.length} ocorrência(s) de possível duplicidade detectadas.`
+            : 'Nenhuma duplicidade restante encontrada.'
+          : temErro
+            ? `${etapaProblemas.length} pendência(s) de cobertura da cotação detectadas.`
+            : 'Todos os produtos da cotação possuem cobertura nos itens do pedido.';
+    return { numero: numero as 1 | 2 | 3, titulo, status, resumo };
+  });
+
+  return {
+    etapas,
+    problemas,
+    problemasPorItem,
+    bloqueiaFinalizacao: problemas.some((problema) => problema.severidade === 'erro'),
+  };
+};
+
+type AgrupamentoPorProdutoReferencia = {
+  itens: CotacaoFinalItemPreco[];
+  colapsadosPorProduto: number;
+  expandidosPorValidade: number;
+  mensagem: string;
+};
+
+const montarAssinaturaProduto = (item: CotacaoFinalItemPreco): string => {
+  const codigo = String(item.codigo || '').trim().toLowerCase();
+  const nome = normalizarTexto(item.nomeProduto);
+  const grupo = normalizarTexto(item.grupo);
+  const fabricante = normalizarTexto(item.fabricante);
+  return `${codigo}|${nome}|${grupo}|${fabricante}`;
+};
+
+const agruparPorProdutoReferenciaCotacao = (
+  itens: CotacaoFinalItemPreco[],
+  mapaReferenciaPorLinha?: Map<string, ProdutoCotacaoReferencia> | null,
+  linhasUsadas?: Array<{ id: string }> | null,
+): AgrupamentoPorProdutoReferencia => {
+  const porChaveProduto = new Map<string, CotacaoFinalItemPreco[]>();
+  const assinaturaParaChaveBase = new Map<string, string>();
+  const referenciaPorBucket = new Map<string, ProdutoCotacaoReferencia>();
+  for (let i = 0; i < itens.length; i++) {
+    const item = itens[i];
+    const linha = linhasUsadas?.[i];
+    const ref = linha && mapaReferenciaPorLinha ? mapaReferenciaPorLinha.get(linha.id) : null;
+    let chaveBase: string | null = null;
+    if (ref) {
+      const refCod = String(ref.codigo || '').trim().toLowerCase();
+      const refNome = normalizarTexto(ref.nomeProduto);
+      const refGrupo = normalizarTexto(ref.grupo);
+      const refFab = normalizarTexto(ref.fabricante);
+      const assinaturaRef = `${refCod}|${refNome}|${refGrupo}|${refFab}`;
+      const refId = String(ref.id || '').trim();
+      if (refId) {
+        chaveBase = `REF|${refId}`;
+        if (assinaturaRef && !assinaturaParaChaveBase.has(assinaturaRef)) assinaturaParaChaveBase.set(assinaturaRef, chaveBase);
+      } else if (assinaturaRef) {
+        chaveBase = `ASS|${assinaturaRef}`;
+        assinaturaParaChaveBase.set(assinaturaRef, chaveBase);
+      }
+    }
+    const assinaturaItem = montarAssinaturaProduto(item);
+    if (!chaveBase) {
+      const preExistente = assinaturaParaChaveBase.get(assinaturaItem);
+      chaveBase = preExistente || `INF|${assinaturaItem}`;
+    }
+    if (assinaturaItem && !assinaturaParaChaveBase.has(assinaturaItem)) assinaturaParaChaveBase.set(assinaturaItem, chaveBase);
+    const validadeChave = String(item.validade || '').trim();
+    const loteChave = String(item.lote || '').trim();
+    const chave = `${chaveBase}|V:${validadeChave}|L:${loteChave}`;
+    const existente = porChaveProduto.get(chave) || [];
+    existente.push(item);
+    porChaveProduto.set(chave, existente);
+    if (ref && !referenciaPorBucket.has(chave)) referenciaPorBucket.set(chave, ref);
+  }
+
+  const saida: CotacaoFinalItemPreco[] = [];
+  let totalColapsados = 0;
+  let totalExpandidos = 0;
+
+  const contagemPorRef = new Map<string, number>();
+  for (const k of porChaveProduto.keys()) {
+    const base = k.split('|V:')[0] || '';
+    contagemPorRef.set(base, (contagemPorRef.get(base) || 0) + 1);
+  }
+
+  for (const [chave, itensMesmo] of porChaveProduto) {
+    if (itensMesmo.length === 0) continue;
+    const primeiro = itensMesmo[0];
+    const referenciaBucket = referenciaPorBucket.get(chave) || null;
+    const base = chave.split('|V:')[0] || '';
+    const qtdBasesMesmaRef = contagemPorRef.get(base) || 1;
+
+    let itemFinal = { ...primeiro };
+    if (itensMesmo.length > 1) {
+      let qtdSomada = 0;
+      let totalSomado = 0;
+      let descontoMelhor: string = '';
+      let vUnitMelhor = primeiro.valorUnitario;
+      let temQuantidade = false;
+      let temTotal = false;
+      for (const sub of itensMesmo) {
+        const q = parseNumeroBrasileiro(sub.quantidade);
+        const t = parseNumeroBrasileiro(sub.valorTotal);
+        if (q !== null && q > 0) {
+          qtdSomada += q;
+          temQuantidade = true;
+        }
+        if (t !== null && t > 0) {
+          totalSomado += t;
+          temTotal = true;
+        }
+        if (sub.desconto && !descontoMelhor) descontoMelhor = sub.desconto;
+        if (!vUnitMelhor && sub.valorUnitario) vUnitMelhor = sub.valorUnitario;
+      }
+      const melhoresCampos = itensMesmo.reduce((melhor, atual) => {
+        const pontos = [atual.nomeProduto, atual.grupo, atual.fabricante, atual.codigo, atual.valorUnitario, atual.quantidade, atual.valorTotal]
+          .filter((c) => String(c || '').trim().length > 0).length;
+        const pontosMelhor = [melhor.nomeProduto, melhor.grupo, melhor.fabricante, melhor.codigo, melhor.valorUnitario, melhor.quantidade, melhor.valorTotal]
+          .filter((c) => String(c || '').trim().length > 0).length;
+        return pontos > pontosMelhor ? atual : melhor;
+      }, primeiro);
+      itemFinal = {
+        ...melhoresCampos,
+        id: String(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+        quantidade: temQuantidade
+          ? Number.isInteger(qtdSomada)
+            ? String(Math.round(qtdSomada))
+            : formatarMoeda(qtdSomada).replace(/,?0+$/, '') || formatarMoeda(qtdSomada)
+          : itemFinal.quantidade,
+        valorTotal: temTotal ? formatarMoeda(Math.max(0, totalSomado)) : itemFinal.valorTotal,
+        valorUnitario: vUnitMelhor || itemFinal.valorUnitario,
+        desconto: descontoMelhor || itemFinal.desconto,
+      };
+      totalColapsados += itensMesmo.length - 1;
+    }
+    if (referenciaBucket) {
+      itemFinal = {
+        ...itemFinal,
+        codigo: String(referenciaBucket.codigo || itemFinal.codigo || '').trim(),
+        grupo: String(referenciaBucket.grupo || referenciaBucket.nomeProduto || itemFinal.grupo || '').trim(),
+        fabricante: String(referenciaBucket.fabricante || itemFinal.fabricante || '').trim(),
+      };
+    }
+    saida.push(itemFinal);
+    if (qtdBasesMesmaRef > 1) totalExpandidos += 1;
+  }
+  const mensagem =
+    totalColapsados === 0 && totalExpandidos === 0
+      ? ''
+      : `${totalColapsados > 0 ? `${totalColapsados} linha(s) mesmos produto(s) foram agrupada(s) somando quantidades e totais. ` : ''}${totalExpandidos > 0 ? `${totalExpandidos} ocorrência(s) de mesmo produto com validade/lote distinto(s) foram mantidas como itens separados.` : ''}`;
+  // #region debug-point B:agrupamento
+  reportarDebugCotacao('B', 'CotacaoFinal.tsx:agruparPorProdutoReferenciaCotacao', 'Resumo do agrupamento por produto', {
+    entrada: itens.length,
+    saida: saida.length,
+    colapsados: totalColapsados,
+    expandidosPorValidade: totalExpandidos,
+    buckets: Array.from(porChaveProduto.entries()).slice(0, 12).map(([bucket, itensBucket]) => ({
+      bucket,
+      quantidade: itensBucket.length,
+      itens: itensBucket.slice(0, 4).map((it) => resumirItemDebug(it)),
+    })),
+  });
+  // #endregion
+  return { itens: saida, colapsadosPorProduto: totalColapsados, expandidosPorValidade: totalExpandidos, mensagem };
+};
 
 export default function CotacaoFinal() {
   const navigate = useNavigate();
   const location = useLocation();
-  const estadoInicialRef = useRef<CotacaoFinalEstadoInicial | null>(null);
-  if (!estadoInicialRef.current) {
-    estadoInicialRef.current = criarEstadoInicialCotacaoFinal();
-  }
-  const [pdfSlots, setPdfSlots] = useState<PdfComparacaoSlot[]>(estadoInicialRef.current.pdfSlots);
-  const [quantidadePdfsVisiveis, setQuantidadePdfsVisiveis] = useState(estadoInicialRef.current.quantidadePdfsVisiveis);
-  const [pdfTabelaAtivoId, setPdfTabelaAtivoId] = useState(estadoInicialRef.current.pdfTabelaAtivoId);
-  const [cotacoesDisponiveis, setCotacoesDisponiveis] = useState<CotacaoPdfBibliotecaItem[]>([]);
+
   const [fornecedoresDisponiveis, setFornecedoresDisponiveis] = useState<CotacaoFornecedor[]>([]);
-  const [vinculoAbertoSlotId, setVinculoAbertoSlotId] = useState<number | null>(null);
-  const [fornecedorAbertoSlotId, setFornecedorAbertoSlotId] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-  const [extraindoPdfId, setExtraindoPdfId] = useState<number | null>(null);
-  const [pdfPendenteRemocaoId, setPdfPendenteRemocaoId] = useState<number | null>(null);
-  const [itemPendenteRemocao, setItemPendenteRemocao] = useState<{ slotId: number; itemId: string } | null>(null);
-  const [pdfPendenteDownloadId, setPdfPendenteDownloadId] = useState<number | null>(null);
-  const [gerandoPdfFinalId, setGerandoPdfFinalId] = useState<number | null>(null);
   const [carregandoFornecedores, setCarregandoFornecedores] = useState(false);
-  const [finalizacaoPendente, setFinalizacaoPendente] = useState<{ slotId: number; nome: string } | null>(null);
-  const [grupoComboBoxAbertoKey, setGrupoComboBoxAbertoKey] = useState<string | null>(null);
-  const [grupoComboBoxFiltro, setGrupoComboBoxFiltro] = useState<Record<string, string>>({});
-  const [metodoExtracaoAtual, setMetodoExtracaoAtual] = useState<string | null>(null);
-
-  const carregarCotacoesDisponiveis = () => {
-    setCotacoesDisponiveis(listarCotacaoPdfBiblioteca());
-  };
+  const [cotacoesDisponiveis, setCotacoesDisponiveis] = useState<CotacaoPdfBibliotecaItem[]>([]);
+  const [cotacaoVinculadaId, setCotacaoVinculadaId] = useState('');
+  const [cotacaoVinculadaNome, setCotacaoVinculadaNome] = useState('');
+  const [orcamentos, setOrcamentos] = useState<OrcamentoSlotState[]>(() =>
+    ORCAMENTO_SLOT_IDS.map((slotId) => criarOrcamentoSlotInicial(slotId)),
+  );
+  const [slotIdsDisponiveis, setSlotIdsDisponiveis] = useState<number[]>([1]);
+  const [slotAtivoId, setSlotAtivoId] = useState<number>(1);
+  const [erro, setErro] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [comparacaoModalAberto, setComparacaoModalAberto] = useState(false);
+  const [itensPedidoMinimizados, setItensPedidoMinimizados] = useState(false);
+  const [itemPendenteRemocao, setItemPendenteRemocao] = useState<string | null>(null);
+  const arquivoInputRef = useRef<HTMLInputElement | null>(null);
+  const itensPedidoSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    carregarCotacoesDisponiveis();
+    (async () => {
+      try {
+        setCarregandoFornecedores(true);
+        const fornecedores = await listarCotacaoFornecedores();
+        const lista = Array.isArray(fornecedores?.fornecedores) ? fornecedores.fornecedores : [];
+        setFornecedoresDisponiveis(lista);
+        const cotacoes = await listarCotacaoPdfBiblioteca();
+        setCotacoesDisponiveis(Array.isArray(cotacoes) ? cotacoes : []);
+      } catch (e) {
+        setErro(e instanceof Error ? e.message : 'Não foi possível carregar os dados do formulário.');
+      } finally {
+        setCarregandoFornecedores(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const handleAtualizacaoBiblioteca = () => {
-      carregarCotacoesDisponiveis();
-    };
-    const handleVisibilidade = () => {
-      if (!document.hidden) carregarCotacoesDisponiveis();
-    };
-
-    window.addEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, handleAtualizacaoBiblioteca);
-    window.addEventListener('focus', handleAtualizacaoBiblioteca);
-    window.addEventListener('storage', handleAtualizacaoBiblioteca);
-    document.addEventListener('visibilitychange', handleVisibilidade);
-
-    return () => {
-      window.removeEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, handleAtualizacaoBiblioteca);
-      window.removeEventListener('focus', handleAtualizacaoBiblioteca);
-      window.removeEventListener('storage', handleAtualizacaoBiblioteca);
-      document.removeEventListener('visibilitychange', handleVisibilidade);
-    };
-  }, []);
+  const pdfSelecionadoId = new URLSearchParams(location.search).get('pdfSelecionadoId') || '';
 
   useEffect(() => {
-    const state = (location.state as { pdfSelecionadoId?: string } | null) || null;
-    const searchParams = new URLSearchParams(location.search);
-    const pdfSelecionadoId = String(searchParams.get('pdfSelecionadoId') || state?.pdfSelecionadoId || '').trim();
-    if (!pdfSelecionadoId) return;
-
-    const cotacaoSalva = listarCotacaoFinalPdfs().find((item) => item.id === pdfSelecionadoId) || null;
-    if (!cotacaoSalva) {
-      setErro('Não foi possível localizar os detalhes desta cotação no Histórico.');
-      return;
+    if (!pdfSelecionadoId || cotacoesDisponiveis.length === 0) return;
+    const match = cotacoesDisponiveis.find((c) => c.id === pdfSelecionadoId) || null;
+    if (match && !cotacaoVinculadaId) {
+      setCotacaoVinculadaId(match.id);
+      setCotacaoVinculadaNome(match.nome);
     }
-
-    setQuantidadePdfsVisiveis(1);
-    setPdfTabelaAtivoId(1);
-    setErro(null);
-    setFeedback(`Detalhes de ${cotacaoSalva.nome} carregados na tabela.`);
-    setPdfSlots([
-      {
-        ...criarSlotPdf(1),
-        nome: cotacaoSalva.origemPdfSlotNome || cotacaoSalva.fornecedorNome || 'PDF 1',
-        arquivo: criarArquivoPorDataUrl(
-          cotacaoSalva.pdfDataUrl || cotacaoSalva.pdfCompiladoDataUrl || null,
-          cotacaoSalva.pdfNomeArquivo || cotacaoSalva.pdfCompiladoNomeArquivo || 'pedido.pdf',
-          'application/pdf',
-        ),
-        dataUrl: cotacaoSalva.pdfDataUrl || cotacaoSalva.pdfCompiladoDataUrl || null,
-        cotacaoVinculadaId: cotacaoSalva.cotacaoPdfId,
-        fornecedorVinculadoId: cotacaoSalva.fornecedorId,
-        fornecedorVinculadoNome: cotacaoSalva.fornecedorNome,
-        itensExtraidos: cotacaoSalva.itensCotados,
-      },
-      criarSlotPdf(2),
-      criarSlotPdf(3),
-    ]);
-
-    if (!searchParams.get('pdfSelecionadoId')) {
-      const nextSearch = new URLSearchParams(location.search);
-      nextSearch.set('pdfSelecionadoId', pdfSelecionadoId);
-      navigate(
-        {
-          pathname: location.pathname,
-          search: `?${nextSearch.toString()}`,
-        },
-        { replace: true, state: {} },
-      );
-    }
-  }, [location.pathname, location.search, location.state, navigate]);
-
-  const carregarFornecedoresDisponiveis = async () => {
-    try {
-      setCarregandoFornecedores(true);
-      const resposta = await listarCotacaoFornecedores();
-      const fornecedores = Array.isArray(resposta.fornecedores) ? resposta.fornecedores : [];
-      setFornecedoresDisponiveis(fornecedores);
-      return fornecedores;
-    } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Não foi possível carregar os fornecedores cadastrados.');
-      return null;
-    } finally {
-      setCarregandoFornecedores(false);
-    }
-  };
-
-  useEffect(() => {
-    void carregarFornecedoresDisponiveis();
-  }, []);
+  }, [cotacoesDisponiveis, pdfSelecionadoId, cotacaoVinculadaId]);
 
   useEffect(() => {
     if (!feedback) return;
-
-    const timeoutId = window.setTimeout(() => {
-      setFeedback(null);
-    }, 3000);
-
-    return () => window.clearTimeout(timeoutId);
+    const t = window.setTimeout(() => setFeedback(null), 2800);
+    return () => window.clearTimeout(t);
   }, [feedback]);
 
-  const analisarArquivo = async (slotId: number, file: File) => {
-    try {
-      setExtraindoPdfId(slotId);
-      setErro(null);
-      setFeedback(null);
-      setPdfTabelaAtivoId(slotId);
-      setMetodoExtracaoAtual('ia');
+  const slotAtivo = useMemo(
+    () => orcamentos.find((slot) => slot.slotId === slotAtivoId) || orcamentos[0] || criarOrcamentoSlotInicial(1),
+    [orcamentos, slotAtivoId],
+  );
 
-      const extracaoLocal = await extrairItensCotacaoDoPdf(file)
-        .then((itens) => ({ itens, erro: null as Error | null }))
-        .catch((error) => ({
-          itens: [] as CotacaoFinalItemPreco[],
-          erro: error instanceof Error ? error : new Error('Não foi possível processar a leitura local do PDF.'),
-        }));
-
-      setMetodoExtracaoAtual(null);
-
-      const itensLocais = Array.isArray(extracaoLocal.itens) ? extracaoLocal.itens.filter(Boolean) : [];
-      const itensInicialmenteDesmarcados = itensLocais.map((item) => ({
-        ...item,
-        selecionado: false,
-      }));
-
-      if (itensInicialmenteDesmarcados.length === 0) {
-        throw extracaoLocal.erro || new Error('Não foi possível analisar o PDF do fornecedor.');
-      }
-
-      const primeiroItem = itensInicialmenteDesmarcados[0] as (CotacaoFinalItemPreco & { origemExtracao?: string }) | undefined;
-      const origemRaw = String(primeiroItem?.origemExtracao || '').toLowerCase();
-      let metodoExtacaoLabel = 'leitura estruturada do PDF';
-      if (origemRaw.includes('edge') || origemRaw.includes('openai') || origemRaw.includes('gpt') || origemRaw.includes('ia ')) {
-        metodoExtacaoLabel = 'Inteligência Artificial (GPT / OpenAI)';
-      } else if (origemRaw.includes('regex')) {
-        metodoExtacaoLabel = 'parser Regex (servidor Node local)';
-      } else if (origemRaw.includes('docx') || origemRaw.includes('pdf-parse')) {
-        metodoExtacaoLabel = 'parser pdf-parse (servidor Node local)';
-      }
-
-      setPdfSlots((current) =>
-        current.map((item) =>
-          item.id === slotId
-            ? {
-                ...item,
-                itensExtraidos: itensInicialmenteDesmarcados,
-              }
-            : item,
-        ),
-      );
-      setFeedback(
-        `${itensInicialmenteDesmarcados.length} item(ns) extraído(s) no PDF ${slotId} com sucesso via ${metodoExtacaoLabel}. Os dados foram organizados na Tabela de visualização.`,
-      );
-    } catch (error) {
-      setPdfSlots((current) =>
-        current.map((item) =>
-          item.id === slotId
-            ? {
-                ...item,
-                itensExtraidos: [],
-              }
-            : item,
-        ),
-      );
-      setErro(error instanceof Error ? error.message : 'Não foi possível analisar o PDF do fornecedor.');
-    } finally {
-      setExtraindoPdfId(null);
-    }
+  const atualizarSlotPorId = (slotId: number, updater: (slot: OrcamentoSlotState) => OrcamentoSlotState) => {
+    setOrcamentos((atuais) =>
+      atuais.map((slot) => (slot.slotId === slotId ? updater(slot) : slot)),
+    );
   };
 
-  const handleSelecionarArquivo = async (slotId: number, file: File | null) => {
-    setErro(null);
-    setFeedback(null);
-    if (!file) {
-      setPdfSlots((current) =>
-        current.map((slot) =>
-          slot.id === slotId
-            ? {
-                ...slot,
-                arquivo: null,
-                dataUrl: null,
-                itensExtraidos: [],
-              }
-            : slot,
-        ),
-      );
+  const atualizarSlotAtivo = (updater: (slot: OrcamentoSlotState) => OrcamentoSlotState) => {
+    atualizarSlotPorId(slotAtivoId, updater);
+  };
+
+  const fornecedorSelecionadoId = slotAtivo?.fornecedorId || '';
+  const fornecedorSelecionadoNome = slotAtivo?.fornecedorNome || '';
+  const observacoes = slotAtivo?.observacoes || '';
+  const itens = slotAtivo?.itens || [];
+  const pdfImportStage = slotAtivo?.pdfImportStage || 'inicial';
+  const pdfImportMensagem = slotAtivo?.pdfImportMensagem || null;
+  const pdfImportAvisos = slotAtivo?.pdfImportAvisos || [];
+  const exibirPdfImportMensagem =
+    Boolean(pdfImportMensagem) &&
+    !String(pdfImportMensagem || '').trim().toLowerCase().startsWith('filtro por palavras-chave:');
+  const linhasExtraidasPdf = slotAtivo?.linhasExtraidasPdf || [];
+  const ultimoFiltroPalavrasChave = slotAtivo?.ultimoFiltroPalavrasChave || null;
+
+  const setFornecedorSelecionadoId = (value: string) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, fornecedorId: value }));
+  };
+  const setFornecedorSelecionadoNome = (value: string) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, fornecedorNome: value }));
+  };
+  const setObservacoes = (value: string) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, observacoes: value }));
+  };
+  const setItens = (value: React.SetStateAction<CotacaoFinalItemPreco[]>) => {
+    atualizarSlotAtivo((slot) => ({
+      ...slot,
+      itens: typeof value === 'function' ? (value as (prev: CotacaoFinalItemPreco[]) => CotacaoFinalItemPreco[])(slot.itens) : value,
+    }));
+  };
+  const setPdfImportStage = (value: PdfImportStage) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, pdfImportStage: value }));
+  };
+  const setPdfImportMensagem = (value: string | null) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, pdfImportMensagem: value }));
+  };
+  const setPdfImportAvisos = (value: string[]) => {
+    atualizarSlotAtivo((slot) => ({ ...slot, pdfImportAvisos: value }));
+  };
+  const setLinhasExtraidasPdf = (value: React.SetStateAction<LinhaTabelaEditavel[]>) => {
+    atualizarSlotAtivo((slot) => ({
+      ...slot,
+      linhasExtraidasPdf:
+        typeof value === 'function'
+          ? (value as (prev: LinhaTabelaEditavel[]) => LinhaTabelaEditavel[])(slot.linhasExtraidasPdf)
+          : value,
+    }));
+  };
+  const setUltimoFiltroPalavrasChave = (value: React.SetStateAction<FiltroPorPalavraChaveResultado | null>) => {
+    atualizarSlotAtivo((slot) => ({
+      ...slot,
+      ultimoFiltroPalavrasChave:
+        typeof value === 'function'
+          ? (value as (prev: FiltroPorPalavraChaveResultado | null) => FiltroPorPalavraChaveResultado | null)(slot.ultimoFiltroPalavrasChave)
+          : value,
+    }));
+  };
+
+  useEffect(() => {
+    if (!cotacaoVinculadaId) return;
+    if (!fornecedorSelecionadoId && fornecedoresDisponiveis.length === 1) {
+      const unico = fornecedoresDisponiveis[0];
+      setFornecedorSelecionadoId(unico.id);
+      setFornecedorSelecionadoNome(String(unico.nome || unico.razaoSocial || ''));
+    }
+  }, [cotacaoVinculadaId, fornecedorSelecionadoId, fornecedoresDisponiveis]);
+
+  useEffect(() => {
+    if (!fornecedorSelecionadoId) {
+      setFornecedorSelecionadoNome('');
       return;
     }
-    try {
-      const dataUrl = await lerArquivoComoDataUrl(file);
-      setPdfSlots((current) =>
-        current.map((slot) =>
-          slot.id === slotId
-            ? {
-                ...slot,
-                arquivo: file,
-                dataUrl,
-                itensExtraidos: [],
-              }
-            : slot,
-        ),
-      );
-      setPdfTabelaAtivoId(slotId);
-      setFeedback(`${file.name} carregado com sucesso no PDF ${slotId}.`);
-      await analisarArquivo(slotId, file);
-    } catch (error) {
-      setPdfSlots((current) =>
-        current.map((slot) =>
-          slot.id === slotId
-            ? {
-                ...slot,
-                arquivo: null,
-                dataUrl: null,
-                itensExtraidos: [],
-              }
-            : slot,
-        ),
-      );
-      setErro(error instanceof Error ? error.message : 'Não foi possível abrir o PDF selecionado.');
-    }
-  };
+    const f = fornecedoresDisponiveis.find((x) => x.id === fornecedorSelecionadoId) || null;
+    setFornecedorSelecionadoNome(String(f?.nome || f?.razaoSocial || ''));
+  }, [fornecedorSelecionadoId, fornecedoresDisponiveis]);
 
-  const handleAdicionarMaisPdf = () => {
-    setQuantidadePdfsVisiveis((current) => Math.min(3, current + 1));
-  };
+  useEffect(() => {
+    const match = cotacoesDisponiveis.find((c) => c.id === cotacaoVinculadaId) || null;
+    setCotacaoVinculadaNome(match ? match.nome : '');
+  }, [cotacaoVinculadaId, cotacoesDisponiveis]);
 
-  const handleAbrirVinculoFornecedor = async (slotId: number) => {
-    setErro(null);
-    const fornecedores = await carregarFornecedoresDisponiveis();
-    if (fornecedores === null) return;
-    if (fornecedores.length === 0) {
-      navigate('/cotacao/fornecedores');
+  useEffect(() => {
+    if (!cotacaoVinculadaId) {
+      setOrcamentos(ORCAMENTO_SLOT_IDS.map((slotId) => criarOrcamentoSlotInicial(slotId)));
+      setSlotIdsDisponiveis([1]);
+      setSlotAtivoId(1);
       return;
     }
-
-    setFornecedorAbertoSlotId(slotId);
-  };
-
-  const handleSelecionarFornecedor = (slotId: number, fornecedor: CotacaoFornecedor) => {
-    const nomeFornecedor = String(fornecedor.nome || '').trim();
-    let slotNome = '';
-
-    setPdfSlots((current) =>
-      current.map((slot) => {
-        if (slot.id !== slotId) return slot;
-        slotNome = slot.nome;
-        return {
-          ...slot,
-          fornecedorVinculadoId: String(fornecedor.id || ''),
-          fornecedorVinculadoNome: nomeFornecedor,
-        };
+    const salvasDaCotacao = listarCotacaoFinalPdfs().filter((item) => item.cotacaoPdfId === cotacaoVinculadaId);
+    const idsComConteudo = ORCAMENTO_SLOT_IDS
+      .filter((slotId) => salvasDaCotacao.some((item) => item.origemPdfSlotId === slotId));
+    const proximosIdsDisponiveis = idsComConteudo.length > 0 ? idsComConteudo : [1];
+    setOrcamentos(
+      ORCAMENTO_SLOT_IDS.map((slotId) => {
+        const salva = salvasDaCotacao.find((item) => item.origemPdfSlotId === slotId) || null;
+        return criarOrcamentoSlotDeCotacaoSalva(slotId, salva);
       }),
     );
+    setSlotIdsDisponiveis(proximosIdsDisponiveis);
+    setSlotAtivoId((atual) => (proximosIdsDisponiveis.includes(atual) ? atual : proximosIdsDisponiveis[0]));
+  }, [cotacaoVinculadaId]);
 
-    setFornecedorAbertoSlotId(null);
-    setFeedback(nomeFornecedor ? `${nomeFornecedor} vinculado ao ${slotNome}.` : 'Fornecedor vinculado com sucesso.');
-  };
+  const cotacaoAtual = useMemo(
+    () => cotacoesDisponiveis.find((c) => c.id === cotacaoVinculadaId) || null,
+    [cotacoesDisponiveis, cotacaoVinculadaId],
+  );
 
-  const confirmarRemocaoPdf = () => {
-    if (!pdfPendenteRemocaoId) return;
-    const slotRemovido = pdfSlots.find((slot) => slot.id === pdfPendenteRemocaoId) || null;
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === pdfPendenteRemocaoId
-          ? {
-              ...criarSlotPdf(slot.id),
-            }
-          : slot,
+  const gruposDisponiveis = useMemo<string[]>(() => {
+    if (!cotacaoAtual) return [];
+    return Array.from(
+      new Set(
+        (cotacaoAtual.subgrupo?.grupos || [])
+          .map((g) => String(g.nome || '').trim())
+          .filter(Boolean),
       ),
-    );
-    if (pdfTabelaAtivoId === pdfPendenteRemocaoId) {
-      const proximoAtivo = pdfSlots.find((slot) => slot.id !== pdfPendenteRemocaoId && slot.arquivo)?.id || 1;
-      setPdfTabelaAtivoId(proximoAtivo);
+    ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [cotacaoAtual]);
+
+  const itensSelecionados = useMemo(() => itens.filter((i) => i.selecionado), [itens]);
+  const itensOrdenadosPorNome = useMemo(() => ordenarItensPorNomeProduto(itens), [itens]);
+  const todosSelecionados = Boolean(itens.length) && itensSelecionados.length === itens.length;
+  const valorTotalSelecionadoFormatado = useMemo(() => calcularValorTotalSelecionadoCotacaoFinal(itensSelecionados), [itensSelecionados]);
+  const referenciasConferenciaCotacao = useMemo(() => montarReferenciasConferenciaCotacao(cotacaoAtual), [cotacaoAtual]);
+  const conferenciaItensPedido = useMemo(
+    () => montarConferenciaItensPedido(itens, referenciasConferenciaCotacao),
+    [itens, referenciasConferenciaCotacao],
+  );
+  const itensSelecionadosComNomeSuspeito = useMemo(
+    () =>
+      itensSelecionados.filter((item) => {
+        const match = encontrarReferenciaConferencia(item, referenciasConferenciaCotacao);
+        const referenciaNome = String(match.referencia?.nome || item.grupo || '').trim();
+        return nomeProdutoPareceContaminado(String(item.nomeProduto || ''), referenciaNome);
+      }),
+    [itensSelecionados, referenciasConferenciaCotacao],
+  );
+  const orcamentosDisponiveis = useMemo(
+    () => slotIdsDisponiveis
+      .map((slotId) => orcamentos.find((slot) => slot.slotId === slotId) || criarOrcamentoSlotInicial(slotId)),
+    [orcamentos, slotIdsDisponiveis],
+  );
+  const totalSlotsPreenchidos = useMemo(
+    () => orcamentosDisponiveis.filter((slot) => slotTemConteudo(slot)).length,
+    [orcamentosDisponiveis],
+  );
+  const podeAdicionarNovoOrcamento = Boolean(cotacaoVinculadaId) && slotIdsDisponiveis.length < ORCAMENTO_SLOT_IDS.length;
+
+  const adicionarNovoOrcamento = () => {
+    if (!cotacaoVinculadaId) {
+      setErro('Selecione a cotação de referência antes de adicionar um novo orçamento.');
+      return;
     }
-    if (vinculoAbertoSlotId === pdfPendenteRemocaoId) {
-      setVinculoAbertoSlotId(null);
+    const proximoSlotId = ORCAMENTO_SLOT_IDS.find((slotId) => !slotIdsDisponiveis.includes(slotId));
+    if (!proximoSlotId) {
+      setErro('O limite de 3 orçamentos já foi atingido.');
+      return;
     }
-    setPdfPendenteRemocaoId(null);
+    setSlotIdsDisponiveis((atuais) => [...atuais, proximoSlotId].sort((a, b) => a - b));
+    setSlotAtivoId(proximoSlotId);
     setErro(null);
-    setFeedback(slotRemovido ? `${slotRemovido.nome} removido com sucesso.` : null);
+    setFeedback(`Orçamento ${proximoSlotId} adicionado.`);
   };
 
-  const handleAdicionarItemManual = (slotId: number) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: [...slot.itensExtraidos, criarItemManualCotacao()],
-            }
-          : slot,
-      ),
-    );
+  const linhasComparacaoOrcamentos = useMemo<ComparacaoGrupoLinha[]>(() => {
+    if (orcamentosDisponiveis.length < 2) return [];
+    const base = new Map<string, { grupoLabel: string; itemLabel: string; ordem: number }>();
+
+    gruposDisponiveis.forEach((grupo, index) => {
+      const chave = normalizarChaveComparacaoGrupo(grupo, grupo);
+      if (!chave || base.has(chave)) return;
+      base.set(chave, {
+        grupoLabel: grupo,
+        itemLabel: grupo,
+        ordem: index,
+      });
+    });
+
+    let ordemExtra = gruposDisponiveis.length;
+    for (const slot of orcamentosDisponiveis) {
+      for (const item of slot.itens) {
+        const chave = normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || ''));
+        if (!chave || base.has(chave)) continue;
+        base.set(chave, {
+          grupoLabel: String(item.grupo || item.nomeProduto || '').trim(),
+          itemLabel: String(item.nomeProduto || item.grupo || '').trim(),
+          ordem: ordemExtra,
+        });
+        ordemExtra += 1;
+      }
+    }
+
+    const encontrarItemNoSlot = (slot: OrcamentoSlotState, chaveGrupo: string): CotacaoFinalItemPreco | null => {
+      const candidatos = slot.itens.filter((item) => {
+        const chaveItem = normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || ''));
+        return chaveItem === chaveGrupo;
+      });
+      if (candidatos.length === 0) return null;
+      return candidatos.sort((a, b) => {
+        const pontosA = Number(Boolean(a.selecionado)) * 10
+          + Number(Boolean(String(a.valorTotal || '').trim())) * 4
+          + Number(Boolean(String(a.valorUnitario || '').trim())) * 2;
+        const pontosB = Number(Boolean(b.selecionado)) * 10
+          + Number(Boolean(String(b.valorTotal || '').trim())) * 4
+          + Number(Boolean(String(b.valorUnitario || '').trim())) * 2;
+        return pontosB - pontosA;
+      })[0] || null;
+    };
+
+    return Array.from(base.entries())
+      .sort((a, b) => {
+        const ordemA = a[1].ordem;
+        const ordemB = b[1].ordem;
+        if (ordemA !== ordemB) return ordemA - ordemB;
+        return a[1].grupoLabel.localeCompare(b[1].grupoLabel, 'pt-BR');
+      })
+      .map(([chave, meta]) => ({
+        chave,
+        grupoLabel: meta.grupoLabel,
+        itemLabel: meta.itemLabel,
+        fornecedores: orcamentosDisponiveis.map((slot) => {
+          const item = encontrarItemNoSlot(slot, chave);
+          return {
+            slotId: slot.slotId,
+            fornecedorNome: String(slot.fornecedorNome || slot.slotNome || `Fornecedor ${slot.slotId}`).trim(),
+            itemId: item?.id || null,
+            valorUnitario: String(item?.valorUnitario || '').trim(),
+            valorTotal: String(item?.valorTotal || '').trim(),
+            selecionado: Boolean(item?.selecionado),
+          };
+        }),
+      }))
+      .filter((linha) => linha.fornecedores.some((fornecedor) => fornecedor.itemId));
+  }, [gruposDisponiveis, orcamentosDisponiveis]);
+
+  const selecionarItemViaComparacao = (slotId: number, itemId: string | null) => {
+    if (!itemId) return;
     setErro(null);
-    setFeedback(`Novo item manual adicionado ao ${pdfSlots.find((slot) => slot.id === slotId)?.nome || `PDF ${slotId}`}.`);
+    setSlotAtivoId(slotId);
+    atualizarSlotPorId(slotId, (slot) => ({
+      ...slot,
+      itens: slot.itens.map((item) => ({
+        ...item,
+        selecionado: item.id === itemId,
+      })),
+    }));
+    window.setTimeout(() => {
+      itensPedidoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
   };
 
-  const handleAlterarNomeProdutoItem = (slotId: number, itemId: string, nomeProduto: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      nomeProduto,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
+  const recalcularFiltroParaLinhas = (linhasBase: LinhaTabelaEditavel[]) => {
+    if (!cotacaoVinculadaId) {
+      return {
+        resultadoFiltro: null as FiltroPorPalavraChaveResultado | null,
+        mapaReferenciaPorLinha: new Map<string, ProdutoCotacaoReferencia>(),
+      };
+    }
+    const resultadoFiltro = filtrarLinhasPdfPorCotacaoReferencia({
+      cotacaoPdfId: cotacaoVinculadaId,
+      linhas: linhasBase,
+    });
+    const mapaReferenciaPorLinha = new Map<string, ProdutoCotacaoReferencia>();
+    if (resultadoFiltro.executado) {
+      for (const linha of resultadoFiltro.linhasMantidas) {
+        if (linha.correspondeProduto) mapaReferenciaPorLinha.set(linha.linhaId, linha.correspondeProduto);
+      }
+      for (const linha of resultadoFiltro.linhasDescartadas) {
+        if (linha.correspondeProduto && !mapaReferenciaPorLinha.has(linha.linhaId)) {
+          mapaReferenciaPorLinha.set(linha.linhaId, linha.correspondeProduto);
+        }
+      }
+    }
+    return { resultadoFiltro, mapaReferenciaPorLinha };
+  };
+
+  const adicionarItem = () => {
+    setItens((current) => [...current, criarItemVazio()]);
+  };
+
+  const alterarCampoItem = (itemId: string, campo: keyof CotacaoFinalItemPreco, valor: string | boolean) => {
+    setItens((current) =>
+      current.map((item) => {
+        if (item.id !== itemId) return item;
+        const next = { ...item, [campo]: valor } as CotacaoFinalItemPreco;
+        if (campo === 'quantidade' || campo === 'valorUnitario' || campo === 'desconto') {
+          next.valorTotal = recalcularValorTotal(
+            campo === 'quantidade' ? String(valor) : next.quantidade,
+            campo === 'valorUnitario' ? String(valor) : next.valorUnitario,
+            campo === 'desconto' ? String(valor) : next.desconto,
+            next.valorTotal,
+          );
+        }
+        return next;
+      }),
     );
   };
 
-  const handleAlterarFabricanteItem = (slotId: number, itemId: string, fabricante: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      fabricante,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
+  const aplicarGrupoEmLote = (somenteSelecionados: boolean, grupoNovo: string) => {
+    const grupoLimpo = String(grupoNovo || '').trim();
+    setItens((current) =>
+      current.map((item) => {
+        if (somenteSelecionados && !item.selecionado) return item;
+        return { ...item, grupo: grupoLimpo };
+      }),
+    );
+    const total = somenteSelecionados ? itensSelecionados.length : itens.length;
+    setFeedback(
+      grupoLimpo
+        ? `Grupo "${grupoLimpo}" aplicado em ${total} item(ns).`
+        : `Grupos limpos em ${total} item(ns).`,
     );
   };
 
-  const handleAlterarQuantidadeItem = (slotId: number, itemId: string, quantidade: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      quantidade,
-                      valorTotal: recalcularValorTotal(quantidade, item.valorUnitario, item.valorTotal),
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleAlterarUnidadeItem = (slotId: number, itemId: string, unidade: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      unidade,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleAlterarValorUnitarioItem = (slotId: number, itemId: string, valorUnitario: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      valorUnitario,
-                      valorTotal: recalcularValorTotal(item.quantidade, valorUnitario, item.valorTotal),
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
+  const solicitarRemocaoItem = (itemId: string) => {
+    setItemPendenteRemocao(itemId);
   };
 
   const confirmarRemocaoItem = () => {
     if (!itemPendenteRemocao) return;
-
-    const { slotId, itemId } = itemPendenteRemocao;
-    let itemRemovidoNome = '';
-    let slotNome = '';
-
-    setPdfSlots((current) =>
-      current.map((slot) => {
-        if (slot.id !== slotId) return slot;
-
-        slotNome = slot.nome;
-        const itemRemovido = slot.itensExtraidos.find((item) => item.id === itemId) || null;
-        itemRemovidoNome = String(itemRemovido?.nomeProduto || '').trim();
-
-        return {
-          ...slot,
-          itensExtraidos: slot.itensExtraidos.filter((item) => item.id !== itemId),
-        };
-      }),
-    );
-
+    const item = itens.find((i) => i.id === itemPendenteRemocao) || null;
+    setItens((current) => current.filter((i) => i.id !== itemPendenteRemocao));
     setItemPendenteRemocao(null);
     setErro(null);
-    setFeedback(itemRemovidoNome ? `${itemRemovidoNome} removido de ${slotNome}.` : `Item removido de ${slotNome || `PDF ${slotId}`}.`);
-  };
-
-  const confirmarDownloadPdfFinal = () => {
-    if (!pdfPendenteDownloadId) return;
-    const slotId = pdfPendenteDownloadId;
-    setPdfPendenteDownloadId(null);
-    void handleBaixarPdfFinal(slotId);
-  };
-
-  const resetarTelaCotacaoFinal = (destino?: string) => {
-    const estadoPadrao = criarEstadoInicialCotacaoFinal();
-    setPdfSlots(estadoPadrao.pdfSlots);
-    setQuantidadePdfsVisiveis(estadoPadrao.quantidadePdfsVisiveis);
-    setPdfTabelaAtivoId(estadoPadrao.pdfTabelaAtivoId);
-    setVinculoAbertoSlotId(null);
-    setFornecedorAbertoSlotId(null);
-    setPdfPendenteRemocaoId(null);
-    setItemPendenteRemocao(null);
-    setPdfPendenteDownloadId(null);
-    setFinalizacaoPendente(null);
-    setErro(null);
-    navigate(destino || '/cotacao/final', { replace: true });
-  };
-
-  const handleAlterarGrupoItem = (slotId: number, itemId: string, grupo: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      grupo,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleAlterarUnidadeConteudoItem = (slotId: number, itemId: string, unidadeConteudo: string) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      unidadeConteudo,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleAlterarSelecaoItem = (slotId: number, itemId: string, selecionado: boolean) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      selecionado,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleSelecionarTodosItens = (slotId: number, selecionado: boolean) => {
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) => ({
-                ...item,
-                selecionado,
-              })),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleSelecionarItemDaComparacao = (slotId: number, itemId: string) => {
-    setPdfTabelaAtivoId(slotId);
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              itensExtraidos: slot.itensExtraidos.map((item) =>
-                item.id === itemId
-                  ? {
-                      ...item,
-                      selecionado: !item.selecionado,
-                    }
-                  : item,
-              ),
-            }
-          : slot,
-      ),
-    );
-  };
-
-  const handleVincularCotacaoAoPdf = (slotId: number, cotacaoVinculadaId: string) => {
-    const cotacaoVinculada = cotacoesDisponiveis.find((cotacao) => cotacao.id === cotacaoVinculadaId) || null;
-    const gruposDaCotacao = new Set(
-      (cotacaoVinculada?.subgrupo.grupos || []).map((grupo) => String(grupo.nome || '').trim()).filter(Boolean),
-    );
-    setPdfSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? {
-              ...slot,
-              cotacaoVinculadaId,
-              itensExtraidos: slot.itensExtraidos.map((item) => {
-                const grupoAtual = String(item.grupo || '').trim();
-                return {
-                  ...item,
-                  grupo: grupoAtual && gruposDaCotacao.has(grupoAtual) ? grupoAtual : '',
-                };
-              }),
-            }
-          : slot,
-      ),
-    );
     setFeedback(
-      cotacaoVinculada
-        ? `${cotacaoVinculada.nome} vinculada ao ${pdfSlots.find((slot) => slot.id === slotId)?.nome || `PDF ${slotId}`}.`
-        : `Vinculação removida do PDF ${slotId}.`,
+      item && item.nomeProduto.trim()
+        ? `Produto "${item.nomeProduto.trim()}" foi removido.`
+        : 'Item removido.',
     );
   };
 
-  const handleBaixarPdfFinal = async (slotId?: number) => {
-    const slotSelecionado = pdfSlots.find((slot) => slot.id === (slotId || pdfTabelaAtivoId)) || slotTabelaAtivo || null;
+  const alterarSelecaoTodos = (selecionado: boolean) => {
+    setItens((current) => current.map((item) => ({ ...item, selecionado })));
+  };
 
-    if (!slotSelecionado?.arquivo || !slotSelecionado.dataUrl) {
-      setErro('Carregue um PDF do fornecedor antes de gerar a cotação final.');
-      return;
+  const validarAntesDeSalvar = (modo: 'pdf' | 'finalizar' = 'finalizar'): string | null => {
+    if (!fornecedorSelecionadoId || !fornecedorSelecionadoNome.trim()) {
+      return modo === 'pdf'
+        ? 'Selecione um fornecedor antes de baixar o PDF.'
+        : 'Selecione um fornecedor antes de finalizar.';
     }
-
-    const cotacaoVinculada = getCotacaoVinculada(slotSelecionado);
-    if (!cotacaoVinculada) {
-      setErro('Vincule uma cotação inicial ao PDF ativo antes de baixar a cotação final.');
-      return;
+    if (itens.length === 0) {
+      return modo === 'pdf'
+        ? 'Adicione pelo menos um item antes de baixar o PDF.'
+        : 'Adicione pelo menos um item à cotação.';
     }
-
-    const fornecedorNome = String(slotSelecionado.fornecedorVinculadoNome || '').trim();
-    const fornecedorId = String(slotSelecionado.fornecedorVinculadoId || '').trim();
-    if (!fornecedorNome || !fornecedorId) {
-      setErro('Vincule o fornecedor do pedido antes de gerar a cotação final.');
-      return;
-    }
-
-    const itensSelecionados = slotSelecionado.itensExtraidos.filter((item) => item.selecionado);
     if (itensSelecionados.length === 0) {
-      setErro('Selecione ao menos um item para montar o PDF da cotação final.');
-      return;
+      return modo === 'pdf'
+        ? 'Selecione pelo menos um item para baixar o PDF.'
+        : 'Selecione pelo menos um item para finalizar.';
     }
-
-    try {
-      setErro(null);
-      setPdfTabelaAtivoId(slotSelecionado.id);
-      setGerandoPdfFinalId(slotSelecionado.id);
-      const titulo = `Pedidos - ${obterRotuloSlot(slotSelecionado)}`;
-      const pdfGerado = await gerarPdfCotacaoFinalSelecionada({
-        titulo,
-        fornecedorNome,
-        preVisualizacaoNome: cotacaoVinculada.nome,
-        itens: itensSelecionados,
-        download: true,
-      });
-
-      const registroFinal = salvarOuAtualizarCotacaoFinalPdf({
-        nome: `${cotacaoVinculada.nome} - ${slotSelecionado.nome} - ${fornecedorNome}`,
-        fornecedorId,
-        fornecedorNome,
-        cotacaoPdfId: cotacaoVinculada.id,
-        cotacaoPdfNome: cotacaoVinculada.nome,
-        origemPdfSlotId: slotSelecionado.id,
-        origemPdfSlotNome: slotSelecionado.nome,
-        itensCotados: slotSelecionado.itensExtraidos,
-        itensSelecionados,
-        observacoes: '',
-        status: 'finalizada',
-        valorTotalSelecionado: calcularValorTotalSelecionadoCotacaoFinal(itensSelecionados),
-        pdfNomeArquivo: slotSelecionado.arquivo.name,
-        pdfDataUrl: slotSelecionado.dataUrl,
-        pdfTamanhoBytes: slotSelecionado.arquivo.size,
-        pdfCompiladoNomeArquivo: pdfGerado.fileName,
-        pdfCompiladoDataUrl: pdfGerado.pdfDataUrl,
-        pdfCompiladoTamanhoBytes: pdfGerado.pdfTamanhoBytes,
-      });
-
-      vincularCotacaoFinalNaBiblioteca(cotacaoVinculada.id, {
-        finalPdfId: registroFinal.saved.id,
-        nome: registroFinal.saved.nome,
-        pdfNomeArquivo: registroFinal.saved.pdfCompiladoNomeArquivo,
-        pdfDataUrl: registroFinal.saved.pdfCompiladoDataUrl,
-        createdAt: registroFinal.saved.createdAt,
-        valorTotal: registroFinal.saved.valorTotalSelecionado,
-        status: registroFinal.saved.status,
-      });
-      criarOuAtualizarPedidoRecebimentoPendente(registroFinal.saved);
-      carregarCotacoesDisponiveis();
-      setFinalizacaoPendente({
-        slotId: slotSelecionado.id,
-        nome: registroFinal.saved.nome,
-      });
-      setFeedback(`${slotSelecionado.nome} foi salvo no Histórico. Confirme a finalização para reiniciar a tela.`);
-    } catch (error) {
-      setErro(error instanceof Error ? error.message : 'Não foi possível gerar o PDF final desta cotação.');
-    } finally {
-      setGerandoPdfFinalId(null);
+    const invalidos = itensSelecionados.filter((i) => !String(i.nomeProduto || '').trim());
+    if (invalidos.length > 0) {
+      return `Preencha o nome do produto em ${invalidos.length} item(ns) selecionado(s).`;
     }
-  };
-
-  const pdfSlotsVisiveis = pdfSlots.slice(0, quantidadePdfsVisiveis);
-  const slotTabelaAtivo = pdfSlots.find((slot) => slot.id === pdfTabelaAtivoId) || pdfSlotsVisiveis[0];
-  const pdfPendenteRemocao = pdfSlots.find((slot) => slot.id === pdfPendenteRemocaoId) || null;
-  const pdfPendenteDownload = pdfSlots.find((slot) => slot.id === pdfPendenteDownloadId) || null;
-  const itemPendenteRemocaoDetalhe = itemPendenteRemocao
-    ? (() => {
-        const slot = pdfSlots.find((item) => item.id === itemPendenteRemocao.slotId) || null;
-        const item = slot?.itensExtraidos.find((registro) => registro.id === itemPendenteRemocao.itemId) || null;
-        return slot && item ? { slot, item } : null;
-      })()
-    : null;
-  const cotacaoVinculadaAtiva =
-    cotacoesDisponiveis.find((cotacao) => cotacao.id === slotTabelaAtivo?.cotacaoVinculadaId) || null;
-  const getCotacaoVinculada = (slot: PdfComparacaoSlot) =>
-    cotacoesDisponiveis.find((cotacao) => cotacao.id === slot.cotacaoVinculadaId) || null;
-  const getGruposCotacaoSlot = (slot: PdfComparacaoSlot) =>
-    Array.from(
-      new Set(
-        (getCotacaoVinculada(slot)?.subgrupo.grupos || [])
-          .map((grupo) => String(grupo.nome || '').trim())
-          .filter(Boolean),
-      ),
-    );
-  const getGruposDisponiveisParaItem = (slot: PdfComparacaoSlot, itemId: string) => {
-    const gruposBase = getGruposCotacaoSlot(slot);
-    return gruposBase;
-  };
-  const itensSelecionadosAtivos = slotTabelaAtivo?.itensExtraidos.filter((item) => item.selecionado) || [];
-  const slotPodeBaixarPdfFinal = (slot: PdfComparacaoSlot | null | undefined) =>
-    Boolean(slot?.arquivo && slot.dataUrl && slot.cotacaoVinculadaId && slot.itensExtraidos.some((item) => item.selecionado));
-  const todosItensAtivosSelecionados =
-    Boolean(slotTabelaAtivo?.itensExtraidos.length) && itensSelecionadosAtivos.length === (slotTabelaAtivo?.itensExtraidos.length || 0);
-  const getCotacoesSelecionaveisParaSlot = (slot: PdfComparacaoSlot) =>
-    cotacoesDisponiveis.filter((cotacao) => cotacao.status === 'pendente' || cotacao.id === slot.cotacaoVinculadaId);
-  const gruposSugeridos = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          (cotacaoVinculadaAtiva?.subgrupo.grupos || [])
-            .map((grupo) => String(grupo.nome || '').trim())
-            .filter(Boolean),
-        ),
-      ),
-    [cotacaoVinculadaAtiva],
-  );
-  const comparacaoGrupos = useMemo<ComparacaoGrupo[]>(() => {
-    const slotsComGrupos = pdfSlotsVisiveis.filter(
-      (slot) => slot.arquivo && slot.itensExtraidos.some((item) => String(item.grupo || '').trim()),
-    );
-    if (slotsComGrupos.length < 2) return [];
-
-    const grupoSlotsMap = new Map<string, Set<number>>();
-    for (const slot of slotsComGrupos) {
-      const gruposDoSlot = new Set(
-        slot.itensExtraidos
-          .map((item) => String(item.grupo || '').trim())
-          .filter(Boolean),
-      );
-      for (const grupo of gruposDoSlot) {
-        if (!grupoSlotsMap.has(grupo)) {
-          grupoSlotsMap.set(grupo, new Set<number>());
-        }
-        grupoSlotsMap.get(grupo)?.add(slot.id);
+    if (itensSelecionadosComNomeSuspeito.length > 0) {
+      return `Revise o nome do produto em ${itensSelecionadosComNomeSuspeito.length} item(ns) selecionado(s). O sistema identificou nome próprio ou texto comercial indevido em Itens do pedido.`;
+    }
+    if (modo === 'pdf') {
+      const itensSemQuantidade = itensSelecionados.filter((i) => !String(i.quantidade || '').trim());
+      if (itensSemQuantidade.length > 0) {
+        return `Preencha a Qtd em ${itensSemQuantidade.length} item(ns) selecionado(s) antes de baixar o PDF.`;
+      }
+      return null;
+    }
+    if (gruposDisponiveis.length > 0) {
+      const gruposEsperados = new Map<string, string>();
+      for (const g of gruposDisponiveis) {
+        const nome = String(g || '').trim();
+        const norm = normalizarTexto(nome);
+        if (norm && !gruposEsperados.has(norm)) gruposEsperados.set(norm, nome);
+      }
+      const gruposNosItens = new Map<string, string>();
+      for (const it of itensSelecionados) {
+        const nome = String(it.grupo || '').trim();
+        const norm = normalizarTexto(nome);
+        if (norm && !gruposNosItens.has(norm)) gruposNosItens.set(norm, nome);
+      }
+      const faltantes: string[] = [];
+      for (const [norm, original] of gruposEsperados) {
+        if (!gruposNosItens.has(norm)) faltantes.push(original);
+      }
+      const extras: string[] = [];
+      for (const [norm, original] of gruposNosItens) {
+        if (!gruposEsperados.has(norm)) extras.push(original);
+      }
+      if (faltantes.length > 0 || extras.length > 0) {
+        const pecas: string[] = [];
+        pecas.push(`Esperado ${gruposEsperados.size} grupo(s) de referência, encontrado ${gruposNosItens.size} grupo(s) nos itens.`);
+        if (faltantes.length > 0) pecas.push(`Grupos faltando: ${faltantes.join(', ')}.`);
+        if (extras.length > 0) pecas.push(`Grupos extras (não existem na cotação): ${extras.join(', ')}.`);
+        return `Inconsistência nos grupos da cotação. ${pecas.join(' ')} Ajuste os itens ou cadastre manualmente os grupos corretos antes de finalizar.`;
       }
     }
+    if (conferenciaItensPedido.bloqueiaFinalizacao) {
+      return 'Os itens do pedido precisam ser revisados antes de finalizar.';
+    }
+    return null;
+  };
 
-    const gruposComuns = Array.from(grupoSlotsMap.entries())
-      .filter(([, slotIds]) => slotIds.size >= 2)
-      .map(([grupo]) => grupo)
-      .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const handleGerarPdf = async () => {
+    setErro(null);
+    const agrupados = agruparPorProdutoReferenciaCotacao(itens).itens;
+    const dedupItens = deduplicarItensCotacaoFinal(agrupados);
+    if (dedupItens.duplicatasRemovidas > 0 || agrupados.length !== itens.length) setItens(dedupItens.itens);
+    const itensSelecionadosDedup = dedupItens.itens.filter((i) => i.selecionado);
+    const falha = validarAntesDeSalvar('pdf');
+    if (falha) {
+      setErro(falha);
+      return;
+    }
+    try {
+      setGerandoPdf(true);
+      const titulo = `Pedido - ${fornecedorSelecionadoNome.trim()}`;
+      await gerarPdfCotacaoFinalSelecionada({
+        titulo,
+        fornecedorNome: fornecedorSelecionadoNome.trim(),
+        preVisualizacaoNome: cotacaoVinculadaNome || 'Cotação manual',
+        itens: itensSelecionadosDedup,
+        download: true,
+      });
+      const sufixo = dedupItens.duplicatasRemovidas > 0 ? ` (${dedupItens.duplicatasRemovidas} cópia(s) idêntica(s) removida(s)).` : '.';
+      setFeedback(`PDF do pedido gerado e iniciado o download${sufixo}`);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível gerar o PDF do pedido.');
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
 
-    return gruposComuns
-      .map((grupo) => {
-        const slotsComparados = slotsComGrupos.map((slot) => {
-          const itensGrupo = slot.itensExtraidos.filter((item) => String(item.grupo || '').trim() === grupo);
-          const subtotal = itensGrupo.reduce((acc, item) => {
-            const valor = parseNumeroCotacao(item.valorTotal);
-            return valor === null ? acc : acc + valor;
-          }, 0);
-
-          const itens = itensGrupo.map<ComparacaoProdutoPorPdf>((item) => ({
-            id: item.id,
-            slotId: slot.id,
-            slotNome: obterRotuloSlot(slot),
-            nomeProduto: item.nomeProduto,
-            quantidade: item.quantidade,
-            unidade: item.unidade,
-            unidadeConteudo: item.unidadeConteudo || '',
-            valorUnitario: item.valorUnitario,
-            valorPorUnidade:
-              (() => {
-                const valorPorUnidade = calcularValorPorUnidadeConteudo(item.unidadeConteudo, item.valorUnitario);
-                return valorPorUnidade === null ? '-' : formatarValorUnitarioCotacao(valorPorUnidade);
-              })(),
-            valorTotal: item.valorTotal,
-            valorUnitarioNumero: parseNumeroCotacao(item.valorUnitario),
-            valorPorUnidadeNumero: calcularValorPorUnidadeConteudo(item.unidadeConteudo, item.valorUnitario),
-            valorTotalNumero: parseNumeroCotacao(item.valorTotal),
-            selecionado: Boolean(item.selecionado),
-          }));
-
-          return {
-            slotId: slot.id,
-            slotNome: obterRotuloSlot(slot),
-            subtotalGrupo: itensGrupo.length > 0 ? subtotal : null,
-            itens,
-          };
+  const handleSalvarCotacaoFinal = async () => {
+    setErro(null);
+    const slotEmUso = slotAtivo;
+    atualizarSlotPorId(slotEmUso.slotId, (slot) => ({ ...slot, pdfSalvo: null }));
+    const agrupados = agruparPorProdutoReferenciaCotacao(itens).itens;
+    const dedupItens = deduplicarItensCotacaoFinal(agrupados);
+    if (dedupItens.duplicatasRemovidas > 0 || agrupados.length !== itens.length) setItens(dedupItens.itens);
+    const itensSelecionadosDedup = dedupItens.itens.filter((i) => i.selecionado);
+    const falha = validarAntesDeSalvar();
+    if (falha) {
+      setErro(falha);
+      return;
+    }
+    try {
+      setSalvando(true);
+      let pdfCompiladoNome = '';
+      let pdfCompiladoDataUrl = '';
+      let pdfCompiladoTamanho = 0;
+      try {
+        const gerado = await gerarPdfCotacaoFinalSelecionada({
+          titulo: `Pedido - ${fornecedorSelecionadoNome.trim()}`,
+          fornecedorNome: fornecedorSelecionadoNome.trim(),
+          preVisualizacaoNome: cotacaoVinculadaNome || 'Cotação manual',
+          itens: itensSelecionadosDedup,
+          download: false,
         });
-        const todosItensGrupo = slotsComparados.flatMap((slot) => slot.itens);
-        const valoresUnitarios = todosItensGrupo
-          .map((item) => item.valorUnitarioNumero)
-          .filter((valor): valor is number => valor !== null);
-        const valoresPorUnidade = todosItensGrupo
-          .map((item) => item.valorPorUnidadeNumero)
-          .filter((valor): valor is number => valor !== null);
-        const valoresTotais = todosItensGrupo
-          .map((item) => item.valorTotalNumero)
-          .filter((valor): valor is number => valor !== null);
+        pdfCompiladoNome = gerado.fileName;
+        pdfCompiladoDataUrl = gerado.pdfDataUrl;
+        pdfCompiladoTamanho = gerado.pdfTamanhoBytes;
+      } catch {
+        // PDF gerado falhou mas salvamento pode continuar
+      }
 
-        return {
-          grupo,
-          slotsComparados: slotsComparados.filter((slot) => slot.itens.length > 0),
-          menorValorUnitarioGrupo: valoresUnitarios.length > 0 ? Math.min(...valoresUnitarios) : null,
-          maiorValorUnitarioGrupo: valoresUnitarios.length > 0 ? Math.max(...valoresUnitarios) : null,
-          menorValorPorUnidadeGrupo: valoresPorUnidade.length > 0 ? Math.min(...valoresPorUnidade) : null,
-          maiorValorPorUnidadeGrupo: valoresPorUnidade.length > 0 ? Math.max(...valoresPorUnidade) : null,
-          menorValorTotalGrupo: valoresTotais.length > 0 ? Math.min(...valoresTotais) : null,
-          maiorValorTotalGrupo: valoresTotais.length > 0 ? Math.max(...valoresTotais) : null,
-        };
-      })
-      .filter((grupo) => grupo.slotsComparados.length >= 2);
-  }, [cotacoesDisponiveis, pdfSlotsVisiveis]);
+      const payload: Omit<CotacaoFinalPdfItem, 'id' | 'createdAt' | 'updatedAt'> = {
+        nome: `Pedido ${fornecedorSelecionadoNome.trim()} — ${new Date().toLocaleString('pt-BR')}`,
+        fornecedorId: fornecedorSelecionadoId,
+        fornecedorNome: fornecedorSelecionadoNome.trim(),
+        cotacaoPdfId: cotacaoVinculadaId,
+        cotacaoPdfNome: cotacaoVinculadaNome,
+        origemPdfSlotId: slotEmUso.slotId,
+        origemPdfSlotNome: slotEmUso.slotNome,
+        itensCotados: dedupItens.itens,
+        itensSelecionados: itensSelecionadosDedup,
+        observacoes: observacoes.trim(),
+        status: 'finalizada',
+        valorTotalSelecionado: valorTotalSelecionadoFormatado,
+        pdfNomeArquivo: pdfCompiladoNome,
+        pdfDataUrl: pdfCompiladoDataUrl,
+        pdfTamanhoBytes: pdfCompiladoTamanho,
+        pdfCompiladoNomeArquivo: pdfCompiladoNome,
+        pdfCompiladoDataUrl,
+        pdfCompiladoTamanhoBytes: pdfCompiladoTamanho,
+      };
+
+      const { saved, created } = salvarOuAtualizarCotacaoFinalPdf(payload);
+      atualizarSlotPorId(slotEmUso.slotId, (slot) => ({ ...slot, pdfSalvo: saved }));
+      try {
+        criarOuAtualizarPedidoRecebimentoPendente(saved);
+      } catch {
+        // ignore: salvamento do pedido pendente é secundário
+      }
+      const sufixo = dedupItens.duplicatasRemovidas > 0 ? ` ${dedupItens.duplicatasRemovidas} cópia(s) idêntica(s) foram removidas antes de salvar.` : '';
+      setFeedback(
+        created
+          ? `${slotEmUso.slotNome} salvo com sucesso.${sufixo}`
+          : `${slotEmUso.slotNome} atualizado com sucesso.${sufixo}`,
+      );
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível salvar a cotação final.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const resetarFormulario = () => {
+    const slotId = slotAtivoId;
+    const slotNome = slotAtivo?.slotNome || `Orçamento ${slotId}`;
+    atualizarSlotPorId(slotId, () => criarOrcamentoSlotInicial(slotId));
+    setErro(null);
+    setFeedback(`${slotNome} limpo com sucesso.`);
+    if (arquivoInputRef.current) arquivoInputRef.current.value = '';
+  };
+
+  const solicitarSelecaoArquivoPdf = () => {
+    setErro(null);
+    setPdfImportMensagem(null);
+    setPdfImportAvisos([]);
+    if (!arquivoInputRef.current) return;
+    arquivoInputRef.current.click();
+  };
+
+  const handleArquivoPdfSelecionado = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const arquivos = e.target.files;
+    if (!arquivos || arquivos.length === 0) return;
+    const arquivo = arquivos[0];
+    const slotProcessamentoId = slotAtivoId;
+    const slotProcessamentoNome = slotAtivo?.slotNome || `Orçamento ${slotProcessamentoId}`;
+    const setStageSlot = (value: PdfImportStage) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, pdfImportStage: value }));
+    };
+    const setMensagemSlot = (value: string | null) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, pdfImportMensagem: value }));
+    };
+    const setAvisosSlot = (value: string[]) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, pdfImportAvisos: value }));
+    };
+    const setLinhasSlot = (value: LinhaTabelaEditavel[]) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, linhasExtraidasPdf: value }));
+    };
+    const setFiltroSlot = (value: FiltroPorPalavraChaveResultado | null) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, ultimoFiltroPalavrasChave: value }));
+    };
+    const atualizarItensSlot = (updater: (atuais: CotacaoFinalItemPreco[]) => CotacaoFinalItemPreco[]) => {
+      atualizarSlotPorId(slotProcessamentoId, (slot) => ({ ...slot, itens: updater(slot.itens) }));
+    };
+    try {
+      setErro(null);
+      setMensagemSlot(null);
+      setAvisosSlot([]);
+      setLinhasSlot([]);
+      setFiltroSlot(null);
+      setStageSlot('abrindo_pdf');
+      setMensagemSlot(`Abrindo "${arquivo.name}" em ${slotProcessamentoNome}...`);
+      const resultado = await importarLinhasEditaveisDoPdfArquivo(arquivo);
+      setAvisosSlot(Array.isArray(resultado.avisos) ? [...resultado.avisos] : []);
+      setStageSlot(resultado.stage);
+      if (resultado.necessitaDeOCR) {
+        setMensagemSlot(resultado.mensagem);
+        setErro(resultado.mensagem);
+        return;
+      }
+      if (resultado.linhas.length === 0) {
+        setMensagemSlot(resultado.mensagem);
+        setErro(resultado.mensagem);
+        return;
+      }
+
+      const temCotacaoVinculada = Boolean(String(cotacaoVinculadaId || '').trim());
+      const linhasComConteudo = resultado.linhas.filter((l) => String(l.texto || '').trim().length > 0);
+      let linhasParaParsear: typeof linhasComConteudo = linhasComConteudo;
+      let linhasMostradas: LinhaTabelaEditavel[] = resultado.linhas;
+      let mensagemFiltro: string | null = null;
+      let resultadoFiltro: FiltroPorPalavraChaveResultado | null = null;
+
+      if (temCotacaoVinculada) {
+        setMensagemSlot(
+          `Comparando ${linhasComConteudo.length} linha(s) com os produtos da cotação "${cotacaoVinculadaNome || cotacaoVinculadaId}"...`,
+        );
+        resultadoFiltro = filtrarLinhasPdfPorCotacaoReferencia({
+          cotacaoPdfId: cotacaoVinculadaId,
+          linhas: resultado.linhas,
+        });
+        setFiltroSlot(resultadoFiltro);
+        if (!resultadoFiltro.executado && resultadoFiltro.necessitaVincularCotacao) {
+          mensagemFiltro = resultadoFiltro.mensagem;
+        } else if (!resultadoFiltro.executado) {
+          mensagemFiltro = resultadoFiltro.mensagem;
+        } else {
+          // Todas as linhas continuam visíveis na referência do PDF, mas só
+          // entram automaticamente no pedido as linhas reconhecidas na cotação.
+          const idsImportaveis = new Set(resultadoFiltro.linhasMantidas.map((r) => r.linhaId));
+          linhasParaParsear = linhasComConteudo.filter((l) => idsImportaveis.has(l.id));
+          linhasMostradas = resultado.linhas;
+          mensagemFiltro = resultadoFiltro.mensagem;
+        }
+      }
+
+      const mapaReferenciaPorLinha = new Map<string, ProdutoCotacaoReferencia>();
+      if (resultadoFiltro?.executado) {
+        for (const r of resultadoFiltro.linhasMantidas) {
+          if (r.correspondeProduto) {
+            mapaReferenciaPorLinha.set(r.linhaId, r.correspondeProduto);
+          }
+        }
+      }
+      const parseadosDireto = linhasParaParsear.map((linha) => ({
+        linha,
+        item: parsearLinhaEditavelParaItem(linha, mapaReferenciaPorLinha.get(linha.id) || null),
+      }));
+      // #region debug-point C:import-parse
+      reportarDebugCotacao('C', 'CotacaoFinal.tsx:handleArquivoPdfSelecionado:parse', 'Linhas parseadas do PDF antes do agrupamento', {
+        arquivo: arquivo.name,
+        linhasExtraidas: resultado.linhas.length,
+        linhasComConteudo: linhasComConteudo.length,
+        linhasParaParsear: linhasParaParsear.length,
+        linhasMantidas: resultadoFiltro?.linhasMantidas.length ?? null,
+        linhasDescartadas: resultadoFiltro?.linhasDescartadas.length ?? null,
+        parseados: parseadosDireto.slice(0, 10).map((p) => ({
+          linhaId: p.linha.id,
+          texto: String(p.linha.texto || '').slice(0, 220),
+          referencia: mapaReferenciaPorLinha.get(p.linha.id)
+            ? {
+                id: String(mapaReferenciaPorLinha.get(p.linha.id)?.id || ''),
+                codigo: String(mapaReferenciaPorLinha.get(p.linha.id)?.codigo || ''),
+                nomeProduto: String(mapaReferenciaPorLinha.get(p.linha.id)?.nomeProduto || ''),
+                grupo: String(mapaReferenciaPorLinha.get(p.linha.id)?.grupo || ''),
+              }
+            : null,
+          item: resumirItemDebug(p.item),
+        })),
+      });
+      // #endregion
+      const agrupamento = agruparPorProdutoReferenciaCotacao(
+        parseadosDireto.map((p) => p.item),
+        mapaReferenciaPorLinha,
+        parseadosDireto.map((p) => p.linha),
+      );
+      const itensParseados = agrupamento.itens;
+      setLinhasSlot(linhasMostradas);
+
+      if (itensParseados.length === 0) {
+        setMensagemSlot(
+          mensagemFiltro ||
+            'As linhas do PDF foram extraídas, mas nenhuma linha reconhecida da cotação gerou item automático. Revise as linhas abaixo.',
+        );
+        if (mensagemFiltro) setFeedback(mensagemFiltro);
+        else setFeedback(resultado.mensagem);
+        return;
+      }
+      let deduplicacao: DeduplicacaoResultado = { itens: [], duplicatasRemovidas: 0 };
+      const integridadeQtd = null;
+      atualizarItensSlot((atuais) => {
+        const existentes = Array.isArray(atuais) ? atuais : [];
+        const concatenados = [...existentes, ...itensParseados];
+        deduplicacao = deduplicarItensCotacaoFinal(concatenados);
+        // #region debug-point A:import-set-itens
+        reportarDebugCotacao('A', 'CotacaoFinal.tsx:handleArquivoPdfSelecionado:setItens', 'Resultado do merge inicial de itens importados', {
+          existentes: existentes.length,
+          importados: itensParseados.length,
+          concatenados: concatenados.length,
+          aposDedup: deduplicacao.itens.length,
+          duplicatasRemovidas: deduplicacao.duplicatasRemovidas,
+          itensImportados: itensParseados.slice(0, 10).map((it) => resumirItemDebug(it)),
+          itensFinais: deduplicacao.itens.slice(0, 10).map((it) => resumirItemDebug(it)),
+        });
+        // #endregion
+        return deduplicacao.itens;
+      });
+      const parseadosComCampo = itensParseados.filter(
+        (i) =>
+          String(i.nomeProduto || '').trim().length > 0 &&
+          (i.quantidade !== '' || i.valorUnitario !== '' || i.valorTotal !== '' || i.codigo !== ''),
+      ).length;
+      const linhasExtrasForaDaCotacao = Math.max(0, linhasComConteudo.length - linhasParaParsear.length);
+      const prefixoFiltro =
+        resultadoFiltro?.executado && resultadoFiltro.linhaAnalisadas > 0
+          ? `${linhasParaParsear.length} linha(s) reconhecida(s) na cotação foram adicionadas ao pedido. ${linhasExtrasForaDaCotacao > 0 ? `${linhasExtrasForaDaCotacao} linha(s) não entraram automaticamente no pedido. ` : ''}${agrupamento.mensagem} `
+          : '';
+      const sufixoDedup =
+        deduplicacao.duplicatasRemovidas > 0
+          ? ` (${deduplicacao.duplicatasRemovidas} cópia(s) idêntica(s) removida(s)).`
+          : '.';
+      const sufixoIntegridade = integridadeQtd?.mensagem ? ` ${integridadeQtd.mensagem}` : '';
+      setFeedback(
+        parseadosComCampo === itensParseados.length
+          ? `${slotProcessamentoNome}: ${prefixoFiltro}${itensParseados.length} item(ns) importado(s) automaticamente de "${arquivo.name}"${sufixoDedup}${sufixoIntegridade}`
+          : `${slotProcessamentoNome}: ${prefixoFiltro}${itensParseados.length} item(ns) importado(s). ${itensParseados.length - parseadosComCampo} item(ns) precisam de complemento manual${sufixoDedup}${sufixoIntegridade}`,
+      );
+      if (mensagemFiltro && resultadoFiltro?.executado) {
+        setMensagemSlot(mensagemFiltro);
+      } else {
+        setMensagemSlot(null);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível extrair linhas do PDF.';
+      setStageSlot('erro');
+      setMensagemSlot(msg);
+      setErro(msg);
+    } finally {
+      if (arquivoInputRef.current) arquivoInputRef.current.value = '';
+    }
+  };
+
+  const reimportarIncluindoDescartados = () => {
+    if (!ultimoFiltroPalavrasChave) return;
+    const linhasAtuais = linhasExtraidasPdf.filter((l) => String(l.texto || '').trim().length > 0);
+    const { resultadoFiltro: filtroAtual, mapaReferenciaPorLinha: mapaReimport } = recalcularFiltroParaLinhas(linhasAtuais);
+    if (filtroAtual) setUltimoFiltroPalavrasChave(filtroAtual);
+    const idsDescartados = new Set((filtroAtual?.linhasDescartadas || ultimoFiltroPalavrasChave.linhasDescartadas).map((r) => r.linhaId));
+    const linhas = linhasExtraidasPdf.filter((l) => idsDescartados.has(l.id));
+    if (linhas.length === 0) {
+      setErro('Nenhuma linha descartada para reimportar.');
+      return;
+    }
+    const itensCrus = linhas.map((l) => parsearLinhaEditavelParaItem(l, mapaReimport.get(l.id) || null));
+    const agrupamento = agruparPorProdutoReferenciaCotacao(itensCrus, mapaReimport, linhas);
+    const novosItens = agrupamento.itens;
+    let deduplicacao: DeduplicacaoResultado = { itens: [], duplicatasRemovidas: 0 };
+    setItens((atuais) => {
+      const existentes = Array.isArray(atuais) ? atuais : [];
+      const combinados = [...existentes, ...novosItens];
+      const agrupadosJuntos = agruparPorProdutoReferenciaCotacao(combinados).itens;
+      deduplicacao = deduplicarItensCotacaoFinal(agrupadosJuntos);
+      // #region debug-point A:reimport-set-itens
+      reportarDebugCotacao('A', 'CotacaoFinal.tsx:reimportarIncluindoDescartados:setItens', 'Resultado do merge de linhas descartadas reimportadas', {
+        existentes: existentes.length,
+        novosItens: novosItens.length,
+        combinados: combinados.length,
+        agrupadosJuntos: agrupadosJuntos.length,
+        aposDedup: deduplicacao.itens.length,
+        duplicatasRemovidas: deduplicacao.duplicatasRemovidas,
+        itensNovos: novosItens.slice(0, 10).map((it) => resumirItemDebug(it)),
+      });
+      // #endregion
+      return deduplicacao.itens;
+    });
+    const sufixoAgrup = agrupamento.mensagem ? ` ${agrupamento.mensagem}` : '';
+    const sufixoDedup =
+      deduplicacao.duplicatasRemovidas > 0
+        ? ` (${deduplicacao.duplicatasRemovidas} cópia(s) idêntica(s) removida(s)).`
+        : '.';
+    setFeedback(`${novosItens.length} linha(s) descartada(s) foram adicionadas manualmente ao pedido${sufixoAgrup}${sufixoDedup}`);
+    setUltimoFiltroPalavrasChave((anterior) => {
+      if (!anterior) return anterior;
+      return {
+        ...anterior,
+        mensagem: `Itens descartados reimportados: ${novosItens.length}. Filtro original permaneceu: ${anterior.linhasMantidas.length}/${anterior.linhaAnalisadas} linhas relevantes.${sufixoAgrup}`,
+      };
+    });
+  };
+
+  const alterarConteudoLinhaExtraida = (idLinha: string, novoTexto: string) => {
+    setLinhasExtraidasPdf((atuais) =>
+      atuais.map((linha) => (linha.id === idLinha ? { ...linha, texto: novoTexto } : linha)),
+    );
+  };
+
+  const removerLinhaExtraida = (idLinha: string) => {
+    setLinhasExtraidasPdf((atuais) => atuais.filter((linha) => linha.id !== idLinha));
+  };
+
+  const adicionarLinhaExtraidaVazia = () => {
+    const nova: LinhaTabelaEditavel = {
+      id: String(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `nova-linha-${Date.now()}-${Math.random()}`),
+      pagina: 0,
+      texto: '',
+    };
+    setLinhasExtraidasPdf((atuais) => [...atuais, nova]);
+  };
+
+  const limparTabelaLinhasExtraidas = () => {
+    setLinhasExtraidasPdf([]);
+    setPdfImportStage('inicial');
+    setPdfImportMensagem(null);
+  };
+
+  const confirmarLinhasComoItensDoPedido = () => {
+    const linhasValidas = linhasExtraidasPdf.filter((l) => String(l.texto || '').trim().length > 0);
+    if (linhasValidas.length === 0) {
+      setErro('Nenhuma linha válida para confirmar. Edite ou adicione linhas com conteúdo antes de continuar.');
+      return;
+    }
+    const { resultadoFiltro: filtroAtual, mapaReferenciaPorLinha: mapaConfirm } = recalcularFiltroParaLinhas(linhasValidas);
+    if (filtroAtual) setUltimoFiltroPalavrasChave(filtroAtual);
+    const idsImportaveis = new Set((filtroAtual?.linhasMantidas || []).map((linha) => linha.linhaId));
+    const linhasImportaveis =
+      cotacaoVinculadaId && filtroAtual?.executado
+        ? linhasValidas.filter((linha) => idsImportaveis.has(linha.id))
+        : linhasValidas;
+    if (linhasImportaveis.length === 0) {
+      setErro('Nenhuma linha reconhecida da cotação está pronta para entrar em Itens do pedido. Revise as linhas do PDF.');
+      return;
+    }
+    const itensCrus: CotacaoFinalItemPreco[] = linhasImportaveis.map((linha) =>
+      parsearLinhaEditavelParaItem(linha, mapaConfirm.get(linha.id) || null),
+    );
+    const agrupamento = agruparPorProdutoReferenciaCotacao(itensCrus, mapaConfirm, linhasImportaveis);
+    const novosItens = agrupamento.itens;
+    const parseadosComSucesso = novosItens.filter(
+      (i) =>
+        String(i.nomeProduto || '').trim().length > 0 &&
+        (i.quantidade !== '' || i.valorUnitario !== '' || i.valorTotal !== '' || i.codigo !== ''),
+    ).length;
+    let deduplicacao: DeduplicacaoResultado = { itens: [], duplicatasRemovidas: 0 };
+    setItens((atuais) => {
+      const existentes = Array.isArray(atuais) ? atuais : [];
+      const combinados = [...existentes, ...novosItens];
+      const agrupadosJuntos = agruparPorProdutoReferenciaCotacao(combinados).itens;
+      deduplicacao = deduplicarItensCotacaoFinal(agrupadosJuntos);
+      // #region debug-point A:confirmar-set-itens
+      reportarDebugCotacao('A', 'CotacaoFinal.tsx:confirmarLinhasComoItensDoPedido:setItens', 'Resultado do merge ao confirmar linhas como itens', {
+        existentes: existentes.length,
+        novosItens: novosItens.length,
+        combinados: combinados.length,
+        agrupadosJuntos: agrupadosJuntos.length,
+        aposDedup: deduplicacao.itens.length,
+        duplicatasRemovidas: deduplicacao.duplicatasRemovidas,
+        itensNovos: novosItens.slice(0, 10).map((it) => resumirItemDebug(it)),
+      });
+      // #endregion
+      return deduplicacao.itens;
+    });
+    const sufixoAgrup = agrupamento.mensagem ? ` ${agrupamento.mensagem}` : '';
+    const sufixoDedup =
+      deduplicacao.duplicatasRemovidas > 0
+        ? ` (${deduplicacao.duplicatasRemovidas} cópia(s) idêntica(s) removida(s)).`
+        : '.';
+    setFeedback(
+      novosItens.length === parseadosComSucesso
+        ? `${novosItens.length} linha(s) reconhecida(s) da cotação foram convertida(s) para itens do pedido.${sufixoAgrup} Revise os valores e complete campos em branco se precisar${sufixoDedup}`
+        : `${novosItens.length} linha(s) reconhecida(s) foram convertida(s).${sufixoAgrup} ${novosItens.length - parseadosComSucesso} linha(s) não tiveram todos os campos identificados — complete manualmente${sufixoDedup}`,
+    );
+    const idsProcessados = new Set(linhasImportaveis.map((linha) => linha.id));
+    const linhasRestantes = linhasExtraidasPdf.filter((linha) => !idsProcessados.has(linha.id));
+    if (linhasRestantes.length === 0) {
+      limparTabelaLinhasExtraidas();
+      return;
+    }
+    setLinhasExtraidasPdf(linhasRestantes);
+  };
+
+  const itemPendenteRemocaoObj = itemPendenteRemocao ? itens.find((i) => i.id === itemPendenteRemocao) || null : null;
 
   return (
     <div className="min-h-screen bg-[#F5F7FB]">
@@ -1051,9 +1614,7 @@ export default function CotacaoFinal() {
           <div className="h-4 w-px bg-[#E5E8F0]" />
           <div>
             <h1 className="text-gray-900 text-lg font-semibold">Pedidos</h1>
-            <p className="text-sm text-gray-500 mt-1">
-              Área dedicada aos pedidos vinculados e à comparação dos PDFs recebidos dos fornecedores.
-            </p>
+            <p className="text-sm text-gray-500 mt-1">Monte e salve os pedidos da cotação.</p>
           </div>
         </div>
       </header>
@@ -1061,281 +1622,253 @@ export default function CotacaoFinal() {
       <div className="p-6 space-y-6">
         <CotacaoTabsNav value="final" />
 
-        {erro ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{erro}</div> : null}
+        {erro ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 whitespace-pre-line">{erro}</div> : null}
         {feedback ? (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">{feedback}</div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700 whitespace-pre-line">{feedback}</div>
         ) : null}
 
-        <div className="grid grid-cols-1 xl:grid-cols-[0.42fr_1fr] gap-6 items-start">
-          <section className="bg-white border border-[#E5E8F0] rounded-xl p-6">
+        <section className="bg-white border border-[#E5E8F0] rounded-xl p-5">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">Dados gerais do pedido</h2>
+            <p className="text-sm text-gray-500 mt-1">
+              Editando <strong className="text-gray-800">{slotAtivo?.slotNome || `Orçamento ${slotAtivoId}`}</strong>.
+            </p>
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <h2 className="text-base font-semibold text-gray-900">Arquivos da cotação</h2>
-              <p className="text-sm text-gray-500 mt-1">
-                Vincule a cotação, escolha o fornecedor e adicione até mais 2 arquivos para comparação.
-              </p>
-            </div>
-
-            <div className="mt-5 space-y-4">
-              {pdfSlotsVisiveis.map((slot) => (
-                <div key={slot.id} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-gray-900">{obterRotuloSlot(slot)}</p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {slot.arquivo
-                          ? `Arquivo carregado • ${formatarTamanhoArquivo(slot.arquivo.size)}`
-                          : `Selecione o arquivo de ${obterRotuloSlot(slot).toLowerCase()}.`}
-                      </p>
-                      {slot.fornecedorVinculadoNome ? (
-                        <p className="mt-1 text-xs font-medium text-[#3558C8]">Fornecedor vinculado: {slot.fornecedorVinculadoNome}</p>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setVinculoAbertoSlotId((current) => (current === slot.id ? null : slot.id))}
-                      className="rounded-xl border border-[#D7DCEC] bg-white px-3 py-2 text-xs font-medium text-[#3558C8] transition hover:bg-[#F1F5FF]"
-                    >
-                      Vincular cotação ao PDF
-                    </button>
-                  </div>
-
-                  {vinculoAbertoSlotId === slot.id ? (
-                    <div className="mt-4 rounded-2xl border border-[#DCE6FF] bg-white p-4">
-                      <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Cotação vinculada a {obterRotuloSlot(slot)}
-                      </label>
-                      <select
-                        value={slot.cotacaoVinculadaId || ''}
-                        onChange={(event) => handleVincularCotacaoAoPdf(slot.id, event.target.value)}
-                        className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                      >
-                        <option value="">Selecione uma cotação em pré-visualização</option>
-                        {getCotacoesSelecionaveisParaSlot(slot).map((cotacao) => (
-                          <option key={cotacao.id} value={cotacao.id}>
-                            {cotacao.nome} • Cotação nº {cotacao.config.numeroCotacao}
-                          </option>
-                        ))}
-                      </select>
-
-                      <div className="mt-3">
-                        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                          Grupos da cotação vinculada
-                        </p>
-                        {getGruposCotacaoSlot(slot).length > 0 ? (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {getGruposCotacaoSlot(slot).map((grupo) => (
-                              <span
-                                key={`${slot.id}-${grupo}`}
-                                className="rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]"
-                              >
-                                {grupo}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="mt-2 text-sm text-gray-500">Selecione uma cotação para carregar os grupos cadastrados nela.</p>
-                        )}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="mt-3 flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleAbrirVinculoFornecedor(slot.id)}
-                      className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#3558C8] transition hover:bg-[#E0E7FF]"
-                    >
-                      Vincular fornecedor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPdfPendenteRemocaoId(slot.id)}
-                      disabled={!slot.arquivo}
-                      className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Remover
-                    </button>
-                  </div>
-
-                  <div className="mt-4 rounded-xl border border-[#E5E8F0] bg-white p-3">
-                    <label className="inline-flex cursor-pointer items-center justify-center rounded-lg bg-[#EEF2FF] px-3 py-2 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF]">
-                      Escolher arquivo
-                      <input
-                        type="file"
-                        accept="application/pdf"
-                        onChange={(e) => void handleSelecionarArquivo(slot.id, e.target.files?.[0] || null)}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-
-                  {extraindoPdfId === slot.id ? (
-                    <div className="mt-4 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] p-4">
-                      <div className="flex items-center gap-3">
-                        <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#4169E1] border-t-transparent" />
-                        <div>
-                          <p className="text-xs font-semibold text-[#3558C8]">
-                            {metodoExtracaoAtual === 'ia'
-                              ? '1º — Extraindo com Inteligência Artificial (GPT-4o)...'
-                              : 'Analisando estrutura do PDF...'}
-                          </p>
-                          <p className="mt-0.5 text-xs text-[#5B7BE8]">
-                            {metodoExtracaoAtual === 'ia'
-                              ? 'Identificando nome, fabricante, grupo, qtd., unidade e valores de cada linha.'
-                              : 'Aplicando parser local como fallback.'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex gap-2 text-[11px]">
-                        <span className={`rounded-full px-2 py-0.5 font-medium ${
-                          metodoExtracaoAtual === 'ia'
-                            ? 'bg-[#4169E1] text-white'
-                            : 'bg-[#D7DCEC] text-gray-500'
-                        }`}>
-                          IA GPT
-                        </span>
-                        <span className="rounded-full bg-[#D7DCEC] px-2 py-0.5 font-medium text-gray-500">
-                          Node local
-                        </span>
-                        <span className="rounded-full bg-[#D7DCEC] px-2 py-0.5 font-medium text-gray-500">
-                          Parser TS
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-
-            {quantidadePdfsVisiveis < 3 ? (
-              <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={handleAdicionarMaisPdf}
-                  className="w-full rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-3 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
-                >
-                  Adicionar PDF {quantidadePdfsVisiveis + 1}
-                </button>
-              </div>
-            ) : null}
-          </section>
-
-          <section className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#E5E8F0]">
-              <h2 className="text-base font-semibold text-gray-900">Leitor de PDFs</h2>
-              <p className="text-sm text-gray-500 mt-1">
-                Compare visualmente até 3 PDFs do fornecedor na mesma tela.
-              </p>
-            </div>
-
-            {!pdfSlotsVisiveis.some((slot) => slot.dataUrl) ? (
-              <div className="px-6 py-10 text-sm text-gray-500">
-                Selecione um PDF para abrir o leitor.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 p-6 2xl:grid-cols-3 xl:grid-cols-2">
-                {pdfSlotsVisiveis.map((slot) => (
-                  <div key={slot.id} className="overflow-hidden rounded-2xl border border-[#DCE4F5] bg-[#FAFBFF]">
-                    <div className="border-b border-[#E5E8F0] bg-white px-4 py-3">
-                      <p className="text-sm font-semibold text-gray-900">{obterRotuloSlot(slot)}</p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {slot.arquivo ? slot.arquivo.name : 'Nenhum arquivo carregado.'}
-                      </p>
-                    </div>
-                    {slot.dataUrl ? (
-                      <iframe title={`Leitor de ${obterRotuloSlot(slot)}`} src={slot.dataUrl} className="h-[760px] w-full bg-white" />
-                    ) : (
-                      <div className="flex h-[760px] items-center justify-center px-6 text-center text-sm text-gray-500">
-                        Adicione um arquivo neste slot para comparar com os demais PDFs.
-                      </div>
-                    )}
-                  </div>
+              <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-gray-500">
+                Cotação de referência <span className="text-red-600">*</span> <span className="text-[11px] text-gray-400 normal-case tracking-normal">(obrigatória antes de importar PDF)</span>
+              </label>
+              <select
+                value={cotacaoVinculadaId}
+                onChange={(e) => setCotacaoVinculadaId(e.target.value)}
+                className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+              >
+                <option value="">Selecione uma cotação</option>
+                {cotacoesDisponiveis.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nome} • nº {c.config.numeroCotacao}
+                  </option>
                 ))}
-              </div>
-            )}
-          </section>
-        </div>
+              </select>
+            </div>
 
-        <section className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
+            <div>
+              <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-gray-500">
+                Fornecedor <span className="text-red-600">*</span>
+              </label>
+              <select
+                value={fornecedorSelecionadoId}
+                disabled={!cotacaoVinculadaId || carregandoFornecedores}
+                onChange={(e) => setFornecedorSelecionadoId(e.target.value)}
+                className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <option value="">
+                  {!cotacaoVinculadaId
+                    ? 'Selecione a cotação primeiro'
+                    : carregandoFornecedores
+                      ? 'Carregando fornecedores...'
+                      : 'Selecione um fornecedor'}
+                </option>
+                {fornecedoresDisponiveis.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {String(f.nome || f.razaoSocial || f.id)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-[#E5E8F0] bg-[#FAFBFD] px-4 py-3 md:flex-row md:items-end md:justify-between">
+            <div className="flex-1">
+              <label className="mb-2 block text-xs font-medium uppercase tracking-wider text-gray-500">
+                Orçamento atual
+              </label>
+              <div className="flex flex-col gap-2 md:flex-row md:items-center">
+                <select
+                  value={slotAtivoId}
+                  onChange={(e) => setSlotAtivoId(Number(e.target.value))}
+                  disabled={!cotacaoVinculadaId || orcamentosDisponiveis.length === 0}
+                  className="w-full md:max-w-[220px] rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {orcamentosDisponiveis.map((slot) => (
+                    <option key={slot.slotId} value={slot.slotId}>
+                      {slot.slotNome}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-gray-400">
+                  {totalSlotsPreenchidos}/{slotIdsDisponiveis.length} preenchido(s) • limite de 3
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={adicionarNovoOrcamento}
+              disabled={!podeAdicionarNovoOrcamento}
+              className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-white px-4 py-3 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Adicionar novo orçamento
+            </button>
+          </div>
+
+          {gruposDisponiveis.length > 0 ? (
+            <div className="mt-4 text-xs text-gray-400">
+              {gruposDisponiveis.length} grupo(s) na cotação vinculada
+            </div>
+          ) : null}
+        </section>
+
+        <section className="bg-white border border-[#E5E8F0] rounded-xl p-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">Importar Orçamento</h2>
+              <p className="text-sm text-gray-500 mt-1">Importe o PDF do orçamento atual.</p>
+              {!cotacaoVinculadaId ? (
+                <p className="mt-2 text-xs text-amber-700">
+                  Selecione a cotação de referência para liberar a importação.
+                </p>
+              ) : null}
+              {exibirPdfImportMensagem ? (
+                <p className={`mt-2 text-xs ${pdfImportStage === 'erro' || pdfImportStage === 'detectando_imagem' ? 'text-red-600' : 'text-gray-500'}`}>
+                  {pdfImportMensagem}
+                </p>
+              ) : null}
+              {pdfImportAvisos.length > 0 ? (
+                <ul className="mt-2 space-y-1">
+                  {pdfImportAvisos.map((aviso, idx) => (
+                    <li
+                      key={idx}
+                      className="text-[11px] leading-snug text-amber-800 whitespace-pre-line"
+                    >
+                      {aviso}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-3">
+              <input
+                ref={arquivoInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={handleArquivoPdfSelecionado}
+                className="hidden"
+                disabled={!cotacaoVinculadaId}
+              />
+              <button
+                type="button"
+                onClick={solicitarSelecaoArquivoPdf}
+                disabled={
+                  !cotacaoVinculadaId ||
+                  pdfImportStage === 'abrindo_pdf' ||
+                  pdfImportStage === 'extraindo_texto'
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-[#C7D2FE] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50 disabled:border-gray-300 disabled:text-gray-400"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.9 5 5 0 019.9-1A5.5 5.5 0 0118 16H7zM12 12v8m0-8l-3 3m3-3l3 3" />
+                </svg>
+                {!cotacaoVinculadaId
+                  ? 'Selecione a cotação primeiro'
+                  : pdfImportStage === 'abrindo_pdf'
+                    ? 'Abrindo orçamento...'
+                    : pdfImportStage === 'extraindo_texto'
+                      ? 'Processando orçamento...'
+                      : 'Selecionar orçamento (PDF)'}
+              </button>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-gray-400">
+            Apenas linhas reconhecidas na cotação entram automaticamente nos itens do pedido.
+          </p>
+        </section>
+
+        <section ref={itensPedidoSectionRef} className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-[#E5E8F0]">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
               <div>
-                <h2 className="text-base font-semibold text-gray-900">Tabela de visualização</h2>
-                <p className="text-sm text-gray-500 mt-1">
-                  Itens identificados a partir da análise do {slotTabelaAtivo?.nome || 'PDF selecionado'}.
-                </p>
-                <p className="mt-2 text-xs text-gray-400">
-                  {itensSelecionadosAtivos.length} item(ns) selecionado(s) para o PDF final.
+                <h2 className="text-base font-semibold text-gray-900">Itens do pedido</h2>
+                <p className="mt-1 text-xs text-gray-400">
+                  {itensSelecionados.length} / {itens.length} item(ns) selecionado(s) • Total: R$&nbsp;
+                  <span className="font-semibold text-gray-700">{valorTotalSelecionadoFormatado}</span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleAdicionarItemManual(slotTabelaAtivo?.id || 0)}
-                  disabled={!slotTabelaAtivo}
-                  className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={adicionarItem}
+                  className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF]"
                 >
-                  Adicionar item manual
+                  + Adicionar item
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelecionarTodosItens(slotTabelaAtivo?.id || 0, !todosItensAtivosSelecionados)}
-                  disabled={!slotTabelaAtivo?.itensExtraidos.length}
+                  onClick={() => alterarSelecaoTodos(!todosSelecionados)}
+                  disabled={!itens.length}
                   className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#F1F5FF] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {todosItensAtivosSelecionados ? 'Limpar seleção' : 'Selecionar todos'}
+                  {todosSelecionados ? 'Limpar seleção' : 'Selecionar todos'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPdfPendenteDownloadId(slotTabelaAtivo?.id || null)}
-                  disabled={
-                    !slotPodeBaixarPdfFinal(slotTabelaAtivo) ||
-                    gerandoPdfFinalId === slotTabelaAtivo?.id
-                  }
-                  className="inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#3558C8] disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={handleGerarPdf}
+                  disabled={gerandoPdf || salvando || !itensSelecionados.length}
+                  className="inline-flex items-center justify-center rounded-xl border border-[#4169E1]/20 bg-[#EEF2FF] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {gerandoPdfFinalId === slotTabelaAtivo?.id ? 'Gerando pedido...' : 'Baixar pedido'}
+                  {gerandoPdf ? 'Gerando PDF...' : 'Baixar pedido (PDF)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComparacaoModalAberto(true)}
+                  disabled={!linhasComparacaoOrcamentos.length}
+                  className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#F1F5FF] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Conferir Valores
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setItensPedidoMinimizados((atual) => !atual)}
+                  className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-[#F8FAFC]"
+                >
+                  {itensPedidoMinimizados ? 'Expandir tabela' : 'Minimizar tabela'}
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 border-b border-[#E5E8F0] px-6 py-4">
-            {pdfSlotsVisiveis.map((slot) => (
-              <button
-                key={slot.id}
-                type="button"
-                onClick={() => setPdfTabelaAtivoId(slot.id)}
-                className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-                  pdfTabelaAtivoId === slot.id
-                    ? 'bg-[#4169E1] text-white'
-                    : 'border border-[#D7DCEC] bg-white text-[#3558C8] hover:bg-[#F1F5FF]'
-                }`}
-              >
-                {obterRotuloSlot(slot)}
-              </button>
-            ))}
-          </div>
-
-          {slotTabelaAtivo?.itensExtraidos.length ? (
+          {itensPedidoMinimizados ? (
+            <div className="px-6 py-5 text-sm text-gray-500">
+              Tabela de itens minimizada.
+            </div>
+          ) : !itens.length ? (
+            <div className="px-6 py-16 text-sm text-gray-500 text-center">
+              Nenhum item adicionado. Clique em <strong className="text-gray-700">"Adicionar item"</strong> para começar.
+            </div>
+          ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="bg-[#F5F7FB]">
                   <tr>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Selecionar</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome do Produto</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Sel</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Cód.</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome do produto</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Grupo</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Fabricante</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">UN</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Unit</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Tot</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Desc %</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Total</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F3F9]">
-                  {slotTabelaAtivo.itensExtraidos.map((item) => (
+                  {itensOrdenadosPorNome.map((item) => {
+                    return (
                     <tr
-                      key={`${slotTabelaAtivo.id}-${item.id}`}
+                      key={item.id}
                       className={item.selecionado ? 'bg-[#EAF2FF]' : 'bg-white'}
                     >
                       <td className="px-4 py-3 text-sm text-gray-700">
@@ -1343,26 +1876,51 @@ export default function CotacaoFinal() {
                           <input
                             type="checkbox"
                             checked={item.selecionado}
-                            onChange={(event) => handleAlterarSelecaoItem(slotTabelaAtivo.id, item.id, event.target.checked)}
+                            onChange={(e) => alterarCampoItem(item.id, 'selecionado', e.target.checked)}
                             className="h-4 w-4 rounded border-[#C7D2FE] text-[#4169E1] focus:ring-[#4169E1]/30"
                           />
-                          <span className="text-xs text-gray-500">Incluir</span>
                         </label>
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-700 w-[420px]">
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        <input
+                          type="text"
+                          value={item.codigo || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'codigo', e.target.value)}
+                          className="w-24 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="0001"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700 w-[400px]">
                         <input
                           type="text"
                           value={item.nomeProduto || ''}
-                          onChange={(event) => handleAlterarNomeProdutoItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm font-medium text-gray-900 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF] whitespace-normal break-words"
+                          onChange={(e) => alterarCampoItem(item.id, 'nomeProduto', e.target.value)}
+                          className="w-full rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm font-medium text-gray-900 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
                           placeholder="Nome completo do produto"
                         />
                       </td>
                       <td className="px-4 py-3 text-sm text-gray-700">
                         <input
                           type="text"
+                          list={`grupo-list-${item.id}`}
+                          value={item.grupo || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'grupo', e.target.value)}
+                          className="w-40 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="Grupo"
+                        />
+                        {gruposDisponiveis.length > 0 ? (
+                          <datalist id={`grupo-list-${item.id}`}>
+                            {gruposDisponiveis.map((g) => (
+                              <option key={g} value={g} />
+                            ))}
+                          </datalist>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        <input
+                          type="text"
                           value={item.fabricante || ''}
-                          onChange={(event) => handleAlterarFabricanteItem(slotTabelaAtivo.id, item.id, event.target.value)}
+                          onChange={(e) => alterarCampoItem(item.id, 'fabricante', e.target.value)}
                           className="w-40 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
                           placeholder="Fabricante"
                         />
@@ -1372,416 +1930,209 @@ export default function CotacaoFinal() {
                           type="text"
                           inputMode="decimal"
                           value={item.quantidade || ''}
-                          onChange={(event) => handleAlterarQuantidadeItem(slotTabelaAtivo.id, item.id, event.target.value)}
+                          onChange={(e) => alterarCampoItem(item.id, 'quantidade', e.target.value)}
                           className="w-24 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                          placeholder="Qtd"
+                          placeholder="0"
                         />
                       </td>
                       <td className="px-4 py-3 text-sm text-gray-700">
                         <input
                           type="text"
                           value={item.unidade || ''}
-                          onChange={(event) => handleAlterarUnidadeItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          className="w-20 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm uppercase text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          onChange={(e) => alterarCampoItem(item.id, 'unidade', e.target.value)}
+                          className="w-20 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
                           placeholder="UN"
                         />
                       </td>
-                      <td className="px-4 py-3 text-sm font-semibold text-[#3558C8]">
+                      <td className="px-4 py-3 text-sm text-gray-700">
                         <input
                           type="text"
                           inputMode="decimal"
                           value={item.valorUnitario || ''}
-                          onChange={(event) => handleAlterarValorUnitarioItem(slotTabelaAtivo.id, item.id, event.target.value)}
-                          className="w-28 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm font-semibold text-[#3558C8] outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
-                          placeholder="Vl. Unit"
+                          onChange={(e) => alterarCampoItem(item.id, 'valorUnitario', e.target.value)}
+                          className="w-32 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="0,00"
                         />
                       </td>
-                      <td className="px-4 py-3 text-sm font-semibold text-gray-900">{item.valorTotal || '-'}</td>
                       <td className="px-4 py-3 text-sm text-gray-700">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={item.desconto || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'desconto', e.target.value)}
+                          className="w-20 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="0%"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-sm font-semibold text-gray-800">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={item.valorTotal || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'valorTotal', e.target.value)}
+                          className="w-32 rounded-lg border border-[#C7D2FE] bg-[#F5F8FF] px-3 py-2 text-sm font-semibold text-gray-800 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="0,00"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-center">
                         <button
                           type="button"
-                          onClick={() => setItemPendenteRemocao({ slotId: slotTabelaAtivo.id, itemId: item.id })}
-                          className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100"
+                          onClick={() => solicitarRemocaoItem(item.id)}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition"
+                          title="Remover item"
                         >
-                          Remover
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3" />
+                          </svg>
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  )})}
                 </tbody>
               </table>
             </div>
-          ) : (
-            <div className="px-6 py-10 text-sm text-gray-500">
-              {slotTabelaAtivo?.arquivo
-                ? `Nenhum item foi carregado no ${slotTabelaAtivo.nome}. Use "Adicionar item manual" para incluir produtos na tabela.`
-                : `Depois de analisar o ${slotTabelaAtivo?.nome || 'PDF selecionado'}, os itens extraídos aparecem aqui para conferência.`}
-            </div>
           )}
         </section>
 
-        <section className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#E5E8F0]">
-            <h2 className="text-base font-semibold text-gray-900">Comparação por grupos</h2>
-            <p className="text-sm text-gray-500 mt-1">
-              Compara `Vl. Unit`, `Valor por Unidade` e `Vl. Tot` entre produtos de grupos em comum nos PDFs carregados.
-            </p>
-          </div>
-
-          {comparacaoGrupos.length > 0 ? (
-            <div className="space-y-6 p-6">
-              {comparacaoGrupos.map((grupoComparado) => (
-                <div key={grupoComparado.grupo} className="rounded-2xl border border-[#E5E8F0] bg-[#FAFBFF]">
-                  <div className="border-b border-[#E5E8F0] px-5 py-4">
-                    <div>
-                      <p className="text-sm font-semibold text-gray-900">Grupo: {grupoComparado.grupo}</p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        Itens classificados neste grupo em {grupoComparado.slotsComparados.length} PDF(s).
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse min-w-[1040px]">
-                      <thead>
-                        <tr className="bg-[#F5F7FB]">
-                          <th className="border border-[#E5E8F0] px-4 py-3 text-xs font-semibold uppercase tracking-wider text-gray-700 w-[380px] sticky left-0 z-10">
-                            Produto
-                          </th>
-                          <th className="border border-[#E5E8F0] px-4 py-3 text-xs font-semibold uppercase tracking-wider text-gray-700 w-40 text-center">
-                            Fornecedor
-                          </th>
-                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
-                            Qtd / Und.
-                          </th>
-                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
-                            Vl. Unit
-                          </th>
-                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-28">
-                            Valor / Unid.
-                          </th>
-                          <th className="border border-[#E5E8F0] px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-gray-700 text-center w-32">
-                            Vl. Tot
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(() => {
-                          const slots = Array.isArray(grupoComparado.slotsComparados) ? grupoComparado.slotsComparados : [];
-                          const nSlots = Math.max(1, slots.length);
-                          const itensPorSlot = new Map<number, ComparacaoProdutoPorPdf[]>();
-                          for (const slot of slots) {
-                            itensPorSlot.set(slot.slotId, slot.itens || []);
-                          }
-                          const totalMaxItensPorSlot = Math.max(1, ...slots.map(s => (s.itens || []).length));
-                          const rows: JSX.Element[] = [];
-                          for (let linha = 0; linha < totalMaxItensPorSlot; linha++) {
-                            const itensAgrupados: Array<{ slot: typeof slots[number]; item?: ComparacaoProdutoPorPdf }> = slots.map(slot => ({
-                              slot,
-                              item: (itensPorSlot.get(slot.slotId) || [])[linha],
-                            }));
-                            const produtoReferencia =
-                              itensAgrupados.find(g => g.item?.nomeProduto)?.item ||
-                              itensAgrupados.find(g => g.item)?.item;
-                            const keyPrefix = `${grupoComparado.grupo}-linha-${linha}`;
-                            const grupoClasseZebra = linha % 2 === 0 ? 'bg-white' : 'bg-[#FAFBFF]';
-                            itensAgrupados.forEach((grupo, idxFornecedor) => {
-                              const isPrimeiraLinhaDesseProduto = idxFornecedor === 0;
-                              const itemPdf = grupo.item;
-                              const slotComparado = grupo.slot;
-
-                              const unitarioDestaque =
-                                itemPdf && itemPdf.valorUnitarioNumero !== null &&
-                                grupoComparado.menorValorUnitarioGrupo !== null &&
-                                itemPdf.valorUnitarioNumero === grupoComparado.menorValorUnitarioGrupo;
-                              const unitarioMaiorDestaque =
-                                itemPdf && itemPdf.valorUnitarioNumero !== null &&
-                                grupoComparado.maiorValorUnitarioGrupo !== null &&
-                                itemPdf.valorUnitarioNumero === grupoComparado.maiorValorUnitarioGrupo;
-                              const valorPorUnidadeDestaque =
-                                itemPdf && itemPdf.valorPorUnidadeNumero !== null &&
-                                grupoComparado.menorValorPorUnidadeGrupo !== null &&
-                                itemPdf.valorPorUnidadeNumero === grupoComparado.menorValorPorUnidadeGrupo;
-                              const valorPorUnidadeMaiorDestaque =
-                                itemPdf && itemPdf.valorPorUnidadeNumero !== null &&
-                                grupoComparado.maiorValorPorUnidadeGrupo !== null &&
-                                itemPdf.valorPorUnidadeNumero === grupoComparado.maiorValorPorUnidadeGrupo;
-                              const totalDestaque =
-                                itemPdf && itemPdf.valorTotalNumero !== null &&
-                                grupoComparado.menorValorTotalGrupo !== null &&
-                                itemPdf.valorTotalNumero === grupoComparado.menorValorTotalGrupo;
-                              const totalMaiorDestaque =
-                                itemPdf && itemPdf.valorTotalNumero !== null &&
-                                grupoComparado.maiorValorTotalGrupo !== null &&
-                                itemPdf.valorTotalNumero === grupoComparado.maiorValorTotalGrupo;
-                              const linhaSel = Boolean(itemPdf?.selecionado);
-                              const baseCls = (selected: boolean, destaqueMenor: boolean, destaqueMaior: boolean): string => {
-                                const selCls = selected ? 'bg-[#EAF2FF] ring-2 ring-inset ring-[#9DB7FF]' : 'hover:bg-[#F5F7FB]';
-                                return `border border-[#E5E8F0] px-3 py-2 text-center text-xs font-semibold tabular-nums cursor-pointer transition align-middle ${selCls} ${
-                                  destaqueMenor ? 'text-emerald-600' : destaqueMaior ? 'text-red-600' : 'text-gray-700'
-                                }`;
-                              };
-                              const focoCel = (e: React.MouseEvent) => e.stopPropagation();
-
-                              rows.push(
-                                <tr key={`${keyPrefix}-slot-${slotComparado.slotId}-${idxFornecedor}`} className={`${grupoClasseZebra} ${isPrimeiraLinhaDesseProduto ? 'border-t-[3px] border-t-gray-200' : ''}`}>
-                                  {isPrimeiraLinhaDesseProduto ? (
-                                    <td
-                                      rowSpan={nSlots}
-                                      className="border border-[#E5E8F0] px-3 py-2 text-sm font-semibold text-gray-900 align-top sticky left-0 z-10 bg-inherit"
-                                    >
-                                      {produtoReferencia ? (
-                                        <div className="space-y-1">
-                                          <p className="whitespace-normal break-words">{produtoReferencia.nomeProduto || 'Produto sem descrição'}</p>
-                                          <p className="text-[11px] text-gray-500 font-normal">
-                                            {produtoReferencia.quantidade || '-'} {produtoReferencia.unidade || ''}
-                                          </p>
-                                        </div>
-                                      ) : (
-                                        <span className="text-gray-300 italic">—</span>
-                                      )}
-                                    </td>
-                                  ) : null}
-                                  <td
-                                    className={`border border-[#E5E8F0] px-3 py-2 text-xs font-semibold text-[#3558C8] text-center align-middle ${
-                                      itemPdf ? 'bg-[#EEF2FF]' : 'bg-white text-gray-300'
-                                    }`}
-                                    title={`${slotComparado.slotNome}${itemPdf ? ' • item disponível neste PDF' : ' • item não consta neste PDF'}`}
-                                  >
-                                    {itemPdf ? slotComparado.slotNome : `${slotComparado.slotNome} (sem item)`}
-                                  </td>
-                                  {!itemPdf ? (
-                                    <>
-                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
-                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
-                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
-                                      <td className="border border-[#E5E8F0] px-3 py-2 text-center text-gray-300 text-xs align-middle">—</td>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <td
-                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
-                                        className={`border border-[#E5E8F0] px-3 py-2 text-center text-xs tabular-nums cursor-pointer transition align-middle ${linhaSel ? 'bg-[#EAF2FF] ring-2 ring-inset ring-[#9DB7FF]' : 'hover:bg-[#F5F7FB]'} text-gray-600`}
-                                        title={`${slotComparado.slotNome} • Clique para (des)selecionar este item`}
-                                      >
-                                        {itemPdf.quantidade || '-'} {itemPdf.unidade || ''}
-                                      </td>
-                                      <td
-                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
-                                        className={baseCls(linhaSel, unitarioDestaque, unitarioMaiorDestaque)}
-                                        title={`${slotComparado.slotNome} • Vl. Unit: ${itemPdf.valorUnitario || '-'}`}
-                                      >
-                                        {itemPdf.valorUnitario || '-'}
-                                      </td>
-                                      <td
-                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
-                                        className={baseCls(linhaSel, valorPorUnidadeDestaque, valorPorUnidadeMaiorDestaque)}
-                                        title={`${slotComparado.slotNome} • Valor por Unidade: ${itemPdf.valorPorUnidade || '-'}`}
-                                      >
-                                        {itemPdf.valorPorUnidade || '-'}
-                                      </td>
-                                      <td
-                                        onClick={(e) => { focoCel(e); handleSelecionarItemDaComparacao(slotComparado.slotId, itemPdf.id); }}
-                                        className={baseCls(linhaSel, totalDestaque, totalMaiorDestaque) + (totalDestaque || totalMaiorDestaque ? '' : ' text-gray-900')}
-                                        title={`${slotComparado.slotNome} • Vl. Tot: ${itemPdf.valorTotal || '-'}`}
-                                      >
-                                        {itemPdf.valorTotal || '-'}
-                                      </td>
-                                    </>
-                                  )}
-                                </tr>
-                              );
-                            });
-                          }
-                          return rows;
-                        })()}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="px-6 py-10 text-sm text-gray-500">
-              Vincule grupos iguais em pelo menos dois PDFs para liberar a comparação automática de `Vl. Unit` e `Vl. Tot`.
-            </div>
-          )}
-        </section>
-
-        <Dialog open={Boolean(fornecedorAbertoSlotId)} onOpenChange={(open) => (!open ? setFornecedorAbertoSlotId(null) : undefined)}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Vincular fornecedor</DialogTitle>
-              <DialogDescription>
-                Selecione um fornecedor cadastrado para associar a este slot da cotação. Se não existir cadastro, use a tela de fornecedores.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="max-h-[360px] space-y-3 overflow-y-auto pr-1">
-              {carregandoFornecedores ? (
-                <p className="text-sm text-gray-500">Carregando fornecedores...</p>
-              ) : fornecedoresDisponiveis.length === 0 ? (
-                <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] p-4 text-sm text-gray-500">
-                  Nenhum fornecedor cadastrado no momento.
-                </div>
-              ) : (
-                fornecedoresDisponiveis
-                  .slice()
-                  .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-                  .map((fornecedor) => (
-                    <button
-                      key={fornecedor.id}
-                      type="button"
-                      onClick={() => handleSelecionarFornecedor(fornecedorAbertoSlotId || 0, fornecedor)}
-                      className="w-full rounded-xl border border-[#E5E8F0] bg-white p-4 text-left transition hover:border-[#C7D2FE] hover:bg-[#F8FAFF]"
-                    >
-                      <p className="text-sm font-semibold text-gray-900">{fornecedor.nome}</p>
-                      <p className="mt-1 text-xs text-gray-500">
-                        {[fornecedor.responsavel, fornecedor.telefone, fornecedor.email].filter(Boolean).join(' • ') || 'Sem detalhes adicionais'}
-                      </p>
-                    </button>
-                  ))
-              )}
-            </div>
-
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setFornecedorAbertoSlotId(null)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFornecedorAbertoSlotId(null);
-                  navigate('/cotacao/fornecedores');
-                }}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition"
-              >
-                Cadastrar fornecedor
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={Boolean(pdfPendenteRemocao)} onOpenChange={(open) => (!open ? setPdfPendenteRemocaoId(null) : undefined)}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Remover este PDF?</DialogTitle>
-              <DialogDescription>
-                {pdfPendenteRemocao
-                  ? `Ao remover o ${pdfPendenteRemocao.nome}, o sistema também limpará o arquivo, os itens analisados, os grupos atribuídos e a cotação vinculada a este PDF.`
-                  : 'Confirme a remoção deste item.'}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setPdfPendenteRemocaoId(null)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={confirmarRemocaoPdf}
-                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 transition"
-              >
-                Remover
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={Boolean(pdfPendenteDownload)} onOpenChange={(open) => (!open ? setPdfPendenteDownloadId(null) : undefined)}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Baixar PDF final agora?</DialogTitle>
-              <DialogDescription>
-                {pdfPendenteDownload
-                  ? `Ao continuar, o PDF final do ${pdfPendenteDownload.nome} será gerado e ficará armazenado em Histórico para acesso futuro, caso você queira consultar novamente.`
-                  : 'Confirme para gerar o PDF final. Depois, ele ficará salvo no Histórico para consulta futura.'}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setPdfPendenteDownloadId(null)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={confirmarDownloadPdfFinal}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition"
-              >
-                Confirmar e baixar
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={Boolean(finalizacaoPendente)} onOpenChange={(open) => (!open ? setFinalizacaoPendente(null) : undefined)}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Finalizar cotação?</DialogTitle>
-              <DialogDescription>
-                {finalizacaoPendente
-                  ? `O pedido "${finalizacaoPendente.nome}" já foi salvo no Histórico. Ao confirmar, a tela será reiniciada para começar uma nova cotação.`
-                  : 'O pedido já foi salvo no Histórico. Confirme para reiniciar a tela.'}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setFinalizacaoPendente(null)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-              >
-                Continuar editando
-              </button>
-              <button
-                type="button"
-                onClick={() => resetarTelaCotacaoFinal('/estoque-central?aba=inspecao')}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition"
-              >
-                Ir para Inspeção de pedidos
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={Boolean(itemPendenteRemocaoDetalhe)} onOpenChange={(open) => (!open ? setItemPendenteRemocao(null) : undefined)}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Remover este item?</DialogTitle>
-              <DialogDescription>
-                {itemPendenteRemocaoDetalhe
-                  ? `Ao remover este item de ${itemPendenteRemocaoDetalhe.slot.nome}, a linha "${itemPendenteRemocaoDetalhe.item.nomeProduto || 'Item manual'}" será apagada da tabela de visualização.`
-                  : 'Confirme para remover este item da tabela de visualização.'}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <button
-                type="button"
-                onClick={() => setItemPendenteRemocao(null)}
-                className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-[#F8FAFC]"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={confirmarRemocaoItem}
-                className="inline-flex items-center justify-center rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700"
-              >
-                Remover item
-              </button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </div>
+
+      <Dialog open={comparacaoModalAberto} onOpenChange={setComparacaoModalAberto}>
+        <DialogContent className="flex h-[88vh] w-[98vw] max-w-[98vw] flex-col overflow-hidden p-0 sm:max-w-[98vw]">
+          <DialogHeader className="border-b border-[#E5E8F0] px-6 py-5 text-left">
+            <DialogTitle>Conferir valores por grupo</DialogTitle>
+            <DialogDescription className="mt-2 space-y-2 text-sm text-gray-500">
+              <span className="block">
+                Compare os fornecedores lado a lado e clique no cartão desejado para selecionar aquele item em <strong className="text-gray-700">Itens do pedido</strong>.
+              </span>
+              <span className="block">
+                Verde = menor valor, vermelho = maior valor, azul bebê = valores iguais.
+              </span>
+            </DialogDescription>
+          </DialogHeader>
+          {!linhasComparacaoOrcamentos.length ? (
+            <div className="flex-1 py-8 text-center text-sm text-gray-500">
+              Nenhuma comparação disponível no momento.
+            </div>
+          ) : (
+            <div className="flex-1 overflow-auto px-6 py-5">
+              <div className="mb-4 rounded-2xl border border-[#E5E8F0] bg-[#FAFBFD] p-4">
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+                    Menor valor
+                  </div>
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                    Maior valor
+                  </div>
+                  <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-700">
+                    Valores iguais
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {linhasComparacaoOrcamentos.map((linha) => {
+                  const valoresUnitarios = linha.fornecedores.map((fornecedor) => fornecedor.valorUnitario);
+                  const valoresTotais = linha.fornecedores.map((fornecedor) => fornecedor.valorTotal);
+                  return (
+                    <section key={linha.chave} className="rounded-2xl border border-[#E5E8F0] bg-white p-4 shadow-sm">
+                      <div
+                        className="grid gap-4"
+                        style={{
+                          gridTemplateColumns: `minmax(240px, 280px) repeat(${orcamentosDisponiveis.length}, minmax(220px, 1fr))`,
+                        }}
+                      >
+                        <div className="rounded-2xl border border-[#D7DCEC] bg-[#F8FAFD] p-4">
+                          <div className="text-[11px] font-medium uppercase tracking-wider text-gray-400">Grupo/Item</div>
+                          <div className="mt-3 text-base font-semibold text-gray-900">{linha.grupoLabel || '-'}</div>
+                          {linha.itemLabel && linha.itemLabel !== linha.grupoLabel ? (
+                            <div className="mt-2 text-sm text-gray-500">{linha.itemLabel}</div>
+                          ) : null}
+                        </div>
+
+                        {linha.fornecedores.map((fornecedor) => {
+                          const statusUnitario = obterStatusComparacaoValor(fornecedor.valorUnitario, valoresUnitarios);
+                          const statusTotal = obterStatusComparacaoValor(fornecedor.valorTotal, valoresTotais);
+                          return (
+                            <button
+                              key={`${linha.chave}-${fornecedor.slotId}`}
+                              type="button"
+                              onClick={() => {
+                                selecionarItemViaComparacao(fornecedor.slotId, fornecedor.itemId);
+                                setComparacaoModalAberto(false);
+                              }}
+                              disabled={!fornecedor.itemId}
+                              className={`rounded-2xl border p-4 text-left transition ${
+                                fornecedor.slotId === slotAtivoId
+                                  ? 'border-[#4169E1] bg-[#F5F8FF]'
+                                  : 'border-[#E5E8F0] bg-white hover:border-[#C7D2FE] hover:bg-[#FAFCFF]'
+                              } disabled:cursor-not-allowed disabled:opacity-60`}
+                            >
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="text-sm font-semibold text-gray-900">
+                                  {String(fornecedor.fornecedorNome || `Fornecedor ${fornecedor.slotId}`)}
+                                </div>
+                                {fornecedor.selecionado ? (
+                                  <span className="rounded-full bg-[#E0E7FF] px-2.5 py-1 text-[11px] font-medium text-[#3558C8]">
+                                    Selecionado
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="mt-4 space-y-3">
+                                <div>
+                                  <div className="mb-1 text-[11px] uppercase tracking-wider text-gray-400">Vl. Unit</div>
+                                  <div className={`rounded-xl border px-3 py-3 text-lg font-semibold ${obterClasseComparacaoValor(statusUnitario)}`}>
+                                    {fornecedor.valorUnitario || '-'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="mb-1 text-[11px] uppercase tracking-wider text-gray-400">Vl. Total</div>
+                                  <div className={`rounded-xl border px-3 py-3 text-lg font-semibold ${obterClasseComparacaoValor(statusTotal)}`}>
+                                    {fornecedor.valorTotal || '-'}
+                                  </div>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(itemPendenteRemocao)} onOpenChange={(open) => (!open ? setItemPendenteRemocao(null) : undefined)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remover este item?</DialogTitle>
+            <DialogDescription>
+              {itemPendenteRemocaoObj?.nomeProduto?.trim()
+                ? `Confirma a remoção do produto "${itemPendenteRemocaoObj.nomeProduto.trim()}"?`
+                : 'Esta ação é irreversível. O item será apagado da cotação atual.'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setItemPendenteRemocao(null)}
+              className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-[#F8FAFC]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={confirmarRemocaoItem}
+              className="inline-flex items-center justify-center rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700"
+            >
+              Remover item
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

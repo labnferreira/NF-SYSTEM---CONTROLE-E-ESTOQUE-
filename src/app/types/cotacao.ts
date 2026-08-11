@@ -80,6 +80,7 @@ export type CotacaoFinalPdfItem = {
 
 export type CotacaoFinalItemPreco = {
   id: string;
+  codigo?: string;
   nomeProduto: string;
   grupo: string;
   fabricante: string;
@@ -89,7 +90,10 @@ export type CotacaoFinalItemPreco = {
   valorUnitario: string;
   desconto: string;
   valorTotal: string;
+  lote?: string;
+  validade?: string;
   selecionado: boolean;
+  origemExtracao?: string;
 };
 
 export type CotacaoPdfBibliotecaStatus = 'pendente' | 'retorno_recebido';

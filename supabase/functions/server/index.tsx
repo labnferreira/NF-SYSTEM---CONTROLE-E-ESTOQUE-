@@ -31,6 +31,11 @@ import {
   validateAndNormalizeStockBatch,
   validateAndNormalizeStockProduct,
 } from "./payload_validators.ts";
+import {
+  converterPdfParaDocx,
+  obterStatusConvertApi,
+  ConvertApiError,
+} from "./convertapi.ts";
 
 const app = new Hono();
 
@@ -4671,6 +4676,164 @@ app.post("/server/cotacao/final/extrair-itens-public", async (c) => {
         itens: [],
       },
       500,
+    );
+  }
+});
+
+// ── ConvertAPI: status + PDF → DOCX ──────────────────────────────────────────
+// Rate limit para conversão de documentos (mais caro que IA).
+const RATE_LIMIT_CONVERTAPI = new Map<string, { count: number; resetTs: number }>();
+
+app.get("/server/pdf/convertapi-status", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
+  const status = obterStatusConvertApi();
+  return c.json({
+    ok: true,
+    configurado: status.configurado,
+    autenticado: auth.ok,
+    motivo: auth.ok ? undefined : auth.reason,
+  });
+});
+
+app.post("/server/pdf/converter-docx", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    // Rate limit: 10 conversões por IP a cada 60 segundos.
+    const ip = String(
+      c.req.header("x-forwarded-for") ||
+        c.req.header("x-real-ip") ||
+        c.req.raw.headers.get("cf-connecting-ip") ||
+        `anon-${Math.floor(Math.random() * 1_000_000)}`,
+    ).split(",")[0].trim();
+    const agora = Date.now();
+    const WINDOW_MS = 60 * 1000;
+    const MAX = 10;
+    const estado = RATE_LIMIT_CONVERTAPI.get(ip) || { count: 0, resetTs: agora + WINDOW_MS };
+    if (estado.resetTs < agora) {
+      estado.count = 0;
+      estado.resetTs = agora + WINDOW_MS;
+    }
+    estado.count += 1;
+    RATE_LIMIT_CONVERTAPI.set(ip, estado);
+    if (estado.count > MAX) {
+      return c.json(
+        {
+          error: "Muitas conversões solicitadas. Aguarde um momento e tente novamente.",
+          ok: false,
+          code: "RATE_LIMIT",
+        },
+        429,
+      );
+    }
+
+    const statusConvert = obterStatusConvertApi();
+    if (!statusConvert.configurado) {
+      return c.json(
+        {
+          ok: false,
+          code: "MISSING_SECRET",
+          error: "ConvertAPI não configurada no servidor (adicione CONVERTAPI_SECRET).",
+        },
+        503,
+      );
+    }
+
+    // ── Parse de entrada: multipart OU JSON com base64 ────────────────────
+    let fileBytes: Uint8Array | null = null;
+    let fileName = '';
+    let contentType: string | undefined;
+    const maxSizeMb = Math.max(1, Math.min(100, Number(c.req.query('maxSizeMb') || 50) || 50));
+    const timeoutMs = Math.max(30_000, Math.min(600_000, Number(c.req.query('timeoutMs') || 180_000) || 180_000));
+    const maxRetries = Math.max(0, Math.min(6, Number(c.req.query('maxRetries') || 3) || 3));
+
+    const contentTypeHeader = String(c.req.header('content-type') || '').toLowerCase();
+    if (contentTypeHeader.includes('multipart/form-data')) {
+      try {
+        const formData = await c.req.formData();
+        const file = formData.get('File') || formData.get('file') || formData.get('pdf');
+        if (file && (file as Blob).arrayBuffer) {
+          const blob = file as Blob;
+          fileBytes = new Uint8Array(await blob.arrayBuffer());
+          fileName = String((file as File).name || 'documento.pdf').trim() || 'documento.pdf';
+          contentType = String(blob.type || 'application/pdf').trim() || undefined;
+        }
+      } catch (e) {
+        return c.json({ ok: false, code: 'INVALID_INPUT', error: 'Falha ao ler multipart/form-data.' }, 400);
+      }
+    } else {
+      const body = await c.req.json().catch(() => ({} as any));
+      const b64 = String(body?.pdfBase64 || body?.fileBase64 || body?.base64 || '').trim();
+      fileName = String(body?.fileName || body?.nomeArquivo || 'documento.pdf').trim() || 'documento.pdf';
+      contentType = String(body?.fileContentType || body?.contentType || 'application/pdf').trim() || undefined;
+      if (b64) {
+        try {
+          const dataUrlMatch = b64.match(/^data:([^;]+);base64,(.*)$/);
+          const pureBase64 = dataUrlMatch ? dataUrlMatch[2] : b64;
+          if (dataUrlMatch?.[1]) contentType = contentType || dataUrlMatch[1];
+          fileBytes = Uint8Array.from(atob(pureBase64), (ch: string) => ch.charCodeAt(0));
+        } catch (e) {
+          return c.json({ ok: false, code: 'INVALID_INPUT', error: 'Base64 do PDF é inválido.' }, 400);
+        }
+      }
+    }
+
+    if (!fileBytes) {
+      return c.json(
+        { ok: false, code: 'INVALID_INPUT', error: 'Nenhum PDF enviado. Use multipart (campo File) ou JSON (pdfBase64 + fileName).' },
+        400,
+      );
+    }
+
+    const traceId = String(c.req.header('x-trace-id') || crypto.randomUUID()).trim();
+    const resultado = await converterPdfParaDocx({
+      fileBytes,
+      fileName,
+      fileContentType: contentType,
+      maxSizeMb,
+      timeoutMs,
+      maxRetries,
+      traceId,
+    });
+
+    const base64Saida = btoa(String.fromCharCode(...resultado.fileBytes));
+    const downloadUrl =
+      `data:${resultado.contentType};base64,${base64Saida}`;
+
+    return c.json({
+      ok: true,
+      traceId,
+      fileName: resultado.fileName,
+      fileSize: resultado.fileSize,
+      contentType: resultado.contentType,
+      conversionTimeMs: resultado.conversionTimeMs,
+      retriesUsed: resultado.retriesUsed,
+      fileBase64: base64Saida,
+      downloadUrl,
+    });
+  } catch (err: any) {
+    const erro =
+      err instanceof ConvertApiError
+        ? err
+        : new ConvertApiError('CONVERSION_FAILED', String(err?.message || err), { cause: err });
+    const statusHttp =
+      erro.code === 'AUTH_ERROR' ? 401 :
+      erro.code === 'RATE_LIMIT' ? 429 :
+      erro.code === 'MISSING_SECRET' ? 503 :
+      erro.code === 'INVALID_INPUT' || erro.code === 'NOT_PDF' || erro.code === 'PDF_TOO_LARGE' ? 400 :
+      erro.code === 'TIMEOUT' || erro.code === 'NETWORK_ERROR' ? 504 :
+      502;
+    return c.json(
+      {
+        ok: false,
+        code: erro.code,
+        error: erro.message,
+        traceId: crypto.randomUUID(),
+      },
+      statusHttp,
     );
   }
 });

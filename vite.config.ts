@@ -30,6 +30,12 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  server: {
+    // proxy removido: backend de importação de PDF/IA foi descontinuado
+  },
+  preview: {
+    // proxy removido: backend de importação de PDF/IA foi descontinuado
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

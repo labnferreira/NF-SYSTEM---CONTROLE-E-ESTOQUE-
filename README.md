@@ -1,11 +1,31 @@
 
-  # Sistema de transferência e rastreabilidade entre matriz e unidades.
+# Sistema de transferência e rastreabilidade entre matriz e unidades
 
-  This is a code bundle for Sistema de transferência e rastreabilidade entre matriz e unidades.. The original project is available at https://www.figma.com/design/xK5V3C7DGQJ4rFDYwgKosD/Sistema-de-transfer%C3%AAncia-e-rastreabilidade-entre-matriz-e-unidades..
+Aplicação frontend em `React + Vite`, integrada ao Supabase para autenticação, dados e Edge Functions.
 
-  ## Running the code
+## Desenvolvimento local
 
-  Run `npm i` to install the dependencies.
+1. Instale as dependências:
+   `npm install`
+2. Inicie o ambiente local:
+   `npm run dev`
+3. Gere a build de produção:
+   `npm run build`
 
-  Run `npm run dev` to start the development server.
+## Deploy
+
+O projeto já contém configuração para deploy na Vercel com SPA fallback:
+
+- `vercel.json`
+- script `npm run vercel-build`
+
+Guia completo:
+
+- [Deploy na Vercel com GitHub](file:///c:/Users/Usuário/Downloads/Sistema%20de%20transferência%20e%20rastreabilidade%20entre%20matriz%20e%20unidades/docs/deploy-vercel-github.md)
+
+## Variáveis de ambiente
+
+Existe um arquivo de exemplo em:
+
+- [`.env.example`](file:///c:/Users/Usuário/Downloads/Sistema%20de%20transferência%20e%20rastreabilidade%20entre%20matriz%20e%20unidades/.env.example)
   
