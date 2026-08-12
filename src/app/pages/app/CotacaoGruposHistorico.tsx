@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { COTACAO_FINAL_STATUS_LABEL, type CotacaoFinalPdfItem, type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
-import { listarCotacaoFinalPdfs } from '../../utils/cotacaoFinalPdfs';
+import { listarCotacaoFinalPdfs, removerCotacaoFinalPdf } from '../../utils/cotacaoFinalPdfs';
 import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
 import { listarCotacoesFinaisPorGrupo } from '../../utils/cotacaoGruposHistorico';
 
@@ -26,6 +26,19 @@ export default function CotacaoGruposHistorico() {
   const [gruposMinimizados, setGruposMinimizados] = useState<string[]>([]);
   const [detalheAberto, setDetalheAberto] = useState(false);
   const [cotacaoDetalhe, setCotacaoDetalhe] = useState<CotacaoFinalPdfItem | null>(null);
+  const [confirmandoRemocaoId, setConfirmandoRemocaoId] = useState<string | null>(null);
+  const [confirmandoRemocaoModal, setConfirmandoRemocaoModal] = useState(false);
+
+  const removerCotacao = (id: string) => {
+    removerCotacaoFinalPdf(id);
+    setCotacoesFinais(listarCotacaoFinalPdfs());
+    setConfirmandoRemocaoId(null);
+    if (cotacaoDetalhe?.id === id) {
+      setDetalheAberto(false);
+      setCotacaoDetalhe(null);
+    }
+    setConfirmandoRemocaoModal(false);
+  };
 
   useEffect(() => {
     setPreVisualizacoes(listarCotacaoPdfBiblioteca());
@@ -246,11 +259,38 @@ export default function CotacaoGruposHistorico() {
                             onClick={() => {
                               setCotacaoDetalhe(cotacao);
                               setDetalheAberto(true);
+                              setConfirmandoRemocaoModal(false);
                             }}
                             className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
                           >
                             Ver detalhes
                           </button>
+                          {confirmandoRemocaoId === cotacao.id ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => removerCotacao(cotacao.id)}
+                                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition"
+                              >
+                                Confirmar remoção
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmandoRemocaoId(null)}
+                                className="rounded-xl border border-[#D7DCEC] bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-[#F8FAFC] transition"
+                              >
+                                Cancelar
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmandoRemocaoId(cotacao.id)}
+                              className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-100 transition"
+                            >
+                              Remover
+                            </button>
+                          )}
                         </div>
                       </div>
                       <div className="mt-4 overflow-hidden rounded-xl border border-[#E5E8F0]">
@@ -370,19 +410,50 @@ export default function CotacaoGruposHistorico() {
             <DialogFooter>
               <button
                 type="button"
-                onClick={() => setDetalheAberto(false)}
+                onClick={() => {
+                  setDetalheAberto(false);
+                  setConfirmandoRemocaoModal(false);
+                }}
                 className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
               >
                 Fechar
               </button>
               {cotacaoDetalhe ? (
-                <button
-                  type="button"
-                  onClick={() => navigate('/cotacao/final', { state: { pdfSelecionadoId: cotacaoDetalhe.id } })}
-                  className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition"
-                >
-                  Abrir em Pedidos
-                </button>
+                <>
+                  {confirmandoRemocaoModal ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => cotacaoDetalhe && removerCotacao(cotacaoDetalhe.id)}
+                        className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 transition"
+                      >
+                        Confirmar remoção
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmandoRemocaoModal(false)}
+                        className="rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-[#F8FAFC] transition"
+                      >
+                        Cancelar
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmandoRemocaoModal(true)}
+                      className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-600 hover:bg-red-100 transition"
+                    >
+                      Remover cotação
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/cotacao/final', { state: { pdfSelecionadoId: cotacaoDetalhe.id } })}
+                    className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition"
+                  >
+                    Abrir em Pedidos
+                  </button>
+                </>
               ) : null}
             </DialogFooter>
           </DialogContent>
