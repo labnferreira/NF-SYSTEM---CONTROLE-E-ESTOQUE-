@@ -94,16 +94,19 @@ const textoDaLinha = (itens: PdfItemTexto[]): string => {
     ordenados.reduce((acc, it) => acc + (it.height > 0 ? it.height : 0), 0) /
     Math.max(1, ordenados.filter((it) => it.height > 0).length);
   const minGap = Math.max(1, alturaMedia * 0.18);
+  // Gap grande = separação de coluna de tabela (usar 2 espaços para preservar informação)
+  const gapColuna = Math.max(6, alturaMedia * 1.5);
 
   for (const item of ordenados) {
     const inicio = item.transform[4];
-    if (
-      finalAnterior !== null &&
-      inicio - finalAnterior > minGap &&
-      !/^\s/.test(item.str) &&
-      !/\s$/.test(texto)
-    ) {
-      texto += ' ';
+    if (finalAnterior !== null && !/^\s/.test(item.str) && !/\s$/.test(texto)) {
+      const gap = inicio - finalAnterior;
+      if (gap > gapColuna) {
+        // Gap de coluna: usar dois espaços para indicar separação de coluna
+        texto += '  ';
+      } else if (gap > minGap) {
+        texto += ' ';
+      }
     }
     texto += item.str;
     finalAnterior = inicio + item.width;

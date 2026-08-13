@@ -236,6 +236,10 @@ const limparNomeProduto = (texto: string): string => {
 
 const limparTextoLinha = (texto: string): string => String(texto || '').replace(/\s+/g, ' ').trim();
 
+// Preserva espaços duplos (separadores de coluna) mas normaliza espaços internos
+const limparTextoPreservandoColunas = (texto: string): string =>
+  String(texto || '').replace(/([^\s])\s{3,}([^\s])/g, '$1  $2').trim();
+
 const removerTrechoComercialDoTexto = (texto: string): string => {
   const base = limparTextoLinha(texto);
   const match = base.match(RX_TRECHO_COMERCIAL);
@@ -285,14 +289,33 @@ const resolverNomeProdutoFinal = (nomeLinha: string, nomeReferencia: string): st
   return candidato;
 };
 
+const escapeRegExp = (texto: string): string => String(texto || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const UNIDADES_USUARIO = [
+  "kWh", "litros", "litro", "testes", "teste", "min", "rpm", "bar", "atm", "cal",
+  "nm", "μm", "mm", "cm", "dm", "km", "in", "ft", "yd", "mi", "NM", "mg", "kg",
+  "lb", "oz", "ml", "m³", "gal", "°C", "°F", "m²", "ha", "ac", "KB", "MB", "GB",
+  "TB", "kW", "Hz", "cal", "dB", "UN", "RL", "CX", "DZ", "CT", "PR", "FD", "PCT",
+  "PC", "JG", "KT", "m", "t", "g", "l", "s", "h", "d", "K", "b", "B", "V", "A",
+  "W", "Ω", "J", "N", "lm", "lx"
+];
+
+const termosParadaFabricante = [
+  "SEM", "COM", "NA", "NO", "DA", "DO", "DE", "C", "LITROS", "LITRO", "TESTES",
+  "TESTE", "UNIDS", "UNID", ...UNIDADES_USUARIO
+];
+const rxParadaFabricante = new RegExp('^(?:' + [...new Set(termosParadaFabricante)].map(escapeRegExp).join('|') + ')$', 'i');
+
 const normalizarApresentacao = (texto: string): string =>
   limparTextoLinha(texto)
-    .replace(/\bC\/\s*/i, 'C/')
-    .replace(/\s*x\s*/gi, ' x ')
+    .replace(/\b([A-Z]+)\/\s*/gi, '$1/')
+    .replace(/\s*\bx\b\s*/gi, ' x ')
+    .replace(new RegExp('(\\d+)\\s*(' + UNIDADES_USUARIO.map(escapeRegExp).join('|') + ')\\b', 'gi'), '$1 $2')
     .toUpperCase();
 
 const extrairTrechoCabecalho = (textoOriginal: string): string => {
-  const texto = limparTextoLinha(textoOriginal);
+  // Não usa limparTextoLinha aqui para preservar espaços de colunas do PDF
+  const texto = String(textoOriginal || '').trim();
   if (!texto) return '';
   const indiceLote = texto.search(RX_LOTE_LABEL);
   if (indiceLote >= 0) return texto.slice(0, indiceLote).trim();
@@ -301,11 +324,71 @@ const extrairTrechoCabecalho = (textoOriginal: string): string => {
 
 const extrairApresentacaoDaLinha = (texto: string): string => {
   const textoBase = limparTextoLinha(texto);
-  const matchCx = textoBase.match(RX_APRESENTACAO_C);
-  if (matchCx?.[0]) return normalizarApresentacao(matchCx[0]);
-  const matchMultiplo = textoBase.match(RX_BARRA_APRESENTACAO);
-  if (matchMultiplo?.[0]) return normalizarApresentacao(matchMultiplo[0]);
-  return '';
+  let resultado = '';
+  
+  // ─── GRUPO A: ALTA PRIORIDADE (Testes, C/, CX/, PT/, Unidades/X) ─────────────────
+  
+  // 1. X TESTES ou X TESTE
+  const rxTestes = /\b\d+\s*testes?\b/i;
+  const matchTestes = textoBase.match(rxTestes);
+  
+  // 2. C/ X ou C/X
+  const rxC = /\bC\/\s*\d+\b/i;
+  const matchC = textoBase.match(rxC);
+
+  // 3. CX/ X ou CX/X
+  const rxCx = /\bCX\/\s*\d+\b/i;
+  const matchCx = textoBase.match(rxCx);
+
+  // 4. PT/ X ou PT/X
+  const rxPt = /\bPT\/\s*\d+\b/i;
+  const matchPt = textoBase.match(rxPt);
+
+  // 5. Unidades de medida seguidas por / e número (ex: CX/100, PCT/50, AMP/10, FR/5, etc.)
+  const rxUnidadesBarra = /\b(?:CX|PCT|PACOTE|AMP|FR|TB|COMP|CAP|UN|UND)\/\s*\d+\b/i;
+  const matchUnidadesBarra = textoBase.match(rxUnidadesBarra);
+
+  if (matchTestes?.[0]) {
+    resultado = normalizarApresentacao(matchTestes[0]);
+  } else if (matchC?.[0]) {
+    resultado = normalizarApresentacao(matchC[0]);
+  } else if (matchCx?.[0]) {
+    resultado = normalizarApresentacao(matchCx[0]);
+  } else if (matchPt?.[0]) {
+    resultado = normalizarApresentacao(matchPt[0]);
+  } else if (matchUnidadesBarra?.[0]) {
+    resultado = normalizarApresentacao(matchUnidadesBarra[0]);
+  }
+  // ─── GRUPO B: MÉDIA PRIORIDADE (X un, X ml, X L, X LITROS, X x Y) ─────────────────
+  else {
+    // 6. X un
+    const rxUn = /\b\d+\s*un(?:id)?s?\b/i;
+    const matchUn = textoBase.match(rxUn);
+    
+    // 7. Qualquer uma das unidades físicas/comerciais (Grupo B)
+    const rxVolume = new RegExp('\\b\\d+\\s*(?:' + UNIDADES_USUARIO.map(escapeRegExp).join('|') + ')\\b', 'i');
+    const matchVolume = textoBase.match(rxVolume);
+
+    // Barra de apresentacao (ex: 10 x 5ml)
+    const matchMultiplo = textoBase.match(RX_BARRA_APRESENTACAO);
+
+    if (matchUn?.[0]) {
+      resultado = normalizarApresentacao(matchUn[0]);
+    } else if (matchVolume?.[0]) {
+      resultado = normalizarApresentacao(matchVolume[0]);
+    } else if (matchMultiplo?.[0]) {
+      resultado = normalizarApresentacao(matchMultiplo[0]);
+    }
+  }
+
+  if (resultado) {
+    // Remove sufixos de unidades comuns redundantes apenas se a apresentacao comecar com C/
+    if (/^C\//i.test(resultado)) {
+      resultado = resultado.replace(/\s+(?:CX|UN|PCT|AMP|FR|FLAC|JGO|PAR|RL|TB|COMP|CAP|C\s*X|U\s*N)\b/gi, '').trim();
+    }
+  }
+
+  return resultado;
 };
 
 const removerApresentacaoDoTexto = (texto: string, apresentacao: string): string => {
@@ -315,16 +398,213 @@ const removerApresentacaoDoTexto = (texto: string, apresentacao: string): string
   return limparNomeProduto(textoBase.replace(new RegExp(escapeRegExp(alvo), 'i'), ' '));
 };
 
-const escapeRegExp = (texto: string): string => String(texto || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const extrairFabricanteDoCabecalho = (cabecalho: string): { fabricante: string; textoSemFabricante: string } => {
+const MARCAS_FABRICANTES_CONHECIDOS = [
+  'EMS', 'MEDLEY', 'NEO QUIMICA', 'NEOQUIMICA', 'EUROFARMA', 'CRISTALIA', 'CRISTÁLIA', 'BIOLAB', 'GEOLAB',
+  'ACHE', 'ACHÉ', 'HYPERA', 'HYPOFARMA', 'FARMACE', 'HALEX ISTAR', 'HALEX', 'SAMTEC', 'IPEX', 'TEUTO',
+  'UNIAO QUIMICA', 'UNIÃO QUIMICA', 'PRATI DONADUZZI', 'PRATI', 'SANOFARIS', 'BAUER', 'NOVO NORDISK',
+  'PFIZER', 'NOVARTIS', 'BAYER', 'ASTRAZENECA', 'ROCHE', 'ABBOTT', 'TAKEDA', 'MERCK', 'SANOFI',
+  'GLAXOSMITHKLINE', 'GSK', 'BOEHRINGER', 'JANSSEN', 'LILLY', 'BLAU', 'ZODIAC', 'LIBBS', 'MANTECORP',
+  'DESCARPACK', 'SUPERMAX', 'CREMER', 'WILTEX', 'KAUER', 'BD', 'BECTON DICKINSON', 'PROTAPE',
+  'SOLIDOR', 'TAYLOR', 'TKL', 'NIPRO', 'PROSINTESE', 'PROSÍNTESE', 'MEDIX', 'RIOQUIMICA', 'RIOQUÍMICA',
+  'MUCAMBO', 'TALGE', 'LEMGRUBER', 'DESCARBOX', 'SURGICAL', 'HERGOM', 'ESTEST', 'POLYSUTURE',
+  'ETHICON', 'COVIDIEN', 'MEDTRONIC', '3M', 'SMITH & NEPHEW', 'B. BRAUN', 'BRAUN', 'TERUMO',
+  'TELEFLEX', 'VITALGOLD', 'INJEX', 'SR', 'MEDSUL', 'INCOTERM', 'GTECH', 'G-TECH', 'ACCU-CHEK',
+  'ONETOUCH', 'FREESTYLE', 'BIOMED', 'LABTEST', 'BIOCLIN', 'QUIBASA', 'HUMAN', 'HMG', 'MINDRAY',
+  'BECKMAN', 'BECKMAN COULTER', 'SIEMENS', 'ADVIA', 'SYSMEX', 'HORIBA', 'DIAGNOSTICA', 'EBRAM',
+  'DIRUI', 'URIT', 'ALERE', 'DENTALCREMER', 'MAQUET', 'DRAGER', 'FRESENIUS', 'BAXTER', 'TORRENT',
+  'SANDOZ', 'RANBAXY', 'SUN PHARMA', 'GLENMARK', 'CIPLA', 'NATULAB', 'MULTILAB', 'PHARMANEST',
+];
+
+// Sufixos jurídicos que indicam que uma palavra é nome de empresa/fabricante
+const RX_SUFIXO_EMPRESA = /\b(?:LTDA|EIRELI|S\.A\.?|S\/A|ME|EPP|INDUSTRIA|IND\.?|COMERCIO|COM\.|FARMACEUTICA|FARM\.?|QUIMICA|QUIM\.?|LABORATORIO|LAB\.?|PHARMA|MEDICAL|MED\.|DISTRIBUIDORA|DIST\.?|IMPORTADORA|IMP\.?)\b/i;
+
+// Palavras que são típicas de nomes de produtos médicos/hospitalares — não são fabricantes
+const PALAVRAS_PRODUTO = new Set([
+  'SOLUCAO', 'SOLUÇÃO', 'INJETAVEL', 'INJETÁVEL', 'ORAL', 'TOPICO', 'TÓPICO',
+  'COMPRIMIDO', 'CAPSULA', 'CÁPSULA', 'AMPOLA', 'FRASCO', 'SERINGA', 'AGULHA',
+  'CATETER', 'SONDA', 'LUVA', 'MASCARA', 'MÁSCARA', 'CURATIVO', 'GAZE', 'ALGODAO',
+  'ESPARADRAPO', 'ATADURA', 'FITA', 'ADESIVO', 'BISTURI', 'SCALP', 'EQUIPO',
+  'GLICOSE', 'SORO', 'RINGER', 'FISIOLOGICO', 'FISIOLÓGICO', 'ALBUMINA',
+  'DIPIRONA', 'PARACETAMOL', 'IBUPROFENO', 'AMOXICILINA', 'CEFAZOLINA',
+  'ALCOOL', 'ÁLCOOL', 'IODOPOVIDONA', 'CLOREXIDINA', 'HIPOCLORITO',
+  'OXIGENIO', 'OXIGÊNIO', 'UMIDIFICADOR', 'NEBULIZADOR', 'TERMOMETRO',
+]);
+
+const palavraPareceProduto = (s: string): boolean => {
+  const norm = normalizarString(s);
+  return PALAVRAS_PRODUTO.has(norm) || /^\d/.test(s) || /^(?:C\/|N°|NR)\s*\d/i.test(s);
+};
+
+// Rótulos explícitos de fabricante: MARCA:, FABRICANTE:, FAB., LAB:, etc.
+const RX_ROTULO_FABRICANTE = /(?:\bMARCA(?:\/FABRICANTE|\/FAB)?|\bFABRICANTE(?:S)?|\bFABR?\.?|\bMARCA\.?|\bMFR\.?|\bLABORATORIO|\bLAB\.?|\bF[ÁA]BRICA|\bPRODUTOR|\bDIST\.?)\s*[:\-\/=]\s*([A-Za-z0-9À-ÿ&\.\-\s]{2,45})/i;
+
+// Fabricante entre parênteses ou colchetes, com ou sem rótulo
+const RX_PARENTESES_FABRICANTE = /[\(\[]\s*(?:MARCA|FABRICANTE|FAB|PROD|MFR)?\s*[:\-\/]?\s*([A-Za-z0-9À-ÿ&\.\-\s]{2,40})\s*[\)\]]/i;
+
+// Função auxiliar: verifica se texto é unidade de medida ou ruído numérico
+const ehTextoUnidadeOuRuido = (str: string): boolean => {
+  const s = str.trim();
+  if (!s || s.length < 2) return true;
+  if (/^(?:R\$?|\$|\d+[.,]?\d*)$/i.test(s)) return true;
+  if (/^C\/\s*\d+/i.test(s)) return true;
+  if (/^\d+\s*(?:ML|G|KG|MG|UN|UND|CX|PCT|L|LT|AMP|FR|BD|CP|FA|GL|TB|PAR|JGO|M|CM|MM)/i.test(s)) return true;
+  if (UNIDADES_RECONHECIDAS.some((u) => u.sinonimos.includes(s.toUpperCase()))) return true;
+  return false;
+};
+
+const extrairFabricanteDoCabecalho = (
+  cabecalho: string,
+  cabecalhoBruto?: string,
+): { fabricante: string; textoSemFabricante: string } => {
   const texto = limparTextoLinha(cabecalho);
   if (!texto) return { fabricante: '', textoSemFabricante: '' };
-  const partes = texto.split(/\s-\s/).map((parte) => limparTextoLinha(parte)).filter(Boolean);
-  if (partes.length < 2) return { fabricante: '', textoSemFabricante: texto };
-  const fabricante = partes[partes.length - 1];
-  const textoSemFabricante = limparTextoLinha(partes.slice(0, -1).join(' - '));
-  return { fabricante, textoSemFabricante };
+
+  // ─── ESTRATÉGIA 1: Rótulo explícito ────────────────────────────────────────
+  // Ex: "MARCA: DESCARPACK", "FABRICANTE: EMS", "FAB. EUROFARMA", "LAB: CRISTALIA"
+  const mRotulo = texto.match(RX_ROTULO_FABRICANTE);
+  if (mRotulo && mRotulo[1]) {
+    const rawFab = mRotulo[1].trim();
+    const partesFab = rawFab.split(/\s+/);
+    const fabPalavras: string[] = [];
+    for (const p of partesFab) {
+      if (/^(?:R\$?|\$|\d+|C\/\d+|QTD|UN|UND|CX|PCT|KG|L|AMP|FR|LOTE|VAL|CNPJ|TEL|E-MAIL)$/i.test(p)) break;
+      fabPalavras.push(p);
+    }
+    const fabFinal = limparNomeProduto(fabPalavras.join(' '));
+    if (fabFinal.length >= 2 && !/^\d+$/.test(fabFinal)) {
+      const textoSemFabricante = limparTextoLinha(texto.replace(mRotulo[0], ' '));
+      return { fabricante: fabFinal, textoSemFabricante };
+    }
+  }
+
+  // ─── ESTRATÉGIA 2: Parênteses ou colchetes ──────────────────────────────────
+  // Ex: "(DESCARPACK)", "[MEDLEY]", "(Fab: EMS)", "[MARCA: ROCHE]"
+  const mParenteses = texto.match(RX_PARENTESES_FABRICANTE);
+  if (mParenteses && mParenteses[1]) {
+    const fabCandidato = limparNomeProduto(mParenteses[1]);
+    if (!ehTextoUnidadeOuRuido(fabCandidato) && fabCandidato.length >= 2 && !palavraPareceProduto(fabCandidato)) {
+      const textoSemFabricante = limparTextoLinha(texto.replace(mParenteses[0], ' '));
+      return { fabricante: fabCandidato, textoSemFabricante };
+    }
+  }
+
+  // ─── ESTRATÉGIA 3: Colunas tabulares (espaços duplos / tabs) ────────────────
+  // Ex: "001  DIPIRONA 500MG  MEDQUIM  100  UN  R$ 5,00"
+  // Cobre tanto 2 quanto 3+ colunas
+  const textoBrutoColuna = cabecalhoBruto || cabecalho;
+  const colunasRaw = textoBrutoColuna.split(/\s{2,}|\t/).map((c) => limparTextoLinha(c)).filter(Boolean);
+  if (colunasRaw.length >= 2) {
+    // Varre da direita para a esquerda, pulando numéricos/unidades
+    let indicePrimeiraColunaNumerica = colunasRaw.length;
+    for (let i = colunasRaw.length - 1; i >= 0; i--) {
+      const c = colunasRaw[i];
+      if (/^(?:R\$\s*)?\d/.test(c) || ehTextoUnidadeOuRuido(c)) {
+        indicePrimeiraColunaNumerica = i;
+      } else {
+        break;
+      }
+    }
+    // Fabricante = última coluna de texto antes das colunas numéricas, excluindo a 1ª coluna
+    const limiteEsquerda = colunasRaw.length >= 3 ? 1 : 0;
+    for (let i = indicePrimeiraColunaNumerica - 1; i >= limiteEsquerda; i--) {
+      const col = colunasRaw[i];
+      if (!ehTextoUnidadeOuRuido(col) && col.length >= 2 && col.length <= 50 && !/^\d/.test(col) && !palavraPareceProduto(col)) {
+        const textoSemFabricante = limparTextoLinha(
+          colunasRaw.filter((_, idx) => idx !== i).join(' '),
+        );
+        return { fabricante: col, textoSemFabricante };
+      }
+    }
+  }
+
+  // ─── ESTRATÉGIA 4: Dicionário de fabricantes conhecidos ─────────────────────
+  // Insensível a acentos e maiúsculas/minúsculas
+  const textoNormalizado = normalizarString(texto);
+  // Tenta primeiro marcas mais longas (evita substring de marca menor)
+  const marcasOrdenadas = [...MARCAS_FABRICANTES_CONHECIDOS].sort((a, b) => b.length - a.length);
+  for (const marca of marcasOrdenadas) {
+    const marcaNorm = normalizarString(marca);
+    const rxMarca = new RegExp(`(?<![A-Z0-9])${escapeRegExp(marcaNorm)}(?![A-Z0-9])`, 'i');
+    if (rxMarca.test(textoNormalizado)) {
+      const matchOriginal = texto.match(new RegExp(`(?<![A-Za-z0-9À-ÿ])${escapeRegExp(marca)}(?![A-Za-z0-9À-ÿ])`, 'i'));
+      const fabFinal = matchOriginal ? matchOriginal[0].trim() : marca;
+      const textoSemFabricante = limparTextoLinha(
+        matchOriginal ? texto.replace(matchOriginal[0], ' ') : texto.replace(new RegExp(escapeRegExp(marca), 'gi'), ' '),
+      );
+      return { fabricante: fabFinal, textoSemFabricante };
+    }
+  }
+
+  // ─── ESTRATÉGIA 5: Sufixo jurídico de empresa ───────────────────────────────
+  // Ex: "PRODUTO 100UN MEDQUIM LTDA R$ 5,00" → fabricante = "MEDQUIM LTDA"
+  const mSufixo = texto.match(new RegExp(`([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\\s&.]{1,40}?)\\s+${RX_SUFIXO_EMPRESA.source}`, 'i'));
+  if (mSufixo && mSufixo[0]) {
+    const fabCandidato = limparNomeProduto(mSufixo[0]);
+    if (!ehTextoUnidadeOuRuido(fabCandidato) && fabCandidato.length >= 3 && !palavraPareceProduto(mSufixo[1])) {
+      const textoSemFabricante = limparTextoLinha(texto.replace(mSufixo[0], ' '));
+      return { fabricante: fabCandidato, textoSemFabricante };
+    }
+  }
+
+  // ─── ESTRATÉGIA 6: Separadores variados (-, /, |, —, •, ::) ─────────────────
+  // Ex: "DIPIRONA 500MG - MEDQUIM - 100 UN - R$ 5,00"
+  // Ex: "001 | PRODUTO | FABRICANTE | 100 | UN | 5,00"
+  const partes = texto.split(/\s+[-\/|—•]\s+|(?:\s*::\s*)/).map((p) => limparTextoLinha(p)).filter(Boolean);
+  if (partes.length >= 2) {
+    for (let i = partes.length - 1; i >= 1; i--) {
+      const cand = partes[i];
+      if (
+        !ehTextoUnidadeOuRuido(cand) &&
+        cand.length >= 2 && cand.length <= 50 &&
+        !/^\d+$/.test(cand) &&
+        !/^R\$/.test(cand) &&
+        !palavraPareceProduto(cand)
+      ) {
+        const partesSemFab = partes.filter((_, idx) => idx !== i);
+        const textoSemFabricante = limparTextoLinha(partesSemFab.join(' - '));
+        return { fabricante: cand, textoSemFabricante };
+      }
+    }
+  }
+
+  // ─── ESTRATÉGIA 7: Heurística posicional ────────────────────────────────────
+  // Último bloco de texto puro (somente letras/espaços) imediatamente antes
+  // da zona numérica no final da linha (qtd, preço).
+  // Ex: "DIPIRONA 500MG MEDQUIM 100 UN R$ 5,00" → zona numérica = "100 UN R$ 5,00"
+  //     → candidato imediato antes = "MEDQUIM"
+  const rxZonaFinal = /(?:\s+\d[\d.,]*(?:\s+(?:UN|UND|CX|PCT|KG|L|ML|FR|AMP|M|CM|MM|G|MG|M2|M3|DZ|RL|TB|CP|FA))?(?:\s+(?:R\$\s*)?\d[\d.,]*)?)+\s*$/i;
+  const mZona = texto.match(rxZonaFinal);
+  if (mZona && mZona.index && mZona.index > 0) {
+    const textoAntesDosNumerais = texto.slice(0, mZona.index).trim();
+    const tokens = textoAntesDosNumerais.split(/\s+/);
+    const fabTokens: string[] = [];
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const t = tokens[i];
+      // Para quando encontra token numérico, código, símbolo de moeda ou palavra de produto
+      if (t.includes('/') || /^\d/.test(t) || /^[A-Z0-9]{1,5}[-\/]\d/.test(t) || /^R?\$$/.test(t) || rxParadaFabricante.test(t)) break;
+      if (fabTokens.length > 0 && palavraPareceProduto(t)) break;
+      fabTokens.unshift(t);
+      // Limita a 3 tokens para o fabricante
+      if (fabTokens.length >= 3) break;
+    }
+    if (fabTokens.length > 0) {
+      const fabCandidato = limparNomeProduto(fabTokens.join(' '));
+      // Só aceita se não for palavra de produto e não for a linha toda
+      if (
+        fabCandidato.length >= 2 &&
+        fabCandidato.length < textoAntesDosNumerais.length &&
+        !palavraPareceProduto(fabCandidato) &&
+        !ehTextoUnidadeOuRuido(fabCandidato) &&
+        !/^\d/.test(fabCandidato)
+      ) {
+        const textoSemFabricante = limparTextoLinha(texto.replace(fabCandidato, ' '));
+        return { fabricante: fabCandidato, textoSemFabricante };
+      }
+    }
+  }
+
+  return { fabricante: '', textoSemFabricante: texto };
 };
 
 export type ProdutoReferenciaPreenchimento = {
@@ -339,7 +619,9 @@ export const parsearLinhaEditavelParaItem = (
   linha: { id?: string; texto: string; pagina?: number },
   produtoReferencia?: ProdutoReferenciaPreenchimento | null,
 ): CotacaoFinalItemPreco => {
-  const textoOriginal = limparTextoLinha(linha.texto);
+  // Preserva o texto bruto (com espaços de coluna do PDF) antes de colapsar
+  const textoBruto = String(linha.texto || '').trim();
+  const textoOriginal = limparTextoLinha(textoBruto);
   const extracao = extrairValidadeELoteDoTexto(textoOriginal);
   const textoLimpoSemDatas = extracao.textoLimpo || textoOriginal;
   const itemVazio: CotacaoFinalItemPreco = {
@@ -361,8 +643,12 @@ export const parsearLinhaEditavelParaItem = (
   };
   if (!textoOriginal) return itemVazio;
 
-  const cabecalhoLinha = extrairTrechoCabecalho(textoOriginal);
-  const { fabricante: fabricanteCabecalho, textoSemFabricante } = extrairFabricanteDoCabecalho(cabecalhoLinha);
+  // Usa texto bruto (com espaços de coluna) para o cabeçalho, sem colapsar
+  const cabecalhoLinhaBruto = extrairTrechoCabecalho(textoBruto);
+  const { fabricante: fabricanteCabecalho, textoSemFabricante } = extrairFabricanteDoCabecalho(
+    limparTextoLinha(cabecalhoLinhaBruto), // texto limpo (espaços colapsados) para estratégias 1,2,4,5
+    cabecalhoLinhaBruto,                   // texto bruto (espaços duplos preservados) para estratégia 3 (colunas)
+  );
   const apresentacaoLinha = extrairApresentacaoDaLinha(textoSemFabricante);
   const textoSemApresentacao = removerApresentacaoDoTexto(textoSemFabricante, apresentacaoLinha);
   const { codigo: codigoCabecalho, resto: restoCabecalho } = extrairCodigoInicio(textoSemApresentacao || textoLimpoSemDatas);
@@ -407,7 +693,11 @@ export const parsearLinhaEditavelParaItem = (
       : String(nomeFinal || ''),
   );
   const fabricanteFinal = limparNomeProduto(fabricanteCabecalho || produtoReferencia?.fabricante || '');
-  const unidadeConteudoFinal = limparNomeProduto(apresentacaoLinha || produtoReferencia?.apresentacao || '');
+  const unidadeFinal = limparNomeProduto(unidade?.sigla || produtoReferencia?.unidade || 'UN');
+  let unidadeConteudoFinal = limparNomeProduto(apresentacaoLinha || produtoReferencia?.apresentacao || '');
+  if (unidadeFinal === 'UN' && !unidadeConteudoFinal) {
+    unidadeConteudoFinal = '1 UN';
+  }
 
   return {
     id: itemVazio.id,
@@ -416,7 +706,7 @@ export const parsearLinhaEditavelParaItem = (
     grupo: grupoFinal,
     fabricante: fabricanteFinal,
     quantidade: '',
-    unidade: unidade?.sigla || 'UN',
+    unidade: unidadeFinal,
     unidadeConteudo: unidadeConteudoFinal,
     valorUnitario: valorUnitario !== null && valorUnitario >= 0 ? formatarMoedaBR(valorUnitario) : '',
     desconto:

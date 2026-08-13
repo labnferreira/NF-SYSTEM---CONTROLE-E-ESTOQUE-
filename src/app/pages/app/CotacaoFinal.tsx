@@ -16,6 +16,7 @@ import {
   type PdfImportStage,
 } from '../../services/pdfImport/cotacaoImportArquivo';
 import { nomeProdutoPareceContaminado, parsearLinhaEditavelParaItem } from '../../services/pdfImport/LinhaParaItemParser';
+import { extrairFabricanteEQtdUnitComIA } from '../../services/pdfImport/PdfAiExtractor';
 import {
   filtrarLinhasPdfPorCotacaoReferencia,
   type FiltroPorPalavraChaveResultado,
@@ -76,10 +77,15 @@ const reportarDebugCotacao = (
 // #endregion
 
 const parseNumeroBrasileiro = (value: string): number | null => {
-  const normalized = String(value || '')
+  const limpo = String(value || '')
+    .replace(/R\$/g, '')
+    .replace(/[^0-9,.-]/g, '')
     .replace(/\s+/g, '')
-    .replace(/\./g, '')
-    .replace(',', '.');
+    .trim();
+  let normalized = limpo;
+  if (limpo.includes(',')) {
+    normalized = limpo.replace(/\./g, '').replace(',', '.');
+  }
   const parsed = Number.parseFloat(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 };
@@ -90,6 +96,31 @@ const formatarMoeda = (value: number | null) => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+};
+
+const extrairQuantidadeNumericaDaUnidadeConteudo = (unidadeConteudo: string): number | null => {
+  if (!unidadeConteudo) return null;
+  const texto = String(unidadeConteudo).trim().toUpperCase();
+  const matchX = texto.match(/^(\d+)\s*X/);
+  if (matchX) {
+    const num = Number.parseInt(matchX[1], 10);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  const matchNum = texto.match(/(\d+)/);
+  if (matchNum) {
+    const num = Number.parseInt(matchNum[1], 10);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  return null;
+};
+
+const calcularQtdPorValor = (unidadeConteudo: string, valorUnitarioRaw: string): number | null => {
+  const qtdUnit = extrairQuantidadeNumericaDaUnidadeConteudo(unidadeConteudo);
+  const vUnit = parseNumeroBrasileiro(valorUnitarioRaw);
+  if (qtdUnit !== null && vUnit !== null && vUnit > 0) {
+    return qtdUnit / vUnit;
+  }
+  return null;
 };
 
 const criarItemVazio = (): CotacaoFinalItemPreco => ({
@@ -288,7 +319,7 @@ type ResumoComplementarCotacao = {
   gruposFaltantes: EstoqueGrupoResumo[];
 };
 
-const ORCAMENTO_SLOT_IDS = [1, 2, 3] as const;
+const MAX_ORCAMENTO_SLOTS = 100;
 
 const criarOrcamentoSlotInicial = (slotId: number): OrcamentoSlotState => ({
   slotId,
@@ -304,6 +335,17 @@ const criarOrcamentoSlotInicial = (slotId: number): OrcamentoSlotState => ({
   linhasExtraidasPdf: [],
   ultimoFiltroPalavrasChave: null,
 });
+
+const renumerarOrcamentoSlots = (slots: OrcamentoSlotState[]): OrcamentoSlotState[] => {
+  return slots.map((slot, index) => {
+    const novoSlotId = index + 1;
+    return {
+      ...slot,
+      slotId: novoSlotId,
+      slotNome: `Orçamento ${novoSlotId}`,
+    };
+  });
+};
 
 const criarOrcamentoSlotDeCotacaoSalva = (
   slotId: number,
@@ -739,9 +781,9 @@ export default function CotacaoFinal() {
   const [cotacoesDisponiveis, setCotacoesDisponiveis] = useState<CotacaoPdfBibliotecaItem[]>([]);
   const [cotacaoVinculadaId, setCotacaoVinculadaId] = useState('');
   const [cotacaoVinculadaNome, setCotacaoVinculadaNome] = useState('');
-  const [orcamentos, setOrcamentos] = useState<OrcamentoSlotState[]>(() =>
-    ORCAMENTO_SLOT_IDS.map((slotId) => criarOrcamentoSlotInicial(slotId)),
-  );
+  const [orcamentos, setOrcamentos] = useState<OrcamentoSlotState[]>(() => [
+    criarOrcamentoSlotInicial(1),
+  ]);
   const [slotIdsDisponiveis, setSlotIdsDisponiveis] = useState<number[]>([1]);
   const [slotAtivoId, setSlotAtivoId] = useState<number>(1);
   const [erro, setErro] = useState<string | null>(null);
@@ -898,17 +940,18 @@ export default function CotacaoFinal() {
 
   useEffect(() => {
     if (!cotacaoVinculadaId) {
-      setOrcamentos(ORCAMENTO_SLOT_IDS.map((slotId) => criarOrcamentoSlotInicial(slotId)));
+      setOrcamentos([criarOrcamentoSlotInicial(1)]);
       setSlotIdsDisponiveis([1]);
       setSlotAtivoId(1);
       return;
     }
     const salvasDaCotacao = listarCotacaoFinalPdfs().filter((item) => item.cotacaoPdfId === cotacaoVinculadaId);
-    const idsComConteudo = ORCAMENTO_SLOT_IDS
-      .filter((slotId) => salvasDaCotacao.some((item) => item.origemPdfSlotId === slotId));
-    const proximosIdsDisponiveis = idsComConteudo.length > 0 ? idsComConteudo : [1];
+    const idsComConteudo = salvasDaCotacao
+      .map((item) => Number(item.origemPdfSlotId))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    const proximosIdsDisponiveis = Array.from(new Set([1, ...idsComConteudo])).sort((a, b) => a - b);
     setOrcamentos(
-      ORCAMENTO_SLOT_IDS.map((slotId) => {
+      proximosIdsDisponiveis.map((slotId) => {
         const salva = salvasDaCotacao.find((item) => item.origemPdfSlotId === slotId) || null;
         return criarOrcamentoSlotDeCotacaoSalva(slotId, salva);
       }),
@@ -963,26 +1006,54 @@ export default function CotacaoFinal() {
     () => orcamentosDisponiveis.filter((slot) => slotTemConteudo(slot)).length,
     [orcamentosDisponiveis],
   );
-  const podeAdicionarNovoOrcamento = Boolean(cotacaoVinculadaId) && slotIdsDisponiveis.length < ORCAMENTO_SLOT_IDS.length;
+  const podeAdicionarNovoOrcamento = Boolean(cotacaoVinculadaId) && slotIdsDisponiveis.length < MAX_ORCAMENTO_SLOTS;
 
   const adicionarNovoOrcamento = () => {
     if (!cotacaoVinculadaId) {
       setErro('Selecione a cotação de referência antes de adicionar um novo orçamento.');
       return;
     }
-    const proximoSlotId = ORCAMENTO_SLOT_IDS.find((slotId) => !slotIdsDisponiveis.includes(slotId));
-    if (!proximoSlotId) {
-      setErro('O limite de 3 orçamentos já foi atingido.');
+    const proximoSlotId = (Math.max(0, ...slotIdsDisponiveis) || 0) + 1;
+    if (proximoSlotId > MAX_ORCAMENTO_SLOTS) {
+      setErro(`O limite de ${MAX_ORCAMENTO_SLOTS} orçamentos foi atingido.`);
       return;
     }
+    setOrcamentos((atuais) => [
+      ...atuais.filter((s) => s.slotId !== proximoSlotId),
+      criarOrcamentoSlotInicial(proximoSlotId),
+    ]);
     setSlotIdsDisponiveis((atuais) => [...atuais, proximoSlotId].sort((a, b) => a - b));
     setSlotAtivoId(proximoSlotId);
     setErro(null);
     setFeedback(`Orçamento ${proximoSlotId} adicionado.`);
   };
 
+  const podeRemoverOrcamento = slotIdsDisponiveis.length > 1;
+
+  const removerOrcamentoAtual = () => {
+    if (!podeRemoverOrcamento) return;
+    const slotRemoverId = slotAtivoId;
+    const indexRemovido = orcamentos.findIndex((s) => s.slotId === slotRemoverId);
+
+    const filtrados = orcamentos.filter((slot) => slot.slotId !== slotRemoverId);
+    const renumerados = renumerarOrcamentoSlots(filtrados);
+    const novosSlotIds = renumerados.map((s) => s.slotId);
+
+    const novoIndexAtivo = Math.min(
+      indexRemovido >= 0 ? indexRemovido : 0,
+      renumerados.length - 1,
+    );
+    const novoSlotAtivoId = renumerados[novoIndexAtivo]?.slotId || 1;
+
+    setOrcamentos(renumerados);
+    setSlotIdsDisponiveis(novosSlotIds);
+    setSlotAtivoId(novoSlotAtivoId);
+    setErro(null);
+    setFeedback(`Orçamento ${slotRemoverId} removido. Os orçamentos seguintes foram reordenados.`);
+  };
+
   const linhasComparacaoOrcamentos = useMemo<ComparacaoGrupoLinha[]>(() => {
-    if (orcamentosDisponiveis.length < 2) return [];
+    if (orcamentosDisponiveis.length < 1) return [];
     const base = new Map<string, { grupoLabel: string; itemLabel: string; ordem: number }>();
 
     gruposDisponiveis.forEach((grupo, index) => {
@@ -1009,23 +1080,6 @@ export default function CotacaoFinal() {
       }
     }
 
-    const encontrarItemNoSlot = (slot: OrcamentoSlotState, chaveGrupo: string): CotacaoFinalItemPreco | null => {
-      const candidatos = slot.itens.filter((item) => {
-        const chaveItem = normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || ''));
-        return chaveItem === chaveGrupo;
-      });
-      if (candidatos.length === 0) return null;
-      return candidatos.sort((a, b) => {
-        const pontosA = Number(Boolean(a.selecionado)) * 10
-          + Number(Boolean(String(a.valorTotal || '').trim())) * 4
-          + Number(Boolean(String(a.valorUnitario || '').trim())) * 2;
-        const pontosB = Number(Boolean(b.selecionado)) * 10
-          + Number(Boolean(String(b.valorTotal || '').trim())) * 4
-          + Number(Boolean(String(b.valorUnitario || '').trim())) * 2;
-        return pontosB - pontosA;
-      })[0] || null;
-    };
-
     return Array.from(base.entries())
       .sort((a, b) => {
         const ordemA = a[1].ordem;
@@ -1033,22 +1087,66 @@ export default function CotacaoFinal() {
         if (ordemA !== ordemB) return ordemA - ordemB;
         return a[1].grupoLabel.localeCompare(b[1].grupoLabel, 'pt-BR');
       })
-      .map(([chave, meta]) => ({
-        chave,
-        grupoLabel: meta.grupoLabel,
-        itemLabel: meta.itemLabel,
-        fornecedores: orcamentosDisponiveis.map((slot) => {
-          const item = encontrarItemNoSlot(slot, chave);
-          return {
-            slotId: slot.slotId,
-            fornecedorNome: String(slot.fornecedorNome || slot.slotNome || `Fornecedor ${slot.slotId}`).trim(),
-            itemId: item?.id || null,
-            valorUnitario: String(item?.valorUnitario || '').trim(),
-            valorTotal: String(item?.valorTotal || '').trim(),
-            selecionado: Boolean(item?.selecionado),
-          };
-        }),
-      }))
+      .map(([chave, meta]) => {
+        const fornecedores: Array<{
+          slotId: number;
+          fornecedorNome: string;
+          itemId: string | null;
+          valorUnitario: string;
+          valorTotal: string;
+          unidadeConteudo: string;
+          selecionado: boolean;
+        }> = [];
+
+        for (const slot of orcamentosDisponiveis) {
+          const itensDoGrupo = slot.itens.filter((item) => {
+            const chaveItem = normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || ''));
+            return chaveItem === chave;
+          });
+
+          if (itensDoGrupo.length === 0) {
+            fornecedores.push({
+              slotId: slot.slotId,
+              fornecedorNome: String(slot.fornecedorNome || slot.slotNome || `Fornecedor ${slot.slotId}`).trim(),
+              itemId: null,
+              valorUnitario: '',
+              valorTotal: '',
+              unidadeConteudo: '',
+              selecionado: false,
+            });
+          } else {
+            itensDoGrupo.forEach((item, idx) => {
+              const fornecedorBase = String(slot.fornecedorNome || slot.slotNome || `Fornecedor ${slot.slotId}`).trim();
+              const detalheMarca = item.fabricante ? `Marca: ${item.fabricante}` : '';
+              const detalheNome = item.nomeProduto && item.nomeProduto !== meta.grupoLabel ? item.nomeProduto : '';
+              const detalhe = [detalheMarca, detalheNome].filter(Boolean).join(' | ');
+
+              const sufixo = (itensDoGrupo.length > 1 || orcamentosDisponiveis.length === 1) && detalhe
+                ? ` (${detalhe})`
+                : itensDoGrupo.length > 1
+                  ? ` (Opção ${idx + 1})`
+                  : '';
+
+              fornecedores.push({
+                slotId: slot.slotId,
+                fornecedorNome: `${fornecedorBase}${sufixo}`,
+                itemId: item.id,
+                valorUnitario: String(item.valorUnitario || '').trim(),
+                valorTotal: String(item.valorTotal || '').trim(),
+                unidadeConteudo: String(item.unidadeConteudo || '').trim(),
+                selecionado: Boolean(item.selecionado),
+              });
+            });
+          }
+        }
+
+        return {
+          chave,
+          grupoLabel: meta.grupoLabel,
+          itemLabel: meta.itemLabel,
+          fornecedores,
+        };
+      })
       .filter((linha) => linha.fornecedores.some((fornecedor) => fornecedor.itemId));
   }, [gruposDisponiveis, orcamentosDisponiveis]);
 
@@ -1219,29 +1317,20 @@ export default function CotacaoFinal() {
     if (!itemId) return;
     setErro(null);
     setSlotAtivoId(slotId);
-    // Atualiza TODOS os slots: seleciona o item escolhido no slot correto
-    // e desmarca itens do mesmo grupo nos demais slots
+    // Alterna o estado de selecao do item clicado no slot do fornecedor,
+    // sem desmarcar os outros fornecedores/itens do mesmo grupo
     setOrcamentos((atuais) =>
       atuais.map((slot) => ({
         ...slot,
         itens: slot.itens.map((item) => {
-          const mesmaLinhaComparacao =
-            opcoes?.chaveGrupo &&
-            normalizarChaveComparacaoGrupo(String(item.grupo || ''), String(item.nomeProduto || '')) === opcoes.chaveGrupo;
           if (slot.slotId === slotId && item.id === itemId) {
-            // Marca o item selecionado no slot do fornecedor clicado
-            return { ...item, selecionado: true };
-          }
-          if (mesmaLinhaComparacao) {
-            // Desmarca itens do mesmo grupo em TODOS os slots (inclusive o atual se não for o itemId)
-            return { ...item, selecionado: false };
+            return { ...item, selecionado: !item.selecionado };
           }
           return item;
         }),
       }))
     );
     if (opcoes?.manterModalAberto) {
-      if (opcoes.proximaChave) setComparacaoLinhaAtivaChave(opcoes.proximaChave);
       return;
     }
     window.setTimeout(() => {
@@ -1283,6 +1372,9 @@ export default function CotacaoFinal() {
       current.map((item) => {
         if (item.id !== itemId) return item;
         const next = { ...item, [campo]: valor } as CotacaoFinalItemPreco;
+        if (next.unidade === 'UN' && !next.unidadeConteudo) {
+          next.unidadeConteudo = '1 UN';
+        }
         if (campo === 'quantidade' || campo === 'valorUnitario' || campo === 'desconto') {
           next.valorTotal = recalcularValorTotal(
             campo === 'quantidade' ? String(valor) : next.quantidade,
@@ -1443,20 +1535,21 @@ export default function CotacaoFinal() {
     return { saved, created, deduplicadas: dedup.duplicatasRemovidas, valorTotalSelecionado };
   };
 
-  const handleFinalizarPedidos = async () => {
+  const finalizarSlots = async (slotsParaFinalizar: OrcamentoSlotState[]) => {
     setErro(null);
-    const slotsParaFinalizar = orcamentosDisponiveis.filter((slot) => {
-      if (!slotTemConteudo(slot)) return false;
-      return validarAntesDeSalvar(slot, 'finalizar') === null;
-    });
     if (slotsParaFinalizar.length === 0) {
       setErro('Nenhum pedido está pronto para finalizar.');
       return;
     }
     try {
       setSalvando(true);
+      const idsFinalizados = new Set(slotsParaFinalizar.map((s) => s.slotId));
+      const slotsRestantesComConteudo = orcamentosDisponiveis.filter(
+        (s) => !idsFinalizados.has(s.slotId) && slotTemConteudo(s),
+      );
+
       let cotacaoComplementarCriada: { nome: string; numero: string; grupos: number } | null = null;
-      if (resumoComplementarFinalizacao.gruposFaltantes.length > 0) {
+      if (slotsRestantesComConteudo.length === 0 && resumoComplementarFinalizacao.gruposFaltantes.length > 0) {
         const nomeBase = String(cotacaoAtual?.nome || cotacaoVinculadaNome || 'Cotação').trim() || 'Cotação';
         const subgrupoComplementar: CotacaoSubgrupo = {
           id: `cotacao-complementar-${crypto.randomUUID()}`,
@@ -1479,31 +1572,71 @@ export default function CotacaoFinal() {
               grupos: resumoComplementarFinalizacao.gruposFaltantes.length,
             };
       }
+
       let totalDeduplicadas = 0;
       for (const slot of slotsParaFinalizar) {
         const resultado = await salvarSlotFinal(slot);
         totalDeduplicadas += resultado.deduplicadas;
       }
+
+      const novosSlotIds = slotIdsDisponiveis.filter((id) => !idsFinalizados.has(id));
+
+      if (novosSlotIds.length === 0) {
+        setOrcamentos([criarOrcamentoSlotInicial(1)]);
+        setSlotIdsDisponiveis([1]);
+        setSlotAtivoId(1);
+      } else {
+        const filtrados = orcamentos.filter((s) => !idsFinalizados.has(s.slotId));
+        const renumerados = renumerarOrcamentoSlots(filtrados);
+        const novosIds = renumerados.map((s) => s.slotId);
+        setOrcamentos(renumerados);
+        setSlotIdsDisponiveis(novosIds);
+        setSlotAtivoId(novosIds[0]);
+      }
+
       setFinalizacaoModalAberto(false);
+
       const mensagemComplementar = cotacaoComplementarCriada
         ? `Cotação complementar criada${cotacaoComplementarCriada.numero ? ` (${cotacaoComplementarCriada.numero})` : ''} com ${cotacaoComplementarCriada.grupos} item(ns)/grupo(s) faltante(s).`
         : '';
-      navigate('/cotacao/grupos', {
-        state: {
-          pedidosFinalizados: slotsParaFinalizar.length,
-          enviadosParaInspecao: true,
-          destinoInspecao: '/estoque-central?aba=inspecao',
-          mensagemFluxo: mensagemComplementar,
-        },
-      });
-      setFeedback(
-        `${slotsParaFinalizar.length} pedido(s) finalizado(s) e enviado(s) para Estoque Central > Inspeção.${mensagemComplementar ? ` ${mensagemComplementar}` : ''}${totalDeduplicadas > 0 ? ` ${totalDeduplicadas} cópia(s) idêntica(s) foram removidas no processo.` : ''}`,
-      );
+      const mensagemSucesso = `${slotsParaFinalizar.length} pedido(s) finalizado(s) e enviado(s) para Estoque Central > Inspeção.${
+        mensagemComplementar ? ` ${mensagemComplementar}` : ''
+      }${totalDeduplicadas > 0 ? ` ${totalDeduplicadas} cópia(s) idêntica(s) foram removidas no processo.` : ''}`;
+
+      if (slotsRestantesComConteudo.length === 0) {
+        navigate('/cotacao/grupos', {
+          state: {
+            pedidosFinalizados: slotsParaFinalizar.length,
+            enviadosParaInspecao: true,
+            destinoInspecao: '/estoque-central?aba=inspecao',
+            mensagemFluxo: mensagemComplementar,
+          },
+        });
+        setFeedback(mensagemSucesso);
+      } else {
+        setFeedback(
+          `${mensagemSucesso} Você ainda possui ${slotsRestantesComConteudo.length} orçamento(s) pendente(s) nesta tela.`,
+        );
+      }
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível finalizar os pedidos.');
     } finally {
       setSalvando(false);
     }
+  };
+
+  const handleFinalizarTodosPedidos = () => {
+    const slotsParaFinalizar = orcamentosDisponiveis.filter((slot) => {
+      if (!slotTemConteudo(slot)) return false;
+      return validarAntesDeSalvar(slot, 'finalizar') === null;
+    });
+    return finalizarSlots(slotsParaFinalizar);
+  };
+
+  const handleFinalizarSlotEspecifico = (slotId: number) => {
+    const slot = orcamentosDisponiveis.find((s) => s.slotId === slotId);
+    if (!slot) return;
+    return finalizarSlots([slot]);
   };
 
   const resetarFormulario = () => {
@@ -1607,10 +1740,20 @@ export default function CotacaoFinal() {
           }
         }
       }
+
       const parseadosDireto = linhasParaParsear.map((linha) => ({
         linha,
         item: parsearLinhaEditavelParaItem(linha, mapaReferenciaPorLinha.get(linha.id) || null),
       }));
+
+      const agrupamento = agruparPorProdutoReferenciaCotacao(
+        parseadosDireto.map((p) => p.item),
+        mapaReferenciaPorLinha,
+        parseadosDireto.map((p) => p.linha),
+      );
+      
+      let itensParseados = agrupamento.itens;
+
       // #region debug-point C:import-parse
       reportarDebugCotacao('C', 'CotacaoFinal.tsx:handleArquivoPdfSelecionado:parse', 'Linhas parseadas do PDF antes do agrupamento', {
         arquivo: arquivo.name,
@@ -1634,12 +1777,54 @@ export default function CotacaoFinal() {
         })),
       });
       // #endregion
-      const agrupamento = agruparPorProdutoReferenciaCotacao(
-        parseadosDireto.map((p) => p.item),
-        mapaReferenciaPorLinha,
-        parseadosDireto.map((p) => p.linha),
-      );
-      const itensParseados = agrupamento.itens;
+      // #endregion
+
+      const usarLeituraIa = true;
+      if (usarLeituraIa) {
+        setMensagemSlot(`Iniciando leitura avançada com Inteligência Artificial de Apoio (pode demorar alguns segundos)...`);
+        const textoCompleto = linhasParaParsear.map((l) => l.texto).join('\n');
+        const iaResultado = await extrairFabricanteEQtdUnitComIA(itensParseados, textoCompleto);
+        
+        if (iaResultado.sucesso && iaResultado.itens.length > 0) {
+          // Cruza os dados da IA (fabricante e unidadeConteudo) com os itens do parseador do sistema x/y
+          itensParseados = itensParseados.map((item) => {
+            const matchIa = iaResultado.itens.find(
+              (iaItem) => 
+                String(iaItem.nomeProdutoOriginal).trim().toLowerCase() === String(item.nomeProduto).trim().toLowerCase()
+            );
+            if (matchIa) {
+              return {
+                ...item,
+                fabricante: matchIa.fabricante || item.fabricante,
+                unidadeConteudo: matchIa.unidadeConteudo || item.unidadeConteudo,
+                origemExtracao: 'ia_apoio',
+              };
+            }
+            return item;
+          });
+
+          if (mensagemFiltro) {
+            setMensagemSlot(`${iaResultado.mensagem} ${mensagemFiltro}`);
+          } else {
+            setMensagemSlot(iaResultado.mensagem);
+          }
+        } else {
+          // Se a IA falhar ou não estiver configurada (ex. rodando fora da vercel), apenas avisa e segue com o x/y normal
+          const avisoMsg = iaResultado.mensagem || "Não foi possível usar a IA de apoio.";
+          if (mensagemFiltro) {
+            setMensagemSlot(`${avisoMsg} ${mensagemFiltro}`);
+          } else {
+            setMensagemSlot(avisoMsg);
+          }
+        }
+      }
+      // Produtos sem preços não entram na tabela de Itens do pedido
+      itensParseados = itensParseados.filter((item) => {
+        const precoUnit = parseNumeroBrasileiro(item.valorUnitario);
+        const precoTotal = parseNumeroBrasileiro(item.valorTotal);
+        return (precoUnit !== null && precoUnit > 0) || (precoTotal !== null && precoTotal > 0);
+      });
+
       setLinhasSlot(linhasMostradas);
 
       if (itensParseados.length === 0) {
@@ -1718,7 +1903,11 @@ export default function CotacaoFinal() {
     }
     const itensCrus = linhas.map((l) => parsearLinhaEditavelParaItem(l, mapaReimport.get(l.id) || null));
     const agrupamento = agruparPorProdutoReferenciaCotacao(itensCrus, mapaReimport, linhas);
-    const novosItens = agrupamento.itens;
+    const novosItens = agrupamento.itens.filter((item) => {
+      const precoUnit = parseNumeroBrasileiro(item.valorUnitario);
+      const precoTotal = parseNumeroBrasileiro(item.valorTotal);
+      return (precoUnit !== null && precoUnit > 0) || (precoTotal !== null && precoTotal > 0);
+    });
     let deduplicacao: DeduplicacaoResultado = { itens: [], duplicatasRemovidas: 0 };
     setItens((atuais) => {
       const existentes = Array.isArray(atuais) ? atuais : [];
@@ -1799,7 +1988,11 @@ export default function CotacaoFinal() {
       parsearLinhaEditavelParaItem(linha, mapaConfirm.get(linha.id) || null),
     );
     const agrupamento = agruparPorProdutoReferenciaCotacao(itensCrus, mapaConfirm, linhasImportaveis);
-    const novosItens = agrupamento.itens;
+    const novosItens = agrupamento.itens.filter((item) => {
+      const precoUnit = parseNumeroBrasileiro(item.valorUnitario);
+      const precoTotal = parseNumeroBrasileiro(item.valorTotal);
+      return (precoUnit !== null && precoUnit > 0) || (precoTotal !== null && precoTotal > 0);
+    });
     const parseadosComSucesso = novosItens.filter(
       (i) =>
         String(i.nomeProduto || '').trim().length > 0 &&
@@ -1956,18 +2149,30 @@ export default function CotacaoFinal() {
                   ))}
                 </select>
                 <p className="text-xs text-gray-400">
-                  {totalSlotsPreenchidos}/{slotIdsDisponiveis.length} preenchido(s) • limite de 3
+                  {totalSlotsPreenchidos}/{slotIdsDisponiveis.length} preenchido(s)
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={adicionarNovoOrcamento}
-              disabled={!podeAdicionarNovoOrcamento}
-              className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-white px-4 py-3 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Adicionar novo orçamento
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {podeRemoverOrcamento ? (
+                <button
+                  type="button"
+                  onClick={removerOrcamentoAtual}
+                  className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white px-4 py-3 text-sm font-medium text-red-600 transition hover:bg-red-50"
+                  title="Remover orçamento selecionado"
+                >
+                  Remover orçamento
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={adicionarNovoOrcamento}
+                disabled={!podeAdicionarNovoOrcamento}
+                className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-white px-4 py-3 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                + Adicionar novo orçamento
+              </button>
+            </div>
           </div>
 
           {gruposDisponiveis.length > 0 ? (
@@ -2022,7 +2227,7 @@ export default function CotacaoFinal() {
                   pdfImportStage === 'abrindo_pdf' ||
                   pdfImportStage === 'extraindo_texto'
                 }
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-[#C7D2FE] px-4 py-2.5 text-sm font-medium text-[#3558C8] transition hover:bg-[#EEF2FF] disabled:cursor-not-allowed disabled:opacity-50 disabled:border-gray-300 disabled:text-gray-400"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 disabled:border-gray-300 disabled:text-gray-400 bg-white border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF]"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.9 5 5 0 019.9-1A5.5 5.5 0 0118 16H7zM12 12v8m0-8l-3 3m3-3l3 3" />
@@ -2037,9 +2242,11 @@ export default function CotacaoFinal() {
               </button>
             </div>
           </div>
-          <p className="mt-3 text-xs text-gray-400">
-            Apenas linhas reconhecidas na cotação entram automaticamente nos itens do pedido.
-          </p>
+          <div className="mt-3 flex items-center justify-between">
+            <p className="text-xs text-gray-400">
+              Apenas linhas reconhecidas na cotação entram automaticamente nos itens do pedido.
+            </p>
+          </div>
         </section>
 
         <section ref={itensPedidoSectionRef} className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
@@ -2113,6 +2320,7 @@ export default function CotacaoFinal() {
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome do produto</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Grupo</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Fabricante</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd por Unit</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">UN</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Unit</th>
@@ -2193,6 +2401,15 @@ export default function CotacaoFinal() {
                           onChange={(e) => alterarCampoItem(item.id, 'fabricante', e.target.value)}
                           className="w-40 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
                           placeholder="Fabricante"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        <input
+                          type="text"
+                          value={item.unidadeConteudo || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'unidadeConteudo', e.target.value)}
+                          className="w-32 rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-sm text-gray-700 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                          placeholder="Ex: c/100"
                         />
                       </td>
                       <td className="px-4 py-3 text-sm text-gray-700">
@@ -2376,8 +2593,14 @@ export default function CotacaoFinal() {
                         </div>
                       </div>
 
-                      <div className={`grid gap-4 ${orcamentosDisponiveis.length >= 3 ? 'xl:grid-cols-3' : 'md:grid-cols-2'}`}>
-                        {comparacaoLinhaAtiva.fornecedores.map((fornecedor) => {
+                      <div className={`grid gap-4 ${
+                        comparacaoLinhaAtiva.fornecedores.length >= 4
+                          ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
+                          : comparacaoLinhaAtiva.fornecedores.length === 3
+                            ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+                            : 'grid-cols-1 md:grid-cols-2'
+                      }`}>
+                        {comparacaoLinhaAtiva.fornecedores.map((fornecedor, index) => {
                           const valoresUnitarios = comparacaoLinhaAtiva.fornecedores.map((item) => item.valorUnitario);
                           const valoresTotais = comparacaoLinhaAtiva.fornecedores.map((item) => item.valorTotal);
                           const statusUnitario = obterStatusComparacaoValor(fornecedor.valorUnitario, valoresUnitarios);
@@ -2387,7 +2610,7 @@ export default function CotacaoFinal() {
                             comparacaoLinhaAtiva.chave;
                           return (
                             <button
-                              key={`${comparacaoLinhaAtiva.chave}-${fornecedor.slotId}`}
+                              key={`${comparacaoLinhaAtiva.chave}-${fornecedor.slotId}-${fornecedor.itemId || index}`}
                               type="button"
                               onClick={() =>
                                 selecionarItemViaComparacao(fornecedor.slotId, fornecedor.itemId, {
@@ -2425,6 +2648,15 @@ export default function CotacaoFinal() {
                                   <div className="mb-1 text-[11px] uppercase tracking-wider text-gray-400">Vl. Total</div>
                                   <div className={`rounded-xl border px-3 py-3 text-lg font-semibold ${obterClasseComparacaoValor(statusTotal)}`}>
                                     {fornecedor.valorTotal || '-'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="mb-1 text-[11px] uppercase tracking-wider text-gray-400">Qtd Unit / Vl. Unit</div>
+                                  <div className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-3 text-lg font-semibold text-gray-700">
+                                    {(() => {
+                                      const resDiv = calcularQtdPorValor(fornecedor.unidadeConteudo, fornecedor.valorUnitario);
+                                      return resDiv !== null ? resDiv.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : '-';
+                                    })()}
                                   </div>
                                 </div>
                               </div>
@@ -2483,7 +2715,7 @@ export default function CotacaoFinal() {
                 Ainda não há orçamento com conteúdo para finalizar.
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
                 {resumoFinalizacaoSlots.map((slot) => (
                   <div
                     key={slot.slotId}
@@ -2493,19 +2725,33 @@ export default function CotacaoFinal() {
                         : 'border-amber-200 bg-amber-50'
                     }`}
                   >
-                    <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                    <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
                       <div>
-                        <div className="text-sm font-semibold text-gray-900">{slot.slotNome}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-gray-900">{slot.slotNome}</span>
+                          {slot.slotId === slotAtivoId ? (
+                            <span className="rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#3558C8]">
+                              Ativo
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="mt-1 text-sm text-gray-600">{slot.fornecedorNome}</div>
+                        <div className="mt-0.5 text-xs text-gray-500">
+                          {slot.itensSelecionados} item(ns) • Total R$ {slot.valorTotalSelecionado}
+                        </div>
                       </div>
-                      <div className="text-sm text-gray-700">
-                        {slot.itensSelecionados} item(ns) • Total R$ {slot.valorTotalSelecionado}
-                      </div>
-                    </div>
-                    <div className={`mt-2 text-sm ${slot.status === 'pronto' ? 'text-emerald-700' : 'text-amber-800'}`}>
-                      {slot.status === 'pronto'
-                        ? 'Pronto para finalizar e enviar para inspeção.'
-                        : slot.motivo}
+                      {slot.status === 'pronto' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleFinalizarSlotEspecifico(slot.slotId)}
+                          disabled={salvando}
+                          className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {salvando ? 'Finalizando...' : 'Finalizar este pedido'}
+                        </button>
+                      ) : (
+                        <div className="text-xs text-amber-800 max-w-xs">{slot.motivo}</div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -2513,7 +2759,7 @@ export default function CotacaoFinal() {
             )}
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="flex flex-col gap-2 sm:flex-row sm:justify-between">
             <button
               type="button"
               onClick={() => setFinalizacaoModalAberto(false)}
@@ -2521,14 +2767,25 @@ export default function CotacaoFinal() {
             >
               Cancelar
             </button>
-            <button
-              type="button"
-              onClick={handleFinalizarPedidos}
-              disabled={pedidosProntosParaFinalizar.length === 0 || salvando}
-              className="inline-flex items-center justify-center rounded-xl bg-[#3558C8] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#2848AF] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {salvando ? 'Finalizando...' : 'Confirmar e finalizar'}
-            </button>
+            {pedidosProntosParaFinalizar.length > 1 ? (
+              <button
+                type="button"
+                onClick={handleFinalizarTodosPedidos}
+                disabled={salvando}
+                className="inline-flex items-center justify-center rounded-xl bg-[#3558C8] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#2848AF] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {salvando ? 'Finalizando...' : `Finalizar todos (${pedidosProntosParaFinalizar.length} pedidos)`}
+              </button>
+            ) : pedidosProntosParaFinalizar.length === 1 ? (
+              <button
+                type="button"
+                onClick={handleFinalizarTodosPedidos}
+                disabled={salvando}
+                className="inline-flex items-center justify-center rounded-xl bg-[#3558C8] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#2848AF] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {salvando ? 'Finalizando...' : 'Finalizar pedido'}
+              </button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>
