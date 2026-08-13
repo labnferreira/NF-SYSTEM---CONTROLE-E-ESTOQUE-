@@ -21,6 +21,7 @@ export type Session = {
   matrizNome?: string;
   matrizGestorNome?: string;
   matrizCodigo?: string;
+  matrizLogoUrl?: string;
   organizationalLevel?: string;
   permissions?: UserPermissions;
 };

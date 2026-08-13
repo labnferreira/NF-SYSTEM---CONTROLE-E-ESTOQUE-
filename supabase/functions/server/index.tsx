@@ -1317,6 +1317,7 @@ app.get("/server/matriz/me", async (c) => {
         cnpj: String(matriz?.cnpj || ''),
         gestorNome: String(actorUser?.nome || matriz?.gestorNome || ''),
         gestorEmail: String(actorUser?.email || matriz?.gestorEmail || ''),
+        logoUrl: String((matriz as any)?.logoUrl || ''),
         organizationalLevels: Array.isArray((matriz as any)?.organizationalLevels)
           ? (matriz as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
@@ -1346,6 +1347,7 @@ app.get("/server/matriz/contexto", async (c) => {
         codigo: String(matriz?.codigo || actorUser?.matrizCodigo || actor?.matrizCodigo || ""),
         nome: String(matriz?.nome || actorUser?.matrizNome || ""),
         gestorNome: String(matriz?.gestorNome || actorUser?.nome || ""),
+        logoUrl: String((matriz as any)?.logoUrl || ""),
       },
     });
   } catch (err) {
@@ -1371,6 +1373,7 @@ app.put("/server/matriz/me", async (c) => {
     const cidade = String(body?.cidade || "").trim();
     const cnpj = normalizeCnpj(String(body?.cnpj || ""));
     const gestorNome = String(body?.gestorNome || "").trim();
+    const logoUrl = typeof body?.logoUrl === 'string' ? body.logoUrl.trim() : String((matrizAtual as any)?.logoUrl || '');
     const organizationalLevelsRaw = body?.organizationalLevels;
     const organizationalLevels = Array.isArray(organizationalLevelsRaw)
       ? Array.from(
@@ -1411,6 +1414,7 @@ app.put("/server/matriz/me", async (c) => {
       cidade,
       cnpj,
       gestorNome,
+      logoUrl,
       organizationalLevels: organizationalLevels ?? (matrizAtual as any)?.organizationalLevels ?? [],
       updatedAt: new Date().toISOString(),
     };

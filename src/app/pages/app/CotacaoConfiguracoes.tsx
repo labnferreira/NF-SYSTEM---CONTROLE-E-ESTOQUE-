@@ -15,6 +15,7 @@ import { atualizarCotacaoPdfBiblioteca, obterCotacaoPdfBibliotecaPorId } from '.
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, type EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
+import { buscarMinhaMatrizConfiguracao, obterLogoMatrizSalvaLocal } from '../../utils/matrizConfiguracoesApi';
 
 type ProdutoCotacao = {
   id: string;
@@ -49,6 +50,37 @@ export default function CotacaoConfiguracoes() {
   const [erroGruposDisponiveis, setErroGruposDisponiveis] = useState<string | null>(null);
   const [grupoIdsAdicionar, setGrupoIdsAdicionar] = useState<string[]>([]);
   const [termoPesquisaGrupo, setTermoPesquisaGrupo] = useState('');
+  const [matrizInfo, setMatrizInfo] = useState<{
+    nome: string;
+    cidade: string;
+    cnpj: string;
+    logoUrl: string;
+  }>({
+    nome: '',
+    cidade: '',
+    cnpj: '',
+    logoUrl: obterLogoMatrizSalvaLocal(),
+  });
+
+  useEffect(() => {
+    const carregarMatriz = async () => {
+      try {
+        const matriz = await buscarMinhaMatrizConfiguracao();
+        setMatrizInfo({
+          nome: matriz.nome || '',
+          cidade: matriz.cidade || '',
+          cnpj: matriz.cnpj || '',
+          logoUrl: matriz.logoUrl || obterLogoMatrizSalvaLocal() || '',
+        });
+      } catch {
+        const logoLocal = obterLogoMatrizSalvaLocal();
+        if (logoLocal) {
+          setMatrizInfo((prev) => ({ ...prev, logoUrl: logoLocal }));
+        }
+      }
+    };
+    void carregarMatriz();
+  }, []);
 
   const subgrupoPreview = useMemo(() => pdfItem?.subgrupo || null, [pdfItem]);
   const config = pdfItem?.config || null;
@@ -166,7 +198,7 @@ export default function CotacaoConfiguracoes() {
 
   const exportarPdf = () => {
     if (!pdfItem || !config) return;
-    gerarPdfCotacaoSubgrupo(pdfItem.subgrupo, config);
+    gerarPdfCotacaoSubgrupo(pdfItem.subgrupo, config, matrizInfo);
   };
 
   if (!pdfItem || !config) {
@@ -247,51 +279,77 @@ export default function CotacaoConfiguracoes() {
                 key={`preview-page-${paginaIndex + 1}`}
                 className="mx-auto w-full max-w-[560px] overflow-hidden rounded-[24px] border border-[#D7DCEC] bg-white shadow-[0_20px_50px_rgba(31,41,55,0.08)] sm:max-w-[620px] lg:max-w-[720px]"
               >
-                <div className="relative h-[220px] bg-[#4A5FAF] px-6 pt-8 text-white sm:h-[250px] sm:px-8 sm:pt-10 lg:h-[290px] lg:px-10 lg:pt-12">
-                  <div className="relative z-10">
-                    <p className="text-[24px] font-semibold leading-none tracking-[-0.03em] sm:text-[32px] lg:text-[42px]">
-                      {(config.titulo || 'Cotação').trim()}
-                    </p>
-                    <p className="mt-4 text-[16px] font-medium sm:text-[20px] lg:text-[24px]">
-                      {formatarRotuloNumeroCotacao(config.numeroCotacao)}
-                    </p>
-                    <p className="mt-3 text-xs text-white/80 sm:text-sm lg:text-base">
-                      Página {paginaIndex + 1} de {paginasPreview.length}
-                    </p>
+                <div className="relative bg-[#3A509B] px-5 py-5 text-white sm:px-7 sm:py-6">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <p className="text-[22px] font-bold leading-tight tracking-tight sm:text-[28px]">
+                        {(config.titulo || 'Cotação').trim()}
+                      </p>
+                      <p className="mt-1 text-[12px] text-white/70 sm:text-[13px]">
+                        {formatarRotuloNumeroCotacao(config.numeroCotacao)}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-white/60">
+                        Página {paginaIndex + 1} de {paginasPreview.length}
+                      </p>
+                    </div>
+
+                    {(matrizInfo.nome || matrizInfo.cnpj || matrizInfo.cidade || matrizInfo.logoUrl) && (
+                      <div className="flex items-center gap-2.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 backdrop-blur-sm sm:max-w-[240px]">
+                        {matrizInfo.logoUrl && (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white p-0.5 shadow">
+                            <img src={matrizInfo.logoUrl} alt="Logo Matriz" className="max-h-full max-w-full object-contain" />
+                          </div>
+                        )}
+                        <div className="min-w-0 text-left text-[11px] leading-snug">
+                          {matrizInfo.nome && <p className="font-bold text-white truncate">{matrizInfo.nome}</p>}
+                          {matrizInfo.cidade && <p className="text-white/80 truncate">{matrizInfo.cidade}</p>}
+                          {matrizInfo.cnpj && <p className="font-mono text-white/70 text-[10px]">CNPJ: {matrizInfo.cnpj}</p>}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="relative -mt-12 px-5 pb-8 sm:px-8 sm:pb-12 lg:-mt-14 lg:px-10 lg:pb-14">
-                  <div className="rounded-[22px] bg-[#DEDEDE] px-4 pb-4 pt-5 sm:px-5 sm:pb-5 lg:px-6 lg:pb-6 lg:pt-6">
-                    <div className="mb-4 rounded-[16px] bg-white px-4 py-3 text-[13px] text-[#4B5B99] sm:text-[14px] lg:px-5 lg:py-4 lg:text-[15px]">
-                      <p className="font-semibold">Pré-visualização</p>
-                      <p className="mt-1 text-[11px] text-[#6677B2] sm:text-[12px] lg:text-[13px]">
-                        Esta cotação foi emitida para solicitação de proposta comercial junto aos fornecedores.
-                      </p>
-                      <p className="mt-2 text-[11px] text-[#6677B2] sm:text-[12px] lg:text-[13px]">
-                        Solicitamos o envio dos valores e demais condições comerciais referentes aos itens abaixo.
-                      </p>
-                    </div>
-                    <div className="rounded-[16px] bg-white px-4 py-3 text-[13px] font-semibold text-[#4B5B99] sm:text-[14px] lg:px-5 lg:py-4 lg:text-[15px]">
-                      <div className="grid grid-cols-[40px_1fr] items-center gap-2 sm:grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr]">
+                <div className="px-4 pt-4 pb-2 sm:px-5">
+                  <div className="rounded-[14px] bg-[#E1E5F0] px-3 pb-3 pt-3 sm:px-4">
+                    {/* Cabeçalho Nº / Descrição */}
+                    <div className="mb-2 rounded-[10px] bg-white px-3 py-1.5 text-[11px] font-bold text-[#3A509B] sm:text-[12px]">
+                      <div className="grid grid-cols-[36px_1fr] gap-2">
                         <span>Nº</span>
                         <span>Descrição</span>
                       </div>
                     </div>
 
-                    <div className="mt-4 space-y-2.5">
+                    {/* Linhas de itens compactas */}
+                    <div className="space-y-1">
                       {pagina.map((linha, index) => (
                         <div
                           key={`${paginaIndex + 1}-${linha.numero || 'vazio'}-${index}`}
-                          className="rounded-[16px] bg-white px-4 py-3 text-[13px] text-[#596AA8] sm:text-[14px] lg:px-5 lg:py-4 lg:text-[15px]"
+                          className="rounded-[10px] bg-white px-3 py-1.5 text-[11px] text-[#3A509B] sm:text-[12px]"
                         >
-                          <div className="grid grid-cols-[40px_1fr] items-center gap-2 sm:grid-cols-[44px_1fr] lg:grid-cols-[56px_1fr]">
-                            <span>{linha.numero}</span>
+                          <div className="grid grid-cols-[36px_1fr] gap-2">
+                            <span className="font-medium">{linha.numero}</span>
                             <span className="truncate">{linha.descricao}</span>
                           </div>
                         </div>
                       ))}
                     </div>
+
+                    {/* Barra Total */}
+                    <div className="mt-2 rounded-[10px] bg-[#3A509B] px-3 py-2 flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-white sm:text-[12px]">Total:</span>
+                      <span className="text-[11px] text-white/90 sm:text-[12px]">
+                        {pagina.filter((l) => l.numero).length} item(s)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Rodapé */}
+                  <div className="mt-2 mb-3 rounded-[12px] bg-[#EEF2FF] px-4 py-3">
+                    <p className="text-[10px] text-[#3A509B] leading-relaxed sm:text-[11px]">
+                      Solicitamos o encaminhamento do orçamento comercial para os itens acima, contemplando os respectivos
+                      valores, quantidades para aquisição, prazos de entrega e condições de pagamento.
+                    </p>
                   </div>
                 </div>
               </div>

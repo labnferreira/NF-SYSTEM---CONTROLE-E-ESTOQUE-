@@ -1,10 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
 import { LAB_INFO } from '../../data/labInfo';
 import { setSession, getSession, UserRole } from '../../utils/session';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
 import { registerNavigationVisit } from '../../utils/appNavigationStats';
+import {
+  buscarMinhaMatrizConfiguracao,
+  buscarContextoMinhaMatriz,
+  obterLogoMatrizSalvaLocal,
+  salvarLogoMatrizSalvaLocal,
+} from '../../utils/matrizConfiguracoesApi';
 import {
   Sidebar,
   SidebarContent,
@@ -114,6 +120,47 @@ export default function AppLayout() {
   const sessionName = session?.nome || email || 'Acesso operacional';
   const sessionContext = session?.matrizNome || (role === 'unidade' ? session?.unidadeSlug : session?.matrizSlug) || LAB_INFO.nome;
 
+  const [logoUrl, setLogoUrl] = useState<string>(() => session?.matrizLogoUrl || obterLogoMatrizSalvaLocal() || '');
+
+  useEffect(() => {
+    let montado = true;
+    const buscarLogo = async () => {
+      const salvaLocal = obterLogoMatrizSalvaLocal();
+      if (salvaLocal && montado) {
+        setLogoUrl(salvaLocal);
+      }
+      try {
+        const matriz = await buscarMinhaMatrizConfiguracao();
+        if (montado && matriz?.logoUrl) {
+          setLogoUrl(matriz.logoUrl);
+          salvarLogoMatrizSalvaLocal(matriz.logoUrl);
+          const current = getSession();
+          if (current) {
+            setSession({ ...current, matrizLogoUrl: matriz.logoUrl });
+          }
+          return;
+        }
+      } catch {
+        // Fallback
+      }
+
+      try {
+        const ctx = await buscarContextoMinhaMatriz();
+        if (montado && ctx?.logoUrl) {
+          setLogoUrl(ctx.logoUrl);
+          salvarLogoMatrizSalvaLocal(ctx.logoUrl);
+        }
+      } catch {
+        // Silencioso
+      }
+    };
+
+    buscarLogo();
+    return () => {
+      montado = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!currentItem) return;
     if (location.pathname === '/app') return;
@@ -132,10 +179,14 @@ export default function AppLayout() {
           <div className="px-2 py-2">
             <div className="rounded-2xl border border-[#DCE5FF] bg-gradient-to-br from-[#1F3C88] via-[#3558C8] to-[#6B8CFF] px-4 py-4 text-white shadow-sm">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/16 backdrop-blur">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z" />
-                  </svg>
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/16 backdrop-blur">
+                  {logoUrl ? (
+                    <img src={logoUrl} alt="Logo" className="h-full w-full object-contain p-1" />
+                  ) : (
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z" />
+                    </svg>
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="text-[11px] uppercase tracking-[0.14em] text-white/75">Painel principal</div>

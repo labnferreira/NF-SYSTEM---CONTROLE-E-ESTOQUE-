@@ -12,6 +12,7 @@ export type MatrizConfiguracaoResumo = {
   cnpj: string;
   gestorNome: string;
   gestorEmail: string;
+  logoUrl?: string;
   createdAt?: string;
   organizationalLevels?: string[];
 };
@@ -21,6 +22,7 @@ export type MatrizContextoResumo = {
   codigo: string;
   nome: string;
   gestorNome: string;
+  logoUrl?: string;
 };
 
 export type MatrizConfiguracaoPayload = {
@@ -28,6 +30,7 @@ export type MatrizConfiguracaoPayload = {
   cidade: string;
   cnpj: string;
   gestorNome: string;
+  logoUrl?: string;
   organizationalLevels?: string[];
 };
 
@@ -51,6 +54,28 @@ const authHeaders = () => ({
   ...buildAuthHeaders(),
 });
 
+const LOCAL_STORAGE_LOGO_KEY = 'labstock.matriz_logo_url';
+
+export const obterLogoMatrizSalvaLocal = (): string => {
+  try {
+    return localStorage.getItem(LOCAL_STORAGE_LOGO_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const salvarLogoMatrizSalvaLocal = (logoUrl: string): void => {
+  try {
+    if (logoUrl) {
+      localStorage.setItem(LOCAL_STORAGE_LOGO_KEY, logoUrl);
+    } else {
+      localStorage.removeItem(LOCAL_STORAGE_LOGO_KEY);
+    }
+  } catch {
+    // Ignora se localStorage estiver indisponivel
+  }
+};
+
 export const buscarMinhaMatrizConfiguracao = async (): Promise<MatrizConfiguracaoResumo> => {
   const res = await fetch(`${API_BASE}/matriz/me`, {
     headers: authHeaders(),
@@ -59,7 +84,14 @@ export const buscarMinhaMatrizConfiguracao = async (): Promise<MatrizConfiguraca
   if (!res.ok) {
     throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
   }
-  return (json as any)?.matriz as MatrizConfiguracaoResumo;
+  const matriz = ((json as any)?.matriz || {}) as MatrizConfiguracaoResumo & { logo_url?: string };
+  const logoLocal = obterLogoMatrizSalvaLocal();
+  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
+  const finalLogo = serverLogo || logoLocal || '';
+  if (finalLogo) {
+    salvarLogoMatrizSalvaLocal(finalLogo);
+  }
+  return { ...matriz, logoUrl: finalLogo };
 };
 
 export const buscarContextoMinhaMatriz = async (): Promise<MatrizContextoResumo> => {
@@ -70,25 +102,45 @@ export const buscarContextoMinhaMatriz = async (): Promise<MatrizContextoResumo>
   if (!res.ok) {
     throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
   }
-  return (json as any)?.matriz as MatrizContextoResumo;
+  const matriz = ((json as any)?.matriz || {}) as MatrizContextoResumo & { logo_url?: string };
+  const logoLocal = obterLogoMatrizSalvaLocal();
+  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
+  const finalLogo = serverLogo || logoLocal || '';
+  if (finalLogo) {
+    salvarLogoMatrizSalvaLocal(finalLogo);
+  }
+  return { ...matriz, logoUrl: finalLogo };
 };
 
 export const salvarMinhaMatrizConfiguracao = async (
   payload: MatrizConfiguracaoPayload,
 ): Promise<MatrizConfiguracaoResumo> => {
+  if (payload.logoUrl !== undefined) {
+    salvarLogoMatrizSalvaLocal(payload.logoUrl);
+  }
   const res = await fetch(`${API_BASE}/matriz/me`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      logo_url: payload.logoUrl,
+    }),
   });
   const { json, text } = await parseBody(res);
   if (!res.ok) {
     throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
   }
-  return (json as any)?.matriz as MatrizConfiguracaoResumo;
+  const matriz = ((json as any)?.matriz || {}) as MatrizConfiguracaoResumo & { logo_url?: string };
+  const logoLocal = obterLogoMatrizSalvaLocal();
+  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
+  const finalLogo = serverLogo || payload.logoUrl || logoLocal || '';
+  if (finalLogo) {
+    salvarLogoMatrizSalvaLocal(finalLogo);
+  }
+  return { ...matriz, logoUrl: finalLogo };
 };
 
 export const atualizarMinhaSenha = async (payload: AtualizarMinhaSenhaPayload) => {
