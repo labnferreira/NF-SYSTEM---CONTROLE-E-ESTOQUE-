@@ -12,7 +12,13 @@ import ConfiguracoesTabsNav from '../../components/ConfiguracoesTabsNav';
 import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
-import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels } from '../../utils/organizationalLevels';
+import {
+  DEFAULT_ORGANIZATIONAL_LEVELS,
+  normalizeOrganizationalLevels,
+  getOrganizationalLevelPermissions,
+  saveOrganizationalLevelPermissions,
+  removeOrganizationalLevelPermissions,
+} from '../../utils/organizationalLevels';
 
 const inputClassName =
   'mt-1 w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20';
@@ -51,6 +57,21 @@ const RuleIcon = ({ ok }: { ok: boolean }) =>
     </svg>
   );
 
+const MODULOS_DISPONIVEIS = [
+  { key: 'pacientes', label: 'Pacientes', categoria: 'Atendimento / Clínica' },
+  { key: 'agenda', label: 'Agenda', categoria: 'Atendimento / Clínica' },
+  { key: 'exames', label: 'Exames', categoria: 'Atendimento / Clínica' },
+  { key: 'laudos', label: 'Laudos', categoria: 'Atendimento / Clínica' },
+  { key: 'amostras', label: 'Amostras', categoria: 'Atendimento / Clínica' },
+  { key: 'equipamentos', label: 'Equipamentos', categoria: 'Operação' },
+  { key: 'cotacao', label: 'Cotação', categoria: 'Operação' },
+  { key: 'estoque', label: 'Estoque', categoria: 'Operação' },
+  { key: 'solicitacoes', label: 'Solicitações', categoria: 'Operação' },
+  { key: 'relatorios', label: 'Relatórios', categoria: 'Gestão' },
+  { key: 'financeiro', label: 'Financeiro', categoria: 'Gestão' },
+  { key: 'configuracoes', label: 'Configurações', categoria: 'Gestão' },
+];
+
 export default function ConfiguracoesMatriz() {
   const session = getSession();
   const canReadSettings = hasModuleAccess(session, 'configuracoes', 'read');
@@ -74,6 +95,109 @@ export default function ConfiguracoesMatriz() {
     organizationalLevels: [] as string[],
   });
 
+  const [novoNivel, setNovoNivel] = useState('');
+  const [nivelExcluir, setNivelExcluir] = useState<string | null>(null);
+
+  const [modalNivelAberto, setModalNivelAberto] = useState(false);
+  const [nomeNivelModal, setNomeNivelModal] = useState('');
+  const [nomeNivelOriginalModal, setNomeNivelOriginalModal] = useState<string | null>(null);
+  const [permissoesNivelModal, setPermissoesNivelModal] = useState<Record<string, { read: boolean; write: boolean; delete: boolean }>>({});
+
+  const abrirModalNovoNivel = () => {
+    const text = String(novoNivel || '').trim();
+    setNomeNivelModal(text);
+    setNomeNivelOriginalModal(null);
+    const initialPerms: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
+    MODULOS_DISPONIVEIS.forEach((m) => {
+      initialPerms[m.key] = { read: true, write: false, delete: false };
+    });
+    setPermissoesNivelModal(initialPerms);
+    setModalNivelAberto(true);
+  };
+
+  const abrirModalEditarPermissoesNivel = (nivel: string) => {
+    setNomeNivelModal(nivel);
+    setNomeNivelOriginalModal(nivel);
+    const salvos = getOrganizationalLevelPermissions(nivel);
+    const initialPerms: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
+    MODULOS_DISPONIVEIS.forEach((m) => {
+      initialPerms[m.key] = salvos?.[m.key] ? { ...salvos[m.key] } : { read: true, write: false, delete: false };
+    });
+    setPermissoesNivelModal(initialPerms);
+    setModalNivelAberto(true);
+  };
+
+  const salvarModalNivelPermissoes = async () => {
+    const nomeLimpo = String(nomeNivelModal || '').trim();
+    if (!nomeLimpo) return;
+
+    saveOrganizationalLevelPermissions(nomeLimpo, permissoesNivelModal);
+
+    const current = normalizeOrganizationalLevels(form.organizationalLevels);
+    let next: string[];
+    if (nomeNivelOriginalModal && current.includes(nomeNivelOriginalModal)) {
+      next = current.map((item) => (item === nomeNivelOriginalModal ? nomeLimpo : item));
+      if (nomeNivelOriginalModal.toLowerCase() !== nomeLimpo.toLowerCase()) {
+        removeOrganizationalLevelPermissions(nomeNivelOriginalModal);
+      }
+    } else {
+      next = normalizeOrganizationalLevels([...current, nomeLimpo]);
+    }
+
+    setForm((prev) => ({ ...prev, organizationalLevels: next }));
+    setNovoNivel('');
+    setModalNivelAberto(false);
+
+    if (canEditSettings) {
+      try {
+        setSaving(true);
+        const payload = {
+          ...form,
+          organizationalLevels: next,
+        };
+        const matriz = await salvarMinhaMatrizConfiguracao(payload);
+        const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+        setForm((prev) => ({
+          ...prev,
+          organizationalLevels: niveles,
+        }));
+        setSuccess(`Classificação "${nomeLimpo}" salva com sucesso.`);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Não foi possível salvar a classificação.');
+      } finally {
+        setSaving(false);
+      }
+    } else {
+      setSuccess(`Permissões da classificação "${nomeLimpo}" salvas com sucesso.`);
+    }
+  };
+
+  const alterarPermissaoModuloModal = (moduloKey: string, campo: 'read' | 'write' | 'delete', valor: boolean) => {
+    setPermissoesNivelModal((prev) => ({
+      ...prev,
+      [moduloKey]: {
+        ...(prev[moduloKey] || { read: false, write: false, delete: false }),
+        [campo]: valor,
+      },
+    }));
+  };
+
+  const marcarTodasPermissoesModal = (tipo: 'todas' | 'leitura' | 'nenhuma') => {
+    setPermissoesNivelModal(() => {
+      const next: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
+      MODULOS_DISPONIVEIS.forEach((m) => {
+        if (tipo === 'todas') next[m.key] = { read: true, write: true, delete: true };
+        else if (tipo === 'leitura') next[m.key] = { read: true, write: false, delete: false };
+        else next[m.key] = { read: false, write: false, delete: false };
+      });
+      return next;
+    });
+  };
+
+  const adicionarNivel = () => {
+    abrirModalNovoNivel();
+  };
+
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -90,32 +214,41 @@ export default function ConfiguracoesMatriz() {
 
       const img = new Image();
       img.onload = () => {
-        const MAX_DIM = 400;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > MAX_DIM || height > MAX_DIM) {
-          if (width > height) {
-            height = Math.round((height * MAX_DIM) / width);
-            width = MAX_DIM;
-          } else {
-            width = Math.round((width * MAX_DIM) / height);
-            height = MAX_DIM;
-          }
-        }
+        const size = Math.min(img.width, img.height);
+        const startX = (img.width - size) / 2;
+        const startY = (img.height - size) / 2;
+        const TARGET_SIZE = Math.min(size, 400);
 
         const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = TARGET_SIZE;
+        canvas.height = TARGET_SIZE;
         const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88);
-          salvarLogoMatrizSalvaLocal(compressedDataUrl);
-          setForm((prev) => ({ ...prev, logoUrl: compressedDataUrl }));
-        } else {
-          salvarLogoMatrizSalvaLocal(srcUrl);
-          setForm((prev) => ({ ...prev, logoUrl: srcUrl }));
+        const novaLogoUrl = ctx
+          ? (() => {
+              ctx.drawImage(img, startX, startY, size, size, 0, 0, TARGET_SIZE, TARGET_SIZE);
+              return canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.9);
+            })()
+          : srcUrl;
+
+        salvarLogoMatrizSalvaLocal(novaLogoUrl);
+        setForm((prev) => ({ ...prev, logoUrl: novaLogoUrl }));
+
+        const currentSession = getSession();
+        if (currentSession) {
+          setSession({ ...currentSession, matrizLogoUrl: novaLogoUrl });
+        }
+
+        if (canEditSettings && form.nome && form.cnpj) {
+          salvarMinhaMatrizConfiguracao({
+            ...form,
+            logoUrl: novaLogoUrl,
+          })
+            .then(() => {
+              setSuccess('Foto da matriz atualizada com sucesso.');
+            })
+            .catch(() => {
+              // Silencioso - já está salvo no localStorage e formulário
+            });
         }
       };
       img.onerror = () => {
@@ -130,12 +263,26 @@ export default function ConfiguracoesMatriz() {
   const handleRemoverLogo = () => {
     salvarLogoMatrizSalvaLocal('');
     setForm((prev) => ({ ...prev, logoUrl: '' }));
+
+    const currentSession = getSession();
+    if (currentSession) {
+      setSession({ ...currentSession, matrizLogoUrl: '' });
+    }
+
+    if (canEditSettings && form.nome && form.cnpj) {
+      salvarMinhaMatrizConfiguracao({
+        ...form,
+        logoUrl: '',
+      })
+        .then(() => {
+          setSuccess('Foto da matriz removida com sucesso.');
+        })
+        .catch(() => {
+          // Silencioso
+        });
+    }
   };
 
-  const [novoNivel, setNovoNivel] = useState('');
-  const [nivelExcluir, setNivelExcluir] = useState<string | null>(null);
-  const [excluirEtapa, setExcluirEtapa] = useState(1);
-  const [excluirConfirmacao, setExcluirConfirmacao] = useState('');
   const [salvandoSenha, setSalvandoSenha] = useState(false);
   const [senhaErro, setSenhaErro] = useState<string | null>(null);
   const [senhaFeedback, setSenhaFeedback] = useState<string | null>(null);
@@ -181,7 +328,7 @@ export default function ConfiguracoesMatriz() {
           cidade: matriz.cidade || '',
           cnpj: matriz.cnpj || '',
           gestorNome: matriz.gestorNome || '',
-          logoUrl: (matriz as any)?.logoUrl || (matriz as any)?.logo_url || obterLogoMatrizSalvaLocal() || '',
+          logoUrl: typeof matriz.logoUrl === 'string' ? matriz.logoUrl : (matriz as any)?.logo_url || obterLogoMatrizSalvaLocal() || '',
           organizationalLevels: niveles.length ? niveles : niveisPadrao,
         });
         setMeta({
@@ -217,10 +364,8 @@ export default function ConfiguracoesMatriz() {
 
       const matriz = await salvarMinhaMatrizConfiguracao(form);
       const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
-      const finalLogo = (matriz as any)?.logoUrl || (matriz as any)?.logo_url || form.logoUrl || obterLogoMatrizSalvaLocal() || '';
-      if (finalLogo) {
-        salvarLogoMatrizSalvaLocal(finalLogo);
-      }
+      const finalLogo = typeof matriz.logoUrl === 'string' ? matriz.logoUrl : form.logoUrl;
+      salvarLogoMatrizSalvaLocal(finalLogo);
       setForm({
         nome: matriz.nome || '',
         cidade: matriz.cidade || '',
@@ -256,49 +401,49 @@ export default function ConfiguracoesMatriz() {
     }
   };
 
-  const adicionarNivel = () => {
-    const text = String(novoNivel || '').trim();
-    if (!text) return;
-    setForm((prev) => {
-      const current = normalizeOrganizationalLevels(prev.organizationalLevels);
-      const next = normalizeOrganizationalLevels([...current, text]);
-      return { ...prev, organizationalLevels: next };
-    });
-    setNovoNivel('');
-  };
-
   const abrirExcluirNivel = (nivel: string) => {
     setNivelExcluir(nivel);
-    setExcluirEtapa(1);
-    setExcluirConfirmacao('');
   };
 
   const fecharExcluirNivel = () => {
     setNivelExcluir(null);
-    setExcluirEtapa(1);
-    setExcluirConfirmacao('');
   };
 
-  const confirmarExcluirNivel = () => {
+  const confirmarExcluirNivel = async () => {
     if (!nivelExcluir) return;
-    if (excluirEtapa === 1) {
-      setExcluirEtapa(2);
-      return;
-    }
-    if (excluirEtapa === 2) {
-      if (String(excluirConfirmacao || '').trim().toLowerCase() !== String(nivelExcluir || '').trim().toLowerCase()) {
-        return;
-      }
-      setExcluirEtapa(3);
-      return;
-    }
+
+    const nivelAlvo = nivelExcluir;
+    const nextLevels = normalizeOrganizationalLevels(form.organizationalLevels).filter(
+      (item) => item.trim().toLowerCase() !== String(nivelAlvo || '').trim().toLowerCase(),
+    );
+
+    removeOrganizationalLevelPermissions(nivelAlvo);
     setForm((prev) => ({
       ...prev,
-      organizationalLevels: normalizeOrganizationalLevels(prev.organizationalLevels).filter(
-        (item) => item.trim().toLowerCase() !== String(nivelExcluir || '').trim().toLowerCase(),
-      ),
+      organizationalLevels: nextLevels,
     }));
     fecharExcluirNivel();
+
+    if (canEditSettings) {
+      try {
+        setSaving(true);
+        const payload = {
+          ...form,
+          organizationalLevels: nextLevels,
+        };
+        const matriz = await salvarMinhaMatrizConfiguracao(payload);
+        const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+        setForm((prev) => ({
+          ...prev,
+          organizationalLevels: niveles,
+        }));
+        setSuccess(`Classificação "${nivelAlvo}" excluída com sucesso.`);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Não foi possível salvar a exclusão do nível.');
+      } finally {
+        setSaving(false);
+      }
+    }
   };
 
   const handleSubmitSenha = async (e: React.FormEvent) => {
@@ -391,15 +536,15 @@ export default function ConfiguracoesMatriz() {
                       </p>
 
                       <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
-                        <div className="relative flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#D7DCEC] bg-white shadow-sm transition hover:border-[#3558C8]">
+                        <div className="relative flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#D7DCEC] bg-white shadow-sm ring-4 ring-[#EEF2FF] transition hover:border-[#3558C8]">
                           {form.logoUrl ? (
-                            <img src={form.logoUrl} alt="Logo da matriz" className="h-full w-full object-contain p-1" />
+                            <img src={form.logoUrl} alt="Logo da matriz" className="h-full w-full rounded-full object-cover object-center" />
                           ) : (
                             <div className="flex flex-col items-center justify-center text-center p-2">
                               <span className="text-2xl font-extrabold text-[#3558C8]">
                                 {String(form.nome || 'M').charAt(0).toUpperCase()}
                               </span>
-                              <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wider">Sem logo</span>
+                              <span className="text-[9px] font-medium text-gray-400 uppercase tracking-wider">Sem foto</span>
                             </div>
                           )}
                         </div>
@@ -513,15 +658,32 @@ export default function ConfiguracoesMatriz() {
                               key={nivel}
                               className="flex flex-col gap-2 rounded-xl border border-[#E5E8F0] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              <div className="text-sm font-medium text-gray-900">{nivel}</div>
-                              <button
-                                type="button"
-                                onClick={() => abrirExcluirNivel(nivel)}
-                                disabled={loading || saving || !canEditSettings}
-                                className="inline-flex items-center justify-center rounded-xl border border-[#E5E8F0] bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC] disabled:opacity-60"
-                              >
-                                Excluir
-                              </button>
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-medium text-gray-900">{nivel}</span>
+                                {getOrganizationalLevelPermissions(nivel) ? (
+                                  <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-semibold text-[#3558C8]">
+                                    Permissões personalizadas
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalEditarPermissoesNivel(nivel)}
+                                  disabled={loading || saving || !canEditSettings}
+                                  className="inline-flex items-center justify-center rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-2 text-xs font-medium text-[#3558C8] transition hover:bg-[#E0E7FF] disabled:opacity-60"
+                                >
+                                  Permissões
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirExcluirNivel(nivel)}
+                                  disabled={loading || saving || !canEditSettings}
+                                  className="inline-flex items-center justify-center rounded-xl border border-[#E5E8F0] bg-white px-3 py-2 text-xs font-medium text-gray-700 transition hover:bg-[#F8FAFC] disabled:opacity-60"
+                                >
+                                  Excluir
+                                </button>
+                              </div>
                             </div>
                           ))
                         ) : (
@@ -549,8 +711,10 @@ export default function ConfiguracoesMatriz() {
                     <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Identificação</div>
                     <div className="mt-4 space-y-3 text-sm text-gray-600">
                       {form.logoUrl ? (
-                        <div className="mb-4 flex items-center justify-center p-3 rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC]">
-                          <img src={form.logoUrl} alt="Logo da matriz" className="max-h-16 object-contain" />
+                        <div className="mb-4 flex items-center justify-center">
+                          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#DCE5FF] bg-white shadow-sm ring-4 ring-[#F0F4FF]">
+                            <img src={form.logoUrl} alt="Logo da matriz" className="h-full w-full rounded-full object-cover object-center" />
+                          </div>
                         </div>
                       ) : null}
                       <div>
@@ -723,32 +887,9 @@ export default function ConfiguracoesMatriz() {
 
           {nivelExcluir ? (
             <div className="space-y-3 text-sm text-gray-700">
-              {excluirEtapa === 1 ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
-                  Confirme se deseja excluir este nível. Isso remove o nível da lista, mas não altera colaboradores já cadastrados.
-                </div>
-              ) : null}
-
-              {excluirEtapa === 2 ? (
-                <div className="space-y-2">
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
-                    Digite exatamente o nome do nível para confirmar a exclusão.
-                  </div>
-                  <input
-                    value={excluirConfirmacao}
-                    onChange={(e) => setExcluirConfirmacao(e.target.value)}
-                    className={inputClassName}
-                    placeholder={nivelExcluir}
-                    disabled={saving}
-                  />
-                </div>
-              ) : null}
-
-              {excluirEtapa === 3 ? (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700">
-                  Última confirmação: ao prosseguir, o nível será removido da lista.
-                </div>
-              ) : null}
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700">
+                Tem certeza que deseja excluir o nível <strong>"{nivelExcluir}"</strong>? Isso removerá o nível da lista de opções da matriz. Os colaboradores já cadastrados com esse nível não serão alterados.
+              </div>
             </div>
           ) : null}
 
@@ -765,14 +906,138 @@ export default function ConfiguracoesMatriz() {
               type="button"
               onClick={confirmarExcluirNivel}
               className="rounded-xl bg-[#C0262D] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#A61F27] disabled:opacity-60"
-              disabled={
-                saving ||
-                !nivelExcluir ||
-                (excluirEtapa === 2 &&
-                  String(excluirConfirmacao || '').trim().toLowerCase() !== String(nivelExcluir || '').trim().toLowerCase())
-              }
+              disabled={saving || !nivelExcluir}
             >
-              {excluirEtapa === 1 ? 'Continuar' : excluirEtapa === 2 ? 'Continuar' : 'Excluir'}
+              {saving ? 'Excluindo...' : 'Excluir Nível'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Permissões da Classificação Organizacional */}
+      <Dialog open={modalNivelAberto} onOpenChange={setModalNivelAberto}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Permissões da Classificação Organizacional</DialogTitle>
+            <DialogDescription>
+              Ajuste o nome do nível e defina as permissões que serão associadas automaticamente aos colaboradores cadastrados neste nível.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-5 py-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1">
+                Nome da Classificação Organizacional <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={nomeNivelModal}
+                onChange={(e) => setNomeNivelModal(e.target.value)}
+                className={inputClassName}
+                placeholder="Ex: Supervisor de Qualidade, Biomédico..."
+              />
+            </div>
+
+            <div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                  Permissões por Módulo
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => marcarTodasPermissoesModal('todas')}
+                    className="text-xs text-[#3558C8] hover:underline font-medium"
+                  >
+                    Marcar Todas
+                  </button>
+                  <span className="text-gray-300">•</span>
+                  <button
+                    type="button"
+                    onClick={() => marcarTodasPermissoesModal('leitura')}
+                    className="text-xs text-[#3558C8] hover:underline font-medium"
+                  >
+                    Apenas Leitura
+                  </button>
+                  <span className="text-gray-300">•</span>
+                  <button
+                    type="button"
+                    onClick={() => marcarTodasPermissoesModal('nenhuma')}
+                    className="text-xs text-gray-500 hover:underline font-medium"
+                  >
+                    Desmarcar Todas
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E5E8F0] overflow-hidden bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F8FAFC] border-b border-[#E5E8F0] text-gray-600 font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">Módulo</th>
+                      <th className="px-3 py-3 text-center">Leitura</th>
+                      <th className="px-3 py-3 text-center">Escrita</th>
+                      <th className="px-3 py-3 text-center">Exclusão</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E8F0]">
+                    {MODULOS_DISPONIVEIS.map((modulo) => {
+                      const rawPerm = permissoesNivelModal?.[modulo.key];
+                      const perm = (rawPerm && typeof rawPerm === 'object') ? rawPerm : { read: false, write: false, delete: false };
+                      return (
+                        <tr key={modulo.key} className="hover:bg-[#F8FAFC] transition-colors">
+                          <td className="px-4 py-2.5 font-medium text-gray-800">
+                            {modulo.label}
+                            <span className="ml-2 text-[10px] text-gray-400 font-normal">({modulo.categoria})</span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={perm.read}
+                              onChange={(e) => alterarPermissaoModuloModal(modulo.key, 'read', e.target.checked)}
+                              className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={perm.write}
+                              onChange={(e) => alterarPermissaoModuloModal(modulo.key, 'write', e.target.checked)}
+                              className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={perm.delete}
+                              onChange={(e) => alterarPermissaoModuloModal(modulo.key, 'delete', e.target.checked)}
+                              className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setModalNivelAberto(false)}
+              className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarModalNivelPermissoes}
+              disabled={!String(nomeNivelModal || '').trim()}
+              className="rounded-xl bg-[#3558C8] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2947AA] disabled:opacity-60"
+            >
+              Salvar Classificação e Permissões
             </button>
           </DialogFooter>
         </DialogContent>

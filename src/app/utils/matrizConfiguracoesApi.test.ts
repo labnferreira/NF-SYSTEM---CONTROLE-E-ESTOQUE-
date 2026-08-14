@@ -76,6 +76,7 @@ describe('matrizConfiguracoesApi', () => {
       codigo: '0001',
       nome: 'Laboratório NF',
       gestorNome: 'Rafael',
+      logoUrl: '',
     });
   });
 

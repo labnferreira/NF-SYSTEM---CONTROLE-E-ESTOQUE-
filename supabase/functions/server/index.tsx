@@ -293,9 +293,10 @@ const canManageStock = async (actor: any) => {
   const permissions = normalizePermissions(actorUser?.permissions);
   return Boolean(permissions.manageStock || permissions.rights?.estoque?.write);
 };
-const canAccessConfiguracoesMatriz = async (
+const canAccessModule = async (
   actor: any,
-  action: "read" | "write" = "read",
+  moduleKey: string,
+  action: "read" | "write" | "delete" = "read",
 ) => {
   if (actor?.role === "gestor") return true;
   if (!["auditoria", "tecnico", "recepcao", "unidade"].includes(String(actor?.role || ""))) {
@@ -303,11 +304,44 @@ const canAccessConfiguracoesMatriz = async (
   }
   const actorUser = await getActorUser(actor);
   const permissions = normalizePermissions(actorUser?.permissions);
-  const configuracoes = permissions.rights?.configuracoes;
-  if (!configuracoes) return false;
-  if (action === "write") return Boolean(configuracoes.write || configuracoes.delete);
-  return Boolean(configuracoes.read || configuracoes.write || configuracoes.delete);
+  const normalizedKey = normalizeSlug(String(moduleKey || "").replace(/_/g, "-"));
+
+  // 1. Permissões explícitas no cadastro do usuário
+  const userRight = permissions.rights?.[normalizedKey];
+  if (userRight) {
+    if (action === "delete") return Boolean(userRight.delete);
+    if (action === "write") return Boolean(userRight.write || userRight.delete);
+    return Boolean(userRight.read || userRight.write || userRight.delete);
+  }
+
+  // 2. Permissões calculadas a partir do nível organizacional do usuário (se houver)
+  if (actorUser?.organizationalLevel) {
+    const levelRights = buildRightsFromOrganizationalLevel(String(actorUser.organizationalLevel));
+    const levelRight = levelRights[normalizedKey];
+    if (levelRight) {
+      if (action === "delete") return Boolean(levelRight.delete);
+      if (action === "write") return Boolean(levelRight.write || levelRight.delete);
+      return Boolean(levelRight.read || levelRight.write || levelRight.delete);
+    }
+  }
+
+  // 3. Fallback padrão de leitura por role
+  const roleFallback: Record<string, string[]> = {
+    auditoria: ["inicio", "estoque", "solicitacoes", "configuracoes"],
+    tecnico: ["inicio", "exames", "laudos", "equipamentos", "configuracoes"],
+    recepcao: ["inicio", "pacientes", "agenda", "configuracoes"],
+    unidade: ["inicio", "configuracoes", "solicitacoes"],
+  };
+  if (action === "read") {
+    return Boolean(roleFallback[String(actor?.role || "")]?.includes(normalizedKey));
+  }
+  return false;
 };
+
+const canAccessConfiguracoesMatriz = async (
+  actor: any,
+  action: "read" | "write" = "read",
+) => canAccessModule(actor, "configuracoes", action);
 const normalizeAccessKey = (value: string) => String(value || "").replace(/\D/g, "").slice(0, 44);
 const decodeBase64Utf8 = (value: string) => {
   try {
@@ -1463,6 +1497,7 @@ app.put("/server/matriz/me", async (c) => {
         cnpj,
         gestorNome,
         gestorEmail: String(actorUser?.email || matrizAtualizada?.gestorEmail || ''),
+        logoUrl: String(matrizAtualizada?.logoUrl || ''),
         organizationalLevels: Array.isArray((matrizAtualizada as any)?.organizationalLevels)
           ? (matrizAtualizada as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
@@ -1842,6 +1877,14 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
     };
 
     await hubKv.set(emailKey(email), atualizado);
+
+    const actorUser = await getActorUser(actor);
+    const codigo = String(usuario?.matrizCodigo || actorUser?.matrizCodigo || "").trim();
+    const nomeKey = firstName(String(usuario?.nome || usuario?.username || ""));
+    if (codigo && nomeKey) {
+      await hubKv.set(loginUserKey(codigo, nomeKey), { email });
+    }
+
     const store = await getTenantKvForActor(actor);
     await writeAudit(
       { type: "usuario_permissoes_atualizadas", actor, email, manageStock, organizationalLevel },
@@ -1859,6 +1902,57 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
         permissions: normalizePermissions(atualizado?.permissions),
       },
     });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.put("/server/equipe/usuarios/:email/senha", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ["gestor"]);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const encodedEmail = String(c.req.param("email") || "").trim();
+    const email = normalizeEmail(decodeURIComponent(encodedEmail));
+    if (!isValidEmail(email)) return c.json({ error: "E-mail inválido." }, 400);
+
+    const usuario = await hubKv.get(emailKey(email));
+    if (!usuario) return c.json({ error: "Usuário não encontrado." }, 404);
+
+    const actorMatrizSlug = await getActorMatrizSlug(actor);
+    const userMatrizSlug = normalizeSlug(String(usuario?.matrizSlug || ""));
+    if (!actorMatrizSlug || actorMatrizSlug !== userMatrizSlug) {
+      return c.json({ error: "Usuário não pertence à sua matriz." }, 403);
+    }
+
+    const body = await c.req.json();
+    const novaSenha = String(body?.senha || "");
+    if (!novaSenha || novaSenha.length < 6) {
+      return c.json({ error: "A senha deve conter no mínimo 6 caracteres." }, 400);
+    }
+
+    const passwordHash = await createPasswordHash(novaSenha);
+    const atualizado = {
+      ...usuario,
+      passwordHash,
+      passwordResetAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await hubKv.set(emailKey(email), atualizado);
+
+    // Assegura que o mapeamento de login codigo:nome funcione
+    const actorUser = await getActorUser(actor);
+    const codigo = String(usuario?.matrizCodigo || actorUser?.matrizCodigo || "").trim();
+    const nomeKey = firstName(String(usuario?.nome || usuario?.username || ""));
+    if (codigo && nomeKey) {
+      await hubKv.set(loginUserKey(codigo, nomeKey), { email });
+    }
+
+    const store = await getTenantKvForActor(actor);
+    await writeAudit({ type: "usuario_senha_redefinida_gestor", actor, email }, store);
+
+    return c.json({ ok: true });
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
   }
@@ -3311,8 +3405,8 @@ const proxyFinanceiroIngest = async (path: string, req: Request) => {
 
 app.get("/server/financeiro/catalogs", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const catalogos = await loadFinanceiroCatalogos(store, actor);
@@ -3324,8 +3418,8 @@ app.get("/server/financeiro/catalogs", async (c) => {
 
 app.put("/server/financeiro/catalogs", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const body = await c.req.json();
@@ -3338,8 +3432,8 @@ app.put("/server/financeiro/catalogs", async (c) => {
 
 app.get("/server/financeiro/expenses", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     await ensureFinanceiroInitialized(store, actor);
@@ -3355,8 +3449,8 @@ app.get("/server/financeiro/expenses", async (c) => {
 
 app.post("/server/financeiro/expenses", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const meta = await ensureFinanceiroInitialized(store, actor);
@@ -3402,8 +3496,8 @@ app.post("/server/financeiro/expenses", async (c) => {
 
 app.delete("/server/financeiro/expenses/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "delete"))) return deny(c, "financeiro_delete_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = Number(c.req.param("id"));
@@ -3417,8 +3511,8 @@ app.delete("/server/financeiro/expenses/:id", async (c) => {
 
 app.put("/server/financeiro/expenses/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = Number(c.req.param("id"));
@@ -3451,8 +3545,8 @@ app.put("/server/financeiro/expenses/:id", async (c) => {
 
 app.get("/server/financeiro/import-rules", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     await ensureFinanceiroInitialized(store, actor);
@@ -3465,8 +3559,8 @@ app.get("/server/financeiro/import-rules", async (c) => {
 
 app.post("/server/financeiro/import-rules", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     await ensureFinanceiroInitialized(store, actor);
@@ -3489,8 +3583,8 @@ app.post("/server/financeiro/import-rules", async (c) => {
 
 app.put("/server/financeiro/import-rules/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = String(c.req.param("id") || "").trim();
@@ -3515,8 +3609,8 @@ app.put("/server/financeiro/import-rules/:id", async (c) => {
 
 app.delete("/server/financeiro/import-rules/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "delete"))) return deny(c, "financeiro_delete_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = String(c.req.param("id") || "").trim();
@@ -3530,8 +3624,8 @@ app.delete("/server/financeiro/import-rules/:id", async (c) => {
 
 app.post("/server/financeiro/ingest/text", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     const body = await c.req.json().catch(() => ({}));
     const texto = String(body?.texto || "").trim();
@@ -3557,8 +3651,8 @@ app.post("/server/financeiro/ingest/text", async (c) => {
 
 app.post("/server/financeiro/ingest/pdf", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     return c.json(
       {
@@ -3574,8 +3668,8 @@ app.post("/server/financeiro/ingest/pdf", async (c) => {
 
 app.post("/server/financeiro/ingest/image", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria"]);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
     if (!getOpenAiApiKey()) {
       return c.json(
@@ -3615,8 +3709,14 @@ app.post("/server/financeiro/ingest/image", async (c) => {
 
 app.get("/server/unidades", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor']);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  const canRead =
+    actor.role === "gestor" ||
+    (await canAccessModule(actor, "configuracoes", "read")) ||
+    (await canAccessModule(actor, "financeiro", "read")) ||
+    (await canAccessModule(actor, "estoque", "read")) ||
+    (await canAccessModule(actor, "solicitacoes", "read"));
+  if (!canRead) return deny(c, "unidades_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const unidades = await listUnidades(store);
@@ -5047,8 +5147,8 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
 
 app.get("/server/solicitacoes", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor', 'auditoria']);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "solicitacoes", "read"))) return deny(c, "solicitacoes_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const entries = await store.getByPrefix("sol:");
@@ -5068,8 +5168,8 @@ app.get("/server/solicitacoes", async (c) => {
 
 app.get("/server/solicitacoes/:id", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor', 'auditoria', 'unidade']);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "solicitacoes", "read"))) return deny(c, "solicitacoes_read_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = c.req.param("id");
@@ -5091,7 +5191,7 @@ app.post("/server/solicitacoes/:slug", async (c) => {
     const store = await getTenantKvForActor(actor);
     const slug = c.req.param("slug");
     const authUn = requireUnidadeSlug(actor, slug);
-    if (!authUn.ok) return deny(c, authUn.reason);
+    if (!authUn.ok && !(await canAccessModule(actor, "solicitacoes", "write"))) return deny(c, authUn.reason);
     const body = await c.req.json();
     const unidadeNome = String(body?.unidadeNome || slug);
     const itens = Array.isArray(body?.itens) ? body.itens : [];
@@ -5164,8 +5264,8 @@ app.post("/server/solicitacoes/:slug", async (c) => {
 
 app.post("/server/solicitacoes/:id/status", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor']);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "solicitacoes", "write"))) return deny(c, "solicitacoes_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = c.req.param("id");
@@ -5199,7 +5299,7 @@ app.post("/server/solicitacoes/:id/status", async (c) => {
 app.get("/server/solicitacoes-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor') {
+  if (actor?.role !== 'gestor' && !(await canAccessModule(actor, "solicitacoes", "read"))) {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
@@ -5222,8 +5322,8 @@ app.get("/server/solicitacoes-unidade/:slug", async (c) => {
 
 app.post("/server/solicitacoes/:id/enviar", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
-  const auth = requireRole(actor, ['gestor']);
-  if (!auth.ok) return deny(c, auth.reason);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "solicitacoes", "write"))) return deny(c, "solicitacoes_write_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
     const id = c.req.param("id");

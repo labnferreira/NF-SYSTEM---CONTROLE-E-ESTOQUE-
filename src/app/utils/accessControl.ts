@@ -39,7 +39,9 @@ const LEGACY_MODULE_CANDIDATES: Record<string, string[]> = {
   cotacao: ['cotacao'],
   estoque: ['estoque', 'estoque-config'],
   solicitacoes: ['solicitacoes'],
-  configuracoes: ['configuracoes', 'config-equipe'],
+  configuracoes: ['configuracoes', 'config-equipe', 'equipe', 'usuarios'],
+  equipe: ['configuracoes', 'config-equipe', 'equipe', 'usuarios'],
+  usuarios: ['configuracoes', 'config-equipe', 'equipe', 'usuarios'],
   inicio: ['inicio'],
 };
 

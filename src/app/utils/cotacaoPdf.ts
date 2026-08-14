@@ -56,15 +56,11 @@ export const gerarPdfCotacaoSubgrupo = (
   // ─── Dimensões da página (margens reduzidas para 10 mm) ───────────────────
   const margemH     = 10;  // margem horizontal (esq/dir)
   const margemTop   = 8;   // margem superior
-  const headerH     = 50;  // altura do cabeçalho azul
-  const logoCardX   = pageWidth / 2 + 5;
-  const logoCardW   = pageWidth - logoCardX - margemH;
-  const logoCardH   = 34;
-  const logoCardY   = margemTop + (headerH - logoCardH) / 2;
+  const headerH     = 34;  // altura do cabeçalho azul limpo
 
   // ─── Área do card de conteúdo ─────────────────────────────────────────────
   const cardX   = margemH;
-  const cardY   = headerH + 8;
+  const cardY   = headerH + 6;
   const cardW   = pageWidth - margemH * 2;
   const cardR   = 6; // raio dos cantos
 
@@ -75,7 +71,7 @@ export const gerarPdfCotacaoSubgrupo = (
   const rowGap      = 1.5;  // espaço entre linhas
   const numColW     = 16;   // largura da coluna Nº
   const totalBarH   = 11;   // barra Total
-  const rodapeH     = 22;   // área do rodapé abaixo do card
+  const rodapeH     = 32;   // área do rodapé abaixo do card
   const footerAreaH = 10;   // linha de paginação no final da página
 
   // Calcula quantas linhas realmente cabem na área útil
@@ -114,67 +110,24 @@ export const gerarPdfCotacaoSubgrupo = (
     // Título da cotação (grande, à esquerda)
     pdf.setFont('helvetica', 'bold');
     pdf.setTextColor(...branco);
-    pdf.setFontSize(26);
-    pdf.text(tituloBase, margemH, margemTop + 18);
+    pdf.setFontSize(22);
+    pdf.text(tituloBase, margemH, 18);
 
     // Número da cotação (menor, abaixo do título)
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(10);
+    pdf.setFontSize(9.5);
     pdf.setTextColor(200, 210, 240);
-    pdf.text(numeroCotacaoLabel, margemH, margemTop + 26);
-
-    // ── Card de identidade da matriz (à direita no cabeçalho) ─────────────────
-    if (matrizInfo && (matrizInfo.nome || matrizInfo.cidade || matrizInfo.cnpj || matrizInfo.logoUrl)) {
-      // Fundo do card (branco semi-transparente)
-      pdf.setFillColor(255, 255, 255);
-      pdf.setDrawColor(200, 210, 240);
-      pdf.setLineWidth(0.4);
-      pdf.roundedRect(logoCardX, logoCardY, logoCardW, logoCardH, 5, 5, 'FD');
-
-      let logoDrawn = false;
-      const logoSize = 24;
-      const logoX    = logoCardX + 4;
-      const logoY    = logoCardY + (logoCardH - logoSize) / 2;
-
-      if (matrizInfo.logoUrl) {
-        try {
-          // Fundo circular/quadrado branco para a logo
-          drawRoundedFill(logoX, logoY, logoSize, logoSize, 4, branco);
-          pdf.addImage(matrizInfo.logoUrl, logoX, logoY, logoSize, logoSize);
-          logoDrawn = true;
-        } catch {
-          logoDrawn = false;
-        }
-      }
-
-      const textX = logoDrawn ? logoX + logoSize + 4 : logoCardX + 5;
-      let   textY = logoCardY + 10;
-
-      pdf.setTextColor(...azulCard);
-      if (matrizInfo.nome) {
-        pdf.setFont('helvetica', 'bold');
-        pdf.setFontSize(9.5);
-        pdf.text(String(matrizInfo.nome).trim(), textX, textY);
-        textY += 5;
-      }
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(8);
-      pdf.setTextColor(80, 100, 160);
-      if (matrizInfo.cidade) {
-        pdf.text(String(matrizInfo.cidade).trim(), textX, textY);
-        textY += 4.5;
-      }
-      if (matrizInfo.cnpj) {
-        pdf.text(`CNPJ: ${String(matrizInfo.cnpj).trim()}`, textX, textY);
-      }
-    }
+    pdf.text(numeroCotacaoLabel, margemH, 25);
 
     // ── Card cinza de fundo (área de conteúdo) ────────────────────────────────
-    // Calculamos a altura do card para ajustar ao conteúdo real
     const pageItems = itens.slice(pageIndex * itensPorPagina, pageIndex * itensPorPagina + itensPorPagina);
-    const rowCount  = Math.max(pageItems.length, itensPorPagina); // sempre mostra até itensPorPagina slots
-    const contentH  = innerPad + headerRowH + 2 + rowCount * (rowH + rowGap) + 4 + totalBarH + innerPad;
-    const rodapeY   = cardY + contentH + 4;
+    const rowCount = pageItems.length; // render only existing items
+
+    // Rodapé fixado na parte inferior da página A4
+    const temMatriz = matrizInfo && (matrizInfo.nome || matrizInfo.cidade || matrizInfo.cnpj || matrizInfo.logoUrl);
+    const rodapeBoxH = temMatriz ? 48 : 24;
+    const rodapeY   = pageHeight - footerAreaH - rodapeBoxH - 2;
+    const contentH  = rodapeY - cardY - 4;
 
     drawRoundedFill(cardX, cardY, cardW, contentH, cardR, cinzaFundo);
 
@@ -208,11 +161,6 @@ export const gerarPdfCotacaoSubgrupo = (
         const maxDescChars    = Math.floor((cardW - innerPad * 2 - numColW - 8) / 2.1);
         const descricaoCortada = descricao.length > maxDescChars ? `${descricao.slice(0, maxDescChars)}...` : descricao;
         pdf.text(descricaoCortada, descColX, linhaY + rowH * 0.65);
-      } else {
-        // Linha vazia (placeholder)
-        pdf.setTextColor(...textoClaro);
-        pdf.setFont('helvetica', 'normal');
-        pdf.text(numero, numColX, linhaY + rowH * 0.65);
       }
 
       linhaY += rowH + rowGap;
@@ -236,21 +184,67 @@ export const gerarPdfCotacaoSubgrupo = (
       { align: 'right' },
     );
 
-    // ── Rodapé com texto de solicitação ───────────────────────────────────────
-    pdf.setFillColor(238, 242, 255);
-    const rodapeRectH = 24;
-    pdf.roundedRect(cardX, rodapeY, cardW, rodapeRectH, cardR, cardR, 'F');
+    // ── Rodapé com texto de solicitação e Informações da Matriz ───────────────
+    pdf.setFillColor(220, 228, 247);
+    pdf.roundedRect(cardX, rodapeY, cardW, rodapeBoxH, cardR, cardR, 'F');
 
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8.5);
+    pdf.setFontSize(9.5);
     pdf.setTextColor(...rodapeCor);
     const rodapeTexto =
       'Solicitamos o encaminhamento do orçamento comercial para os itens acima, contemplando os respectivos\n' +
       'valores, quantidades para aquisição, prazos de entrega e condições de pagamento.';
-    pdf.text(rodapeTexto, cardX + 6, rodapeY + 8, {
+    pdf.text(rodapeTexto, cardX + 6, rodapeY + 7, {
       maxWidth: cardW - 12,
-      lineHeightFactor: 1.5,
+      lineHeightFactor: 1.35,
     });
+
+    if (temMatriz) {
+      // Linha separadora sutil
+      pdf.setDrawColor(200, 210, 240);
+      pdf.setLineWidth(0.3);
+      pdf.line(cardX + 6, rodapeY + 17, cardX + cardW - 6, rodapeY + 17);
+
+      let infoX = cardX + 6;
+      const maxW = 65;
+      const maxH = 26;
+      const logoY = rodapeY + 19;
+
+      if (matrizInfo.logoUrl) {
+        try {
+          const imgProps = pdf.getImageProperties(matrizInfo.logoUrl);
+          const ratio = Math.min(maxW / imgProps.width, maxH / imgProps.height);
+          const renderW = imgProps.width * ratio;
+          const renderH = imgProps.height * ratio;
+          const renderY = logoY + (maxH - renderH) / 2;
+          pdf.addImage(matrizInfo.logoUrl, infoX, renderY, renderW, renderH);
+          infoX += renderW + 6;
+        } catch {
+          pdf.addImage(matrizInfo.logoUrl, infoX, logoY, 45, 18);
+          infoX += 50;
+        }
+      }
+
+      let textY = logoY + 6;
+      if (matrizInfo.nome) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(9);
+        pdf.setTextColor(...rodapeCor);
+        pdf.text(String(matrizInfo.nome).trim(), infoX, textY);
+        textY += 4.5;
+      }
+
+      const detalhes: string[] = [];
+      if (matrizInfo.cidade) detalhes.push(String(matrizInfo.cidade).trim());
+      if (matrizInfo.cnpj) detalhes.push(`CNPJ: ${String(matrizInfo.cnpj).trim()}`);
+
+      if (detalhes.length > 0) {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(8);
+        pdf.setTextColor(80, 100, 160);
+        pdf.text(detalhes.join('  •  '), infoX, textY);
+      }
+    }
 
     // ── Numeração de páginas ──────────────────────────────────────────────────
     pdf.setFont('helvetica', 'normal');

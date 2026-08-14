@@ -144,7 +144,7 @@ export const router = createBrowserRouter([
       {
         path: 'financeiro/entrada',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="financeiro">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroEntrada />
           </RequireRole>
         ),
@@ -152,7 +152,7 @@ export const router = createBrowserRouter([
       {
         path: 'financeiro/listagem',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="financeiro">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroListagem />
           </RequireRole>
         ),
@@ -160,7 +160,7 @@ export const router = createBrowserRouter([
       {
         path: 'financeiro/configuracoes',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="financeiro">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroConfiguracoes />
           </RequireRole>
         ),
@@ -290,7 +290,7 @@ export const router = createBrowserRouter([
   {
     path: '/solicitacoes',
     element: (
-      <RequireRole allow={['gestor', 'auditoria']} moduleKey="solicitacoes">
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="solicitacoes">
         <Solicitacoes />
       </RequireRole>
     ),
@@ -298,7 +298,7 @@ export const router = createBrowserRouter([
   {
     path: '/separacao/:id',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="solicitacoes">
         <Separacao />
       </RequireRole>
     ),

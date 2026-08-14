@@ -61,12 +61,12 @@ type ColunaDef = {
 };
 
 const COLUNAS_PADRAO: ColunaDef[] = [
-  { key: 'nomeProduto', title: 'Nome do Produto', baseWidth: 82, minWidth: 58, align: 'left', tipo: 'texto' },
-  { key: 'grupo', title: 'Grupo', baseWidth: 44, minWidth: 30, align: 'left', tipo: 'texto' },
+  { key: 'nomeProduto', title: 'Nome', baseWidth: 80, minWidth: 55, align: 'left', tipo: 'texto' },
+  { key: 'grupo', title: 'Descrição', baseWidth: 46, minWidth: 30, align: 'left', tipo: 'texto' },
   { key: 'fabricante', title: 'Fabricante', baseWidth: 34, minWidth: 24, align: 'left', tipo: 'texto' },
   { key: 'quantidade', title: 'Qtd', baseWidth: 16, minWidth: 12, align: 'right', tipo: 'numero' },
-  { key: 'unidade', title: 'UN', baseWidth: 14, minWidth: 10, align: 'center', tipo: 'texto' },
-  { key: 'valorUnitario', title: 'Vl. Unit', baseWidth: 22, minWidth: 18, align: 'right', tipo: 'moeda' },
+  { key: 'unidade', title: 'Un', baseWidth: 14, minWidth: 10, align: 'center', tipo: 'texto' },
+  { key: 'valorUnitario', title: 'Vl.Unit', baseWidth: 22, minWidth: 18, align: 'right', tipo: 'moeda' },
   { key: 'desconto', title: 'Desc %', baseWidth: 18, minWidth: 14, align: 'right', tipo: 'percentual' },
   { key: 'valorTotal', title: 'Vl. Total', baseWidth: 24, minWidth: 18, align: 'right', tipo: 'moeda' },
 ];
@@ -90,7 +90,7 @@ const montarTituloSeguro = (titulo: string) => {
 };
 
 const formatarValorColuna = (item: CotacaoFinalItemPreco, coluna: ColunaDef): string => {
-  const raw = String(item[coluna.key] ?? '');
+  const raw = String((coluna.key === 'grupo' ? (item.grupo || (item as any).descricao) : item[coluna.key]) ?? '');
   const limpo = limparTexto(raw);
   if (limpo === '') return '-';
   if (coluna.tipo === 'data') {
@@ -231,83 +231,121 @@ const montarDocumentoCotacaoFinalSelecionada = ({
   pdf.setFontSize(18);
   const tituloLines = pdf.splitTextToSize(tituloSeguro, tituloMaxWidth);
   const subtitulo = 'Resumo do pedido e itens selecionados';
-  const headerHeight = Math.max(28, 12 + tituloLines.length * 6 + 6);
-  const cardsY = headerHeight + 6;
+
+  const azulHeader = [58, 80, 155] as const;
+  const textoAzul  = [58, 80, 155] as const;
+  const azulFooter = [220, 228, 247] as const;
+
+  const headerHeight = 28;
+  const cardsY = headerHeight + 5;
   const cardGap = 5;
   const cardWidth = (pageWidth - marginX * 2 - cardGap * 2) / 3;
-  const cardHeight = 18;
-  const tableHeaderY = cardsY + cardHeight + 8;
-  const rowHeight = 9;
-  const footerReservado = 18;
+  const cardHeight = 16;
+  const tableHeaderY = cardsY + cardHeight + 6;
+  const rowHeight = 8.5;
+  const footerReservado = 24;
   const maxLinhasCelula = 2;
   const alturaPorCelula = rowHeight * maxLinhasCelula;
   const areaUtilTabela = pageHeight - tableHeaderY - footerReservado;
   const linhasPorPaginaMinimas = Math.max(5, Math.floor(areaUtilTabela / rowHeight));
   const totalPaginasBase = Math.max(1, Math.ceil(totalItens / linhasPorPaginaMinimas));
+
   const drawHeader = (pageIndex: number, totalPages: number) => {
     if (pageIndex > 0) pdf.addPage();
-    pdf.setFillColor(248, 250, 252);
+
+    // Fundo branco da página
+    pdf.setFillColor(255, 255, 255);
     pdf.rect(0, 0, pageWidth, pageHeight, 'F');
-    pdf.setFillColor(65, 105, 225);
+
+    // Cabeçalho azul
+    pdf.setFillColor(...azulHeader);
     pdf.rect(0, 0, pageWidth, headerHeight, 'F');
+
+    // Título
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(18);
     pdf.setTextColor(255, 255, 255);
-    pdf.text(tituloLines, marginX, 13);
+    pdf.text(tituloLines, marginX, 12);
+
+    // Subtítulo
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9);
-    pdf.text(subtitulo, marginX, 22);
+    pdf.setTextColor(215, 225, 250);
+    pdf.text(subtitulo, marginX, 21);
 
+    // 3 Cards superiores (Fornecedor, Cotação vinculada, Itens)
     const cards = [
       { label: 'Fornecedor', value: fornecedorSeguro },
       { label: 'Cotação vinculada', value: cotacaoSegura || '-' },
       { label: 'Itens selecionados', value: String(totalItens) },
     ];
+
     cards.forEach((card, index) => {
       const x = marginX + index * (cardWidth + cardGap);
       pdf.setFillColor(255, 255, 255);
-      pdf.setDrawColor(220, 227, 240);
+      pdf.setDrawColor(215, 222, 238);
+      pdf.setLineWidth(0.3);
       pdf.roundedRect(x, cardsY, cardWidth, cardHeight, 3, 3, 'FD');
+
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(8);
-      pdf.setTextColor(107, 114, 128);
-      pdf.text(card.label, x + 3, cardsY + 5);
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(100, 110, 130);
+      pdf.text(card.label, x + 4, cardsY + 5);
+
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(10);
-      pdf.setTextColor(31, 41, 55);
-      const valorLinhas = pdf.splitTextToSize(card.value, cardWidth - 6).slice(0, 2);
-      pdf.text(valorLinhas, x + 3, cardsY + 11);
+      pdf.setFontSize(9.5);
+      pdf.setTextColor(40, 50, 80);
+      const valorLinhas = pdf.splitTextToSize(card.value, cardWidth - 8).slice(0, 1);
+      pdf.text(valorLinhas, x + 4, cardsY + 11.5);
     });
 
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
-    pdf.setTextColor(55, 65, 81);
+    // Cabeçalho da Tabela
     let currentX = marginX;
-    pdf.setFillColor(65, 105, 225);
-    pdf.setDrawColor(191, 219, 254);
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(8);
+
     for (const coluna of colunas) {
+      pdf.setFillColor(...azulHeader);
+      pdf.setDrawColor(...azulHeader);
       pdf.rect(currentX, tableHeaderY, coluna.baseWidth, rowHeight, 'FD');
-      const cab = cortarTexto(pdf, coluna.title, coluna.baseWidth - 4);
+
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(255, 255, 255);
+
+      const cab = cortarTexto(pdf, coluna.title, coluna.baseWidth - 3);
       const align = coluna.align === 'right' ? { align: 'right' as const } : coluna.align === 'center' ? { align: 'center' as const } : undefined;
       const x = coluna.align === 'right'
         ? currentX + coluna.baseWidth - 2
         : coluna.align === 'center'
           ? currentX + coluna.baseWidth / 2
-          : currentX + 2;
-      pdf.text(cab, x, tableHeaderY + 5.2, align);
+          : currentX + 3;
+      pdf.text(cab, x, tableHeaderY + 5.8, align);
       currentX += coluna.baseWidth;
     }
-    pdf.setTextColor(107, 114, 128);
-    pdf.setFontSize(8);
-    pdf.setFont('helvetica', 'italic');
-    pdf.text(`Página ${pageIndex + 1}/${totalPages}`, pageWidth - marginX, pageHeight - 6, { align: 'right' });
+
+    // Card de Valor Total do Pedido (fixado na parte inferior da página)
+    const cardTotalY = pageHeight - 19;
+    const cardTotalH = 11;
+    pdf.setFillColor(...azulFooter);
+    pdf.setDrawColor(190, 205, 240);
+    pdf.setLineWidth(0.4);
+    pdf.roundedRect(marginX, cardTotalY, pageWidth - marginX * 2, cardTotalH, 3, 3, 'FD');
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(9.5);
+    pdf.setTextColor(...textoAzul);
+    pdf.text('Valor total do pedido', marginX + 6, cardTotalY + 7.2);
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(11);
+    pdf.text(`R$ ${valorTotalPedidoFormatado}`, pageWidth - marginX - 6, cardTotalY + 7.2, { align: 'right' });
+
+    // Numeração de página
     pdf.setFont('helvetica', 'normal');
-    pdf.setTextColor(55, 65, 81);
     pdf.setFontSize(8);
+    pdf.setTextColor(120, 130, 160);
+    pdf.text(`Página ${pageIndex + 1}/${totalPages}`, pageWidth - marginX, pageHeight - 3, { align: 'right' });
   };
+
   const renderRow = (item: CotacaoFinalItemPreco, rowTopY: number): number => {
     const lineHeight = 3.8;
     const alturasCelulas = colunas.map((col) => {
@@ -351,9 +389,11 @@ const montarDocumentoCotacaoFinalSelecionada = ({
     }
     return alturaLinha;
   };
+
   let paginaAtual = 0;
   drawHeader(paginaAtual, totalPaginasBase);
   let cursorY = tableHeaderY + rowHeight;
+
   const recalculaTotalPaginas = (): number => {
     let p = 0;
     let y = tableHeaderY + rowHeight;
@@ -375,12 +415,14 @@ const montarDocumentoCotacaoFinalSelecionada = ({
     }
     return p + 1;
   };
+
   const totalPaginasReal = recalculaTotalPaginas();
   if (totalPaginasReal !== totalPaginasBase) {
     paginaAtual = 0;
     drawHeader(paginaAtual, totalPaginasReal);
     cursorY = tableHeaderY + rowHeight;
   }
+
   for (let itemIdx = 0; itemIdx < totalItens; itemIdx++) {
     const item = itensNormalizados[itemIdx];
     const alturasCelulas = colunas.map((col) => {
@@ -400,24 +442,12 @@ const montarDocumentoCotacaoFinalSelecionada = ({
     renderRow(item, cursorY);
     cursorY += alturaLinha;
   }
-  const resumoY = pageHeight - 13;
-  pdf.setFillColor(255, 255, 255);
-  pdf.setDrawColor(220, 227, 240);
-  pdf.roundedRect(marginX, pageHeight - 18, pageWidth - marginX * 2, 10, 3, 3, 'FD');
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(8);
-  pdf.setTextColor(107, 114, 128);
-  pdf.text('Total de itens', marginX + 4, resumoY - 1.5);
-  pdf.text('Valor total do pedido', pageWidth - marginX - 44, resumoY - 1.5);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(11);
-  pdf.setTextColor(31, 41, 55);
-  pdf.text(String(totalItens), marginX + 4, resumoY + 2.5);
-  pdf.text(`R$ ${valorTotalPedidoFormatado}`, pageWidth - marginX - 4, resumoY + 2.5, { align: 'right' });
+
   const fileName = String(tituloSeguro || 'cotacao-final')
     .toLowerCase()
     .replace(/\s+/g, '-')
     .replace(/[^\w-]/g, '');
+
   return {
     pdf,
     fileName: `${fileName || 'pedido-final'}.pdf`,

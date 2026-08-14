@@ -41,6 +41,8 @@ vi.mock('../../utils/matrizConfiguracoesApi', () => ({
   buscarMinhaMatrizConfiguracao: (...args: unknown[]) => buscarMinhaMatrizConfiguracaoMock(...args),
   salvarMinhaMatrizConfiguracao: (...args: unknown[]) => salvarMinhaMatrizConfiguracaoMock(...args),
   atualizarMinhaSenha: (...args: unknown[]) => atualizarMinhaSenhaMock(...args),
+  obterLogoMatrizSalvaLocal: () => '',
+  salvarLogoMatrizSalvaLocal: () => {},
 }));
 
 vi.mock('../../utils/session', () => ({
@@ -119,6 +121,7 @@ describe('ConfiguracoesMatriz', () => {
         cidade: 'Patos',
         cnpj: '00.000.000/0001-00',
         gestorNome: 'Rafael Souza',
+        logoUrl: '',
         organizationalLevels: ['Diretoria', 'Coordenação'],
       });
       expect(setSessionMock).toHaveBeenCalledWith(
@@ -133,7 +136,7 @@ describe('ConfiguracoesMatriz', () => {
     expect(screen.getByText('Configurações da matriz atualizadas com sucesso.')).toBeInTheDocument();
   });
 
-  it('permite adicionar e excluir um nível organizacional com confirmação em etapas', async () => {
+  it('permite adicionar e excluir um nível organizacional com confirmação e salvamento automático', async () => {
     getSessionMock.mockReturnValue({ role: 'gestor', nome: 'Angelica' });
     buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
       nome: 'Laboratório NF',
@@ -142,6 +145,13 @@ describe('ConfiguracoesMatriz', () => {
       gestorNome: 'Rafael',
       organizationalLevels: ['Diretoria'],
     });
+    salvarMinhaMatrizConfiguracaoMock.mockImplementation(async (payload) => ({
+      ...payload,
+      id: '1',
+      slug: 'lab-nf',
+      codigo: '8188',
+      gestorEmail: 'gestor@lab.com',
+    }));
 
     render(<ConfiguracoesMatriz />);
 
@@ -151,14 +161,12 @@ describe('ConfiguracoesMatriz', () => {
       target: { value: 'Operacional' },
     });
     fireEvent.click(screen.getByText('Adicionar'));
-    expect(screen.getByText('Operacional')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Salvar Classificação e Permissões'));
+    await screen.findByText('Operacional');
 
     fireEvent.click(screen.getAllByText('Excluir').find((node) => node.closest('button')) as HTMLElement);
     expect(screen.getByText('Excluir nível organizacional')).toBeInTheDocument();
-    fireEvent.click(screen.getAllByText('Continuar').at(-1) as HTMLElement);
-    fireEvent.change(screen.getByPlaceholderText('Diretoria'), { target: { value: 'Diretoria' } });
-    fireEvent.click(screen.getAllByText('Continuar').at(-1) as HTMLElement);
-    fireEvent.click(screen.getAllByText('Excluir').at(-1) as HTMLElement);
+    fireEvent.click(screen.getByText('Excluir Nível'));
 
     await waitFor(() => {
       expect(screen.queryByText('Diretoria')).not.toBeInTheDocument();

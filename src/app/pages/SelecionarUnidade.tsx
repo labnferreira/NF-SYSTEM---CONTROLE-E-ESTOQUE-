@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from '../components/ui/dialog';
 import { getSession } from '../utils/session';
+import { hasModuleAccess } from '../utils/accessControl';
 import ConfiguracoesAcessoRestrito from '../components/ConfiguracoesAcessoRestrito';
 
 type EtapaExclusao = 0 | 1 | 2 | 3;
@@ -210,9 +211,9 @@ export default function SelecionarUnidade({ embedded = false }: { embedded?: boo
   const slugConfirmado =
     confirmacaoExclusao.trim().toLowerCase() === String(unidadeEditando?.slug || '').trim().toLowerCase();
 
-  if (session?.role !== 'gestor') {
+  if (!hasModuleAccess(session, 'configuracoes', 'read')) {
     return (
-      <ConfiguracoesAcessoRestrito descricao="Somente o gestor pode cadastrar, editar e organizar as unidades vinculadas à matriz." />
+      <ConfiguracoesAcessoRestrito descricao="O seu perfil atual não possui permissão para cadastrar, editar e organizar as unidades vinculadas à matriz." />
     );
   }
 

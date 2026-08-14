@@ -14,8 +14,9 @@ import { formatarErro } from '../../utils/formatarErro';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { buscarMinhaMatrizConfiguracao } from '../../utils/matrizConfiguracoesApi';
 import { getSession } from '../../utils/session';
+import { hasModuleAccess } from '../../utils/accessControl';
 import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
-import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels } from '../../utils/organizationalLevels';
+import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels, getOrganizationalLevelPermissions } from '../../utils/organizationalLevels';
 import { normalizarEmail, validarEmail } from '../../utils/usuarioCadastro';
 
 const roleLabel = (role: string) => {
@@ -107,6 +108,11 @@ const CRUD_EDICAO: DireitoCrud = { read: true, write: true, delete: false };
 const CRUD_TOTAL: DireitoCrud = { read: true, write: true, delete: true };
 
 const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => {
+  const customPerms = getOrganizationalLevelPermissions(nivel);
+  if (customPerms && Object.keys(customPerms).length > 0) {
+    return customPerms;
+  }
+
   const value = String(nivel || '').trim().toLowerCase();
   const direitos: DireitosPorModulo = {};
   const aplicar = (modulos: string[], crud: DireitoCrud) => {
@@ -242,9 +248,9 @@ export default function Equipe() {
   const senhaOk = rules.every((rule) => rule.ok);
   const confirmarOk = Boolean(confirmarSenha) && confirmarSenha === senha;
 
-  if (session?.role !== 'gestor') {
+  if (!hasModuleAccess(session, 'configuracoes', 'read')) {
     return (
-      <ConfiguracoesAcessoRestrito descricao="Somente o gestor pode administrar colaboradores, convites e permissões da operação." />
+      <ConfiguracoesAcessoRestrito descricao="O seu perfil atual não possui permissão para administrar colaboradores, convites e permissões da operação." />
     );
   }
 
@@ -608,13 +614,23 @@ export default function Equipe() {
                       </select>
                     </label>
 
-                    <button
-                      type="button"
-                      onClick={() => setPermissoesModalAberto(true)}
-                      className="mt-4 inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8]"
-                    >
-                      Abrir permissões
-                    </button>
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setPermissoesModalAberto(true)}
+                        className="inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#3558C8]"
+                      >
+                        Abrir permissões
+                      </button>
+                      <button
+                        type="button"
+                        onClick={salvarConfiguracao}
+                        disabled={configSalvando}
+                        className="inline-flex items-center justify-center rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-[#F8FAFC] disabled:opacity-60"
+                      >
+                        {configSalvando ? 'Salvando...' : 'Salvar nível'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </TabsContent>
@@ -661,7 +677,7 @@ export default function Equipe() {
                         </tr>
                       ) : usuarios.length ? (
                         usuarios.map((usuario) => {
-                          const isProprioUsuario = session?.email && normalizarEmail(String(session.email)) === normalizarEmail(usuario.email);
+                          const isProprioUsuario = Boolean(session?.email) && normalizarEmail(String(session?.email)) === normalizarEmail(usuario.email);
                           return (
                             <tr key={usuario.email} className="hover:bg-[#F8F9FC]">
                               <td className="px-4 py-3">
@@ -977,11 +993,13 @@ export default function Equipe() {
       </div>
 
       <Dialog open={permissoesModalAberto} onOpenChange={setPermissoesModalAberto}>
-        <DialogContent className="sm:max-w-4xl">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Permissões</DialogTitle>
+            <DialogTitle>Permissões do Colaborador</DialogTitle>
             <DialogDescription>
-              {configUsuario ? `Usuário: ${configUsuario.nome || 'Sem nome'} • ${configUsuario.email}` : 'Configure as permissões do usuário.'}
+              {configUsuario
+                ? `Defina as permissões de acesso específicas para ${configUsuario.nome || 'o colaborador'} (${configUsuario.email}).`
+                : 'Defina as permissões de acesso específicas para este colaborador.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -991,112 +1009,120 @@ export default function Equipe() {
             </div>
           ) : null}
 
-          <div className="rounded-xl border border-[#E5E8F0] overflow-hidden bg-white">
-            <div className="bg-[#F5F7FB] border-b border-[#E5E8F0] px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {DIREITOS_CATEGORIAS.map((categoria) => (
+          <div className="space-y-5 py-2">
+            <div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                  Permissões por Módulo
+                </span>
+                <div className="flex items-center gap-2">
                   <button
-                    key={categoria.key}
                     type="button"
-                    onClick={() => setConfigTab(categoria.key)}
-                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
-                      configTab === categoria.key
-                        ? 'bg-white border border-[#C7D2FE] text-[#3558C8]'
-                        : 'bg-transparent border border-transparent text-gray-600 hover:bg-white hover:border-[#E5E8F0]'
-                    }`}
+                    onClick={() => {
+                      const next: DireitosPorModulo = {};
+                      DIREITOS_CATEGORIAS.forEach((cat) => {
+                        cat.modulos.forEach((m) => {
+                          next[m.key] = { read: true, write: true, delete: true };
+                        });
+                      });
+                      setConfigDireitos(next);
+                    }}
+                    disabled={configSalvando}
+                    className="text-xs text-[#3558C8] hover:underline font-medium disabled:opacity-60"
                   >
-                    {categoria.label}
+                    Marcar Todas
                   </button>
-                ))}
+                  <span className="text-gray-300">•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: DireitosPorModulo = {};
+                      DIREITOS_CATEGORIAS.forEach((cat) => {
+                        cat.modulos.forEach((m) => {
+                          next[m.key] = { read: true, write: false, delete: false };
+                        });
+                      });
+                      setConfigDireitos(next);
+                    }}
+                    disabled={configSalvando}
+                    className="text-xs text-[#3558C8] hover:underline font-medium disabled:opacity-60"
+                  >
+                    Apenas Leitura
+                  </button>
+                  <span className="text-gray-300">•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: DireitosPorModulo = {};
+                      DIREITOS_CATEGORIAS.forEach((cat) => {
+                        cat.modulos.forEach((m) => {
+                          next[m.key] = { read: false, write: false, delete: false };
+                        });
+                      });
+                      setConfigDireitos(next);
+                    }}
+                    disabled={configSalvando}
+                    className="text-xs text-gray-500 hover:underline font-medium disabled:opacity-60"
+                  >
+                    Desmarcar Todas
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <div className="p-4">
-              {(() => {
-                const categoria = DIREITOS_CATEGORIAS.find((item) => item.key === configTab) || null;
-                if (!categoria) return null;
-                return (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[640px] text-sm">
-                      <thead className="text-xs uppercase text-gray-500">
-                        <tr>
-                          <th className="px-3 py-2 text-left font-medium">Funcionalidade</th>
-                          <th className="px-3 py-2 text-center font-medium">
-                            <label className="inline-flex items-center gap-2">
+              <div className="rounded-xl border border-[#E5E8F0] overflow-hidden bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#F8FAFC] border-b border-[#E5E8F0] text-gray-600 font-semibold">
+                    <tr>
+                      <th className="px-4 py-3">Módulo</th>
+                      <th className="px-3 py-3 text-center">Leitura</th>
+                      <th className="px-3 py-3 text-center">Escrita</th>
+                      <th className="px-3 py-3 text-center">Exclusão</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E8F0]">
+                    {DIREITOS_CATEGORIAS.flatMap((categoria) =>
+                      categoria.modulos.map((modulo) => {
+                        const current = configDireitos[modulo.key] || defaultDireito();
+                        return (
+                          <tr key={modulo.key} className="hover:bg-[#F8FAFC] transition-colors">
+                            <td className="px-4 py-2.5 font-medium text-gray-800">
+                              {modulo.label}
+                              <span className="ml-2 text-[10px] text-gray-400 font-normal">({categoria.label})</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
                               <input
                                 type="checkbox"
-                                onChange={(e) => marcarTodosCategoria(categoria.key, 'read', e.target.checked)}
-                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                checked={current.read}
+                                onChange={(e) => atualizarDireito(modulo.key, 'read', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
                                 disabled={configSalvando}
                               />
-                              <span>Ler</span>
-                            </label>
-                          </th>
-                          <th className="px-3 py-2 text-center font-medium">
-                            <label className="inline-flex items-center gap-2">
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
                               <input
                                 type="checkbox"
-                                onChange={(e) => marcarTodosCategoria(categoria.key, 'write', e.target.checked)}
-                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                checked={current.write}
+                                onChange={(e) => atualizarDireito(modulo.key, 'write', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
                                 disabled={configSalvando}
                               />
-                              <span>Gravar</span>
-                            </label>
-                          </th>
-                          <th className="px-3 py-2 text-center font-medium">
-                            <label className="inline-flex items-center gap-2">
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
                               <input
                                 type="checkbox"
-                                onChange={(e) => marcarTodosCategoria(categoria.key, 'delete', e.target.checked)}
-                                className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
+                                checked={current.delete}
+                                onChange={(e) => atualizarDireito(modulo.key, 'delete', e.target.checked)}
+                                className="h-4 w-4 rounded border-gray-300 text-[#3558C8] focus:ring-[#3558C8]"
                                 disabled={configSalvando}
                               />
-                              <span>Excluir</span>
-                            </label>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F9]">
-                        {categoria.modulos.map((modulo) => {
-                          const current = configDireitos[modulo.key] || defaultDireito();
-                          return (
-                            <tr key={modulo.key} className="hover:bg-[#F8F9FC]">
-                              <td className="px-3 py-2 text-gray-800">{modulo.label}</td>
-                              <td className="px-3 py-2 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={current.read}
-                                  onChange={(e) => atualizarDireito(modulo.key, 'read', e.target.checked)}
-                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
-                                  disabled={configSalvando}
-                                />
-                              </td>
-                              <td className="px-3 py-2 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={current.write}
-                                  onChange={(e) => atualizarDireito(modulo.key, 'write', e.target.checked)}
-                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
-                                  disabled={configSalvando}
-                                />
-                              </td>
-                              <td className="px-3 py-2 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={current.delete}
-                                  onChange={(e) => atualizarDireito(modulo.key, 'delete', e.target.checked)}
-                                  className="h-4 w-4 rounded border-gray-300 text-[#4169E1] focus:ring-[#4169E1]"
-                                  disabled={configSalvando}
-                                />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                );
-              })()}
+                            </td>
+                          </tr>
+                        );
+                      }),
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -1112,10 +1138,10 @@ export default function Equipe() {
             <button
               type="button"
               onClick={salvarConfiguracao}
-              className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition disabled:opacity-60"
+              className="rounded-xl bg-[#3558C8] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2947AA] disabled:opacity-60"
               disabled={configSalvando}
             >
-              {configSalvando ? 'Salvando...' : 'Salvar'}
+              {configSalvando ? 'Salvando...' : 'Salvar Permissões'}
             </button>
           </DialogFooter>
         </DialogContent>

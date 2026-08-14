@@ -2,10 +2,11 @@ import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRes
 import ConfiguracoesTabsNav from '../../components/ConfiguracoesTabsNav';
 import SelecionarUnidade from '../SelecionarUnidade';
 import { getSession } from '../../utils/session';
+import { hasModuleAccess } from '../../utils/accessControl';
 
 export default function ConfiguracoesUnidades() {
   const session = getSession();
-  const canAccess = session?.role === 'gestor';
+  const canAccess = hasModuleAccess(session, 'configuracoes', 'read');
 
   return (
     <div className="space-y-5">

@@ -71,6 +71,9 @@ export const salvarLogoMatrizSalvaLocal = (logoUrl: string): void => {
     } else {
       localStorage.removeItem(LOCAL_STORAGE_LOGO_KEY);
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('matriz_logo_updated', { detail: { logoUrl } }));
+    }
   } catch {
     // Ignora se localStorage estiver indisponivel
   }
@@ -86,11 +89,9 @@ export const buscarMinhaMatrizConfiguracao = async (): Promise<MatrizConfiguraca
   }
   const matriz = ((json as any)?.matriz || {}) as MatrizConfiguracaoResumo & { logo_url?: string };
   const logoLocal = obterLogoMatrizSalvaLocal();
-  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
-  const finalLogo = serverLogo || logoLocal || '';
-  if (finalLogo) {
-    salvarLogoMatrizSalvaLocal(finalLogo);
-  }
+  const serverLogo = typeof matriz.logoUrl === 'string' ? matriz.logoUrl : (matriz.logo_url ?? '');
+  const finalLogo = serverLogo !== undefined ? serverLogo : logoLocal;
+  salvarLogoMatrizSalvaLocal(finalLogo);
   return { ...matriz, logoUrl: finalLogo };
 };
 
@@ -104,11 +105,9 @@ export const buscarContextoMinhaMatriz = async (): Promise<MatrizContextoResumo>
   }
   const matriz = ((json as any)?.matriz || {}) as MatrizContextoResumo & { logo_url?: string };
   const logoLocal = obterLogoMatrizSalvaLocal();
-  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
-  const finalLogo = serverLogo || logoLocal || '';
-  if (finalLogo) {
-    salvarLogoMatrizSalvaLocal(finalLogo);
-  }
+  const serverLogo = typeof matriz.logoUrl === 'string' ? matriz.logoUrl : (matriz.logo_url ?? '');
+  const finalLogo = serverLogo !== undefined ? serverLogo : logoLocal;
+  salvarLogoMatrizSalvaLocal(finalLogo);
   return { ...matriz, logoUrl: finalLogo };
 };
 
@@ -134,12 +133,9 @@ export const salvarMinhaMatrizConfiguracao = async (
     throw new Error(String((json as any)?.error || '').trim() || text || `HTTP ${res.status}`);
   }
   const matriz = ((json as any)?.matriz || {}) as MatrizConfiguracaoResumo & { logo_url?: string };
-  const logoLocal = obterLogoMatrizSalvaLocal();
-  const serverLogo = matriz.logoUrl || matriz.logo_url || '';
-  const finalLogo = serverLogo || payload.logoUrl || logoLocal || '';
-  if (finalLogo) {
-    salvarLogoMatrizSalvaLocal(finalLogo);
-  }
+  const serverLogo = typeof matriz.logoUrl === 'string' ? matriz.logoUrl : (matriz.logo_url ?? payload.logoUrl ?? '');
+  const finalLogo = serverLogo;
+  salvarLogoMatrizSalvaLocal(finalLogo);
   return { ...matriz, logoUrl: finalLogo };
 };
 

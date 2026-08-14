@@ -155,9 +155,25 @@ export default function AppLayout() {
       }
     };
 
+    const handleLogoAtualizada = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && typeof detail.logoUrl === 'string') {
+        setLogoUrl(detail.logoUrl);
+      } else {
+        setLogoUrl(obterLogoMatrizSalvaLocal());
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('matriz_logo_updated', handleLogoAtualizada);
+    }
+
     buscarLogo();
     return () => {
       montado = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('matriz_logo_updated', handleLogoAtualizada);
+      }
     };
   }, []);
 
@@ -179,11 +195,11 @@ export default function AppLayout() {
           <div className="px-2 py-2">
             <div className="rounded-2xl border border-[#DCE5FF] bg-gradient-to-br from-[#1F3C88] via-[#3558C8] to-[#6B8CFF] px-4 py-4 text-white shadow-sm">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/16 backdrop-blur">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-white/20 shadow-sm backdrop-blur ring-2 ring-white/20">
                   {logoUrl ? (
-                    <img src={logoUrl} alt="Logo" className="h-full w-full object-contain p-1" />
+                    <img src={logoUrl} alt="Logo" className="h-full w-full rounded-full object-cover object-center" />
                   ) : (
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z" />
                     </svg>
                   )}

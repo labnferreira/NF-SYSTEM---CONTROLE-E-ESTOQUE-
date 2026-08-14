@@ -292,6 +292,7 @@ type ComparacaoGrupoFornecedor = {
   itemId: string | null;
   valorUnitario: string;
   valorTotal: string;
+  unidadeConteudo: string;
   selecionado: boolean;
 };
 
@@ -2317,13 +2318,13 @@ export default function CotacaoFinal() {
                   <tr>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Sel</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Cód.</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome do produto</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Grupo</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Nome</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Descrição</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Fabricante</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd por Unit</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Qtd</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">UN</th>
-                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Unit</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Un</th>
+                    <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl.Unit</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Desc %</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Vl. Total</th>
                     <th className="px-4 py-3 text-xs font-medium uppercase tracking-wider text-gray-500">Ação</th>

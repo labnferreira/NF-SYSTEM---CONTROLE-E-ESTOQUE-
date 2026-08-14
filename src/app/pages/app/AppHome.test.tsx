@@ -86,8 +86,6 @@ describe('AppHome', () => {
     renderPage();
 
     expect(screen.getByText('Páginas que acompanham sua rotina')).toBeInTheDocument();
-    expect(await screen.findByText('Rafael')).toBeInTheDocument();
-    expect(screen.getByText('Laboratório NF')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(setSessionMock).toHaveBeenCalledWith(

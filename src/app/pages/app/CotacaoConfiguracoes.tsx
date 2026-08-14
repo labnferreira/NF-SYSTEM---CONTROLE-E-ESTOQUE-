@@ -92,19 +92,12 @@ export default function CotacaoConfiguracoes() {
       descricao: String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.',
     }));
 
-    while (linhas.length < COTACAO_PDF_ITENS_POR_PAGINA) {
-      linhas.push({
-        numero: '',
-        descricao: '',
-      });
-    }
-
     return linhas;
   }, [subgrupoPreview]);
 
   const paginasPreview = useMemo(() => {
     const grupos = subgrupoPreview?.grupos || [];
-    if (grupos.length === 0) return [linhasPreview];
+    if (grupos.length === 0) return [[]];
 
     const paginas: typeof linhasPreview[] = [];
     for (let i = 0; i < grupos.length; i += COTACAO_PDF_ITENS_POR_PAGINA) {
@@ -113,13 +106,6 @@ export default function CotacaoConfiguracoes() {
         numero: String(i + index + 1).padStart(2, '0'),
         descricao: String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.',
       }));
-
-      while (linhasPagina.length < COTACAO_PDF_ITENS_POR_PAGINA) {
-        linhasPagina.push({
-          numero: '',
-          descricao: '',
-        });
-      }
 
       paginas.push(linhasPagina);
     }
@@ -277,66 +263,57 @@ export default function CotacaoConfiguracoes() {
             {paginasPreview.map((pagina, paginaIndex) => (
               <div
                 key={`preview-page-${paginaIndex + 1}`}
-                className="mx-auto w-full max-w-[560px] overflow-hidden rounded-[24px] border border-[#D7DCEC] bg-white shadow-[0_20px_50px_rgba(31,41,55,0.08)] sm:max-w-[620px] lg:max-w-[720px]"
+                className="mx-auto flex min-h-[640px] w-full max-w-[560px] flex-col justify-between overflow-hidden rounded-[24px] border border-[#D7DCEC] bg-white shadow-[0_20px_50px_rgba(31,41,55,0.08)] sm:max-w-[620px] sm:min-h-[700px] lg:max-w-[720px] lg:min-h-[760px]"
               >
-                <div className="relative bg-[#3A509B] px-5 py-5 text-white sm:px-7 sm:py-6">
-                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                    <div>
-                      <p className="text-[22px] font-bold leading-tight tracking-tight sm:text-[28px]">
-                        {(config.titulo || 'Cotação').trim()}
-                      </p>
-                      <p className="mt-1 text-[12px] text-white/70 sm:text-[13px]">
-                        {formatarRotuloNumeroCotacao(config.numeroCotacao)}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-white/60">
-                        Página {paginaIndex + 1} de {paginasPreview.length}
-                      </p>
-                    </div>
-
-                    {(matrizInfo.nome || matrizInfo.cnpj || matrizInfo.cidade || matrizInfo.logoUrl) && (
-                      <div className="flex items-center gap-2.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 backdrop-blur-sm sm:max-w-[240px]">
-                        {matrizInfo.logoUrl && (
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white p-0.5 shadow">
-                            <img src={matrizInfo.logoUrl} alt="Logo Matriz" className="max-h-full max-w-full object-contain" />
-                          </div>
-                        )}
-                        <div className="min-w-0 text-left text-[11px] leading-snug">
-                          {matrizInfo.nome && <p className="font-bold text-white truncate">{matrizInfo.nome}</p>}
-                          {matrizInfo.cidade && <p className="text-white/80 truncate">{matrizInfo.cidade}</p>}
-                          {matrizInfo.cnpj && <p className="font-mono text-white/70 text-[10px]">CNPJ: {matrizInfo.cnpj}</p>}
-                        </div>
-                      </div>
-                    )}
+                <div className="relative flex-none bg-[#3A509B] px-5 py-5 text-white sm:px-7 sm:py-6">
+                  <div>
+                    <p className="text-[22px] font-bold leading-tight tracking-tight sm:text-[28px]">
+                      {(config.titulo || 'Cotação').trim()}
+                    </p>
+                    <p className="mt-1 text-[12px] text-white/70 sm:text-[13px]">
+                      {formatarRotuloNumeroCotacao(config.numeroCotacao)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-white/60">
+                      Página {paginaIndex + 1} de {paginasPreview.length}
+                    </p>
                   </div>
                 </div>
 
-                <div className="px-4 pt-4 pb-2 sm:px-5">
-                  <div className="rounded-[14px] bg-[#E1E5F0] px-3 pb-3 pt-3 sm:px-4">
-                    {/* Cabeçalho Nº / Descrição */}
-                    <div className="mb-2 rounded-[10px] bg-white px-3 py-1.5 text-[11px] font-bold text-[#3A509B] sm:text-[12px]">
-                      <div className="grid grid-cols-[36px_1fr] gap-2">
-                        <span>Nº</span>
-                        <span>Descrição</span>
+                <div className="flex flex-1 flex-col justify-between px-4 pb-3 pt-4 sm:px-5">
+                  <div className="flex flex-1 flex-col justify-between rounded-[14px] bg-[#E1E5F0] px-3 pb-3 pt-3 sm:px-4">
+                    <div>
+                      {/* Cabeçalho Nº / Descrição */}
+                      <div className="mb-2 rounded-[10px] bg-white px-3 py-1.5 text-[11px] font-bold text-[#3A509B] sm:text-[12px]">
+                        <div className="grid grid-cols-[36px_1fr] gap-2">
+                          <span>Nº</span>
+                          <span>Descrição</span>
+                        </div>
+                      </div>
+
+                      {/* Linhas de itens compactas */}
+                      <div className="space-y-1">
+                        {pagina.length > 0 ? (
+                          pagina.map((linha, index) => (
+                            <div
+                              key={`${paginaIndex + 1}-${linha.numero || 'vazio'}-${index}`}
+                              className="rounded-[10px] bg-white border border-[#3A509B]/15 px-3 py-1.5 text-[11px] text-[#3A509B] shadow-sm sm:text-[12px]"
+                            >
+                              <div className="grid grid-cols-[36px_1fr] gap-2">
+                                <span className="font-bold">{linha.numero}</span>
+                                <span className="truncate font-medium">{linha.descricao}</span>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="rounded-[10px] bg-white border border-dashed border-[#3A509B]/30 px-3 py-4 text-center text-[12px] font-medium text-[#3A509B]">
+                            Nenhum item adicionado a este grupo de cotação.
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    {/* Linhas de itens compactas */}
-                    <div className="space-y-1">
-                      {pagina.map((linha, index) => (
-                        <div
-                          key={`${paginaIndex + 1}-${linha.numero || 'vazio'}-${index}`}
-                          className="rounded-[10px] bg-white px-3 py-1.5 text-[11px] text-[#3A509B] sm:text-[12px]"
-                        >
-                          <div className="grid grid-cols-[36px_1fr] gap-2">
-                            <span className="font-medium">{linha.numero}</span>
-                            <span className="truncate">{linha.descricao}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
                     {/* Barra Total */}
-                    <div className="mt-2 rounded-[10px] bg-[#3A509B] px-3 py-2 flex items-center justify-between">
+                    <div className="mt-3 rounded-[10px] bg-[#3A509B] px-3 py-2 flex items-center justify-between">
                       <span className="text-[11px] font-bold text-white sm:text-[12px]">Total:</span>
                       <span className="text-[11px] text-white/90 sm:text-[12px]">
                         {pagina.filter((l) => l.numero).length} item(s)
@@ -344,12 +321,36 @@ export default function CotacaoConfiguracoes() {
                     </div>
                   </div>
 
-                  {/* Rodapé */}
-                  <div className="mt-2 mb-3 rounded-[12px] bg-[#EEF2FF] px-4 py-3">
-                    <p className="text-[10px] text-[#3A509B] leading-relaxed sm:text-[11px]">
+                  {/* Rodapé com Informações da Matriz (Fixado na parte inferior) */}
+                  <div className="mt-4 flex-none rounded-[12px] bg-[#DCE4F7] px-4 py-3">
+                    <p className="text-[12px] font-medium text-[#3A509B] leading-relaxed sm:text-[13.5px]">
                       Solicitamos o encaminhamento do orçamento comercial para os itens acima, contemplando os respectivos
                       valores, quantidades para aquisição, prazos de entrega e condições de pagamento.
                     </p>
+
+                    {(matrizInfo.nome || matrizInfo.cnpj || matrizInfo.cidade || matrizInfo.logoUrl) && (
+                      <div className="mt-3 flex items-center gap-4 border-t border-[#3A509B]/15 pt-3">
+                        {matrizInfo.logoUrl && (
+                          <div className="flex shrink-0 items-center justify-center">
+                            <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-[#3A509B]/20 bg-white shadow-sm ring-2 ring-[#3A509B]/10">
+                              <img
+                                src={matrizInfo.logoUrl}
+                                alt="Logo Matriz"
+                                className="h-full w-full rounded-full object-cover object-center"
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <div className="min-w-0 text-left text-[11px] text-[#3A509B] leading-snug sm:text-[12px]">
+                          {matrizInfo.nome && <p className="font-bold truncate text-[12px] sm:text-[13px]">{matrizInfo.nome}</p>}
+                          <div className="flex flex-wrap items-center gap-x-2 text-[10px] opacity-80 sm:text-[11px]">
+                            {matrizInfo.cidade && <span>{matrizInfo.cidade}</span>}
+                            {matrizInfo.cidade && matrizInfo.cnpj && <span>•</span>}
+                            {matrizInfo.cnpj && <span className="font-mono">CNPJ: {matrizInfo.cnpj}</span>}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

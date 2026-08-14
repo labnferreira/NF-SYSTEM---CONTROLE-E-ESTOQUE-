@@ -2,12 +2,13 @@ import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRes
 import ConfiguracoesTabsNav from '../../components/ConfiguracoesTabsNav';
 import Equipe from './Equipe';
 import { getSession } from '../../utils/session';
+import { hasModuleAccess } from '../../utils/accessControl';
 import { useLocation } from 'react-router';
 
 export default function ConfiguracoesEquipe() {
   const session = getSession();
   const location = useLocation();
-  const canAccess = session?.role === 'gestor';
+  const canAccess = hasModuleAccess(session, 'configuracoes', 'read');
 
   return (
     <div className="space-y-5">
