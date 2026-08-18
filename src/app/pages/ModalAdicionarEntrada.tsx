@@ -726,7 +726,8 @@ export default function ModalAdicionarEntrada(vars: any) {
                                       const grupos = Array.isArray(gruposPersonalizadosDisponiveis) ? gruposPersonalizadosDisponiveis : [];
                                       return grupos.find((g) => String(g?.id || '') === String(formManual.grupoId || ''));
                                     })();
-                                    const semClassificacaoMasTemGrupo = !classificacao && Boolean(formManual.grupoId);
+                                    const classifValor = formManual.classificacao || grupoSelecionado?.classificacao || '';
+                                    const semClassificacaoMasTemGrupo = !classifValor && Boolean(formManual.grupoId);
                                     if (semClassificacaoMasTemGrupo) {
                                       return (
                                         <button
@@ -753,7 +754,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                     return (
                                       <input
                                         type="text"
-                                        value={classificacao || ''}
+                                        value={classifValor || ''}
                                         readOnly
                                         disabled
                                         placeholder={formManual.grupoId ? 'Sem classificação' : '— Selecione um grupo acima —'}
@@ -777,8 +778,8 @@ export default function ModalAdicionarEntrada(vars: any) {
                                     <label className="block text-xs font-medium text-gray-600 mb-1">Quantidade</label>
                                     <input
                                       type="number"
-                                      min={0}
-                                      value={formManual.quantidade || ''}
+                                      min={1}
+                                      value={formManual.quantidade !== undefined && formManual.quantidade !== null ? formManual.quantidade : 1}
                                       onChange={(e) => setFormManual((prev: any) => ({ ...prev, quantidade: e.target.value === '' ? '' : parseInt(e.target.value) || 1 }))}
                                       placeholder="1"
                                       className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133]"
@@ -846,18 +847,23 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   />
                                 </div>
                               </div>
-                              {errosManual && errosManual.length > 0 ? (
-                                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 space-y-1">
-                                  {errosManual.map((msg: string, i: number) => (
-                                    <p key={i} className="text-xs text-red-700">• {msg}</p>
-                                  ))}
-                                </div>
-                              ) : null}
+                              {(() => {
+                                const listaErros = Array.isArray(errosManual) ? errosManual : Object.values(errosManual || {});
+                                if (!listaErros.length) return null;
+                                return (
+                                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 space-y-1">
+                                    {listaErros.map((msg: any, i: number) => (
+                                      <p key={i} className="text-xs text-red-700">• {String(msg)}</p>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                               <div className="flex justify-end">
                                 <button
+                                  type="button"
                                   onClick={adicionarProdutoManual}
                                   disabled={!canManageStock}
-                                  className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition"
+                                  className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />

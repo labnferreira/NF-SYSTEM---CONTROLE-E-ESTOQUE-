@@ -508,10 +508,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     fornecedor: '',
     localizacao: '',
     unidade: 'UN',
-    qtdPorApresentacao: '',
+    quantidade: 1 as any,
+    qtdPorApresentacao: '' as any,
     unidadesPorConteudo: 'UN',
+    valorUnitario: undefined as number | undefined,
     precoUnitario: '',
     precoTotal: '',
+    lote: '',
+    validade: '',
     lotes: [{ quantidade: 1, lote: '', validade: '' }],
   });
 
@@ -1384,10 +1388,51 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   // Função para adicionar produto manualmente (recibo)
   const adicionarProdutoManual = () => {
     const nome = String(formManual.nome || '').trim();
-    const precoUnit = parseFloat(formManual.precoUnitario.replace(',', '.')) || 0;
-    const qtdTotal = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0);
-    const qtdPorApresentacao = Number(String((formManual as any).qtdPorApresentacao || '').replace(',', '.')) || 0;
-    const unidadesPorConteudo = String((formManual as any).unidadesPorConteudo || '').trim();
+    const codigoInformado = String(formManual.codigo || '').trim();
+    const unidade = String(formManual.unidade || 'UN').trim() || 'UN';
+    const categoria = String(formManual.categoria || 'Coleta e Laboratório').trim();
+    const grupoId = String(formManual.grupoId || '').trim();
+
+    // Preço unitário: pode vir como valorUnitario (number/string) ou precoUnitario (string)
+    let precoUnit = 0;
+    if (typeof (formManual as any).valorUnitario === 'number' && Number.isFinite((formManual as any).valorUnitario)) {
+      precoUnit = (formManual as any).valorUnitario;
+    } else if ((formManual as any).valorUnitario) {
+      precoUnit = parseFloat(String((formManual as any).valorUnitario).replace(',', '.')) || 0;
+    } else if (formManual.precoUnitario) {
+      precoUnit = parseFloat(String(formManual.precoUnitario).replace(',', '.')) || 0;
+    }
+
+    // Quantidade por apresentação e unidades por conteúdo
+    const qtdPorApresentacao = normalizarQtdPorApresentacao((formManual as any).qtdPorApresentacao);
+    const unidadesPorConteudo = normalizarUnidadeConteudo((formManual as any).unidadesPorConteudo) || String((formManual as any).unidadesPorConteudo || '').trim() || 'UN';
+
+    // Quantidade e lotes
+    const qtdDireta = parseInt(String((formManual as any).quantidade)) || 0;
+    const loteDireto = String((formManual as any).lote || '').trim();
+    const validadeDireta = formatarValidadeInput(String((formManual as any).validade || '').trim());
+
+    let lotesProcessados: Array<{ quantidade: number; lote: string; validade: string }> = [];
+
+    if (Array.isArray(formManual.lotes) && formManual.lotes.length > 0 && formManual.lotes.some(l => l.lote || l.validade || (l.quantidade && l.quantidade !== 1))) {
+      lotesProcessados = formManual.lotes
+        .map(l => ({
+          quantidade: parseInt(String(l.quantidade)) || 0,
+          lote: String(l.lote || '').trim(),
+          validade: formatarValidadeInput(String(l.validade || '').trim()),
+        }))
+        .filter(l => l.quantidade > 0);
+    }
+
+    if (lotesProcessados.length === 0) {
+      lotesProcessados = [{
+        quantidade: qtdDireta > 0 ? qtdDireta : 1,
+        lote: loteDireto,
+        validade: validadeDireta,
+      }];
+    }
+
+    const qtdTotal = lotesProcessados.reduce((acc, l) => acc + l.quantidade, 0);
 
     const erros = validarConteudoManual({
       nome,
@@ -1396,50 +1441,46 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       unidadesPorConteudo,
     });
 
+    let classificacaoFinal = String(formManual.classificacao || '').trim();
+    if (grupoId) {
+      const estadoGrupo = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, grupoId);
+      if (!estadoGrupo.classificacao) {
+        erros.grupo = estadoGrupo.alerta || 'O grupo selecionado precisa ter uma classificação vinculada antes do cadastro do produto.';
+      } else if (!classificacaoFinal) {
+        classificacaoFinal = estadoGrupo.classificacao;
+      }
+    }
+
     if (Object.keys(erros).length > 0) {
       setErrosManual(erros);
       return;
     }
 
-    if (String(formManual.grupoId || '').trim() && !estadoGrupoManual.classificacao) {
-      alert(estadoGrupoManual.alerta || 'O grupo selecionado precisa ter uma classificação vinculada antes do cadastro do produto.');
-      return;
-    }
-
-    const lotesValidos = (formManual.lotes || [])
-      .map(l => ({
-        quantidade: parseInt(String(l.quantidade)) || 0,
-        lote: String(l.lote || '').trim(),
-        validade: formatarValidadeInput(String(l.validade || '').trim()),
-      }))
-      .filter(l => l.quantidade > 0);
-
-    if (lotesValidos.length === 0) {
-      setErrosManual(prev => ({ ...prev, quantidadeTotal: 'Informe uma quantidade total maior que 0.' }));
-      return;
-    }
-
-    const codigoInformado = String(formManual.codigo || '').trim();
     const baseCodigo = codigoInformado || `MANUAL_${normalizarChave(nome).slice(0, 24)}`;
-    const produtosManuais: ProdutoLeitura[] = lotesValidos.map(l => {
-      const precoTot = precoUnit * l.quantidade;
+    const responsavel = String(session?.nome || '').trim();
+    const dataAtual = new Date().toISOString().slice(0, 10);
+
+    const produtosManuais: ProdutoLeitura[] = lotesProcessados.map(l => {
+      const precoTot = Math.round(precoUnit * l.quantidade * 100) / 100;
       return {
         codigo: baseCodigo,
         nome,
         quantidade: l.quantidade,
-        unidade: formManual.unidade,
+        unidade,
         qtdPorApresentacao,
         unidadesPorConteudo,
         valorUnitario: precoUnit,
         valorTotal: precoTot,
         validade: l.validade,
         lote: l.lote,
-        categoria: formManual.categoria,
-        classificacao: formManual.classificacao,
-        grupoId: String(formManual.grupoId || '').trim() || undefined,
+        nLote: l.lote,
+        dVal: l.validade,
+        categoria,
+        classificacao: classificacaoFinal || undefined,
+        grupoId: grupoId || undefined,
         fornecedor: String(formManual.fornecedor || '').trim(),
         cnpjFornecedor: '',
-        dataRecebimento: new Date().toISOString().slice(0, 10),
+        dataRecebimento: dataAtual,
         notaFiscal: '',
         fabricante: '',
         condicaoTransporte: '',
@@ -1448,13 +1489,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         embalagemIntacta: '',
         lacreIntegro: '',
         aprovacaoUso: 'Pendente',
-        responsavelRecebimento: String(session?.nome || '').trim(),
+        responsavelRecebimento: responsavel,
         observacoesRecebimento: '',
         acaoNc: '',
         localizacao: String(formManual.localizacao || '').trim(),
         cProd: baseCodigo,
         xProd: nome,
-        uCom: formManual.unidade,
+        uCom: unidade,
         qCom: l.quantidade,
         vUnCom: precoUnit,
         vProd: precoTot,
@@ -1463,6 +1504,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
     setProdutosLeitura(prev => [...prev, ...produtosManuais]);
     setErrosManual({});
+    setEtapa3MensagemErro('');
     setFormManual({
       codigo: '',
       nome: '',
@@ -1472,10 +1514,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       fornecedor: '',
       localizacao: '',
       unidade: 'UN',
-      qtdPorApresentacao: '',
+      quantidade: 1,
+      qtdPorApresentacao: '' as any,
       unidadesPorConteudo: 'UN',
+      valorUnitario: undefined,
       precoUnitario: '',
       precoTotal: '',
+      lote: '',
+      validade: '',
       lotes: [{ quantidade: 1, lote: '', validade: '' }],
     });
     setMostrarFormManual(false);
@@ -1483,8 +1529,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   // Função para calcular automaticamente quando muda quantidade ou preço unitário
   const calcularPrecoTotal = () => {
-    const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0) || 1;
-    const precoUnit = parseFloat(formManual.precoUnitario.replace(',', '.')) || 0;
+    const qtd = (formManual.lotes || []).reduce((acc, l) => acc + (parseInt(String(l.quantidade)) || 0), 0) || (formManual as any).quantidade || 1;
+    const precoUnit = typeof (formManual as any).valorUnitario === 'number'
+      ? (formManual as any).valorUnitario
+      : parseFloat(String((formManual as any).valorUnitario || formManual.precoUnitario || '').replace(',', '.')) || 0;
     return (qtd * precoUnit).toFixed(2);
   };
 
