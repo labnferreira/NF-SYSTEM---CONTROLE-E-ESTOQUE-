@@ -569,7 +569,7 @@ export default function FinanceiroConfiguracoes() {
                   value={String(regraEdicao?.[key as keyof typeof regraEdicao] || '')}
                   onChange={(e) =>
                     setRegraEdicao((current) =>
-                      current ? { ...current, [key]: e.target.value } : current,
+                      current ? { ...current, [key as string]: e.target.value } : current,
                     )
                   }
                   className={selectClassName}

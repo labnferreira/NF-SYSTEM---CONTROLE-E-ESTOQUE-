@@ -20,5 +20,6 @@
     },
     "types": ["@testing-library/jest-dom/vitest"]
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["supabase/functions", "node_modules", "dist"]
 }

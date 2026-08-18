@@ -212,7 +212,7 @@ export default function ReceberMateriaisUnidade() {
       for (const produtoRaw of novosProdutos) {
         const produto: ProdutoLeitura = {
           ...produtoRaw,
-          qtdPorApresentacao: normalizarQtdPorApresentacao(produtoRaw.nome ?? produtoRaw.xProd, produtoRaw.qtdPorApresentacao),
+          qtdPorApresentacao: normalizarQtdPorApresentacao(produtoRaw.qtdPorApresentacao),
           unidadesPorConteudo: produtoRaw.unidadesPorConteudo || (() => {
             const uni = normalizarUnidadeConteudo(produtoRaw.unidadesPorConteudo);
             if (uni) return uni;
@@ -272,7 +272,7 @@ export default function ReceberMateriaisUnidade() {
       const validade = normalizarValidade(validadeRaw) || validadeRaw;
       const lote = String(l.lote || '').trim();
 
-      const qtdPorInferida = normalizarQtdPorApresentacao(formManual.nome, qtdPorApres);
+      const qtdPorInferida = normalizarQtdPorApresentacao(qtdPorApres);
       const unInferida = normalizarUnidadeConteudo(unConteudo) || unConteudo;
 
       return {

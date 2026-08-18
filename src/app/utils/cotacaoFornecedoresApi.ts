@@ -1,5 +1,22 @@
 import { fetchSupabaseJson } from './supabaseResilience';
 
+export type PadraoFabricanteLayout =
+  | 'sufixo_hifen'
+  | 'coluna_isolada'
+  | 'rotulo_explicito'
+  | 'parenteses'
+  | 'auto';
+
+export type CotacaoFornecedorPdfLayout = {
+  amostraNomeArquivo?: string;
+  padraoFabricante?: PadraoFabricanteLayout;
+  ordemColunas?: string[];
+  delimitador?: 'espaco_duplo' | 'tab' | 'hifen' | 'barra' | 'pipe' | 'auto';
+  formatoQtdUnitario?: 'c_barra' | 'testes' | 'un' | 'auto';
+  termosIgnorar?: string[];
+  treinadoEm?: string;
+};
+
 export type CotacaoFornecedor = {
   id: string;
   nome: string;
@@ -9,6 +26,7 @@ export type CotacaoFornecedor = {
   email: string;
   observacoes: string;
   grupoIds: string[];
+  layoutPdfConfig?: CotacaoFornecedorPdfLayout | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -28,6 +46,7 @@ export type SalvarCotacaoFornecedorPayload = {
   email: string;
   observacoes: string;
   grupoIds: string[];
+  layoutPdfConfig?: CotacaoFornecedorPdfLayout | null;
 };
 
 export const listarCotacaoFornecedores = async () => {

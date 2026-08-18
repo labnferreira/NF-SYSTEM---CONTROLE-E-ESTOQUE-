@@ -12,7 +12,7 @@ type Props = {
   children: React.ReactNode;
 };
 
-const navItems = [
+const navItems: { key: 'dashboard' | 'historico'; to: string; label: string; icon: any }[] = [
   { key: 'dashboard', to: '/app/amostras', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'historico', to: '/app/amostras/historico', label: 'Histórico de envios', icon: History },
 ];

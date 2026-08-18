@@ -288,3 +288,5 @@ export const extrairTextoBrutoDoPdf = async (
     };
   }
 };
+
+export const extrairTextoDePdf = extrairTextoBrutoDoPdf;

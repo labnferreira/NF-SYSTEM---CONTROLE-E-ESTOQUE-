@@ -655,7 +655,6 @@ export default function EstoqueConfiguracoesTab({
           ? { ...config, itens, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
           : null,
       );
-      setGruposMinimizados((prev) => (prev.includes(grupoId) ? prev : [...prev, grupoId]));
       // #region debug-point D:group-save-success
       void reportDebug(
         'D',

@@ -61,6 +61,8 @@ const cotacoesFinais: CotacaoFinalPdfItem[] = [
     fornecedorNome: 'Fornecedor A',
     cotacaoPdfId: 'preview-1',
     cotacaoPdfNome: 'Subgrupo cirurgico',
+    origemPdfSlotId: null,
+    origemPdfSlotNome: null,
     itensCotados: [],
     itensSelecionados: [
       {

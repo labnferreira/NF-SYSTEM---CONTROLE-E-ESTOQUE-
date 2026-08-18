@@ -1,3 +1,4 @@
+/// <reference path="./jsr-modules.d.ts" />
 import { Hono } from "jsr:@hono/hono@4.12.27";
 import { cors } from "jsr:@hono/hono@4.12.27/cors";
 import { logger } from "jsr:@hono/hono@4.12.27/logger";
@@ -43,6 +44,24 @@ app.use("*", logger());
 
 const hubKv = createKvStore();
 const kvCache = new Map<string, KvStore>();
+const normalizeEmail = (email: string) => String(email || "").trim().toLowerCase();
+const emailKey = (email: string) => `usuario:${normalizeEmail(email)}`;
+const normalizeName = (v: string) =>
+  String(v || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+const firstName = (v: string) => normalizeName(v).split(/\s+/).filter(Boolean)[0] || "";
+const normalizeSlug = (value: string) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
 const fallbackTenantNamespace = (matrizSlug: string) => `tenant:${normalizeSlug(matrizSlug)}:`;
 
 const deny = async (c: any, reason: string) => {
@@ -62,30 +81,12 @@ app.use(
   }),
 );
 
-app.options("*", (c) => c.text("", 204));
+app.options("*", (c: any) => c.text("", 204));
 
 // ── Health ────────────────────────────────────────────────────────────────────
-app.get("/server/health", (c) => {
+app.get("/server/health", (c: any) => {
   return c.json({ status: "ok" });
 });
-
-const normalizeEmail = (email: string) => String(email || "").trim().toLowerCase();
-const emailKey = (email: string) => `usuario:${normalizeEmail(email)}`;
-const normalizeName = (v: string) =>
-  String(v || "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-const firstName = (v: string) => normalizeName(v).split(/\s+/).filter(Boolean)[0] || "";
-const normalizeSlug = (value: string) =>
-  String(value || "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 const matrizKey = (slug: string) => `matriz:${normalizeSlug(slug)}`;
 const matrizCodigoKey = (codigo: string) => `matrizCodigo:${String(codigo || "").trim()}`;
 const matrizCnpjKey = (cnpj: string) => `matrizCnpj:${String(cnpj || "").trim()}`;
@@ -612,6 +613,7 @@ const normalizeCotacaoFornecedor = (input: any, updatedAt: string) => ({
   email: normalizeEmail(String(input?.email || "")),
   observacoes: String(input?.observacoes || "").trim(),
   grupoIds: normalizeStringList(input?.grupoIds),
+  layoutPdfConfig: input?.layoutPdfConfig && typeof input.layoutPdfConfig === 'object' ? input.layoutPdfConfig : null,
   createdAt: String(input?.createdAt || updatedAt),
   updatedAt,
 });

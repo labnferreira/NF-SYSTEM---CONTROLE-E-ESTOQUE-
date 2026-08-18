@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { COTACAO_FINAL_STATUS_LABEL, type CotacaoFinalPdfItem, type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { listarCotacaoFinalPdfs, removerCotacaoFinalPdf } from '../../utils/cotacaoFinalPdfs';
 import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
-import { listarCotacoesFinaisPorGrupo } from '../../utils/cotacaoGruposHistorico';
+import { listarCotacoesFinaisPorGrupo, type CotacaoGrupoHistoricoRegistro } from '../../utils/cotacaoGruposHistorico';
 
 const formatarData = (value: string) => {
   try {
@@ -25,7 +25,7 @@ export default function CotacaoGruposHistorico() {
   const [termoPesquisa, setTermoPesquisa] = useState('');
   const [gruposMinimizados, setGruposMinimizados] = useState<string[]>([]);
   const [detalheAberto, setDetalheAberto] = useState(false);
-  const [cotacaoDetalhe, setCotacaoDetalhe] = useState<CotacaoFinalPdfItem | null>(null);
+  const [cotacaoDetalhe, setCotacaoDetalhe] = useState<CotacaoGrupoHistoricoRegistro | null>(null);
   const [confirmandoRemocaoId, setConfirmandoRemocaoId] = useState<string | null>(null);
   const [confirmandoRemocaoModal, setConfirmandoRemocaoModal] = useState(false);
 
@@ -346,11 +346,7 @@ export default function CotacaoGruposHistorico() {
             {cotacaoDetalhe ? (
               <div className="space-y-4">
                 {(() => {
-                  const itensDetalhe = Array.isArray(cotacaoDetalhe.itensSelecionados) && cotacaoDetalhe.itensSelecionados.length
-                    ? cotacaoDetalhe.itensSelecionados
-                    : Array.isArray(cotacaoDetalhe.itensCotados)
-                      ? cotacaoDetalhe.itensCotados
-                      : [];
+                  const itensDetalhe = cotacaoDetalhe.itens || [];
 
                   return (
                     <>
@@ -367,7 +363,7 @@ export default function CotacaoGruposHistorico() {
                   </div>
                   <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-4 py-3">
                     <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Valor total</p>
-                    <p className="mt-1 text-sm font-semibold text-[#3558C8]">R$ {cotacaoDetalhe.valorTotalSelecionado || cotacaoDetalhe.valorTotal}</p>
+                    <p className="mt-1 text-sm font-semibold text-[#3558C8]">R$ {cotacaoDetalhe.valorTotal}</p>
                   </div>
                 </div>
 
@@ -391,7 +387,7 @@ export default function CotacaoGruposHistorico() {
                           </p>
                         </div>
                         <div className="px-4 py-3 text-sm font-medium text-[#3558C8]">{item.valorUnitario || '-'}</div>
-                        <div className="px-4 py-3 text-sm font-medium text-[#3558C8]">{(item as any).valorPorUnidade || '-'}</div>
+                        <div className="px-4 py-3 text-sm font-medium text-[#3558C8]">{item.valorPorUnidade || '-'}</div>
                         <div className="px-4 py-3 text-sm font-semibold text-gray-900">{item.valorTotal || '-'}</div>
                       </div>
                     )) : (

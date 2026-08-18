@@ -27,8 +27,6 @@ export const notificarFaltaPedido = async (payload: NotificarFaltaPedidoPayload)
     {
       retries: 1,
       retryDelayMs: 250,
-      timeoutMs: 12000,
-      fallbackToCacheOnTransient: false,
     },
   );
 

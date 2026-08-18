@@ -105,5 +105,5 @@ export const rankNavigationItemsByUsage = <T extends TrackableNavigationItem>(
     });
 
   const limited = typeof opts.limit === 'number' ? ranked.slice(0, opts.limit) : ranked;
-  return limited.map(({ sortIndex: _sortIndex, ...item }) => item);
+  return limited.map(({ sortIndex: _sortIndex, ...item }) => item as unknown as RankedNavigationItem<T>);
 };

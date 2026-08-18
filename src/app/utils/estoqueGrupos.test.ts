@@ -45,7 +45,7 @@ describe('calcularResumoGrupos', () => {
             grupoId: 'grupo-ml',
             qtdPorApresentacao: 500,
             unidadesPorConteudo: 'ML',
-          },
+          } as any,
         ],
         grupos: [
           {

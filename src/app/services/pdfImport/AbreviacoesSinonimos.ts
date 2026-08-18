@@ -137,6 +137,58 @@ const DICIONARIO_BASE = buildMapCanonico([
   buildGrupoSinonimo('iso', ['iso 9001', 'iso 13485', 'iso 14001']),
   buildGrupoSinonimo('hospitalar', ['hosp', 'hospital', 'hospitalares']),
   buildGrupoSinonimo('laboratorial', ['lab', 'laboratório', 'laboratorio', 'analises clinicas', 'análises clínicas', 'analises clinica']),
+  buildGrupoSinonimo('acido urico', ['ac urico', 'ac. urico', 'acido úrico', 'ac urico monoreagente', 'urico', 'uric acid', 'uric']),
+  buildGrupoSinonimo('colesterol', ['colest', 'colesterol total', 'colest total', 'cholesterol', 'col']),
+  buildGrupoSinonimo('colesterol hdl', ['hdl direto', 'hdl', 'hdl colesterol', 'hdl-c']),
+  buildGrupoSinonimo('colesterol ldl', ['ldl direto', 'ldl', 'ldl colesterol', 'ldl-c']),
+  buildGrupoSinonimo('triglicerideos', ['triglicerides', 'triglicérides', 'triglic', 'triglicerideos monoreagente', 'triglycerides']),
+  buildGrupoSinonimo('glicose', ['glic', 'glicemia', 'glucose', 'glicose monoreagente']),
+  buildGrupoSinonimo('ureia', ['urea', 'ureia uv', 'ureia ce', 'ureia enzimatica', 'uréia']),
+  buildGrupoSinonimo('creatinina', ['crt', 'creat', 'creatin', 'creatinin', 'creatinina monoreagente', 'creatinina cinetica']),
+  buildGrupoSinonimo('bilirrubina', ['bilirrub', 'bilirrubina total', 'bilirrubina direta', 'bilirrubinas', 'bt', 'bd']),
+  buildGrupoSinonimo('fosfatase alcalina', ['fosf alc', 'fosfatase alc', 'alkaline phosphatase', 'alp', 'fal']),
+  buildGrupoSinonimo('gama gt', ['g-gt', 'ggt', 'gamma gt', 'gama glutamil', 'gama glutamil transferase']),
+  buildGrupoSinonimo('ckmb', ['ck-mb', 'ck mb', 'ck-nac', 'ck nac', 'creatinoquinase mb', 'creatine kinase mb']),
+  buildGrupoSinonimo('troponina', ['trop', 'troponina i', 'troponina t', 'trop i', 'trop t', 'cardiac troponin']),
+  buildGrupoSinonimo('d-dimero', ['ddimero', 'd dimero', 'd-dimer', 'dimero d']),
+  buildGrupoSinonimo('hemoglobina glicada', ['hba1c', 'a1c', 'hemo glicada', 'hba1-c', 'glicohemoglobina']),
+  buildGrupoSinonimo('proteina c reativa', ['pcr', 'pcr ultrassensivel', 'pcr ultra', 'crp', 'c-reactive protein']),
+  buildGrupoSinonimo('proteinas totais', ['prot total', 'proteinas totais e fracoes', 'albumina']),
+  buildGrupoSinonimo('albumina', ['alb', 'album']),
+  buildGrupoSinonimo('amilase', ['amylase', 'amil']),
+  buildGrupoSinonimo('lipase', ['lip']),
+  buildGrupoSinonimo('lactato', ['acido latico', 'ácido lático', 'lactic acid', 'lac']),
+  buildGrupoSinonimo('ferro', ['ferro serico', 'ferro sérico', 'iron']),
+  buildGrupoSinonimo('ferritina', ['ferritin', 'ferrit']),
+  buildGrupoSinonimo('calcio', ['cálcio', 'calcio total', 'calcio arsenazo', 'calcium']),
+  buildGrupoSinonimo('magnesio', ['magnésio', 'magnesium', 'mg']),
+  buildGrupoSinonimo('fosforo', ['fósforo', 'phosphorus']),
+  buildGrupoSinonimo('sodio', ['sódio', 'sodium', 'na']),
+  buildGrupoSinonimo('potassio', ['potássio', 'potassium', 'k']),
+  buildGrupoSinonimo('cloro', ['cloretos', 'chloride', 'cl']),
+  buildGrupoSinonimo('tsh', ['tireotrofina', 'tireoestimulante', 'tsh ultra']),
+  buildGrupoSinonimo('t4 livre', ['tiroxina livre', 'free t4', 't4l']),
+  buildGrupoSinonimo('beta hcg', ['bhcg', 'b-hcg', 'hcg', 'teste de gravidez']),
+  buildGrupoSinonimo('psa', ['psa total', 'psa livre', 'antigeno prostatico']),
+  buildGrupoSinonimo('vhs', ['velocidade de hemossedimentacao', 'sedimentacao']),
+  buildGrupoSinonimo('vdrl', ['sifilis', 'sífilis', 'rpr']),
+  buildGrupoSinonimo('hiv', ['anti hiv', 'hiv 1 e 2', 'hiv duo']),
+  buildGrupoSinonimo('hepatite b', ['hbsag', 'anti-hbs', 'anti-hbc']),
+  buildGrupoSinonimo('hepatite c', ['anti-hcv', 'hcv']),
+  buildGrupoSinonimo('dengue', ['dengue ns1', 'dengue igg/igm', 'dengue duo', 'dengue combo']),
+  buildGrupoSinonimo('fita de urina', ['fita urina', 'tiras de urina', 'uroanalise', 'uroanálise', 'combi screen', 'urofit', '10 parametros', '11 parametros', 'eas']),
+  buildGrupoSinonimo('tubo edta', ['tubo tampa roxa', 'tubo roxo', 'edta k2', 'edta k3']),
+  buildGrupoSinonimo('tubo seco', ['tubo tampa vermelha', 'tubo vermelho', 'tubo com ativador']),
+  buildGrupoSinonimo('tubo gel', ['tubo tampa amarela', 'tubo amarelo', 'gel separador']),
+  buildGrupoSinonimo('tubo citrato', ['tubo tampa azul', 'tubo azul', 'citrato de sodio']),
+  buildGrupoSinonimo('tubo fluoreto', ['tubo tampa cinza', 'tubo cinza', 'fluoreto de sodio']),
+  buildGrupoSinonimo('agulha multipla', ['agulha a vacuo', 'agulha para coleta', 'agulha bi-ponta', 'agulha biponta']),
+  buildGrupoSinonimo('adaptador', ['holder', 'canhao', 'canhão', 'adaptador de coleta']),
+  buildGrupoSinonimo('garrote', ['torniquete', 'garrote elastico']),
+  buildGrupoSinonimo('ponteira', ['ponteiras', 'tip', 'tips', 'ponteira azul', 'ponteira amarela', 'ponteira branca', 'ponteira com filtro', 'ponteira sem filtro']),
+  buildGrupoSinonimo('microtubo', ['eppendorf', 'tubo eppendorf', 'tubo conico', 'micro tubo', 'falcon']),
+  buildGrupoSinonimo('swab', ['swabs', 'haste coletora', 'swab esteril', 'swab rayon']),
+  buildGrupoSinonimo('lanceta', ['lancetas', 'lanceta retratil', 'lanceta de seguranca', 'lanceta segurança']),
   buildGrupoSinonimo('clinico', ['clin', 'clinica', 'clínica', 'clínico']),
   buildGrupoSinonimo('odontologico', ['odonto', 'dentista', 'odontologia', 'odontológico']),
   buildGrupoSinonimo('veterinario', ['vet', 'veterinária', 'veterinaria', 'veterinário']),
@@ -166,12 +218,18 @@ const DICIONARIO_BASE = buildMapCanonico([
   buildGrupoSinonimo('registro', ['reg', 'registros', 'numero registro', 'número registro']),
 ]);
 
-// Tokens genéricos (comuns a MUITOS produtos): contar só 1 ponto e não considerá-los para desambiguar produtos parecidos
+// Tokens genéricos (comuns a MUITOS produtos): não contam como diferenciador exclusivo e pontuam muito pouco
 const TOKENS_GENERICOS = new Set([
-  'reagente', 'solucao', 'solução', 'liquido', 'kit', 'caixa', 'cx', 'frasco', 'fr', 'ampola', 'amp',
-  'un', 'und', 'unidade', 'ml', 'l', 'lt', 'kg', 'g', 'mg', 'cm', 'mm', 'rolo', 'rl', 'pct', 'descartavel',
-  'esterelizado', 'esterilizado', 'estéril', 'hospitalar', 'laboratorial', 'clinico', 'clínico', 'unitario', 'unitário',
-  'item', 'codigo', 'código', 'valor', 'produto', 'fabricante', 'fornecedor', 'garantia',
+  'reagente', 'reagentes', 'solucao', 'solução', 'solucoes', 'soluções', 'liquido', 'líquido',
+  'kit', 'kits', 'caixa', 'caixas', 'cx', 'cxs', 'frasco', 'frascos', 'fr', 'frs', 'ampola', 'ampolas', 'amp',
+  'un', 'und', 'unidade', 'unidades', 'ml', 'mls', 'l', 'lt', 'lts', 'kg', 'g', 'gr', 'mg', 'cm', 'mm',
+  'rolo', 'rl', 'pct', 'pcts', 'pacote', 'pacotes', 'descartavel', 'descartável', 'descartaveis',
+  'esterelizado', 'esterilizado', 'esterilizada', 'estéril', 'esteril', 'hospitalar', 'laboratorial',
+  'clinico', 'clínico', 'unitario', 'unitário', 'item', 'itens', 'codigo', 'código', 'cod', 'ref',
+  'valor', 'preco', 'preço', 'produto', 'produtos', 'material', 'materiais', 'fabricante', 'fornecedor',
+  'marca', 'garantia', 'tabela', 'proposta', 'comercial', 'cliente', 'observacao', 'observações',
+  'condicao', 'condição', 'pagamento', 'frete', 'entrega', 'prazo', 'total', 'subtotal', 'quantidade',
+  'qtd', 'qtde', 'unid', 'embalagem', 'emb', 'tipo', 'modelo', 'linha',
 ]);
 
 const GERAR_ABREVIACOES = (entrada: string): string[] => {
@@ -181,24 +239,29 @@ const GERAR_ABREVIACOES = (entrada: string): string[] => {
   const tokens = n.split(' ').filter(Boolean);
   if (tokens.length === 0) return [];
 
+  // Para palavras únicas, só gera prefixos se a palavra tiver pelo menos 5 caracteres
+  // e os prefixos gerados tenham pelo menos 4 caracteres (evita colisões de 3 letras como "tub", "col", "aci")
   if (tokens.length === 1) {
     const t = tokens[0];
-    for (let l = 3; l < t.length; l += 1) saidas.add(t.slice(0, l));
-    if (t.length >= 5) saidas.add(`${t[0]}${t.slice(1, 4)}`);
+    if (t.length >= 5) {
+      for (let l = 4; l < t.length; l += 1) {
+        saidas.add(t.slice(0, l));
+      }
+    }
     return Array.from(saidas);
   }
 
+  // Para frases / termos compostos (ex: "Acido Urico" -> "AU", "Ck Mb" -> "CKMB")
   const iniciais = tokens.map((t) => (t && /\d+/.test(t) ? t : t[0])).join('');
-  saidas.add(iniciais);
+  if (iniciais.length >= 2 && iniciais.length <= 5) {
+    saidas.add(iniciais);
+  }
   if (tokens.length >= 2) {
-    saidas.add(tokens[0]);
-    saidas.add(tokens[tokens.length - 1]);
     saidas.add(tokens.join(''));
-    if (tokens[0].length >= 3) {
-      for (let l = 3; l <= tokens[0].length; l += 1) saidas.add(tokens[0].slice(0, l));
+    if (tokens[0].length >= 4) {
+      for (let l = 4; l <= tokens[0].length; l += 1) saidas.add(tokens[0].slice(0, l));
     }
   }
-  if (tokens.length >= 3) saidas.add(tokens.slice(0, 3).map((t) => t[0]).join(''));
   return Array.from(saidas).sort((a, b) => b.length - a.length).filter((t) => t.length >= 2);
 };
 

@@ -1,5 +1,5 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
-import { buildAuthHeaders as buildHeadersAutenticacao } from '../../components/AutenticacaoProvider';
+import { buildAuthHeaders as buildHeadersAutenticacao } from './requestAuth';
 
 export const FUNCTIONS_SLUG = 'server';
 

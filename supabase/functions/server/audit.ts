@@ -16,22 +16,30 @@ export type StockAuditItem = {
 
 export type AuditEvent =
   | { type: "access_denied"; path: string; method: string; reason: string; actor: Principal | null }
-  | { type: "matriz_criada"; matrizSlug: string; email: string; actor: Principal | null }
-  | { type: "matriz_excluida"; matrizSlug: string; projectRef?: string; actor: Principal | null }
-  | { type: "laboratorio_convite_criado"; email: string; token: string; actor: Principal | null }
-  | { type: "laboratorio_convite_enviado"; email: string; token: string; actor: Principal | null }
-  | { type: "terceiro_convite_criado"; email: string; unidadeSlug: string; actor: Principal | null }
-  | { type: "terceiro_convite_enviado"; email: string; unidadeSlug: string; actor: Principal | null }
-  | { type: "terceiro_convite_concluido"; email: string; unidadeSlug: string; matrizSlug: string; actor: Principal | null }
-  | { type: "usuario_permissao_estoque_atualizada"; email: string; manageStock: boolean; actor: Principal | null }
-  | { type: "matriz_senha_temporaria_gerada"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
-  | { type: "matriz_link_reset_senha_criado"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
-  | { type: "matriz_link_reset_senha_enviado"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
-  | { type: "matriz_link_reset_senha_concluido"; matrizSlug: string; gestorEmail: string; actor: Principal | null }
-  | { type: "unidade_criada"; unidadeSlug: string; email?: string; actor: Principal | null }
-  | { type: "usuario_unidade_criado"; unidadeSlug: string; email: string; actor: Principal | null }
-  | { type: "estoque_catalogo_salvo"; matrizSlug: string; itens: number; grupos: number; classificacoes: number; actor: Principal | null }
-  | { type: "estoque_configuracoes_salvas"; unidadeSlug: string; itens: number; actor: Principal | null }
+  | { type: "matriz_criada"; matrizSlug: string; email: string; actor?: Principal | null }
+  | { type: "matriz_atualizada_pelo_gestor"; matrizSlug: string; campos: string[]; actor?: Principal | null }
+  | { type: "matriz_excluida"; matrizSlug: string; projectRef?: string; actor?: Principal | null }
+  | { type: "laboratorio_convite_criado"; email: string; token: string; actor?: Principal | null }
+  | { type: "laboratorio_convite_enviado"; email: string; token: string; actor?: Principal | null }
+  | { type: "laboratorio_convite_envio_falhou"; email: string; token: string; error?: any; actor?: Principal | null }
+  | { type: "terceiro_convite_criado"; email: string; unidadeSlug?: string; actor?: Principal | null }
+  | { type: "terceiro_convite_enviado"; email: string; unidadeSlug?: string; actor?: Principal | null }
+  | { type: "terceiro_convite_concluido"; email: string; unidadeSlug?: string; matrizSlug: string; username?: string; actor?: Principal | null }
+  | { type: "usuario_permissao_estoque_atualizada"; email: string; manageStock: boolean; actor?: Principal | null }
+  | { type: "usuario_permissoes_atualizadas"; email: string; manageStock?: boolean; organizationalLevel?: string; actor?: Principal | null }
+  | { type: "usuario_senha_redefinida_gestor"; email: string; actor?: Principal | null }
+  | { type: "usuario_excluido"; email: string; actor?: Principal | null }
+  | { type: "usuario_link_reset_senha_solicitado"; matrizSlug: string; gestorEmail: string; actor?: Principal | null | { role?: string; email?: string; name?: string } }
+  | { type: "matriz_senha_temporaria_gerada"; matrizSlug: string; gestorEmail: string; actor?: Principal | null }
+  | { type: "matriz_link_reset_senha_criado"; matrizSlug: string; gestorEmail: string; actor?: Principal | null }
+  | { type: "matriz_link_reset_senha_enviado"; matrizSlug: string; gestorEmail: string; actor?: Principal | null }
+  | { type: "matriz_link_reset_senha_concluido"; matrizSlug: string; gestorEmail: string; actor?: Principal | null }
+  | { type: "unidade_criada"; unidadeSlug: string; email?: string; actor?: Principal | null }
+  | { type: "unidade_atualizada"; unidadeSlug: string; actor?: Principal | null }
+  | { type: "unidade_excluida"; unidadeSlug: string; actor?: Principal | null }
+  | { type: "usuario_unidade_criado"; unidadeSlug?: string; email: string; actor?: Principal | null }
+  | { type: "estoque_catalogo_salvo"; matrizSlug: string; itens: number; grupos: number; classificacoes: number; actor?: Principal | null }
+  | { type: "estoque_configuracoes_salvas"; unidadeSlug: string; itens: number; actor?: Principal | null }
   | {
       type: "estoque_entrada_registrada";
       scope: "matriz" | "unidade";
@@ -40,7 +48,7 @@ export type AuditEvent =
       totalItensConsolidado?: number;
       fornecedor?: string;
       itens: StockAuditItem[];
-      actor: Principal | null;
+      actor?: Principal | null;
     }
   | {
       type: "estoque_movimentacao_registrada";
@@ -53,7 +61,7 @@ export type AuditEvent =
       quantidadeAtual: number;
       justificativa?: string;
       itens: StockAuditItem[];
-      actor: Principal | null;
+      actor?: Principal | null;
     }
   | {
       type: "estoque_lote_atualizado";
@@ -62,7 +70,7 @@ export type AuditEvent =
       origem: "inventario" | "edicao_lote";
       totalProdutos: number;
       itens: StockAuditItem[];
-      actor: Principal | null;
+      actor?: Principal | null;
     }
   | {
       type: "estoque_produto_excluido";
@@ -70,11 +78,17 @@ export type AuditEvent =
       unidadeSlug?: string;
       produtoId: string;
       itens: StockAuditItem[];
-      actor: Principal | null;
+      actor?: Principal | null;
     }
-  | { type: "solicitacao_criada"; solicitacaoId: string; unidadeSlug: string; actor: Principal | null; itens: number }
-  | { type: "solicitacao_status"; solicitacaoId: string; from: string; to: string; actor: Principal | null }
-  | { type: "solicitacao_enviada"; solicitacaoId: string; unidadeSlug: string; actor: Principal | null; itens: number };
+  | { type: "cotacao_fornecedor_criado"; matrizSlug: string; fornecedorId: string; nome: string; grupos: number; actor?: Principal | null }
+  | { type: "cotacao_fornecedor_atualizado"; matrizSlug: string; fornecedorId: string; nome: string; grupos: number; actor?: Principal | null }
+  | { type: "cotacao_fornecedor_excluido"; matrizSlug: string; fornecedorId: string; nome: string; actor?: Principal | null }
+  | { type: "cotacao_especificacoes_subgrupos_anexados"; matrizSlug: string; subgrupos: number; actor?: Principal | null }
+  | { type: "cotacao_especificacoes_subgrupos_substituidos"; matrizSlug: string; subgrupos: number; actor?: Principal | null }
+  | { type: "cotacao_numeracao_reservada"; matrizSlug: string; quantidade: number; ultimoNumero?: string; actor?: Principal | null }
+  | { type: "solicitacao_criada"; solicitacaoId: string; unidadeSlug: string; actor?: Principal | null; itens: number }
+  | { type: "solicitacao_status"; solicitacaoId: string; from: string; to: string; actor?: Principal | null }
+  | { type: "solicitacao_enviada"; solicitacaoId: string; unidadeSlug: string; actor?: Principal | null; itens: number };
 
 const hub = createKvStore();
 

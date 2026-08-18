@@ -64,7 +64,7 @@ export type FinanceiroDespesaPayload = {
   forma_pagamento?: string | null;
 };
 
-type IngestResponse = Record<string, { valor?: unknown; confianca?: number } | string | null | undefined>;
+type IngestResponse = Record<string, { valor?: unknown; confianca?: number } | string | number | null | undefined>;
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server/financeiro`;
 const FINANCEIRO_LOCAL_CATALOGOS_KEY = 'financeiro-config-catalogos-local';

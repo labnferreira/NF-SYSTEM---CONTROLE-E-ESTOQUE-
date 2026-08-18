@@ -40,7 +40,7 @@ export default function Exames() {
           .map((item: any) => ({
             id: String(item?.id || crypto.randomUUID()),
             nome: String(item?.nome || '').trim(),
-            classificacao: item?.classificacao === 'SUS' ? 'SUS' : 'NAO_SUS',
+            classificacao: (item?.classificacao === 'SUS' ? 'SUS' : 'NAO_SUS') as ClassificacaoProcedimento,
           }))
           .filter((item) => item.nome),
       );

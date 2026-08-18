@@ -49,11 +49,55 @@ describe('LinhaParaItemParser - Extração de Fabricantes', () => {
     expect(item3.fabricante).toBe('TELEFLEX');
   });
 
-  it('deve extrair fabricante separado por hífen ou barra', () => {
-    const item = parsearLinhaEditavelParaItem({
+  it('deve extrair fabricante separado por hífen ou barra e limpar o nome do produto', () => {
+    const item1 = parsearLinhaEditavelParaItem({
       texto: 'FITA ADESIVA HOSPITALAR 19MM X 50M - CREMER R$ 8,50',
     });
-    expect(item.fabricante).toBe('CREMER');
+    expect(item1.fabricante).toBe('CREMER');
+    expect(item1.nomeProduto).toContain('FITA ADESIVA HOSPITALAR');
+    expect(item1.nomeProduto).not.toContain('CREMER');
+
+    const item2 = parsearLinhaEditavelParaItem({
+      texto: 'ACIDO URICO MONOREAGENTE 250ML - BIOCLIN 10 FR R$ 15,00 R$ 150,00',
+    });
+    expect(item2.fabricante).toBe('BIOCLIN');
+    expect(item2.nomeProduto).toContain('ACIDO URICO MONOREAGENTE');
+    expect(item2.nomeProduto).not.toContain('BIOCLIN');
+    expect(item2.quantidade).toBe('10');
+
+    const item3 = parsearLinhaEditavelParaItem({
+      texto: 'REAGENTE CK-MB 100 TESTES - LABTEST R$ 120,00',
+    });
+    expect(item3.fabricante).toBe('LABTEST');
+    expect(item3.nomeProduto).toBe('REAGENTE CK-MB');
+
+    const item4 = parsearLinhaEditavelParaItem({
+      texto: 'CATETER VENOSO CENTRAL 16G X 20CM – TELEFLEX R$ 180,00',
+    });
+    expect(item4.fabricante).toBe('TELEFLEX');
+    expect(item4.nomeProduto).toContain('CATETER VENOSO CENTRAL');
+    expect(item4.nomeProduto).not.toContain('TELEFLEX');
+
+    const item5 = parsearLinhaEditavelParaItem({
+      texto: 'SERINGA DESCARTAVEL 10ML LUER LOCK - BD 100 UN R$ 25,00',
+    });
+    expect(item5.fabricante).toBe('BD');
+    expect(item5.nomeProduto).toContain('SERINGA DESCARTAVEL');
+    expect(item5.nomeProduto).not.toContain('BD');
+
+    const item6 = parsearLinhaEditavelParaItem({
+      texto: 'DILUENTE HEMATOLOGICO 20L / HUMAN DIAGNOSTICS R$ 250,00',
+    });
+    expect(item6.fabricante).toBe('HUMAN DIAGNOSTICS');
+    expect(item6.nomeProduto).toContain('DILUENTE HEMATOLOGICO');
+    expect(item6.nomeProduto).not.toContain('HUMAN');
+
+    const itemHcg = parsearLinhaEditavelParaItem({
+      texto: 'hCG RAPID TEST 25 mUI - S&U C/100 - BIOCON R$ 85,00',
+    });
+    expect(itemHcg.fabricante).toBe('BIOCON');
+    expect(itemHcg.unidadeConteudo).toBe('C/100');
+    expect(itemHcg.nomeProduto).toBe('hCG RAPID TEST');
   });
 
   it('deve utilizar fabricante do produtoReferencia como fallback', () => {
@@ -163,6 +207,22 @@ describe('LinhaParaItemParser - Extração de Fabricantes', () => {
       const itemUnComVolume = parsearLinhaEditavelParaItem({ texto: 'SABONETE LIQUIDO 250 ML UN R$ 15' });
       expect(itemUnComVolume.unidade).toBe('UN');
       expect(itemUnComVolume.unidadeConteudo).toBe('250 ML');
+    });
+
+    it('deve extrair quantidade correta a partir de valores e tokens na linha', () => {
+      const item1 = parsearLinhaEditavelParaItem({
+        texto: '01 ACIDO URICO LIQUICOLOR 250ML 10 UN R$ 15,00 R$ 150,00',
+      });
+      expect(item1.quantidade).toBe('10');
+      expect(item1.valorUnitario).toBe('15,00');
+      expect(item1.valorTotal).toBe('150,00');
+
+      const item2 = parsearLinhaEditavelParaItem({
+        texto: '02 REAGENTE CK-MB 5 CX R$ 120,00 R$ 600,00',
+      });
+      expect(item2.quantidade).toBe('5');
+      expect(item2.valorUnitario).toBe('120,00');
+      expect(item2.valorTotal).toBe('600,00');
     });
   });
 });

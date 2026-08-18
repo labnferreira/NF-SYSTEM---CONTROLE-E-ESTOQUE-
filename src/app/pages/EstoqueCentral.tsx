@@ -82,7 +82,7 @@ type EstoqueCentralProps = {
   unidadeNome?: string;
 };
 
-type ModalTipo = 'movimentacao' | 'inventario' | 'detalhe' | 'leitura-codigo' | null;
+type ModalTipo = 'movimentacao' | 'inventario' | 'detalhe' | 'leitura-codigo' | 'saida' | null;
 
 type MovTipo = 'entrada' | 'saida' | 'ajuste' | 'transferencia';
 type AbaEstoque = 'estoque' | 'resumo' | 'historico' | 'configuracoes' | 'inspecao';
@@ -326,6 +326,116 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [movQtd, setMovQtd] = useState(1);
   const [movTipo, setMovTipo] = useState<MovTipo>('entrada');
   const [movJustificativa, setMovJustificativa] = useState('');
+  
+  // Estado para modal de saída do estoque
+  const [saidaProdutoId, setSaidaProdutoId] = useState('');
+  const [saidaFiltroTexto, setSaidaFiltroTexto] = useState('');
+  const [saidaFiltroGrupo, setSaidaFiltroGrupo] = useState('Todos');
+  const [saidaGrupoTextoBusca, setSaidaGrupoTextoBusca] = useState('');
+  const [saidaGrupoDropdownAberto, setSaidaGrupoDropdownAberto] = useState(false);
+  const [saidaDropdownAberto, setSaidaDropdownAberto] = useState(false);
+  const [saidaQtd, setSaidaQtd] = useState(1);
+  const [saidaMotivo, setSaidaMotivo] = useState<'validade' | 'avaria' | 'uso_interno' | 'outro'>('uso_interno');
+  const [saidaUnidadeDestino, setSaidaUnidadeDestino] = useState('');
+  const [saidaObservacao, setSaidaObservacao] = useState('');
+  const [saidaMensagemErro, setSaidaMensagemErro] = useState('');
+
+  const abrirModalSaida = (produtoId?: string) => {
+    const idPadrao = produtoId || (produtos.length > 0 ? produtos[0].id : '');
+    setSaidaProdutoId(idPadrao);
+    setSaidaFiltroTexto('');
+    setSaidaFiltroGrupo('Todos');
+    setSaidaGrupoTextoBusca('');
+    setSaidaGrupoDropdownAberto(false);
+    setSaidaDropdownAberto(false);
+    setSaidaQtd(1);
+    setSaidaMotivo('uso_interno');
+    setSaidaUnidadeDestino('');
+    setSaidaObservacao('');
+    setSaidaMensagemErro('');
+    setModal('saida');
+  };
+
+  const salvarSaidaEstoque = async () => {
+    setSaidaMensagemErro('');
+    const prod = produtos.find(p => p.id === saidaProdutoId || p.codigo === saidaProdutoId);
+    if (!prod) {
+      setSaidaMensagemErro('Selecione um produto válido para dar saída.');
+      return;
+    }
+    if (saidaQtd <= 0) {
+      setSaidaMensagemErro('A quantidade deve ser maior que zero.');
+      return;
+    }
+
+    const porApres = Number(((prod as any)?.qtdPorApresentacao ?? (prod.nfeDetails as any)?.qtdPorApresentacao) || 1);
+    const unConteudoRaw = String(((prod as any)?.unidadesPorConteudo ?? (prod.nfeDetails as any)?.unidadesPorConteudo) || '').trim();
+    const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
+    const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || prod.unidade || 'UN');
+
+    const totalItensDisponiveis = porApres > 1
+      ? Math.round(prod.qtdDisponivel * porApres)
+      : prod.qtdDisponivel;
+
+    if (saidaQtd > totalItensDisponiveis) {
+      setSaidaMensagemErro(`Quantidade informada (${saidaQtd} ${unConteudoLabel}) é maior do que o total disponível em estoque (${totalItensDisponiveis} ${unConteudoLabel}).`);
+      return;
+    }
+    if (saidaMotivo === 'outro' && !String(saidaObservacao || '').trim()) {
+      setSaidaMensagemErro('A observação é obrigatória ao selecionar o motivo "Outro".');
+      return;
+    }
+
+    const novoTotalItens = totalItensDisponiveis - saidaQtd;
+    const novaQtdDisponivel = porApres > 1
+      ? Number((novoTotalItens / porApres).toFixed(4))
+      : novoTotalItens;
+
+    const atualizado: Produto = { ...prod, qtdDisponivel: novaQtdDisponivel };
+    const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
+
+    setProdutos(novaLista);
+
+    const motivoRotuloMap: Record<string, string> = {
+      validade: 'Baixa por Validade / Vencimento',
+      avaria: 'Baixa por Avaria / Perda',
+      uso_interno: 'Uso Interno / Consumo Próprio',
+      outro: 'Outro motivo',
+    };
+
+    const justificativaFormatada = [
+      `Motivo: ${motivoRotuloMap[saidaMotivo] || saidaMotivo}`,
+      `Baixa: ${saidaQtd} ${unConteudoLabel}`,
+      saidaObservacao ? `Obs: ${saidaObservacao}` : '',
+    ].filter(Boolean).join(' | ');
+
+    await salvarLote(novaLista, {
+      type: 'movimentacao',
+      movimento: 'saida',
+      produtoId: atualizado.id,
+      quantidade: saidaQtd,
+      quantidadeAnterior: prod.qtdDisponivel,
+      quantidadeAtual: novaQtdDisponivel,
+      justificativa: justificativaFormatada,
+      itens: [
+        {
+          id: atualizado.id,
+          codigo: atualizado.codigo,
+          nome: atualizado.nome,
+          classificacao: atualizado.classificacao,
+          quantidade: saidaQtd,
+          quantidadeAnterior: prod.qtdDisponivel,
+          quantidadeAtual: novaQtdDisponivel,
+          unidade: unConteudoLabel,
+          lote: atualizado.lote,
+          validade: atualizado.validade,
+        },
+      ],
+    });
+
+    setModal(null);
+    recarregarPaginaAposMudanca();
+  };
   
   // Estado para leitura de código de barras
   const [produtosLeitura, setProdutosLeitura] = useState<ProdutoLeitura[]>([]);
@@ -1002,7 +1112,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setProdutoDetalheSelecionado(prev => prev ? ({ ...prev, ...patch }) : prev);
   };
   const abrirInspecaoRecebimento = () => {
-    const base = produtosLeitura[0] || {};
+    const base: Partial<ProdutoLeitura> = produtosLeitura[0] || {};
     setInspecaoRecebimentoDraft({
       dataRecebimento:
         normalizarDataRecebimentoInput(String(base.dataRecebimento || '')) ||
@@ -1920,12 +2030,23 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         {!isUnidade && abaAtiva === 'estoque' ? (
           <div className="flex items-center gap-3">
             {canManageStock ? (
-              <button onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }} className="flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                </svg>
-                Adicionar Produto
-              </button>
+              <>
+                <button onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }} className="flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition shadow-sm">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                  </svg>
+                  Adicionar Produto
+                </button>
+                <button
+                  onClick={() => abrirModalSaida()}
+                  className="flex items-center gap-2 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium transition shadow-sm"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                  </svg>
+                  Registrar Saída
+                </button>
+              </>
             ) : (
               <div className="px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-sm font-medium">
                 Estoque em modo somente leitura
@@ -2049,27 +2170,38 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                       />
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                      <select
-                        value={filtroClassificacao}
-                        onChange={(e) => setFiltroClassificacao(e.target.value)}
-                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
-                      >
-                        {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                      <select
-                        value={filtroGrupo}
-                        onChange={(e) => setFiltroGrupo(e.target.value)}
-                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
-                      >
-                        {opcoesFiltroGrupo.map((opcao) => (
-                          <option key={opcao.value} value={opcao.value}>
-                            {opcao.label}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="flex flex-col gap-2 w-full md:w-auto shrink-0">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-500 mb-0.5">
+                          Selecionar classificação
+                        </label>
+                        <select
+                          value={filtroClassificacao}
+                          onChange={(e) => setFiltroClassificacao(e.target.value)}
+                          className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
+                        >
+                          {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c === 'Todas' ? 'Todas as classificações' : c}</option>)}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-500 mb-0.5">
+                          Selecionar grupos
+                        </label>
+                        <select
+                          value={filtroGrupo}
+                          onChange={(e) => setFiltroGrupo(e.target.value)}
+                          className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
+                        >
+                          {opcoesFiltroGrupo.map((opcao) => (
+                            <option key={opcao.value} value={opcao.value}>
+                              {opcao.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       {filtrosAtivos && resumoTotalFiltrados && (
-                        <div className="px-3 py-2 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap">
+                        <div className="px-3 py-1.5 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap text-center">
                           Total: {resumoTotalFiltrados}
                         </div>
                       )}
@@ -2696,18 +2828,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <div className="flex flex-col gap-2 w-full md:w-auto shrink-0">
                 <select
                   value={filtroClassificacao}
                   onChange={(e) => setFiltroClassificacao(e.target.value)}
-                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
+                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
                 >
                   {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <select
                   value={filtroGrupo}
                   onChange={(e) => setFiltroGrupo(e.target.value)}
-                  className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
+                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
                 >
                   {opcoesFiltroGrupo.map((opcao) => (
                     <option key={opcao.value} value={opcao.value}>
@@ -2716,7 +2848,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   ))}
                 </select>
                 {filtrosAtivos && resumoTotalFiltrados && (
-                  <div className="px-3 py-2 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap">
+                  <div className="px-3 py-1.5 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap text-center">
                     Total: {resumoTotalFiltrados}
                   </div>
                 )}
@@ -2912,6 +3044,507 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           </div>
         </div>
       )}
+
+      {/* Modal Interativo de Saída de Estoque */}
+      {modal === 'saida' && (() => {
+        const termoBusca = saidaFiltroTexto.trim().toLowerCase();
+        const produtosFiltradosSaida = produtos
+          .filter(p => {
+            // Filtro por Grupo
+            const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
+            if (saidaFiltroGrupo !== 'Todos') {
+              if (saidaFiltroGrupo === '__sem_grupo__') {
+                if (pGrupoId) return false;
+              } else if (pGrupoId !== saidaFiltroGrupo) {
+                return false;
+              }
+            } else if (saidaGrupoTextoBusca.trim()) {
+              // Se nenhum grupo foi fixado (saidaFiltroGrupo === 'Todos') mas o usuário digitou no campo de grupo
+              const termoGrupoDigitado = saidaGrupoTextoBusca.trim().toLowerCase();
+              const grupoObj = catalogoConfig?.grupos?.find(g => g.id === pGrupoId);
+              const nomeGrupo = (grupoObj?.nome || (pGrupoId ? 'Grupo sem nome' : 'Sem grupo')).toLowerCase();
+              if (!nomeGrupo.includes(termoGrupoDigitado)) {
+                return false;
+              }
+            }
+
+            // Filtro por Texto
+            if (!termoBusca) return true;
+            const nome = (p.nome || '').toLowerCase();
+            const codigo = (p.codigo || '').toLowerCase();
+            const lote = (p.lote || '').toLowerCase();
+            const categoria = (p.categoria || '').toLowerCase();
+            return nome.includes(termoBusca) || codigo.includes(termoBusca) || lote.includes(termoBusca) || categoria.includes(termoBusca);
+          })
+          .sort((a, b) => {
+            const valA = parseValidade(a.validade);
+            const valB = parseValidade(b.validade);
+
+            if (valA && valB) return valA.getTime() - valB.getTime();
+            if (valA) return -1;
+            if (valB) return 1;
+            return a.nome.localeCompare(b.nome, 'pt-BR');
+          });
+
+        const prodSelecionado = produtos.find(p => p.id === saidaProdutoId || p.codigo === saidaProdutoId);
+        const porApres = prodSelecionado ? (Number((prodSelecionado as any)?.qtdPorApresentacao ?? (prodSelecionado.nfeDetails as any)?.qtdPorApresentacao) || 1) : 1;
+        const unConteudoRaw = prodSelecionado ? String(((prodSelecionado as any)?.unidadesPorConteudo ?? (prodSelecionado.nfeDetails as any)?.unidadesPorConteudo) || '').trim() : '';
+        const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
+        const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || prodSelecionado?.unidade || 'UN');
+
+        const totalItensDisponiveis = prodSelecionado
+          ? (porApres > 1 ? Math.round(prodSelecionado.qtdDisponivel * porApres) : prodSelecionado.qtdDisponivel)
+          : 0;
+
+        const novoTotalItens = Math.max(0, totalItensDisponiveis - saidaQtd);
+        const excedeEstoque = prodSelecionado ? saidaQtd > totalItensDisponiveis : false;
+
+        const motivosLista = [
+          { id: 'uso_interno', label: 'Uso Interno', icon: '📦', desc: 'Consumo na própria matriz' },
+          { id: 'validade', label: 'Vencimento', icon: '⏳', desc: 'Produto vencido/expirado' },
+          { id: 'avaria', label: 'Avaria / Perda', icon: '⚠️', desc: 'Danificado ou estragado' },
+          { id: 'outro', label: 'Outro', icon: '📝', desc: 'Outro motivo' },
+        ];
+
+        return (
+          <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden border border-[#E5E8F0] animate-fadeIn">
+              {/* Header do Modal */}
+              <div className="px-6 py-4 bg-[#FFF5F5] border-b border-[#FEE2E2] flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#FEE2E2] flex items-center justify-center text-[#DC2626]">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                    </svg>
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold text-gray-900">Registrar Saída / Baixa de Estoque</h2>
+                    <p className="text-xs text-gray-500">Selecione o produto, motivo e quantidade de unidades a baixar</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setModal(null)}
+                  className="w-8 h-8 rounded-lg bg-white border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Corpo do Modal */}
+              <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+                {/* Mensagem de Erro de Validação */}
+                {saidaMensagemErro && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs font-medium text-red-700">
+                    <svg className="w-4 h-4 shrink-0 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span>{saidaMensagemErro}</span>
+                  </div>
+                )}
+
+                {/* Filtro por Grupo Autocomplete Digitável */}
+                <div className="relative space-y-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    Filtrar por Grupo
+                  </label>
+                  
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+                      </svg>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Digite o nome do grupo para filtrar..."
+                      value={saidaGrupoTextoBusca}
+                      onFocus={() => setSaidaGrupoDropdownAberto(true)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSaidaGrupoTextoBusca(val);
+                        setSaidaGrupoDropdownAberto(true);
+                        if (!val.trim()) {
+                          setSaidaFiltroGrupo('Todos');
+                        }
+                      }}
+                      className="w-full pl-10 pr-9 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-xs font-semibold text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626] outline-none transition"
+                    />
+
+                    {saidaGrupoTextoBusca ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaidaGrupoTextoBusca('');
+                          setSaidaFiltroGrupo('Todos');
+                          setSaidaGrupoDropdownAberto(true);
+                        }}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                        title="Limpar filtro de grupo"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    ) : (
+                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                        </svg>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dropdown Flutuante de Grupos ao Digitar / Focar */}
+                  {saidaGrupoDropdownAberto && (() => {
+                    const termoGrupo = saidaGrupoTextoBusca.trim().toLowerCase();
+                    const opcoesFiltradas = opcoesFiltroGrupo.filter(g => g.label.toLowerCase().includes(termoGrupo));
+
+                    return (
+                      <>
+                        <div 
+                          className="fixed inset-0 z-10" 
+                          onClick={() => setSaidaGrupoDropdownAberto(false)} 
+                        />
+                        <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E5E8F0] rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto divide-y divide-gray-100">
+                          {opcoesFiltradas.length === 0 ? (
+                            <div className="p-3 text-center text-xs text-gray-500 font-medium">
+                              Nenhum grupo encontrado com "{saidaGrupoTextoBusca}"
+                            </div>
+                          ) : (
+                            opcoesFiltradas.map(g => {
+                              const isSelected = saidaFiltroGrupo === g.value;
+                              return (
+                                <button
+                                  key={g.value}
+                                  type="button"
+                                  onClick={() => {
+                                    setSaidaFiltroGrupo(g.value);
+                                    setSaidaGrupoTextoBusca(g.value === 'Todos' ? '' : g.label);
+                                    setSaidaGrupoDropdownAberto(false);
+                                    setSaidaDropdownAberto(true);
+                                  }}
+                                  className={`w-full text-left px-3.5 py-2 hover:bg-red-50/50 transition text-xs font-medium flex items-center justify-between ${
+                                    isSelected ? 'bg-red-50/80 text-[#DC2626] font-semibold' : 'text-gray-700'
+                                  }`}
+                                >
+                                  <span>{g.label}</span>
+                                  {isSelected && (
+                                    <svg className="w-4 h-4 text-[#DC2626]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                    </svg>
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Seleção do Produto Autocomplete com Dropdown Interativo */}
+                <div className="relative space-y-1.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    Produto em Estoque
+                  </label>
+                  
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                      </svg>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Digite o nome, código ou lote para pesquisar produto..."
+                      value={saidaFiltroTexto}
+                      onFocus={() => setSaidaDropdownAberto(true)}
+                      onChange={(e) => {
+                        setSaidaFiltroTexto(e.target.value);
+                        setSaidaDropdownAberto(true);
+                      }}
+                      className="w-full pl-10 pr-9 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm font-medium text-gray-900 placeholder-gray-400 focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626] outline-none transition"
+                    />
+
+                    {saidaFiltroTexto ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaidaFiltroTexto('');
+                          setSaidaDropdownAberto(true);
+                        }}
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                        title="Limpar pesquisa"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    ) : (
+                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                        </svg>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dropdown Flutuante ao Digitar / Focar */}
+                  {saidaDropdownAberto && (
+                    <>
+                      {/* Overlay para fechar ao clicar fora */}
+                      <div 
+                        className="fixed inset-0 z-10" 
+                        onClick={() => setSaidaDropdownAberto(false)} 
+                      />
+                      
+                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E5E8F0] rounded-xl shadow-xl z-20 max-h-60 overflow-y-auto divide-y divide-gray-100">
+                        {produtosFiltradosSaida.length === 0 ? (
+                          <div className="p-3.5 text-center text-xs text-gray-500 font-medium">
+                            Nenhum produto encontrado
+                          </div>
+                        ) : (
+                          produtosFiltradosSaida.map(p => {
+                            const pApres = Number(((p as any)?.qtdPorApresentacao) ?? ((p.nfeDetails as any)?.qtdPorApresentacao)) || 1;
+                            const pUnRaw = String((((p as any)?.unidadesPorConteudo) ?? ((p.nfeDetails as any)?.unidadesPorConteudo)) || '').trim();
+                            const pUnNorm = normalizarUnidadeConteudo(pUnRaw);
+                            const pUnLabel = pUnNorm === 'ML' ? 'mL' : (pUnNorm || pUnRaw || p.unidade || 'UN');
+                            const pTotalItens = pApres > 1 ? Math.round(p.qtdDisponivel * pApres) : p.qtdDisponivel;
+                            const isSelected = p.id === saidaProdutoId;
+
+                            // Formatação visual da validade
+                            const dataVenc = parseValidade(p.validade);
+                            const diffDias = dataVenc ? Math.ceil((dataVenc.getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : null;
+
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setSaidaProdutoId(p.id);
+                                  setSaidaFiltroTexto(p.nome);
+                                  setSaidaMensagemErro('');
+                                  setSaidaDropdownAberto(false);
+                                }}
+                                className={`w-full text-left p-3 hover:bg-red-50/50 transition flex items-center justify-between group ${
+                                  isSelected ? 'bg-red-50/80' : ''
+                                }`}
+                              >
+                                <div>
+                                  <p className="text-xs font-semibold text-gray-900 group-hover:text-[#DC2626] transition">
+                                    {p.nome}
+                                  </p>
+                                  <p className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5">
+                                    <span>Código: <span className="font-mono text-gray-700">{p.codigo || 'S/C'}</span></span>
+                                    {p.lote ? <span>• Lote: {p.lote}</span> : null}
+                                  </p>
+                                  {p.validade && (
+                                    <span className={`inline-flex items-center text-[10px] font-semibold mt-1 px-1.5 py-0.5 rounded ${
+                                      diffDias !== null && diffDias < 0
+                                        ? 'bg-red-100 text-red-700'
+                                        : diffDias !== null && diffDias < 90
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-gray-100 text-gray-600'
+                                    }`}>
+                                      Val: {p.validade} {diffDias !== null ? (diffDias < 0 ? '(Vencido)' : `(${diffDias} dias)`) : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-right shrink-0 ml-2">
+                                  <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-gray-700 group-hover:bg-red-100 group-hover:text-[#DC2626]">
+                                    {pTotalItens} {pUnLabel}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Detalhes do Produto Selecionado */}
+                {prodSelecionado && (
+                  <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-semibold text-gray-900">{prodSelecionado.nome}</p>
+                      <p className="text-gray-500 mt-0.5">
+                        Código: <span className="font-mono text-gray-700">{prodSelecionado.codigo || '-'}</span>
+                        {prodSelecionado.lote ? ` • Lote: ${prodSelecionado.lote}` : ''}
+                        {prodSelecionado.validade ? ` • Val: ${prodSelecionado.validade}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                        Total: {totalItensDisponiveis} {unConteudoLabel}
+                      </span>
+                      {porApres > 1 && (
+                        <p className="text-[10px] text-gray-500 mt-1">
+                          {prodSelecionado.qtdDisponivel} {prodSelecionado.unidade} × {porApres} {unConteudoLabel}/cada
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Motivo da Saída */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
+                    Motivo da Saída
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {motivosLista.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSaidaMotivo(m.id as any)}
+                        className={`p-2.5 text-left rounded-xl border text-xs font-medium transition flex flex-col justify-between gap-1 ${
+                          saidaMotivo === m.id
+                            ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B] shadow-sm'
+                            : 'bg-white border-[#E5E8F0] text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="text-base">{m.icon}</span>
+                        <span className="font-semibold">{m.label}</span>
+                        <span className="text-[10px] text-gray-500 leading-tight">{m.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quantidade a Dar Saída */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                      Quantidade a Baixar ({unConteudoLabel})
+                    </label>
+                    {prodSelecionado && (
+                      <span className="text-xs font-medium text-gray-500">
+                        Total Disponível: <strong className="text-gray-900">{totalItensDisponiveis}</strong> {unConteudoLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={totalItensDisponiveis > 0 ? totalItensDisponiveis : 1}
+                      value={saidaQtd}
+                      onChange={(e) => setSaidaQtd(Math.max(1, parseInt(e.target.value) || 0))}
+                      className={`flex-1 px-3.5 py-2.5 bg-[#F5F7FB] border rounded-xl text-base font-semibold text-gray-900 outline-none transition ${
+                        excedeEstoque ? 'border-red-500 bg-red-50 text-red-900' : 'border-[#E5E8F0] focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626]'
+                      }`}
+                    />
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSaidaQtd(prev => prev + 1)}
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition"
+                      >
+                        +1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSaidaQtd(prev => prev + 5)}
+                        className="px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition"
+                      >
+                        +5
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSaidaQtd(totalItensDisponiveis > 0 ? totalItensDisponiveis : 1)}
+                        className="px-3 py-2 bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-lg text-xs font-semibold hover:bg-red-200 transition"
+                      >
+                        Máx ({totalItensDisponiveis})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card de Resumo de Saldo Restante */}
+                {prodSelecionado && (
+                  <div className={`p-4 rounded-xl border flex items-center justify-around text-center transition ${
+                    excedeEstoque ? 'bg-red-50 border-red-200 text-red-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  }`}>
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">Estoque Total</p>
+                      <p className="text-base font-bold text-gray-800">{totalItensDisponiveis} <span className="text-xs font-normal">{unConteudoLabel}</span></p>
+                    </div>
+                    <div className="text-gray-400 font-bold text-lg">➔</div>
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-red-600">Saída</p>
+                      <p className="text-base font-bold text-red-700">-{saidaQtd} <span className="text-xs font-normal">{unConteudoLabel}</span></p>
+                    </div>
+                    <div className="text-gray-400 font-bold text-lg">➔</div>
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-emerald-600">Novo Saldo</p>
+                      <p className={`text-base font-bold ${excedeEstoque ? 'text-red-700' : 'text-emerald-700'}`}>
+                        {novoTotalItens} <span className="text-xs font-normal">{unConteudoLabel}</span>
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Observação / Justificativa */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1.5">
+                    {saidaMotivo === 'outro' ? (
+                      <span>
+                        Observação / Justificativa <span className="text-red-500 font-bold">* (Obrigatório)</span>
+                      </span>
+                    ) : (
+                      'Observação / Nº Requisição (Opcional)'
+                    )}
+                  </label>
+                  <textarea
+                    value={saidaObservacao}
+                    onChange={(e) => {
+                      setSaidaObservacao(e.target.value);
+                      if (saidaMensagemErro) setSaidaMensagemErro('');
+                    }}
+                    placeholder={saidaMotivo === 'outro' ? "Descreva detalhadamente o motivo da saída..." : "Ex: Solicitado pela Dra. Maria, requisição Nº 4092..."}
+                    rows={2}
+                    className={`w-full px-3.5 py-2 bg-[#F5F7FB] border rounded-xl text-xs font-medium text-gray-900 outline-none resize-none transition ${
+                      saidaMotivo === 'outro' && !saidaObservacao.trim()
+                        ? 'border-amber-300 focus:ring-2 focus:ring-amber-400'
+                        : 'border-[#E5E8F0] focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626]'
+                    }`}
+                  />
+                </div>
+
+                {/* Botões de Ação */}
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModal(null)}
+                    className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-100 transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={salvarSaidaEstoque}
+                    disabled={!saidaProdutoId || excedeEstoque || (saidaMotivo === 'outro' && !saidaObservacao.trim())}
+                    className="flex-1 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white rounded-xl text-sm font-medium transition shadow-md flex items-center justify-center gap-2"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                    </svg>
+                    Confirmar Saída
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal Detalhes */}
       {modal === 'detalhe' && produtoSelecionado && (() => {
@@ -3225,7 +3858,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           ...(typeof calcularTotalItemConsolidado !== 'undefined' ? { calcularTotalItemConsolidado } : {}),
           ...(typeof calcularTotalPorApresentacao !== 'undefined' ? { calcularTotalPorApresentacao } : {}),
           ...(typeof canManageStock !== 'undefined' ? { canManageStock } : {}),
-          ...(typeof classificacao !== 'undefined' ? { classificacao } : {}),
+          ...(typeof novaClassificacao !== 'undefined' ? { novaClassificacao } : {}),
           ...(typeof conferenciaPedidoSelecionado !== 'undefined' ? { conferenciaPedidoSelecionado } : {}),
           ...(typeof emitenteAtual !== 'undefined' ? { emitenteAtual } : {}),
           ...(typeof errosManual !== 'undefined' ? { errosManual } : {}),
@@ -3234,12 +3867,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           ...(typeof finalizarEntrada !== 'undefined' ? { finalizarEntrada } : {}),
           ...(typeof formManual !== 'undefined' ? { formManual } : {}),
           ...(typeof formatarValidadeInput !== 'undefined' ? { formatarValidadeInput } : {}),
-          ...(typeof grupoId !== 'undefined' ? { grupoId } : {}),
           ...(typeof gruposPersonalizadosDisponiveis !== 'undefined' ? { gruposPersonalizadosDisponiveis } : {}),
           ...(typeof handleProdutoEncontrado !== 'undefined' ? { handleProdutoEncontrado } : {}),
           ...(typeof handleVariosProdutosEncontrados !== 'undefined' ? { handleVariosProdutosEncontrados } : {}),
-          ...(typeof id !== 'undefined' ? { id } : {}),
-          ...(typeof idx !== 'undefined' ? { idx } : {}),
           ...(typeof itensComGrupoSemClassificacao !== 'undefined' ? { itensComGrupoSemClassificacao } : {}),
           ...(typeof itensMovimentoInvalidos !== 'undefined' ? { itensMovimentoInvalidos } : {}),
           ...(typeof labelApresentacao !== 'undefined' ? { labelApresentacao } : {}),
@@ -3249,12 +3879,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           ...(typeof pedidoRecebimentoSelecionado !== 'undefined' ? { pedidoRecebimentoSelecionado } : {}),
           ...(typeof pedidoRecebimentoSelecionadoId !== 'undefined' ? { pedidoRecebimentoSelecionadoId } : {}),
           ...(typeof pedidosRecebimentoDisponiveis !== 'undefined' ? { pedidosRecebimentoDisponiveis } : {}),
-          ...(typeof prod !== 'undefined' ? { prod } : {}),
-          ...(typeof produto !== 'undefined' ? { produto } : {}),
           ...(typeof produtos !== 'undefined' ? { produtos } : {}),
           ...(typeof produtosLeitura !== 'undefined' ? { produtosLeitura } : {}),
           ...(typeof removerProdutoLeitura !== 'undefined' ? { removerProdutoLeitura } : {}),
-          ...(typeof rest !== 'undefined' ? { rest } : {}),
           ...(typeof setErrosManual !== 'undefined' ? { setErrosManual } : {}),
           ...(typeof setEtapaModalAdicionarProduto !== 'undefined' ? { setEtapaModalAdicionarProduto } : {}),
           ...(typeof setFormManual !== 'undefined' ? { setFormManual } : {}),
@@ -3262,11 +3889,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           ...(typeof setMostrarFormManual !== 'undefined' ? { setMostrarFormManual } : {}),
           ...(typeof setPedidoRecebimentoSelecionadoId !== 'undefined' ? { setPedidoRecebimentoSelecionadoId } : {}),
           ...(typeof setProdutosLeitura !== 'undefined' ? { setProdutosLeitura } : {}),
-          ...(typeof target !== 'undefined' ? { target } : {}),
           ...(typeof totalItensMovimento !== 'undefined' ? { totalItensMovimento } : {}),
           ...(typeof trocarAba !== 'undefined' ? { trocarAba } : {}),
-          ...(typeof type !== 'undefined' ? { type } : {}),
-          ...(typeof valorUnitario !== 'undefined' ? { valorUnitario } : {}),
           ...(typeof tabelaRecolhida !== 'undefined' ? { tabelaRecolhida } : {}),
           ...(typeof setTabelaRecolhida !== 'undefined' ? { setTabelaRecolhida } : {}),
           ...(typeof pedidosRecebimentoPendentes !== 'undefined' ? { pedidosRecebimentoPendentes } : {}),

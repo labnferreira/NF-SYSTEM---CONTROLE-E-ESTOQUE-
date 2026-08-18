@@ -921,7 +921,7 @@ export default function CotacaoFinal() {
     if (!fornecedorSelecionadoId && fornecedoresDisponiveis.length === 1) {
       const unico = fornecedoresDisponiveis[0];
       setFornecedorSelecionadoId(unico.id);
-      setFornecedorSelecionadoNome(String(unico.nome || unico.razaoSocial || ''));
+      setFornecedorSelecionadoNome(String(unico.nome || ''));
     }
   }, [cotacaoVinculadaId, fornecedorSelecionadoId, fornecedoresDisponiveis]);
 
@@ -931,7 +931,7 @@ export default function CotacaoFinal() {
       return;
     }
     const f = fornecedoresDisponiveis.find((x) => x.id === fornecedorSelecionadoId) || null;
-    setFornecedorSelecionadoNome(String(f?.nome || f?.razaoSocial || ''));
+    setFornecedorSelecionadoNome(String(f?.nome || ''));
   }, [fornecedorSelecionadoId, fornecedoresDisponiveis]);
 
   useEffect(() => {
@@ -1742,9 +1742,22 @@ export default function CotacaoFinal() {
         }
       }
 
+      const slotAtual = orcamentos.find((s) => s.slotId === slotProcessamentoId);
+      const fornecedorDoSlot =
+        fornecedoresDisponiveis.find(
+          (f) =>
+            (slotAtual?.fornecedorId && f.id === slotAtual.fornecedorId) ||
+            (Boolean(f.nome) && Boolean(slotAtual?.fornecedorNome) && f.nome.toLowerCase() === slotAtual.fornecedorNome.toLowerCase()),
+        ) || null;
+      const layoutFornecedor = fornecedorDoSlot?.layoutPdfConfig || null;
+
       const parseadosDireto = linhasParaParsear.map((linha) => ({
         linha,
-        item: parsearLinhaEditavelParaItem(linha, mapaReferenciaPorLinha.get(linha.id) || null),
+        item: parsearLinhaEditavelParaItem(
+          linha,
+          mapaReferenciaPorLinha.get(linha.id) || null,
+          layoutFornecedor,
+        ),
       }));
 
       const agrupamento = agruparPorProdutoReferenciaCotacao(
@@ -2124,7 +2137,7 @@ export default function CotacaoFinal() {
                 </option>
                 {fornecedoresDisponiveis.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {String(f.nome || f.razaoSocial || f.id)}
+                    {String(f.nome || f.id)}
                   </option>
                 ))}
               </select>

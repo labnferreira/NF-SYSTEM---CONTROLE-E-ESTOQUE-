@@ -4,6 +4,7 @@ import { gerarPdfCotacaoFinalSelecionada } from './cotacaoFinalPdfGerador';
 const itemSelecionado = {
   id: 'item-1',
   nomeProduto: 'Seringa descartavel 10ml',
+  grupo: 'Geral',
   fabricante: 'Fornecedor A',
   quantidade: '12',
   unidade: 'UN',

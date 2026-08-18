@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { getSession, UserRole } from '../utils/session';
 import { hasModuleAccess } from '../utils/accessControl';
@@ -7,7 +8,7 @@ type Props = {
   enforceUnidadeSlug?: boolean;
   moduleKey?: string;
   action?: 'read' | 'write' | 'delete';
-  children: JSX.Element;
+  children: ReactElement;
 };
 
 export default function RequireRole({ allow, enforceUnidadeSlug, moduleKey, action = 'read', children }: Props) {

@@ -10,10 +10,18 @@ import { normalizarTexto } from '../../utils/textos';
 const STOP_WORDS = new Set([
   'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'para', 'por', 'com', 'sem',
   'a', 'o', 'as', 'os', 'um', 'uma', 'na', 'no', 'nas', 'nos', 'ao', 'aos',
-  'ate', 'ateh', 'ate´', 'nº', 'n', 'ref', 'item', 'cod', 'codigo',
+  'ate', 'ateh', 'ate´', 'nº', 'n', 'ref', 'item', 'cod', 'codigo', 'código',
   'qtde', 'qtd', 'total', 'vl', 'valor', 'unit', 'unidade', 'desc',
-  'desconto', 'obs', 'observacao', 'produto', 'oferta', 'cotacao',
-  'pedido', 'requisicao', 'solicitacao', 'compras', 'geral', 'outros',
+  'desconto', 'obs', 'observacao', 'observações', 'produto', 'produtos',
+  'oferta', 'cotacao', 'cotação', 'pedido', 'requisicao', 'requisição',
+  'solicitacao', 'solicitação', 'compras', 'geral', 'outros', 'tabela',
+  'proposta', 'comercial', 'cliente', 'vendedor', 'representante',
+  'condicoes', 'condições', 'pagamento', 'frete', 'entrega', 'prazo',
+  'contato', 'telefone', 'email', 'site', 'cnpj', 'cpf', 'dados',
+  'bancarios', 'bancários', 'banco', 'agencia', 'agência', 'conta',
+  'pix', 'boleto', 'subtotal', 'liquido', 'líquido', 'bruto',
+  'impostos', 'icms', 'ipi', 'iss', 'pis', 'cofins', 'marca',
+  'fabricante', 'fornecedor', 'modelo', 'tipo', 'linha', 'embalagem',
 ]);
 
 const tokenizarTexto = (value: string): string[] =>
@@ -29,23 +37,55 @@ const tokenizarTexto = (value: string): string[] =>
 const TOKENS_DESAMBIGUACAO_IGNORADOS = new Set([
   ...Array.from(STOP_WORDS),
   'reagente',
+  'reagentes',
   'solucao',
   'solucaoes',
   'soluções',
-  'solucaoes',
+  'solução',
+  'liquido',
+  'líquido',
   'kit',
+  'kits',
   'caixa',
+  'caixas',
+  'cx',
   'frasco',
+  'frascos',
+  'fr',
   'ampola',
+  'ampolas',
+  'amp',
   'unidade',
+  'unidades',
+  'un',
+  'und',
   'ml',
+  'mls',
   'l',
   'lt',
+  'lts',
   'kg',
   'g',
+  'gr',
   'mg',
   'cm',
   'mm',
+  'pct',
+  'pacote',
+  'rolo',
+  'rl',
+  'descartavel',
+  'descartável',
+  'esteril',
+  'estéril',
+  'esterilizado',
+  'esterilizada',
+  'hospitalar',
+  'laboratorial',
+  'clinico',
+  'clínico',
+  'teste',
+  'testes',
 ]);
 
 const escapeRegex = (value: string) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -148,7 +188,7 @@ export type IntegridadeGruposRelatorio = {
 
 const LINHA_VAZIA_RXN = /^[\s\-\—\–\.]+$/;
 const LINHA_RUIDO_RXN =
-  /\b(cnpj|endereco|endereço|avenida|av\b|rua|bairro|cep|pagina|página|natal\b|rn\b|telefone|email|e-mail|centro de diagnostico|centro de diagnóstico)\b/i;
+  /\b(cnpj|endereco|endereço|avenida|av\b|rua|bairro|cep|pagina|página|natal\b|rn\b|telefone|email|e-mail|centro de diagnostico|centro de diagnóstico|dados bancarios|dados bancários|banco\s+\d+|agencia\s+\d+|chave pix|pix:\s*|proposta comercial|validade da proposta|condicoes de pagamento|condições de pagamento|prazo de entrega|frete por conta|total geral da proposta|subtotal da proposta)\b/i;
 
 const contemTrechoNormalizado = (textoNormalizado: string, termoNormalizado: string): boolean => {
   const texto = String(textoNormalizado || '').trim();
@@ -208,7 +248,7 @@ const extrairProdutosReferencia = (
     const ngramsTokens = ngramas(tokensBrutos, 2, 3);
     const textoAssinatura = [codNorm, grupo, fabricante, nomeNorm, apresentacao].filter(Boolean).join(' | ');
     const tokensDistintivos = tokenizarTextoFlex([p.nomeProduto, p.grupo, p.fabricante, p.codigo].filter(Boolean).join(' '))
-      .filter((token) => !TOKENS_DESAMBIGUACAO_IGNORADOS.has(token));
+      .filter((token) => token.length >= 2 && !TOKENS_DESAMBIGUACAO_IGNORADOS.has(token));
     produtos.push({
       id: p.id || criarId(),
       codigo: p.codigo,
@@ -230,8 +270,10 @@ const extrairProdutosReferencia = (
     });
   };
 
+  const gruposIdsSubgrupo = new Set<string>();
   if (Array.isArray(cotacaoBiblioteca.subgrupo?.grupos)) {
     for (const g of cotacaoBiblioteca.subgrupo.grupos) {
+      if (g.id) gruposIdsSubgrupo.add(String(g.id).trim());
       adiciona({
         codigo: String(g.id || ''),
         nomeProduto: String(g.nome || ''),
@@ -241,6 +283,33 @@ const extrairProdutosReferencia = (
       });
     }
   }
+
+  // Enriquece com produtos cadastrados no catálogo de estoque associados a esses grupos
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const rawConfig = localStorage.getItem('estoque-configuracoes');
+      if (rawConfig) {
+        const parsed = JSON.parse(rawConfig);
+        const itens = Array.isArray(parsed?.itens) ? parsed.itens : [];
+        for (const item of itens) {
+          const itemGrupoId = String(item.grupoId || '').trim();
+          if (gruposIdsSubgrupo.has(itemGrupoId) || !gruposIdsSubgrupo.size) {
+            const grupoNome = cotacaoBiblioteca.subgrupo?.grupos?.find((g) => g.id === itemGrupoId)?.nome || item.classificacao || '';
+            adiciona({
+              codigo: String(item.codigo || ''),
+              nomeProduto: String(item.produto || ''),
+              grupo: grupoNome,
+              fabricante: String(item.fornecedor || ''),
+              apresentacao: String(item.apresentacao || item.unidadesPorConteudo || ''),
+            });
+          }
+        }
+      }
+    } catch {
+      // fallback silencioso se não conseguir ler storage
+    }
+  }
+
   if (produtos.length === 0 && String(cotacaoBiblioteca.nome || '').trim()) {
     adiciona({
       codigo: String(cotacaoBiblioteca.id || ''),
@@ -278,12 +347,10 @@ const extrairProdutosReferencia = (
   };
 };
 
-const LIMIAR_MIN_HITS_DEFAULT = 1;
-const LIMIAR_MIN_SCORE_DEFAULT = 0.08;
-const LIMIAR_MIN_PCT_CATALOGO_DEFAULT = 0.15;
-const LIMIAR_MIN_PCT_LINHA_DEFAULT = 0.08;
-const LIMIAR_BORDERLINE_MAX_SCORE = 0.04;
-const LIMIAR_BORDERLINE_MIN_HITS = 1;
+const LIMIAR_MIN_HITS_DEFAULT = 2;
+const LIMIAR_MIN_SCORE_DEFAULT = 0.20;
+const LIMIAR_MIN_PCT_CATALOGO_DEFAULT = 0.25;
+const LIMIAR_MIN_PCT_LINHA_DEFAULT = 0.10;
 
 export const filtrarLinhasPdfPorCotacaoReferencia = (
   params: {
@@ -388,6 +455,22 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
       continue;
     }
 
+    // Linhas que contêm exclusivamente ruído de proposta/documento são descartadas de imediato
+    if (LINHA_RUIDO_RXN.test(texto)) {
+      // Só continua se contiver explicitamente nome de algum analito ou código longo
+      const temNomeForte = produtosRef.some(
+        (p) =>
+          (p.codigoNormalizado.length >= 4 && contemTrechoNormalizado(textoNormalizado, p.codigoNormalizado)) ||
+          (p.nomeNormalizado.length >= 4 && contemTrechoNormalizado(textoNormalizado, p.nomeNormalizado)),
+      );
+      if (!temNomeForte) {
+        resultado.manter = false;
+        resultado.motivoDescarte = 'Linha com termos comerciais, endereço ou dados bancários do PDF.';
+        descartadas.push(resultado);
+        continue;
+      }
+    }
+
     let melhorCorrespondecia: ProdutoCotacaoReferencia | undefined;
     let melhorScore = -1;
     let melhorMaxHits = 0;
@@ -396,6 +479,7 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
     let melhorMatch: string[] = [];
     let melhorTemMatchExato = false;
     let melhorTemMatchNgram = false;
+    let melhorTemTokenDistintivo = false;
     let melhorTemTokenExclusivo = false;
     const linhaTokensFlex = tokenizarTextoFlex(textoNormalizado);
 
@@ -412,6 +496,12 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
       if (matchNomeExato) matchTokens.push(`exact:nome:${nomeNorm}`);
       if (matchGrupoExato) matchTokens.push(`exact:grupo:${grupoNorm}`);
       if (matchCodigoExato) matchTokens.push(`exact:codigo:${codigoNorm}`);
+
+      const tokensDistintivosPresentes = prod.tokensDistintivos.filter(
+        (token) => linhaTokensFlex.includes(token) || contemTokenFlex(textoNormalizado, token),
+      );
+      const temTokenDistintivo = tokensDistintivosPresentes.length > 0;
+
       const concorrentesMesmaFamilia = prod.familiaComparavel ? (produtosPorFamilia.get(prod.familiaComparavel) || []) : [];
       const linhaTemTokenExclusivoProduto = prod.tokensExclusivos.some((token) =>
         linhaTokensFlex.includes(token) || contemTokenFlex(textoNormalizado, token),
@@ -422,33 +512,45 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
           outro.tokensExclusivos.some((token) => linhaTokensFlex.includes(token) || contemTokenFlex(textoNormalizado, token)),
       );
       if (linhaTemTokenExclusivoProduto) matchTokens.push(`exclusive:${prod.tokensExclusivos.join('|')}`);
+
       let scoreAjustado =
         rBase.score +
         (matchNomeExato ? 0.55 : 0) +
-        (matchGrupoExato ? 0.35 : 0) +
-        (matchCodigoExato ? 0.15 : 0) +
-        (linhaTemTokenExclusivoProduto ? 0.35 : 0);
+        (matchGrupoExato ? 0.40 : 0) +
+        (matchCodigoExato ? 0.35 : 0) +
+        (linhaTemTokenExclusivoProduto ? 0.35 : 0) +
+        (temTokenDistintivo ? 0.20 * tokensDistintivosPresentes.length : 0);
+
+      // Penalização forte se a linha bateu em token exclusivo de outro produto concorrente
       if (prod.tokensExclusivos.length > 0 && !linhaTemTokenExclusivoProduto && linhaTemTokenExclusivoConcorrente) {
         scoreAjustado -= 0.85;
-      } else if (prod.tokensExclusivos.length > 0 && !linhaTemTokenExclusivoProduto && !temMatchExato) {
-        scoreAjustado -= 0.18;
+      } else if (!temTokenDistintivo && !temMatchExato) {
+        // Se não bateu nenhum token distintivo nem match exato, penaliza
+        scoreAjustado -= 0.30;
       }
+
       scoreAjustado = Math.max(0, Math.min(1, scoreAjustado));
       const hitsAjustados =
-        rBase.hits + (matchNomeExato ? 3 : 0) + (matchGrupoExato ? 2 : 0) + (matchCodigoExato ? 1 : 0) + (linhaTemTokenExclusivoProduto ? 2 : 0);
+        rBase.hits +
+        (matchNomeExato ? 3 : 0) +
+        (matchGrupoExato ? 2 : 0) +
+        (matchCodigoExato ? 2 : 0) +
+        (linhaTemTokenExclusivoProduto ? 2 : 0);
+
       const pctCatalogoAjustado = Math.min(
         1,
-        Math.max(rBase.pctCatalogo, matchNomeExato ? 0.95 : 0, matchGrupoExato ? 0.7 : 0, matchCodigoExato ? 0.25 : 0),
+        Math.max(rBase.pctCatalogo, matchNomeExato ? 0.95 : 0, matchGrupoExato ? 0.75 : 0, matchCodigoExato ? 0.50 : 0),
       );
       const pctLinhaAjustado = Math.min(
         1,
-        Math.max(rBase.pctLinha, matchNomeExato ? 0.2 : 0, matchGrupoExato ? 0.14 : 0, matchCodigoExato ? 0.08 : 0),
+        Math.max(rBase.pctLinha, matchNomeExato ? 0.25 : 0, matchGrupoExato ? 0.20 : 0, matchCodigoExato ? 0.15 : 0),
       );
       const temMatchNgram = matchTokens.some((m) => m.startsWith('ng:'));
       const melhorAtualPontuaExclusivo = Number(melhorTemTokenExclusivo);
       const candidatoPontuaExclusivo = Number(linhaTemTokenExclusivoProduto);
       const melhorAtualPontuaExato = Number(melhorTemMatchExato);
       const candidatoPontuaExato = Number(temMatchExato);
+
       if (
         scoreAjustado > melhorScore ||
         (scoreAjustado === melhorScore && hitsAjustados > melhorMaxHits) ||
@@ -463,6 +565,7 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
         melhorMatch = matchTokens;
         melhorTemMatchExato = temMatchExato;
         melhorTemMatchNgram = temMatchNgram;
+        melhorTemTokenDistintivo = temTokenDistintivo;
         melhorTemTokenExclusivo = linhaTemTokenExclusivoProduto;
       }
     }
@@ -473,21 +576,30 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
     resultado.pctCatalogo = melhorPctCatalogo;
     resultado.pctLinha = melhorPctLinha;
     resultado.matchTokens = melhorMatch;
-    resultado.correspondeProduto = melhorCorrespondecia;
+
+    // Só associa diretamente o produto de referência se houver confiança genuína
+    const confiavelParaAssociacao =
+      melhorTemMatchExato ||
+      melhorTemTokenExclusivo ||
+      (melhorTemTokenDistintivo && melhorScore >= 0.22) ||
+      melhorScore >= 0.35;
+
+    if (confiavelParaAssociacao && melhorCorrespondecia) {
+      resultado.correspondeProduto = melhorCorrespondecia;
+    }
 
     const passouHits = melhorMaxHits >= limiarMinimoHits;
     const passouScore = melhorScore >= limiarMinimoScore;
     const passouPctCat = melhorPctCatalogo >= limiarMinimoPctCatalogo;
     const passouPctLinha = melhorPctLinha >= limiarMinimoPctLinha;
-    const linhaPareceRuido =
-      LINHA_RUIDO_RXN.test(texto) &&
-      !melhorTemMatchExato &&
-      !melhorTemMatchNgram;
-    const matchFracoSemAssinatura =
-      !melhorTemMatchExato &&
-      !melhorTemMatchNgram &&
-      melhorMaxHits < 2;
-    const passou = !linhaPareceRuido && !matchFracoSemAssinatura && ((passouHits && passouScore) || passouPctCat || passouPctLinha);
+
+    const temAderenciaReal =
+      melhorTemMatchExato ||
+      melhorTemMatchNgram ||
+      melhorTemTokenExclusivo ||
+      (melhorTemTokenDistintivo && (passouScore || passouHits || passouPctLinha));
+
+    const passou = temAderenciaReal && ((passouHits && passouScore) || passouPctCat || passouPctLinha);
 
     if (passou) {
       resultado.manter = true;
@@ -495,35 +607,18 @@ export const filtrarLinhasPdfPorCotacaoReferencia = (
       continue;
     }
 
-    const eBorderline =
-      !linhaPareceRuido &&
-      !matchFracoSemAssinatura &&
-      melhorMaxHits >= LIMIAR_BORDERLINE_MIN_HITS &&
-      (melhorScore >= LIMIAR_BORDERLINE_MAX_SCORE || passouPctLinha);
-
-    if (eBorderline) {
-      resultado.manter = true;
-      (resultado as any).eBorderline = true;
-      mantidas.push(resultado);
-      continue;
-    }
-
     resultado.manter = false;
     const motivos: string[] = [];
-    if (!passouHits) motivos.push(`${melhorMaxHits} palavra(s) coincidente(s) (mínimo ${limiarMinimoHits})`);
-    if (!passouScore && !passouPctCat && !passouPctLinha) {
-      motivos.push(`score ${(melhorScore * 100).toFixed(0)}% (mínimo ${(limiarMinimoScore * 100).toFixed(0)}%)`);
-    }
-    if (!passouPctCat && !passouPctLinha && passouHits) {
-      motivos.push(`cobertura cotação ${(melhorPctCatalogo * 100).toFixed(0)}%, linha ${(melhorPctLinha * 100).toFixed(0)}%`);
-    }
+    if (!temAderenciaReal) motivos.push('sem nome de produto ou analito correspondente à cotação');
+    else if (!passouHits) motivos.push(`${melhorMaxHits} palavra(s) coincidente(s) (mínimo ${limiarMinimoHits})`);
+    else if (!passouScore) motivos.push(`score ${(melhorScore * 100).toFixed(0)}% (mínimo ${(limiarMinimoScore * 100).toFixed(0)}%)`);
     resultado.motivoDescarte =
       'Não corresponde à cotação: ' +
       (motivos.length > 0 ? motivos.join('; ') : 'sem correspondência significativa.');
     descartadas.push(resultado);
   }
 
-  const borderlineMantidas = mantidas.filter((m) => (m as any).eBorderline).length;
+  const borderlineMantidas = 0;
   const integridadeGrupos = ((): IntegridadeGruposRelatorio | null => {
     if (!produtosRef || produtosRef.length === 0) return null;
     const gruposEsperados = new Map<string, string>();
