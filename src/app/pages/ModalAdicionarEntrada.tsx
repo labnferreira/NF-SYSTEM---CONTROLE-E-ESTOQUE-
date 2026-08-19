@@ -201,17 +201,7 @@ export default function ModalAdicionarEntrada(vars: any) {
       default: return false;
     }
   }
-  const gruposDisponiveisParaSelecao = (() => {
-    const todos = Array.isArray(gruposPersonalizadosDisponiveis) ? gruposPersonalizadosDisponiveis : [];
-    if (!pedidoRecebimentoSelecionadoId) return todos;
-    const pedidos = Array.isArray(pedidosRecebimentoPendentes) ? pedidosRecebimentoPendentes : [];
-    const pedido = pedidos.find(p => p && p.id === pedidoRecebimentoSelecionadoId);
-    if (!pedido || !pedido.itensEsperados || pedido.itensEsperados.length === 0) return todos;
-    const normalizar = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    const nomes = new Set(pedido.itensEsperados.filter(Boolean).map(it => normalizar(it.grupo)).filter(Boolean));
-    if (nomes.size === 0) return todos;
-    return todos.filter(g => nomes.has(normalizar(g && g.nome)));
-  })();
+  const gruposDisponiveisParaSelecao = Array.isArray(gruposPersonalizadosDisponiveis) ? gruposPersonalizadosDisponiveis : [];
 
   const [termoBuscaGrupoManual, setTermoBuscaGrupoManual] = useState('');
   const [dropdownGrupoManualAberto, setDropdownGrupoManualAberto] = useState(false);

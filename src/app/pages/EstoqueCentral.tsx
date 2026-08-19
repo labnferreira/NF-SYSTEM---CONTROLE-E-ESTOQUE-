@@ -840,59 +840,85 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       return;
     }
 
-    if (
-      gruposPersonalizadosDisponiveis.some(
-        (grupo) => String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
-      )
-    ) {
-      setErroNovoGrupo('Já existe um grupo com esse nome.');
-      return;
-    }
-
-    if (
-      classificacao &&
-      !classificacoesDisponiveis.some((item) => item.trim().toLowerCase() === classificacao.toLowerCase())
-    ) {
-      setErroNovoGrupo('Selecione uma classificação válida para vincular ao grupo.');
-      return;
-    }
-
     try {
       setErroNovoGrupo(null);
-      const gruposAtualizados = [
-        ...(catalogoConfig?.grupos || []),
-        {
-          ...novoGrupoDraft,
+      const dataAtual = await listarConfiguracoesEstoque();
+      const itensPersistidos = dataAtual.configuracao?.itens || catalogoConfig?.itens || [];
+      const gruposPersistidos = dataAtual.configuracao?.grupos || catalogoConfig?.grupos || [];
+      const classificacoesPersistidas = dataAtual.configuracao?.classificacoes || catalogoConfig?.classificacoes || [];
+
+      const normalizarNomeGrupo = (txt: string) =>
+        String(txt || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+      const indexExistente = gruposPersistidos.findIndex(
+        (g) => (g.id && g.id === novoGrupoDraft.id) || normalizarNomeGrupo(g.nome) === normalizarNomeGrupo(nome),
+      );
+
+      let grupoSalvoId = novoGrupoDraft.id || crypto.randomUUID();
+      let gruposAtualizados: EstoqueGrupo[];
+
+      if (indexExistente >= 0) {
+        grupoSalvoId = gruposPersistidos[indexExistente].id || grupoSalvoId;
+        gruposAtualizados = [...gruposPersistidos];
+        gruposAtualizados[indexExistente] = {
+          ...gruposAtualizados[indexExistente],
+          id: grupoSalvoId,
           nome,
           descricao,
           classificacao: classificacao || undefined,
           estoqueMinimo,
-        },
-      ];
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        gruposAtualizados = [
+          ...gruposPersistidos,
+          {
+            ...novoGrupoDraft,
+            id: grupoSalvoId,
+            nome,
+            descricao,
+            classificacao: classificacao || undefined,
+            estoqueMinimo,
+            updatedAt: new Date().toISOString(),
+          },
+        ];
+      }
+
       const classificacoesAtualizadas = Array.from(
         new Set(
-          [...(catalogoConfig?.classificacoes || []), ...classificacoesDisponiveis]
+          [
+            ...classificacoesPersistidas,
+            ...classificacoesDisponiveis,
+            ...gruposAtualizados.map((g) => g.classificacao).filter(Boolean),
+            ...(classificacao ? [classificacao] : []),
+          ]
             .map((item) => String(item || '').trim())
             .filter(Boolean),
         ),
-      );
+      ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
       const data = await salvarConfiguracoesEstoque(
-        catalogoConfig?.itens || [],
+        itensPersistidos,
         gruposAtualizados,
         classificacoesAtualizadas,
       );
       const configuracaoAtualizada = data.configuracao || null;
       const grupoCriado =
         configuracaoAtualizada?.grupos?.find(
-          (grupo) => String(grupo.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+          (grupo) => grupo.id === grupoSalvoId || normalizarNomeGrupo(grupo.nome) === normalizarNomeGrupo(nome),
         ) || null;
+
       setCatalogoConfig(configuracaoAtualizada);
       setCanManageStock(Boolean(data.permissions?.canManageStock));
-      setFormManual((prev) => ({
-        ...prev,
-        grupoId: grupoCriado?.id || prev.grupoId,
-        classificacao: String(grupoCriado?.classificacao || classificacao || ''),
-      }));
+
+      if (grupoCriado) {
+        setFormManual((prev) => ({
+          ...prev,
+          grupoId: grupoCriado.id,
+          classificacao: String(grupoCriado.classificacao || classificacao || ''),
+        }));
+      }
+
       fecharCriacaoGrupo();
     } catch (err) {
       setErroNovoGrupo(err instanceof Error ? err.message : 'Não foi possível criar o grupo agora.');
@@ -906,23 +932,24 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       return;
     }
 
-    if (classificacoesDisponiveis.some((item) => item.trim().toLowerCase() === nome.toLowerCase())) {
-      setErroNovaClassificacao('Já existe uma classificação com esse nome.');
-      return;
-    }
-
     try {
       setErroNovaClassificacao(null);
+      const dataAtual = await listarConfiguracoesEstoque();
+      const itensPersistidos = dataAtual.configuracao?.itens || catalogoConfig?.itens || [];
+      const gruposPersistidos = dataAtual.configuracao?.grupos || catalogoConfig?.grupos || [];
+      const classificacoesPersistidas = dataAtual.configuracao?.classificacoes || catalogoConfig?.classificacoes || [];
+
       const classificacoesAtualizadas = Array.from(
         new Set(
-          [...(catalogoConfig?.classificacoes || []), ...classificacoesDisponiveis, nome]
+          [...classificacoesPersistidas, ...classificacoesDisponiveis, nome]
             .map((item) => String(item || '').trim())
             .filter(Boolean),
         ),
       ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
       const data = await salvarConfiguracoesEstoque(
-        catalogoConfig?.itens || [],
-        catalogoConfig?.grupos || [],
+        itensPersistidos,
+        gruposPersistidos,
         classificacoesAtualizadas,
       );
       setCatalogoConfig(data.configuracao || null);
