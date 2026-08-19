@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Tooltip, TooltipContent, TooltipTrigger,
 } from '../components/ui/tooltip';
@@ -212,6 +212,78 @@ export default function ModalAdicionarEntrada(vars: any) {
     if (nomes.size === 0) return todos;
     return todos.filter(g => nomes.has(normalizar(g && g.nome)));
   })();
+
+  const [termoBuscaGrupoManual, setTermoBuscaGrupoManual] = useState('');
+  const [dropdownGrupoManualAberto, setDropdownGrupoManualAberto] = useState(false);
+  const grupoComboboxRef = useRef<HTMLDivElement | null>(null);
+
+  const grupoSelecionadoAtual = useMemo(() => {
+    const grupos = Array.isArray(gruposPersonalizadosDisponiveis) ? gruposPersonalizadosDisponiveis : [];
+    return grupos.find((g: any) => String(g?.id || '') === String(formManual?.grupoId || '')) || null;
+  }, [gruposPersonalizadosDisponiveis, formManual?.grupoId]);
+
+  useEffect(() => {
+    if (!dropdownGrupoManualAberto) {
+      if (grupoSelecionadoAtual) {
+        setTermoBuscaGrupoManual(grupoSelecionadoAtual.nome || '');
+      } else if (!formManual?.grupoId) {
+        setTermoBuscaGrupoManual('');
+      }
+    }
+  }, [formManual?.grupoId, grupoSelecionadoAtual, dropdownGrupoManualAberto]);
+
+  useEffect(() => {
+    const handleClickFora = (event: MouseEvent) => {
+      if (grupoComboboxRef.current && !grupoComboboxRef.current.contains(event.target as Node)) {
+        setDropdownGrupoManualAberto(false);
+        if (grupoSelecionadoAtual) {
+          setTermoBuscaGrupoManual(grupoSelecionadoAtual.nome || '');
+        } else {
+          setTermoBuscaGrupoManual('');
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleClickFora);
+    return () => document.removeEventListener('mousedown', handleClickFora);
+  }, [grupoSelecionadoAtual]);
+
+  const normalizarBuscaTexto = (texto: string) =>
+    String(texto || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const gruposFiltradosPorBusca = useMemo(() => {
+    const termo = normalizarBuscaTexto(termoBuscaGrupoManual);
+    if (!termo) return gruposDisponiveisParaSelecao;
+    return gruposDisponiveisParaSelecao.filter((g: any) => {
+      const nomeNorm = normalizarBuscaTexto(g?.nome);
+      const classifNorm = normalizarBuscaTexto(g?.classificacao);
+      const descNorm = normalizarBuscaTexto(g?.descricao);
+      return nomeNorm.includes(termo) || classifNorm.includes(termo) || descNorm.includes(termo);
+    });
+  }, [gruposDisponiveisParaSelecao, termoBuscaGrupoManual]);
+
+  const selecionarGrupoManual = (grupoId: string) => {
+    setFormManual?.((prev: any) => ({ ...prev, grupoId }));
+    if (typeof atualizarGrupoFormManual === 'function') {
+      atualizarGrupoFormManual(grupoId);
+    }
+    const grp = gruposDisponiveisParaSelecao.find((g: any) => String(g?.id || '') === String(grupoId));
+    setTermoBuscaGrupoManual(grp ? grp.nome : '');
+    setDropdownGrupoManualAberto(false);
+  };
+
+  const limparGrupoManual = () => {
+    setFormManual?.((prev: any) => ({ ...prev, grupoId: '', classificacao: '' }));
+    if (typeof atualizarGrupoFormManual === 'function') {
+      atualizarGrupoFormManual('');
+    }
+    setTermoBuscaGrupoManual('');
+    setDropdownGrupoManualAberto(false);
+  };
+
   const formatarMoedaBRL = (valor: number | null | undefined | string): string => {
     const num = typeof valor === 'string' ? parseFloat(String(valor || '').replace(/\D/g, '')) / 100 : Number(valor || 0);
     if (!Number.isFinite(num) || isNaN(num)) return 'R$ 0,00';
@@ -675,41 +747,172 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1.5">
-                                    Grupo
-                                    <button
-                                      type="button"
-                                      onClick={abrirCriacaoGrupo}
-                                      className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[11px] font-semibold text-[#3558C8] hover:bg-[#EEF2FF] transition"
-                                      title="Criar grupo"
-                                    >+</button>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center justify-between">
+                                    <span className="flex items-center gap-1.5">
+                                      Grupo
+                                      <button
+                                        type="button"
+                                        onClick={abrirCriacaoGrupo}
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#C7D2FE] bg-white text-[11px] font-semibold text-[#3558C8] hover:bg-[#EEF2FF] transition"
+                                        title="Criar novo grupo"
+                                      >+</button>
+                                    </span>
+                                    {formManual.grupoId && (
+                                      <button
+                                        type="button"
+                                        onClick={limparGrupoManual}
+                                        className="text-[11px] font-medium text-gray-400 hover:text-red-600 transition"
+                                      >
+                                        Limpar
+                                      </button>
+                                    )}
                                   </label>
-                                  <select
-                                    value={formManual.grupoId || ''}
-                                    onChange={(e) => {
-                                      setFormManual((prev: any) => ({ ...prev, grupoId: e.target.value }));
-                                      atualizarGrupoFormManual(e.target.value);
-                                    }}
-                                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] bg-white"
-                                  >
-                                    <option value="">Sem grupo</option>
-                                    {gruposDisponiveisParaSelecao.map((g) => (
-                                      <option key={g.id} value={g.id}>{g.nome}</option>
-                                    ))}
-                                  </select>
-                                  {estadoGrupoManual?.alerta ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => { if (typeof abrirModalEditarGrupoPorId === 'function') abrirModalEditarGrupoPorId(formManual.grupoId); }}
-                                      className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] leading-4 font-semibold text-red-700 px-2 py-1 transition"
-                                      title="Clique para abrir a edição deste grupo no Configurações de Estoque e vincular uma classificação."
-                                    >
-                                      <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                                      </svg>
-                                      {estadoGrupoManual.alerta}
-                                    </button>
-                                  ) : null}
+
+                                  <div ref={grupoComboboxRef} className="relative">
+                                    <div className="relative">
+                                      <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
+                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                                        </svg>
+                                      </div>
+
+                                      <input
+                                        type="text"
+                                        value={termoBuscaGrupoManual}
+                                        onChange={(e) => {
+                                          setTermoBuscaGrupoManual(e.target.value);
+                                          setDropdownGrupoManualAberto(true);
+                                          if (!e.target.value.trim() && formManual.grupoId) {
+                                            limparGrupoManual();
+                                          }
+                                        }}
+                                        onFocus={() => setDropdownGrupoManualAberto(true)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Escape') {
+                                            setDropdownGrupoManualAberto(false);
+                                          } else if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            if (gruposFiltradosPorBusca.length === 1) {
+                                              selecionarGrupoManual(gruposFiltradosPorBusca[0].id);
+                                            }
+                                          }
+                                        }}
+                                        placeholder="Pesquisar ou escolher grupo..."
+                                        className="w-full rounded-lg border border-[#CBD5E1] pl-9 pr-8 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] bg-white transition"
+                                      />
+
+                                      <div className="absolute inset-y-0 right-0 flex items-center pr-2">
+                                        {formManual.grupoId || termoBuscaGrupoManual ? (
+                                          <button
+                                            type="button"
+                                            onClick={limparGrupoManual}
+                                            className="p-1 text-gray-400 hover:text-gray-600 rounded"
+                                            title="Limpar seleção"
+                                          >
+                                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                            </svg>
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setDropdownGrupoManualAberto((prev) => !prev)}
+                                            className="p-1 text-gray-400 hover:text-gray-600 rounded"
+                                            title="Ver todos os grupos"
+                                          >
+                                            <svg className={`w-4 h-4 transition-transform ${dropdownGrupoManualAberto ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {dropdownGrupoManualAberto && (
+                                      <div className="absolute z-50 mt-1 w-full rounded-xl border border-[#CBD5E1] bg-white shadow-xl max-h-60 overflow-y-auto py-1 text-sm divide-y divide-gray-100">
+                                        <button
+                                          type="button"
+                                          onClick={limparGrupoManual}
+                                          className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between transition ${
+                                            !formManual.grupoId ? 'bg-[#EEF2FF] text-[#2563EB] font-semibold' : 'text-gray-500 hover:bg-gray-50'
+                                          }`}
+                                        >
+                                          <span>— Sem grupo (Nenhum) —</span>
+                                          {!formManual.grupoId && (
+                                            <svg className="w-3.5 h-3.5 text-[#2563EB]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                            </svg>
+                                          )}
+                                        </button>
+
+                                        {gruposFiltradosPorBusca.length > 0 ? (
+                                          gruposFiltradosPorBusca.map((g: any) => {
+                                            const isSelected = String(formManual.grupoId || '') === String(g.id);
+                                            return (
+                                              <button
+                                                key={g.id}
+                                                type="button"
+                                                onClick={() => selecionarGrupoManual(g.id)}
+                                                className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition ${
+                                                  isSelected
+                                                    ? 'bg-[#EEF2FF] text-[#2563EB] font-semibold'
+                                                    : 'text-gray-800 hover:bg-[#F8FAFC]'
+                                                }`}
+                                              >
+                                                <div className="min-w-0 flex-1">
+                                                  <p className="truncate text-sm">{g.nome}</p>
+                                                  {g.descricao ? (
+                                                    <p className="text-[11px] text-gray-400 truncate">{g.descricao}</p>
+                                                  ) : null}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                  {g.classificacao ? (
+                                                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700">
+                                                      {g.classificacao}
+                                                    </span>
+                                                  ) : (
+                                                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-700">
+                                                      Sem classif.
+                                                    </span>
+                                                  )}
+                                                  {isSelected && (
+                                                    <svg className="w-4 h-4 text-[#2563EB]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                                    </svg>
+                                                  )}
+                                                </div>
+                                              </button>
+                                            );
+                                          })
+                                        ) : (
+                                          <div className="px-3 py-3 text-center text-xs text-gray-500">
+                                            <p>Nenhum grupo encontrado com &quot;{termoBuscaGrupoManual}&quot;</p>
+                                            <button
+                                              type="button"
+                                              onClick={abrirCriacaoGrupo}
+                                              className="mt-1.5 inline-flex items-center gap-1 text-[#2563EB] hover:underline font-semibold"
+                                            >
+                                              + Criar novo grupo
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {estadoGrupoManual?.alerta ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => { if (typeof abrirModalEditarGrupoPorId === 'function') abrirModalEditarGrupoPorId(formManual.grupoId); }}
+                                        className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] leading-4 font-semibold text-red-700 px-2 py-1 transition"
+                                        title="Clique para abrir a edição deste grupo no Configurações de Estoque e vincular uma classificação."
+                                      >
+                                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                        </svg>
+                                        {estadoGrupoManual.alerta}
+                                      </button>
+                                    ) : null}
+                                  </div>
                                 </div>
                                 <div>
                                   <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1.5">
@@ -1050,9 +1253,37 @@ export default function ModalAdicionarEntrada(vars: any) {
                                         const clsErrBase = 'border-red-300 bg-red-50 focus:border-red-500 focus:ring-red-300/60';
                                         return (
                                           <tr key={idx} className="hover:bg-[#F8F9FC]">
-                                            <td className="px-2.5 py-2 font-mono text-xs text-gray-600 whitespace-nowrap">{p.codigo || p.cProd || '—'}</td>
-                                            <td className="px-2.5 py-2 min-w-[420px] align-top">
-                                              <p className="text-sm font-medium leading-5 text-gray-900 whitespace-normal break-words hyphens-auto">{p.nome || p.xProd || 'Produto sem descrição'}</p>
+                                            <td className="px-2.5 py-2">
+                                              <input
+                                                type="text"
+                                                value={p.codigo ?? p.cProd ?? ''}
+                                                onChange={(e) => {
+                                                  const cod = e.target.value;
+                                                  setProdutosLeitura((prev) =>
+                                                    prev.map((prod, i) =>
+                                                      i === idx ? { ...prod, codigo: cod, cProd: cod } : prod,
+                                                    ),
+                                                  );
+                                                }}
+                                                placeholder="Código / GTIN"
+                                                className="w-28 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs font-mono outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+                                              />
+                                            </td>
+                                            <td className="px-2.5 py-2 min-w-[320px] align-top">
+                                              <input
+                                                type="text"
+                                                value={p.nome ?? p.xProd ?? ''}
+                                                onChange={(e) => {
+                                                  const nome = e.target.value;
+                                                  setProdutosLeitura((prev) =>
+                                                    prev.map((prod, i) =>
+                                                      i === idx ? { ...prod, nome, xProd: nome } : prod,
+                                                    ),
+                                                  );
+                                                }}
+                                                placeholder="Nome do produto"
+                                                className="w-full border border-[#E5E8F0] bg-white rounded px-2.5 py-1 text-xs font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+                                              />
                                             </td>
                                             <td className="px-2.5 py-2 align-top">
                                               <div className="space-y-1">
@@ -1091,7 +1322,22 @@ export default function ModalAdicionarEntrada(vars: any) {
                                                 ))}
                                               </select>
                                             </td>
-                                            <td className="px-2.5 py-2 text-xs text-gray-600 whitespace-nowrap">{labelApresentacao(p.unidade || p.uCom || '')}</td>
+                                            <td className="px-2.5 py-2">
+                                              <input
+                                                type="text"
+                                                value={p.unidade ?? p.uCom ?? ''}
+                                                onChange={(e) => {
+                                                  const unid = e.target.value;
+                                                  setProdutosLeitura((prev) =>
+                                                    prev.map((prod, i) =>
+                                                      i === idx ? { ...prod, unidade: unid, uCom: unid } : prod,
+                                                    ),
+                                                  );
+                                                }}
+                                                placeholder="UN, CX..."
+                                                className="w-20 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center uppercase outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+                                              />
+                                            </td>
                                             <td className="px-2.5 py-2">
                                               <input
                                                 type="number" min={1}
