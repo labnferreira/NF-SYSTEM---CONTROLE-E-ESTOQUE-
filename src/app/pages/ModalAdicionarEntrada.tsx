@@ -38,6 +38,8 @@ export default function ModalAdicionarEntrada(vars: any) {
   estadoGrupoManual,
   etapaModalAdicionarProduto,
   finalizarEntrada,
+  processandoEntrada,
+  statusProcessamentoEntrada,
   formManual,
   formatarValidadeInput,
   gruposPersonalizadosDisponiveis,
@@ -1877,8 +1879,10 @@ export default function ModalAdicionarEntrada(vars: any) {
                   </button>
                 ) : (
                   <button
+                    type="button"
                     onClick={finalizarEntrada}
                     disabled={
+                      processandoEntrada ||
                       !canManageStock ||
                       produtosLeitura.length === 0 ||
                       itensMovimentoInvalidos.length > 0 ||
@@ -1893,12 +1897,21 @@ export default function ModalAdicionarEntrada(vars: any) {
                         } catch (e) { return true; }
                       })()
                     }
-                    className="inline-flex items-center gap-2 py-2.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-50 text-white text-sm font-semibold transition shadow-sm sm:min-w-[260px] sm:justify-center"
+                    className="inline-flex items-center gap-2 py-2.5 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-50 text-white text-sm font-semibold transition shadow-sm sm:min-w-[260px] sm:justify-center cursor-pointer disabled:cursor-not-allowed"
                   >
-                    <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                    </svg>
-                    Concluir Entrada no Estoque
+                    {processandoEntrada ? (
+                      <>
+                        <div className="w-4.5 h-4.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+                        <span>Processando entrada...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                        </svg>
+                        <span>Concluir Entrada no Estoque</span>
+                      </>
+                    )}
                   </button>
                 )}
               </div>

@@ -458,6 +458,26 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [produtoDetalheIndex, setProdutoDetalheIndex] = useState<number | null>(null);
   const [produtoDetalheEstoqueId, setProdutoDetalheEstoqueId] = useState<string | null>(null);
   const [inspecaoRecebimentoDraft, setInspecaoRecebimentoDraft] = useState<Partial<ProdutoLeitura> | null>(null);
+  const [processandoEntrada, setProcessandoEntrada] = useState(false);
+  const [statusProcessamentoEntrada, setStatusProcessamentoEntrada] = useState('');
+  const [modalConfirmacaoEntrada, setModalConfirmacaoEntrada] = useState<{
+    totalProdutos: number;
+    totalItensConsolidado: number;
+    novos: number;
+    somados: number;
+    fornecedor?: string;
+    valorTotal: number;
+    mensagemPendencia?: string;
+    itens: Array<{
+      codigo: string;
+      nome: string;
+      classificacao?: string;
+      quantidade: number;
+      unidade: string;
+      lote: string;
+      validade: string;
+    }>;
+  } | null>(null);
   const [resumoCadastro, setResumoCadastro] = useState<{
     total: number;
     novos: number;
@@ -1620,12 +1640,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         return;
       }
 
+      // 1. Ativar tela de carregamento
+      setProcessandoEntrada(true);
+      setStatusProcessamentoEntrada('Validando dados e preparando entrada...');
+
       const itensFaltantesPedido = conferenciaPedidoSelecionado?.itensFaltantes || [];
 
-      // 1. Criar lista de produtos atualizados
+      // 2. Criar lista de produtos atualizados
       let novaListaProdutos = [...produtos];
       let novos = 0;
       let somados = 0;
+      let valorTotalEntrada = 0;
       const itensResumo: Array<{
         codigo: string;
         nome: string;
@@ -1649,13 +1674,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             normalizarTexto(p.validade) === normalizarTexto(validadeEntrada)
           )
         );
+
+        const valorUnit = Number(produtoLeitura.valorUnitario ?? produtoLeitura.vUnCom ?? 0) || 0;
+        const qtdItem = Number(produtoLeitura.quantidade || produtoLeitura.qCom || 1) || 1;
+        const vTot = Number(produtoLeitura.valorTotal ?? produtoLeitura.vProd ?? (qtdItem * valorUnit)) || 0;
+        valorTotalEntrada += vTot;
         
         if (index !== -1) {
           somados++;
           const produtoEstoque = novaListaProdutos[index];
           novaListaProdutos[index] = {
             ...produtoEstoque,
-            qtdDisponivel: produtoEstoque.qtdDisponivel + (produtoLeitura.quantidade || 1),
+            qtdDisponivel: produtoEstoque.qtdDisponivel + qtdItem,
             lote: loteEntrada || produtoEstoque.lote,
             validade: validadeEntrada || produtoEstoque.validade,
             nfeDetails: produtoLeitura,
@@ -1677,7 +1707,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             grupoId: produtoLeitura.grupoId,
             lote: loteEntrada,
             localizacao: produtoLeitura.localizacao || '',
-            qtdDisponivel: produtoLeitura.quantidade || 1,
+            qtdDisponivel: qtdItem,
             qtdReservada: 0,
             validade: validadeEntrada,
             fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || '',
@@ -1692,14 +1722,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           codigo: String(produtoLeitura.codigo || ''),
           nome: String(produtoLeitura.nome || ''),
           classificacao: produtoLeitura.classificacao,
-          quantidade: produtoLeitura.quantidade || 1,
+          quantidade: qtdItem,
           unidade: String(produtoLeitura.unidade || ''),
           lote: loteEntrada,
           validade: validadeEntrada,
         });
       }
 
-      // 2. Salvar todos os produtos de uma vez
+      setStatusProcessamentoEntrada('Atualizando estoque central e persistindo dados...');
+
+      // 3. Salvar todos os produtos de uma vez
       setProdutos(novaListaProdutos);
       await salvarLote(novaListaProdutos, {
         type: 'entrada',
@@ -1717,7 +1749,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         })),
       });
 
-      // 3. Salvar o documento separadamente
+      // 4. Salvar o documento separadamente
       const novoDocumento: DocumentoEntrada = {
         id: Date.now().toString(),
         data: new Date(),
@@ -1730,6 +1762,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       let mensagemPendencia = '';
       if (pedidoRecebimentoSelecionado) {
+        setStatusProcessamentoEntrada('Processando conferência e pedido de faltantes...');
         if (itensFaltantesPedido.length > 0) {
           const pedidoFaltantes = criarPedidoRecebimentoPendenteComItens({
             pedidoBase: pedidoRecebimentoSelecionado,
@@ -1775,20 +1808,37 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         carregarPedidosRecebimentoPendentes();
       }
 
-      // 4. Limpar o formulário
+      setStatusProcessamentoEntrada('Concluindo entrada...');
+      // Pequeno delay para transição suave de UI
+      await new Promise((r) => setTimeout(r, 600));
+
+      const qtdProdutosProcessados = produtosLeitura.length;
+      const fornecedorNome = emitenteAtual?.xNome || (pedidoRecebimentoSelecionado ? pedidoRecebimentoSelecionado.fornecedorNome : undefined);
+
+      // 5. Limpar o formulário e fechar modal de leitura
       setProdutosLeitura([]);
       setPedidoRecebimentoSelecionadoId('');
       setModal(null);
       setResumoCadastro(null);
       setEmitenteAtual(undefined);
-      alert(
-        mensagemPendencia
-          ? `Entrada registrada com sucesso. ${mensagemPendencia}`
-          : 'Entrada registrada com sucesso.',
-      );
+      setProcessandoEntrada(false);
+
+      // 6. Abrir tela de confirmação de entrada
+      setModalConfirmacaoEntrada({
+        totalProdutos: qtdProdutosProcessados,
+        totalItensConsolidado,
+        novos,
+        somados,
+        fornecedor: fornecedorNome,
+        valorTotal: valorTotalEntrada,
+        mensagemPendencia,
+        itens: itensResumo,
+      });
+
       recarregarPaginaAposMudanca();
     } catch (err) {
       console.error('[finalizarEntrada] Erro:', err);
+      setProcessandoEntrada(false);
       alert('Erro ao finalizar a entrada.');
     }
   };
@@ -3976,6 +4026,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             ...(typeof setEtapa1MensagemErro !== 'undefined' ? { setEtapa1MensagemErro } : {}),
             ...(typeof etapa3MensagemErro !== 'undefined' ? { etapa3MensagemErro } : {}),
             ...(typeof setEtapa3MensagemErro !== 'undefined' ? { setEtapa3MensagemErro } : {}),
+            ...(typeof processandoEntrada !== 'undefined' ? { processandoEntrada } : {}),
+            ...(typeof statusProcessamentoEntrada !== 'undefined' ? { statusProcessamentoEntrada } : {}),
           }}
         />
       )}
@@ -5701,6 +5753,172 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         onConfirm={salvarNovaClassificacaoRapida}
         error={erroNovaClassificacao}
       />
+
+      {/* Modal de Carregamento ao Processar Entrada */}
+      {processandoEntrada && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[120] flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl p-8 flex flex-col items-center text-center border border-[#E5E8F0] space-y-5 animate-in zoom-in-95 duration-200">
+            <div className="relative">
+              <div className="w-20 h-20 rounded-full border-4 border-[#EEF2FF] border-t-[#2563EB] animate-spin flex items-center justify-center" />
+              <div className="absolute inset-0 flex items-center justify-center text-[#2563EB]">
+                <svg className="w-8 h-8 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                </svg>
+              </div>
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-gray-900 tracking-tight">Processando Entrada no Estoque</h3>
+              <p className="text-sm text-gray-600 mt-2 font-medium">{statusProcessamentoEntrada || 'Salvando produtos e atualizando saldos...'}</p>
+            </div>
+            <div className="w-full bg-[#F1F5F9] h-2.5 rounded-full overflow-hidden">
+              <div className="bg-gradient-to-r from-[#2563EB] to-[#7C3AED] h-full rounded-full animate-pulse w-full" />
+            </div>
+            <p className="text-xs text-gray-400">Por favor, aguarde alguns instantes enquanto os dados são sincronizados.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação de Entrada Concluída */}
+      {modalConfirmacaoEntrada && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[92vh] border border-[#E5E8F0] overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Header com Sucesso */}
+            <div className="px-6 pt-6 pb-4 border-b border-[#F1F5F9] flex items-start justify-between bg-gradient-to-b from-[#F0FDF4] to-white shrink-0">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-100 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0 shadow-sm">
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                  </svg>
+                </div>
+                <div>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 mb-1">
+                    ✓ Entrada Concluída
+                  </span>
+                  <h2 className="text-xl font-bold text-gray-900">Entrada Registrada no Estoque!</h2>
+                  <p className="text-xs text-gray-500">Os produtos e lotes foram adicionados com sucesso ao estoque central.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoEntrada(null)}
+                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+                title="Fechar"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Conteúdo com Resumo */}
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {modalConfirmacaoEntrada.mensagemPendencia && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex items-start gap-3">
+                  <svg className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                  <div className="flex-1">
+                    <p className="font-semibold text-sm text-amber-950">Aviso sobre o pedido de recebimento</p>
+                    <p className="mt-0.5">{modalConfirmacaoEntrada.mensagemPendencia}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Grade de KPIs */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">Produtos</p>
+                  <p className="text-lg font-bold text-gray-900 mt-1">{modalConfirmacaoEntrada.totalProdutos}</p>
+                  <p className="text-[10px] text-gray-400">itens processados</p>
+                </div>
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">Total Geral</p>
+                  <p className="text-lg font-bold text-[#7C3AED] mt-1">
+                    {Number.isInteger(modalConfirmacaoEntrada.totalItensConsolidado)
+                      ? String(modalConfirmacaoEntrada.totalItensConsolidado)
+                      : modalConfirmacaoEntrada.totalItensConsolidado.toFixed(2).replace('.', ',')}
+                  </p>
+                  <p className="text-[10px] text-gray-400">unidades totais</p>
+                </div>
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">Novos / Somados</p>
+                  <p className="text-lg font-bold text-emerald-600 mt-1">
+                    +{modalConfirmacaoEntrada.novos} <span className="text-xs text-gray-400 font-normal">/</span> +{modalConfirmacaoEntrada.somados}
+                  </p>
+                  <p className="text-[10px] text-gray-400">cadastros / saldos</p>
+                </div>
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">Valor Total</p>
+                  <p className="text-lg font-bold text-gray-900 mt-1 tabular-nums text-sm sm:text-base">
+                    {modalConfirmacaoEntrada.valorTotal > 0
+                      ? modalConfirmacaoEntrada.valorTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                      : '—'}
+                  </p>
+                  <p className="text-[10px] text-gray-400 truncate">{modalConfirmacaoEntrada.fornecedor || 'Entrada'}</p>
+                </div>
+              </div>
+
+              {/* Lista dos Itens da Entrada */}
+              {modalConfirmacaoEntrada.itens && modalConfirmacaoEntrada.itens.length > 0 && (
+                <div className="border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
+                  <div className="bg-[#F8FAFC] px-4 py-2.5 border-b border-[#E2E8F0] flex items-center justify-between">
+                    <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                      Itens incluídos nesta entrada ({modalConfirmacaoEntrada.itens.length})
+                    </span>
+                    <span className="text-[11px] text-gray-400">Lote e Validade confirmados</span>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto divide-y divide-gray-100">
+                    {modalConfirmacaoEntrada.itens.map((it, idx) => (
+                      <div key={idx} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[#F8FAFC] transition">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-gray-900 truncate">{it.nome}</p>
+                          <div className="flex items-center gap-2 text-gray-400 text-[11px] mt-0.5">
+                            {it.codigo && <span className="font-mono bg-gray-100 px-1 rounded">{it.codigo}</span>}
+                            {it.classificacao && <span className="text-blue-600 font-medium">{it.classificacao}</span>}
+                            {it.lote && <span>Lote: <strong className="text-gray-600">{it.lote}</strong></span>}
+                            {it.validade && <span>Val: <strong className="text-gray-600">{it.validade}</strong></span>}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-bold text-gray-900 text-sm">{it.quantidade}</span>
+                          <span className="text-gray-400 text-[11px] ml-1">{it.unidade}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer com botões de ação */}
+            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalConfirmacaoEntrada(null);
+                  window.print();
+                }}
+                className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                </svg>
+                Imprimir comprovante
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoEntrada(null)}
+                className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+                Concluir e Ver Estoque
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
