@@ -339,6 +339,25 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [saidaUnidadeDestino, setSaidaUnidadeDestino] = useState('');
   const [saidaObservacao, setSaidaObservacao] = useState('');
   const [saidaMensagemErro, setSaidaMensagemErro] = useState('');
+  const [processandoSaida, setProcessandoSaida] = useState(false);
+  const [statusProcessamentoSaida, setStatusProcessamentoSaida] = useState('');
+  const [modalConfirmacaoSaida, setModalConfirmacaoSaida] = useState<{
+    produto: {
+      id: string;
+      codigo: string;
+      nome: string;
+      lote?: string;
+      validade?: string;
+      classificacao?: string;
+      unidade: string;
+    };
+    quantidadeBaixada: number;
+    quantidadeAnterior: number;
+    quantidadeAtual: number;
+    motivoRotulo: string;
+    observacao?: string;
+    dataHora: string;
+  } | null>(null);
 
   const abrirModalSaida = (produtoId?: string) => {
     const idPadrao = produtoId || (produtos.length > 0 ? produtos[0].id : '');
@@ -386,55 +405,96 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       return;
     }
 
-    const novoTotalItens = totalItensDisponiveis - saidaQtd;
-    const novaQtdDisponivel = porApres > 1
-      ? Number((novoTotalItens / porApres).toFixed(4))
-      : novoTotalItens;
+    try {
+      setProcessandoSaida(true);
+      setStatusProcessamentoSaida('Registrando saída e calculando saldos...');
 
-    const atualizado: Produto = { ...prod, qtdDisponivel: novaQtdDisponivel };
-    const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
+      const novoTotalItens = totalItensDisponiveis - saidaQtd;
+      const novaQtdDisponivel = porApres > 1
+        ? Number((novoTotalItens / porApres).toFixed(4))
+        : novoTotalItens;
 
-    setProdutos(novaLista);
+      const atualizado: Produto = { ...prod, qtdDisponivel: novaQtdDisponivel };
+      const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
 
-    const motivoRotuloMap: Record<string, string> = {
-      validade: 'Baixa por Validade / Vencimento',
-      avaria: 'Baixa por Avaria / Perda',
-      uso_interno: 'Uso Interno / Consumo Próprio',
-      outro: 'Outro motivo',
-    };
+      setProdutos(novaLista);
 
-    const justificativaFormatada = [
-      `Motivo: ${motivoRotuloMap[saidaMotivo] || saidaMotivo}`,
-      `Baixa: ${saidaQtd} ${unConteudoLabel}`,
-      saidaObservacao ? `Obs: ${saidaObservacao}` : '',
-    ].filter(Boolean).join(' | ');
+      const motivoRotuloMap: Record<string, string> = {
+        validade: 'Baixa por Validade / Vencimento',
+        avaria: 'Baixa por Avaria / Perda',
+        uso_interno: 'Uso Interno / Consumo Próprio',
+        outro: 'Outro motivo',
+      };
 
-    await salvarLote(novaLista, {
-      type: 'movimentacao',
-      movimento: 'saida',
-      produtoId: atualizado.id,
-      quantidade: saidaQtd,
-      quantidadeAnterior: prod.qtdDisponivel,
-      quantidadeAtual: novaQtdDisponivel,
-      justificativa: justificativaFormatada,
-      itens: [
-        {
-          id: atualizado.id,
-          codigo: atualizado.codigo,
-          nome: atualizado.nome,
-          classificacao: atualizado.classificacao,
-          quantidade: saidaQtd,
-          quantidadeAnterior: prod.qtdDisponivel,
-          quantidadeAtual: novaQtdDisponivel,
-          unidade: unConteudoLabel,
-          lote: atualizado.lote,
-          validade: atualizado.validade,
-        },
-      ],
-    });
+      const motivoRotulo = motivoRotuloMap[saidaMotivo] || saidaMotivo;
 
-    setModal(null);
-    recarregarPaginaAposMudanca();
+      const justificativaFormatada = [
+        `Motivo: ${motivoRotulo}`,
+        `Baixa: ${saidaQtd} ${unConteudoLabel}`,
+        saidaObservacao ? `Obs: ${saidaObservacao}` : '',
+      ].filter(Boolean).join(' | ');
+
+      setStatusProcessamentoSaida('Salvando movimentação de baixa no estoque...');
+
+      await salvarLote(novaLista, {
+        type: 'movimentacao',
+        movimento: 'saida',
+        produtoId: atualizado.id,
+        quantidade: saidaQtd,
+        quantidadeAnterior: prod.qtdDisponivel,
+        quantidadeAtual: novaQtdDisponivel,
+        justificativa: justificativaFormatada,
+        itens: [
+          {
+            id: atualizado.id,
+            codigo: atualizado.codigo,
+            nome: atualizado.nome,
+            classificacao: atualizado.classificacao,
+            quantidade: saidaQtd,
+            quantidadeAnterior: prod.qtdDisponivel,
+            quantidadeAtual: novaQtdDisponivel,
+            unidade: unConteudoLabel,
+            lote: atualizado.lote,
+            validade: atualizado.validade,
+          },
+        ],
+      });
+
+      setStatusProcessamentoSaida('Finalizando baixa...');
+      await new Promise((r) => setTimeout(r, 600));
+
+      const infoProdutoConfirmacao = {
+        id: atualizado.id,
+        codigo: atualizado.codigo,
+        nome: atualizado.nome,
+        lote: atualizado.lote,
+        validade: atualizado.validade,
+        classificacao: atualizado.classificacao,
+        unidade: unConteudoLabel,
+      };
+
+      const qtdBaixada = saidaQtd;
+      const obsFinal = saidaObservacao;
+
+      setModal(null);
+      setProcessandoSaida(false);
+
+      setModalConfirmacaoSaida({
+        produto: infoProdutoConfirmacao,
+        quantidadeBaixada: qtdBaixada,
+        quantidadeAnterior: totalItensDisponiveis,
+        quantidadeAtual: novoTotalItens,
+        motivoRotulo,
+        observacao: obsFinal,
+        dataHora: new Date().toLocaleString('pt-BR'),
+      });
+
+      recarregarPaginaAposMudanca();
+    } catch (err) {
+      console.error('[salvarSaidaEstoque] Erro:', err);
+      setProcessandoSaida(false);
+      setSaidaMensagemErro('Erro ao registrar a saída no estoque. Tente novamente.');
+    }
   };
   
   // Estado para leitura de código de barras
@@ -3656,13 +3716,22 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   <button
                     type="button"
                     onClick={salvarSaidaEstoque}
-                    disabled={!saidaProdutoId || excedeEstoque || (saidaMotivo === 'outro' && !saidaObservacao.trim())}
-                    className="flex-1 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white rounded-xl text-sm font-medium transition shadow-md flex items-center justify-center gap-2"
+                    disabled={processandoSaida || !saidaProdutoId || excedeEstoque || (saidaMotivo === 'outro' && !saidaObservacao.trim())}
+                    className="flex-1 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] active:bg-[#991B1B] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                   >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                    </svg>
-                    Confirmar Saída
+                    {processandoSaida ? (
+                      <>
+                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+                        <span>Processando saída...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                        </svg>
+                        <span>Confirmar Saída</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
@@ -5914,6 +5983,164 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
                 Concluir e Ver Estoque
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Carregamento ao Processar Saída */}
+      {processandoSaida && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[120] flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl p-8 flex flex-col items-center text-center border border-[#E5E8F0] space-y-5 animate-in zoom-in-95 duration-200">
+            <div className="relative">
+              <div className="w-20 h-20 rounded-full border-4 border-[#FEE2E2] border-t-[#DC2626] animate-spin flex items-center justify-center" />
+              <div className="absolute inset-0 flex items-center justify-center text-[#DC2626]">
+                <svg className="w-8 h-8 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+              </div>
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-gray-900 tracking-tight">Processando Saída de Estoque</h3>
+              <p className="text-sm text-gray-600 mt-2 font-medium">{statusProcessamentoSaida || 'Atualizando saldo e registrando movimentação...'}</p>
+            </div>
+            <div className="w-full bg-[#F1F5F9] h-2.5 rounded-full overflow-hidden">
+              <div className="bg-gradient-to-r from-[#DC2626] to-[#F59E0B] h-full rounded-full animate-pulse w-full" />
+            </div>
+            <p className="text-xs text-gray-400">Por favor, aguarde alguns instantes enquanto a baixa é concluída.</p>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmação de Saída Concluída */}
+      {modalConfirmacaoSaida && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl flex flex-col max-h-[92vh] border border-[#E5E8F0] overflow-hidden animate-in zoom-in-95 duration-200">
+            {/* Header com Sucesso da Saída */}
+            <div className="px-6 pt-6 pb-4 border-b border-[#F1F5F9] flex items-start justify-between bg-gradient-to-b from-[#FFF5F5] to-white shrink-0">
+              <div className="flex items-center gap-4">
+                <div className="w-14 h-14 rounded-2xl bg-red-100 border border-red-200 text-[#DC2626] flex items-center justify-center shrink-0 shadow-sm">
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                  </svg>
+                </div>
+                <div>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-red-100 text-red-800 border border-red-200 mb-1">
+                    ✓ Saída Confirmada
+                  </span>
+                  <h2 className="text-xl font-bold text-gray-900">Saída Registrada com Sucesso!</h2>
+                  <p className="text-xs text-gray-500">A baixa no estoque central foi processada e salva no histórico.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoSaida(null)}
+                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
+                title="Fechar"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Corpo com Detalhes da Baixa */}
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {/* Produto Detalhe */}
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4">
+                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1">Produto Baixado</p>
+                <p className="text-base font-bold text-gray-900">{modalConfirmacaoSaida.produto.nome}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-500">
+                  {modalConfirmacaoSaida.produto.codigo && (
+                    <span className="bg-white px-2 py-0.5 rounded-md border border-[#E2E8F0] font-mono font-medium">
+                      Cód: {modalConfirmacaoSaida.produto.codigo}
+                    </span>
+                  )}
+                  {modalConfirmacaoSaida.produto.classificacao && (
+                    <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-100 font-medium">
+                      {modalConfirmacaoSaida.produto.classificacao}
+                    </span>
+                  )}
+                  {modalConfirmacaoSaida.produto.lote && (
+                    <span className="bg-white px-2 py-0.5 rounded-md border border-[#E2E8F0]">
+                      Lote: <strong>{modalConfirmacaoSaida.produto.lote}</strong>
+                    </span>
+                  )}
+                  {modalConfirmacaoSaida.produto.validade && (
+                    <span className="bg-white px-2 py-0.5 rounded-md border border-[#E2E8F0]">
+                      Val: <strong>{modalConfirmacaoSaida.produto.validade}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Grade de Saldos Antes e Depois */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider">Saldo Anterior</p>
+                  <p className="text-lg font-bold text-gray-800 mt-1">{modalConfirmacaoSaida.quantidadeAnterior}</p>
+                  <p className="text-[10px] text-gray-400">{modalConfirmacaoSaida.produto.unidade}</p>
+                </div>
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-red-600 uppercase tracking-wider">Quantidade Baixada</p>
+                  <p className="text-lg font-bold text-red-700 mt-1">-{modalConfirmacaoSaida.quantidadeBaixada}</p>
+                  <p className="text-[10px] text-red-500">{modalConfirmacaoSaida.produto.unidade}</p>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 text-center">
+                  <p className="text-[11px] font-medium text-emerald-600 uppercase tracking-wider">Novo Saldo</p>
+                  <p className="text-lg font-bold text-emerald-700 mt-1">{modalConfirmacaoSaida.quantidadeAtual}</p>
+                  <p className="text-[10px] text-emerald-600">{modalConfirmacaoSaida.produto.unidade}</p>
+                </div>
+              </div>
+
+              {/* Motivo e Observações */}
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-500 font-medium">Motivo do Registro:</span>
+                  <span className="font-bold text-gray-900 bg-white px-2.5 py-1 rounded-lg border border-[#E2E8F0]">
+                    {modalConfirmacaoSaida.motivoRotulo}
+                  </span>
+                </div>
+                {modalConfirmacaoSaida.observacao && (
+                  <div className="pt-2 border-t border-[#E2E8F0]">
+                    <span className="text-gray-500 font-medium block mb-0.5">Observação / Justificativa:</span>
+                    <p className="text-gray-800 font-medium bg-white p-2.5 rounded-lg border border-[#E2E8F0]">
+                      {modalConfirmacaoSaida.observacao}
+                    </p>
+                  </div>
+                )}
+                <div className="pt-1 flex items-center justify-between text-[11px] text-gray-400">
+                  <span>Data e hora da baixa:</span>
+                  <span className="font-mono">{modalConfirmacaoSaida.dataHora}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer com botões */}
+            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex items-center justify-end gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalConfirmacaoSaida(null);
+                  window.print();
+                }}
+                className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                </svg>
+                Imprimir comprovante
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoSaida(null)}
+                className="px-6 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+                Concluir e Fechar
               </button>
             </div>
           </div>
