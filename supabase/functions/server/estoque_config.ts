@@ -140,7 +140,7 @@ export const validateEstoqueConfigItems = (items: EstoqueConfigItemInput[]) => {
 
 export const validateEstoqueGrupos = (groups: EstoqueGrupoInput[]) => {
   if (!Array.isArray(groups)) return "Os grupos do estoque devem ser enviados em uma lista.";
-  if (groups.length > 200) return "Limite de 200 grupos excedido.";
+  if (groups.length > 500) return "Limite de 500 grupos excedido.";
 
   const ids = new Set<string>();
   const nomes = new Set<string>();

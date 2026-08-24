@@ -666,7 +666,7 @@ const validateCotacaoFornecedor = (input: any) => {
   const observacoes = String(input?.observacoes || "").trim();
   if (observacoes.length > 1000) return "As observações devem ter no máximo 1000 caracteres.";
   const grupoIds = normalizeStringList(input?.grupoIds);
-  if (grupoIds.length > 200) return "Quantidade de grupos vinculados acima do permitido.";
+  if (grupoIds.length > 1000) return "Quantidade de grupos vinculados acima do permitido (máx 1000).";
   return "";
 };
 const OPENAI_TIMEOUT_MS = 20000;

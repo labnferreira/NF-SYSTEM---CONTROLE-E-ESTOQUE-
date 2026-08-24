@@ -61,7 +61,7 @@ export default function DashboardMatriz() {
       const qtdDisponivel = Number(p?.qtdDisponivel || 0) || 0;
       const qtdPorApresentacao = (p as any)?.qtdPorApresentacao ?? p?.nfeDetails?.qtdPorApresentacao;
       const unidadesPorConteudo = (p as any)?.unidadesPorConteudo ?? p?.nfeDetails?.unidadesPorConteudo;
-      return acc + calcularTotalItemConsolidado(qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+      return acc + calcularTotalItemConsolidado(qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo, p?.unidade ?? (p as any)?.uCom);
     }, 0);
 
     const criticoBaixo = produtos.filter((p) => {

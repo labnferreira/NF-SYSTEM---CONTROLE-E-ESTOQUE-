@@ -95,6 +95,31 @@ describe('estoque_config', () => {
     ).toContain('duplicados');
   });
 
+  it('permite cadastrar até 500 grupos', () => {
+    const grupos250 = Array.from({ length: 250 }, (_, i) => ({
+      id: `grupo-${i + 1}`,
+      nome: `Grupo Teste ${i + 1}`,
+      estoqueMinimo: 1,
+    }));
+    expect(validateEstoqueGrupos(grupos250)).toBe('');
+
+    const grupos500 = Array.from({ length: 500 }, (_, i) => ({
+      id: `grupo-${i + 1}`,
+      nome: `Grupo Teste ${i + 1}`,
+      estoqueMinimo: 1,
+    }));
+    expect(validateEstoqueGrupos(grupos500)).toBe('');
+  });
+
+  it('rejeita mais de 500 grupos com erro de limite', () => {
+    const grupos501 = Array.from({ length: 501 }, (_, i) => ({
+      id: `grupo-${i + 1}`,
+      nome: `Grupo Teste ${i + 1}`,
+      estoqueMinimo: 1,
+    }));
+    expect(validateEstoqueGrupos(grupos501)).toBe('Limite de 500 grupos excedido.');
+  });
+
   it('normaliza e valida classificacoes', () => {
     expect(normalizeEstoqueClassificacao('  Coleta  ')).toBe('Coleta');
     expect(validateEstoqueClassificacoes(['Coleta', 'Laboratório'])).toBe('');

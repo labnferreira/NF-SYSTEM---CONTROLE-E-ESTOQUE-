@@ -60,7 +60,12 @@ const getProdutoTotal = (produto: ProdutoResumo, item: EstoqueConfiguracaoItem |
     (produto as any)?.unidadesPorConteudo ||
     produto.nfeDetails?.unidadesPorConteudo;
 
-  return calcularTotalItemConsolidado(produto.qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+  return calcularTotalItemConsolidado(
+    produto.qtdDisponivel,
+    qtdPorApresentacao,
+    unidadesPorConteudo,
+    produto.unidade ?? (produto as any)?.uCom
+  );
 };
 
 export type EstoqueGrupoResumo = {

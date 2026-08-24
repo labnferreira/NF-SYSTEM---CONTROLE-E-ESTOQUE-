@@ -7,7 +7,8 @@ import {
   NFeTransporteVolumes,
   ProdutoLeitura,
 } from '../types/nfe';
-import { normalizarValidade } from './validade';
+import { extrairValidadeELoteDoTexto, normalizarValidade } from './validade';
+import { inferirQtdPorApresentacaoXml } from './conteudo';
 
 export type NfeXmlParseResult = {
   produtos: ProdutoLeitura[];
@@ -282,19 +283,30 @@ export const parseNfeXml = (textoXML: string): NfeXmlParseResult => {
         valorTotalCOFINS: identificacao?.valorTotalCOFINS,
       };
 
+      const textoDescricaoItem = [
+        prod?.xProd,
+        det?.infAdProd,
+      ].filter(Boolean).map(String).join(' ');
+
+      const extracaoTexto = extrairValidadeELoteDoTexto(textoDescricaoItem);
+
       if (rastros.length > 0) {
         for (const r of rastros) {
-          const nLote = String(r?.nLote || '');
+          const nLoteRaw = String(r?.nLote || '');
+          const nLote = nLoteRaw || extracaoTexto.lote || '';
           const dFab = String(r?.dFab || '');
           const dValRaw = String(r?.dVal || '');
-          const dVal = normalizarValidade(dValRaw) || dValRaw.trim();
+          const dVal = normalizarValidade(dValRaw) || dValRaw.trim() || extracaoTexto.validade || '';
           const qLote = v(r?.qLote);
           const qtd = qLote > 0 ? qLote : qComOriginal;
           const fator = qComOriginal > 0 ? qtd / qComOriginal : 1;
           const vProd = vUnCom * qtd;
 
+          const infoApres = inferirQtdPorApresentacaoXml(prod?.uCom || 'UN', qtd);
+
           produtos.push({
             ...baseFields,
+            ...infoApres,
             nome: String(prod?.xProd || ''),
             valorTotal: vProd,
             quantidade: qtd,
@@ -323,18 +335,24 @@ export const parseNfeXml = (textoXML: string): NfeXmlParseResult => {
         continue;
       }
 
+      const infoApres = inferirQtdPorApresentacaoXml(prod?.uCom || 'UN', qComOriginal);
+      const validadeSemRastro = extracaoTexto.validade || '';
+      const loteSemRastro = extracaoTexto.lote || '';
+
       produtos.push({
         ...baseFields,
+        ...infoApres,
         nome: String(prod?.xProd || ''),
         valorTotal: v(prod?.vProd),
         quantidade: qComOriginal,
-        lote: '',
-        validade: '',
+        lote: loteSemRastro,
+        validade: validadeSemRastro,
         dFab: '',
         qCom: qComOriginal,
         vProd: v(prod?.vProd),
         qTrib: v(prod?.qTrib),
-        nLote: '',
+        nLote: loteSemRastro,
+        dVal: validadeSemRastro,
         qLote: 0,
         vICMS: v(det?.imposto?.ICMS?.vICMS),
         vICMSST: v(det?.imposto?.ICMS?.vICMSST),

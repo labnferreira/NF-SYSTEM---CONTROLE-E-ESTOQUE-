@@ -261,9 +261,28 @@ export default function EstoqueConfiguracoesTab({
     });
   };
 
-  const removerGrupo = (id: string) => {
-    setGrupos((prev) => prev.filter((grupo) => grupo.id !== id));
-    setItens((prev) => prev.map((item) => (item.grupoId === id ? { ...item, grupoId: undefined } : item)));
+  const removerGrupo = async (id: string) => {
+    // Calcula novos grupos e itens sem o grupo a ser removido
+    const newGrupos = grupos.filter((grupo) => grupo.id !== id);
+    const newItens = itens.map((item) => (item.grupoId === id ? { ...item, grupoId: undefined } : item));
+
+    // Atualiza o estado local de forma otimista
+    setGrupos(newGrupos);
+    setItens(newItens);
+
+    // Persiste a exclusão no backend usando os dados já atualizados
+    try {
+      const response = await salvarConfiguracoesEstoque(newItens, newGrupos, normalizarClassificacoes(classificacoes));
+      const config = response.configuracao;
+      setGrupos(config?.grupos || []);
+      setItens(config?.itens || []);
+      setClassificacoes(config?.classificacoes || []);
+      setFeedback('Grupo removido e salvo.');
+    } catch (e) {
+      setErro(formatarErro(e));
+      // Opcional: recarrega configurações antigas caso falhe
+      await carregarConfiguracoes();
+    }
   };
 
   const removerClassificacao = (nome: string) => {

@@ -12,10 +12,11 @@ import {
   calcularTotalConsolidadoItens,
   calcularTotalItemConsolidado,
   calcularTotalPorApresentacao,
+  inferirQtdPorApresentacaoXml,
   normalizarQtdPorApresentacao,
   normalizarUnidadeConteudo,
 } from '../utils/conteudo';
-import { normalizarValidade } from '../utils/validade';
+import { extrairValidadeELoteDoTexto, normalizarValidade } from '../utils/validade';
 import { buscarUnidadePorSlug } from '../utils/unidadesApi';
 
 type ProdutoUnidade = {
@@ -159,7 +160,7 @@ export default function ReceberMateriaisUnidade() {
 
   const totalItensMovimento = useMemo(() => calcularTotalConsolidadoItens(produtosLeitura), [produtosLeitura]);
   const itensMovimentoInvalidos = useMemo(
-    () => produtosLeitura.filter((p) => calcularTotalItemConsolidado(p.quantidade, p.qtdPorApresentacao, p.unidadesPorConteudo) <= 0),
+    () => produtosLeitura.filter((p) => calcularTotalItemConsolidado(p.quantidade, p.qtdPorApresentacao, p.unidadesPorConteudo, p.unidade ?? p.uCom) <= 0),
     [produtosLeitura],
   );
 
@@ -210,10 +211,23 @@ export default function ReceberMateriaisUnidade() {
       const listaAtualizada = [...prev];
 
       for (const produtoRaw of novosProdutos) {
+        const qtdItem = Number(produtoRaw.quantidade || produtoRaw.qCom || 0) || 1;
+        const infoApres = (!produtoRaw.qtdPorApresentacao || Number(produtoRaw.qtdPorApresentacao) <= 0)
+          ? inferirQtdPorApresentacaoXml(produtoRaw.unidade || produtoRaw.uCom, qtdItem)
+          : {};
+        const textoDescricao = String(produtoRaw.nome || produtoRaw.xProd || '');
+        const extracao = (!produtoRaw.validade || !produtoRaw.lote) ? extrairValidadeELoteDoTexto(textoDescricao) : null;
+        const validadeFinal = produtoRaw.validade || produtoRaw.dVal || extracao?.validade || '';
+        const loteFinal = produtoRaw.lote || produtoRaw.nLote || extracao?.lote || '';
         const produto: ProdutoLeitura = {
           ...produtoRaw,
-          qtdPorApresentacao: normalizarQtdPorApresentacao(produtoRaw.qtdPorApresentacao),
-          unidadesPorConteudo: produtoRaw.unidadesPorConteudo || (() => {
+          ...infoApres,
+          validade: validadeFinal,
+          dVal: validadeFinal,
+          lote: loteFinal,
+          nLote: loteFinal,
+          qtdPorApresentacao: normalizarQtdPorApresentacao(produtoRaw.qtdPorApresentacao || infoApres.qtdPorApresentacao),
+          unidadesPorConteudo: produtoRaw.unidadesPorConteudo || infoApres.unidadesPorConteudo || (() => {
             const uni = normalizarUnidadeConteudo(produtoRaw.unidadesPorConteudo);
             if (uni) return uni;
             const nome = String(produtoRaw.nome ?? produtoRaw.xProd ?? '');
@@ -960,7 +974,7 @@ export default function ReceberMateriaisUnidade() {
                               {(() => {
                                 const qtd = Number(p.quantidade || 0) || 0;
                                 const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo);
+                                const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo, p.unidade ?? p.uCom);
                                 if (!tot) return '—';
                                 const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
                                 const uni = uniNorm === 'ML' ? ' mL' : p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '';

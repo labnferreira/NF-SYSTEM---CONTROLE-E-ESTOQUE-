@@ -8,12 +8,13 @@ import EstoqueGrupoDialog from '../components/EstoqueGrupoDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { ProdutoLeitura, DocumentoEntrada, Emitente } from '../types/nfe';
-import { normalizarValidade, parseValidade } from '../utils/validade';
+import { extrairValidadeELoteDoTexto, normalizarValidade, parseValidade } from '../utils/validade';
 import { labelApresentacao } from '../utils/apresentacao';
 import {
   calcularTotalConsolidadoItens,
   calcularTotalItemConsolidado,
   calcularTotalPorApresentacao,
+  inferirQtdPorApresentacaoXml,
   normalizarQtdPorApresentacao,
   normalizarUnidadeConteudo,
 } from '../utils/conteudo';
@@ -159,7 +160,7 @@ const formatarResumoTotalProdutos = (produtos: Produto[]) => {
     const quantidadeDisponivel = Number(produto.qtdDisponivel || 0) || 0;
     const qtdPorApresentacao = (produto as any)?.qtdPorApresentacao ?? produto.nfeDetails?.qtdPorApresentacao;
     const unidadesPorConteudo = (produto as any)?.unidadesPorConteudo ?? (produto.nfeDetails as any)?.unidadesPorConteudo;
-    const totalConteudo = calcularTotalItemConsolidado(quantidadeDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+    const totalConteudo = calcularTotalItemConsolidado(quantidadeDisponivel, qtdPorApresentacao, unidadesPorConteudo, produto.unidade ?? (produto as any)?.uCom);
     const unidadeConteudoNormalizada = normalizarUnidadeConteudo(unidadesPorConteudo);
     const unidadeConteudo = unidadeConteudoNormalizada === 'ML' ? 'mL' : unidadeConteudoNormalizada || String(unidadesPorConteudo || '').trim();
 
@@ -1413,18 +1414,35 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   // Função para adicionar produto encontrado pelo leitor
   const handleProdutoEncontrado = (produto: ProdutoLeitura) => {
+    const qtdItem = Number(produto.quantidade || produto.qCom || 0) || 1;
+    const infoApres = (!produto.qtdPorApresentacao || produto.qtdPorApresentacao <= 0)
+      ? inferirQtdPorApresentacaoXml(produto.unidade || produto.uCom, qtdItem)
+      : {};
+    const textoDescricao = String(produto.nome || produto.xProd || '');
+    const extracao = (!produto.validade || !produto.lote) ? extrairValidadeELoteDoTexto(textoDescricao) : null;
+    const validadeFinal = produto.validade || produto.dVal || extracao?.validade || '';
+    const loteFinal = produto.lote || produto.nLote || extracao?.lote || '';
+    const produtoComApres: ProdutoLeitura = {
+      ...produto,
+      ...infoApres,
+      validade: validadeFinal,
+      dVal: validadeFinal,
+      lote: loteFinal,
+      nLote: loteFinal,
+    };
+
     setProdutosLeitura(prev => {
-      const idx = prev.findIndex(p => saoProdutosIguais(p, produto));
-      if (idx === -1) return [...prev, produto];
+      const idx = prev.findIndex(p => saoProdutosIguais(p, produtoComApres));
+      if (idx === -1) return [...prev, produtoComApres];
 
       const existente = prev[idx];
-      const novaQtd = (existente.quantidade || 0) + (produto.quantidade || 1);
-      const vUn = normalizarNumero(produto.valorUnitario ?? existente.valorUnitario ?? produto.vUnCom ?? existente.vUnCom);
+      const novaQtd = (existente.quantidade || 0) + (produtoComApres.quantidade || 1);
+      const vUn = normalizarNumero(produtoComApres.valorUnitario ?? existente.valorUnitario ?? produtoComApres.vUnCom ?? existente.vUnCom);
       const vTot = vUn * novaQtd;
 
       const atualizado: ProdutoLeitura = {
         ...existente,
-        ...produto,
+        ...produtoComApres,
         quantidade: novaQtd,
         valorUnitario: vUn,
         valorTotal: vTot,
@@ -1443,14 +1461,29 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const handleVariosProdutosEncontrados = (novosProdutos: ProdutoLeitura[], emitente?: Emitente) => {
     setEmitenteAtual(emitente);
     const dataRecebimento = new Date().toISOString().slice(0, 10);
-    const produtosNormalizados = novosProdutos.map((produto) => ({
-      ...produto,
-      dataRecebimento: produto.dataRecebimento || dataRecebimento,
-      fornecedor: produto.fornecedor || emitente?.xNome || '',
-      cnpjFornecedor: produto.cnpjFornecedor || emitente?.CNPJ || emitente?.CPF || '',
-      responsavelRecebimento: produto.responsavelRecebimento || session?.nome || '',
-      aprovacaoUso: produto.aprovacaoUso || 'Pendente',
-    }));
+    const produtosNormalizados = novosProdutos.map((produto) => {
+      const qtd = Number(produto.quantidade || produto.qCom || 0) || 1;
+      const infoApres = (!produto.qtdPorApresentacao || produto.qtdPorApresentacao <= 0)
+        ? inferirQtdPorApresentacaoXml(produto.unidade || produto.uCom, qtd)
+        : {};
+      const textoDescricao = String(produto.nome || produto.xProd || '');
+      const extracao = (!produto.validade || !produto.lote) ? extrairValidadeELoteDoTexto(textoDescricao) : null;
+      const validadeFinal = produto.validade || produto.dVal || extracao?.validade || '';
+      const loteFinal = produto.lote || produto.nLote || extracao?.lote || '';
+      return {
+        ...produto,
+        ...infoApres,
+        validade: validadeFinal,
+        dVal: validadeFinal,
+        lote: loteFinal,
+        nLote: loteFinal,
+        dataRecebimento: produto.dataRecebimento || dataRecebimento,
+        fornecedor: produto.fornecedor || emitente?.xNome || '',
+        cnpjFornecedor: produto.cnpjFornecedor || emitente?.CNPJ || emitente?.CPF || '',
+        responsavelRecebimento: produto.responsavelRecebimento || session?.nome || '',
+        aprovacaoUso: produto.aprovacaoUso || 'Pendente',
+      };
+    });
     const listaAtualizada: ProdutoLeitura[] = [];
     let mesclados = 0;
 
@@ -3235,6 +3268,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const termoBusca = saidaFiltroTexto.trim().toLowerCase();
         const produtosFiltradosSaida = produtos
           .filter(p => {
+            // Produtos com quantidade zerada ou negativa não devem aparecer no Registrar Saída / Baixa de Estoque
+            const pApres = Number(((p as any)?.qtdPorApresentacao) ?? ((p.nfeDetails as any)?.qtdPorApresentacao)) || 1;
+            const pTotalItens = pApres > 1 ? Math.round((p.qtdDisponivel || 0) * pApres) : (p.qtdDisponivel || 0);
+            if ((p.qtdDisponivel || 0) <= 0 || pTotalItens <= 0) return false;
+
             // Filtro por Grupo
             const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
             if (saidaFiltroGrupo !== 'Todos') {
@@ -3271,7 +3309,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             return a.nome.localeCompare(b.nome, 'pt-BR');
           });
 
-        const prodSelecionado = produtos.find(p => p.id === saidaProdutoId || p.codigo === saidaProdutoId);
+        const prodSelecionado = produtos.find(p => (p.id === saidaProdutoId || p.codigo === saidaProdutoId) && (p.qtdDisponivel || 0) > 0);
         const porApres = prodSelecionado ? (Number((prodSelecionado as any)?.qtdPorApresentacao ?? (prodSelecionado.nfeDetails as any)?.qtdPorApresentacao) || 1) : 1;
         const unConteudoRaw = prodSelecionado ? String(((prodSelecionado as any)?.unidadesPorConteudo ?? (prodSelecionado.nfeDetails as any)?.unidadesPorConteudo) || '').trim() : '';
         const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
@@ -3293,7 +3331,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
         return (
           <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden border border-[#E5E8F0] animate-fadeIn">
+            <div className="bg-white rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden border border-[#E5E8F0] animate-fadeIn">
               {/* Header do Modal */}
               <div className="px-6 py-4 bg-[#FFF5F5] border-b border-[#FEE2E2] flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -3556,21 +3594,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
                 {/* Detalhes do Produto Selecionado */}
                 {prodSelecionado && (
-                  <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-semibold text-gray-900">{prodSelecionado.nome}</p>
-                      <p className="text-gray-500 mt-0.5">
+                  <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-gray-900 break-words">{prodSelecionado.nome}</p>
+                      <p className="text-gray-500 mt-0.5 text-[11px] break-words">
                         Código: <span className="font-mono text-gray-700">{prodSelecionado.codigo || '-'}</span>
                         {prodSelecionado.lote ? ` • Lote: ${prodSelecionado.lote}` : ''}
                         {prodSelecionado.validade ? ` • Val: ${prodSelecionado.validade}` : ''}
                       </p>
                     </div>
-                    <div className="text-right">
-                      <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                    <div className="text-right shrink-0">
+                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap inline-flex items-center">
                         Total: {totalItensDisponiveis} {unConteudoLabel}
                       </span>
                       {porApres > 1 && (
-                        <p className="text-[10px] text-gray-500 mt-1">
+                        <p className="text-[10px] text-gray-500 mt-1 whitespace-nowrap">
                           {prodSelecionado.qtdDisponivel} {prodSelecionado.unidade} × {porApres} {unConteudoLabel}/cada
                         </p>
                       )}

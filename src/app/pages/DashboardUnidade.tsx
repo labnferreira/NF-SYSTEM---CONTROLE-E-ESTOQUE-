@@ -124,7 +124,7 @@ export default function DashboardUnidade() {
     const totalProdutos = produtos.length;
     const totalItens = produtos.reduce((acc, p) => {
       const qtdDisponivel = Number(p?.qtdDisponivel || 0) || 0;
-      return acc + calcularTotalItemConsolidado(qtdDisponivel, p?.qtdPorApresentacao, p?.unidadesPorConteudo);
+      return acc + calcularTotalItemConsolidado(qtdDisponivel, p?.qtdPorApresentacao, p?.unidadesPorConteudo, p?.unidade ?? (p as any)?.uCom);
     }, 0);
     const criticoBaixo = produtos.filter((p) => {
       const st = getStatusEstoque(p);

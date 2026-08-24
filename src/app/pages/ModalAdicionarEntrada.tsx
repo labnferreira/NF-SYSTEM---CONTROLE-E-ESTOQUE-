@@ -15,6 +15,232 @@ import {
 import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from '../components/ui/tabs';
+import { extrairValidadeELoteDoTexto } from '../utils/validade';
+
+function ComboboxGrupoLinhaTabela({
+  grupoId,
+  onChange,
+  grupos,
+  isError,
+  abrirCriacaoGrupo,
+}: {
+  grupoId?: string;
+  onChange: (novoGrupoId: string) => void;
+  grupos: any[];
+  isError?: boolean;
+  abrirCriacaoGrupo?: () => void;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [termoBusca, setTermoBusca] = useState('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const grupoAtual = useMemo(() => {
+    return (grupos || []).find((g: any) => String(g?.id || '') === String(grupoId || '')) || null;
+  }, [grupos, grupoId]);
+
+  useEffect(() => {
+    if (!aberto) {
+      setTermoBusca(grupoAtual ? String(grupoAtual.nome || '') : '');
+    }
+  }, [grupoAtual, aberto]);
+
+  useEffect(() => {
+    const handleClickFora = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setAberto(false);
+        setTermoBusca(grupoAtual ? String(grupoAtual.nome || '') : '');
+      }
+    };
+    if (aberto) {
+      document.addEventListener('mousedown', handleClickFora);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickFora);
+    };
+  }, [aberto, grupoAtual]);
+
+  const normalizarBusca = (texto: string) =>
+    String(texto || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const gruposFiltrados = useMemo(() => {
+    const termo = normalizarBusca(termoBusca);
+    if (!termo) return grupos || [];
+    return (grupos || []).filter((g: any) => {
+      const nomeNorm = normalizarBusca(g?.nome);
+      const classifNorm = normalizarBusca(g?.classificacao);
+      const descNorm = normalizarBusca(g?.descricao);
+      return nomeNorm.includes(termo) || classifNorm.includes(termo) || descNorm.includes(termo);
+    });
+  }, [grupos, termoBusca]);
+
+  const selecionar = (novoId: string) => {
+    onChange(novoId);
+    const grp = (grupos || []).find((g: any) => String(g?.id || '') === String(novoId));
+    setTermoBusca(grp ? String(grp.nome || '') : '');
+    setAberto(false);
+  };
+
+  const limpar = () => {
+    onChange('');
+    setTermoBusca('');
+    setAberto(false);
+  };
+
+  const clsErrBase = 'border-red-300 bg-red-50 focus:border-red-500 focus:ring-red-300/60';
+
+  return (
+    <div ref={containerRef} className="relative w-44 min-w-[170px]">
+      <div className="relative flex items-center">
+        <input
+          ref={inputRef}
+          type="text"
+          value={termoBusca}
+          onChange={(e) => {
+            setTermoBusca(e.target.value);
+            setAberto(true);
+            if (!e.target.value.trim() && grupoId) {
+              onChange('');
+            }
+          }}
+          onFocus={() => {
+            setAberto(true);
+            inputRef.current?.select();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setAberto(false);
+              setTermoBusca(grupoAtual ? String(grupoAtual.nome || '') : '');
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              if (gruposFiltrados.length === 1) {
+                selecionar(gruposFiltrados[0].id);
+              }
+            }
+          }}
+          placeholder="Pesquisar grupo..."
+          className={`w-full rounded border px-2.5 py-1 text-xs outline-none pr-6 ${
+            isError
+              ? `${clsErrBase} text-red-800`
+              : 'border-[#E5E8F0] bg-white text-gray-900 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'
+          }`}
+        />
+
+        <div className="absolute right-1 flex items-center">
+          {grupoId || termoBusca ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                limpar();
+              }}
+              className="p-0.5 text-gray-400 hover:text-gray-600 rounded"
+              title="Limpar grupo"
+            >
+              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setAberto((v) => !v);
+                if (!aberto) inputRef.current?.focus();
+              }}
+              className="p-0.5 text-gray-400 hover:text-gray-600 rounded"
+              title="Ver opções"
+            >
+              <svg className={`w-3 h-3 transition-transform ${aberto ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {aberto && (
+        <div className="absolute left-0 z-50 mt-1 min-w-[260px] max-w-[320px] max-h-56 overflow-y-auto rounded-xl border border-[#CBD5E1] bg-white shadow-xl py-1 text-xs divide-y divide-gray-100">
+          <button
+            type="button"
+            onClick={limpar}
+            className={`w-full text-left px-3 py-1.5 flex items-center justify-between transition ${
+              !grupoId ? 'bg-[#EEF2FF] text-[#2563EB] font-semibold' : 'text-gray-500 hover:bg-gray-50'
+            }`}
+          >
+            <span>— Sem grupo (Nenhum) —</span>
+            {!grupoId && (
+              <svg className="w-3.5 h-3.5 text-[#2563EB]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+              </svg>
+            )}
+          </button>
+
+          {gruposFiltrados.length > 0 ? (
+            gruposFiltrados.map((g: any) => {
+              const isSelected = String(grupoId || '') === String(g.id);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => selecionar(g.id)}
+                  className={`w-full text-left px-3 py-1.5 flex items-center justify-between gap-2 transition ${
+                    isSelected
+                      ? 'bg-[#EEF2FF] text-[#2563EB] font-semibold'
+                      : 'text-gray-800 hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-xs text-gray-900">{g.nome}</p>
+                    {g.descricao ? (
+                      <p className="text-[10px] text-gray-400 truncate">{g.descricao}</p>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {g.classificacao ? (
+                      <span className="text-[9px] font-medium px-1.5 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700">
+                        {g.classificacao}
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-medium px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-700">
+                        Sem classif.
+                      </span>
+                    )}
+                    {isSelected && (
+                      <svg className="w-3.5 h-3.5 text-[#2563EB]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                      </svg>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          ) : (
+            <div className="px-3 py-3 text-center text-xs text-gray-500">
+              <p>Nenhum grupo encontrado com &quot;{termoBusca}&quot;</p>
+              {typeof abrirCriacaoGrupo === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAberto(false);
+                    abrirCriacaoGrupo();
+                  }}
+                  className="mt-1.5 inline-flex items-center gap-1 text-[#2563EB] hover:underline font-semibold"
+                >
+                  + Criar novo grupo
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ModalAdicionarEntrada(vars: any) {
   const {
@@ -723,7 +949,18 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   <input
                                     type="text"
                                     value={formManual.nome || ''}
-                                    onChange={(e) => setFormManual((prev: any) => ({ ...prev, nome: e.target.value }))}
+                                    onChange={(e) => {
+                                      const nome = e.target.value;
+                                      setFormManual((prev: any) => {
+                                        const extracao = (!prev.validade || !prev.lote) ? extrairValidadeELoteDoTexto(nome) : null;
+                                        return {
+                                          ...prev,
+                                          nome,
+                                          ...(!prev.validade && extracao?.validade ? { validade: extracao.validade } : {}),
+                                          ...(!prev.lote && extracao?.lote ? { lote: extracao.lote } : {}),
+                                        };
+                                      });
+                                    }}
                                     placeholder="Ex: Álcool 70%"
                                     className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133]"
                                   />
@@ -1221,7 +1458,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                         const estadoGrupoLinha = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId);
                                         const qtd = Number(p.quantidade || p.qCom || 0) || 0;
                                         const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                        const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo);
+                                        const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo, p.unidade ?? p.uCom);
                                         const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
                                         const uni = uniNorm === 'ML' ? ' mL' : p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '';
                                         const fmtTot = !tot ? '—' : (Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',')) + uni;
@@ -1268,9 +1505,19 @@ export default function ModalAdicionarEntrada(vars: any) {
                                                 onChange={(e) => {
                                                   const nome = e.target.value;
                                                   setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, nome, xProd: nome } : prod,
-                                                    ),
+                                                    prev.map((prod, i) => {
+                                                      if (i !== idx) return prod;
+                                                      const extracao = (!prod.validade || !prod.lote) ? extrairValidadeELoteDoTexto(nome) : null;
+                                                      const validadeSugerida = (!prod.validade && !prod.semValidade && extracao?.validade) ? extracao.validade : prod.validade;
+                                                      const loteSugerido = (!prod.lote && extracao?.lote) ? extracao.lote : prod.lote;
+                                                      return {
+                                                        ...prod,
+                                                        nome,
+                                                        xProd: nome,
+                                                        ...(validadeSugerida ? { validade: validadeSugerida, dVal: validadeSugerida } : {}),
+                                                        ...(loteSugerido ? { lote: loteSugerido, nLote: loteSugerido } : {}),
+                                                      };
+                                                    }),
                                                   );
                                                 }}
                                                 placeholder="Nome do produto"
@@ -1303,16 +1550,13 @@ export default function ModalAdicionarEntrada(vars: any) {
                                               </div>
                                             </td>
                                             <td className="px-2.5 py-2">
-                                              <select
-                                                value={p.grupoId || ''}
-                                                onChange={(e) => atualizarGrupoProdutoLeitura(idx, p, e.target.value)}
-                                                className={`w-36 border rounded px-2 py-1 text-xs outline-none ${grupoErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                              >
-                                                <option value="">Sem grupo</option>
-                                                {gruposDisponiveisParaSelecao.map((grupo) => (
-                                                  <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
-                                                ))}
-                                              </select>
+                                              <ComboboxGrupoLinhaTabela
+                                                grupoId={p.grupoId || ''}
+                                                onChange={(novoId) => atualizarGrupoProdutoLeitura(idx, p, novoId)}
+                                                grupos={gruposDisponiveisParaSelecao}
+                                                isError={Boolean(grupoErr)}
+                                                abrirCriacaoGrupo={abrirCriacaoGrupo}
+                                              />
                                             </td>
                                             <td className="px-2.5 py-2">
                                               <input

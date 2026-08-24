@@ -16,20 +16,18 @@ export function normalizarValidade(valor: unknown): string {
 
   const digits = t.replace(/\D/g, '');
   if (digits.length === 8) {
-    const first4 = Number(digits.slice(0, 4));
-    if (first4 >= 1900 && first4 <= 2100) {
-      const y = digits.slice(0, 4);
-      const m = digits.slice(4, 6);
-      const d = digits.slice(6, 8);
-      return `${d}/${m}/${y}`;
+    const d1 = Number(digits.slice(0, 2));
+    const m1 = Number(digits.slice(2, 4));
+    const y1 = Number(digits.slice(4, 8));
+    if (y1 >= 1900 && y1 <= 2100 && m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31) {
+      return `${String(d1).padStart(2, '0')}/${String(m1).padStart(2, '0')}/${y1}`;
     }
 
-    const last4 = Number(digits.slice(4, 8));
-    if (last4 >= 1900 && last4 <= 2100) {
-      const d = digits.slice(0, 2);
-      const m = digits.slice(2, 4);
-      const y = digits.slice(4, 8);
-      return `${d}/${m}/${y}`;
+    const y2 = Number(digits.slice(0, 4));
+    const m2 = Number(digits.slice(4, 6));
+    const d2 = Number(digits.slice(6, 8));
+    if (y2 >= 1900 && y2 <= 2100 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) {
+      return `${String(d2).padStart(2, '0')}/${String(m2).padStart(2, '0')}/${y2}`;
     }
   }
 
