@@ -352,7 +352,7 @@ export default function ReceberMateriaisUnidade() {
 
       const totalItensConsolidado = calcularTotalConsolidadoItens(produtosLeitura);
       const totalItensValidado = produtosLeitura.reduce(
-        (acc, item) => acc + calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo),
+        (acc, item) => acc + calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo, item.unidade ?? item.uCom),
         0,
       );
       if (Math.abs(totalItensConsolidado - totalItensValidado) > 0.0001) {

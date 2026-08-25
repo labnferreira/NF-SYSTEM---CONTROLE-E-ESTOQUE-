@@ -122,4 +122,34 @@ describe('financeiroApi fallback local', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it('extrai dados financeiros de texto com heurística local (data, valor, forma de pagamento, vencimento)', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+    const texto = `
+      Comprovante de Pagamento PIX
+      Data da transação: 15/08/2026
+      Valor: R$ 450,80
+      Vencimento: 20/08/2026
+      Fornecedor: Kalunga Papelaria LTDA
+    `;
+    const resultado = inferirDadosFinanceirosDeTexto(texto, 'comprovante-kalunga.pdf');
+    expect(resultado.data_transacao).toBe('2026-08-15');
+    expect(resultado.valor).toBe(450.8);
+    expect(resultado.forma_pagamento).toBe('PIX');
+    expect(resultado.vencimento).toBe('2026-08-20');
+    expect(resultado.competencia).toBe('2026-08');
+  });
+
+  it('processa ingestão de arquivo de texto TXT sem erro', async () => {
+    const { financeiroIngestArquivo } = await import('./financeiroApi');
+    const file = new File(
+      ['Pagamento de boleto Energia Eletrica 10/08/2026 R$ 1.250,00'],
+      'fatura_energia.txt',
+      { type: 'text/plain' },
+    );
+    const resultado = await financeiroIngestArquivo(file);
+    expect(resultado.data_transacao).toBe('2026-08-10');
+    expect(resultado.valor).toBe(1250);
+    expect(resultado.forma_pagamento).toBe('Boleto');
+  });
 });

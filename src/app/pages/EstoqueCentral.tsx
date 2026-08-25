@@ -58,6 +58,9 @@ import {
 import { notificarFaltaPedido } from '../utils/estoqueFaltasApi';
 import { getSession } from '../utils/session';
 import { validarConteudoManual } from '../utils/validarConteudoManual';
+import iconGraficoHistorico from '../assets/icon-grafico-historico.png';
+import iconSyncHistorico from '../assets/icon-sync-historico.png';
+import iconCaixaHistorico from '../assets/icon-caixa-historico.png';
 import ModalAdicionarEntrada from './ModalAdicionarEntrada';
 
 interface Produto {
@@ -272,6 +275,84 @@ function formatarDataCurta(value?: string) {
 
 function getNomeActor(evento: EstoqueHistoricoEvento) {
   return evento.actor?.name || evento.actor?.email || 'Usuário não identificado';
+}
+
+function getIniciaisColaborador(nome?: string) {
+  if (!nome) return 'US';
+  const partes = nome.trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return 'US';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+}
+
+function getCorAvatarColaborador(nome?: string) {
+  const cores = [
+    'bg-blue-100 text-blue-700 border-blue-200',
+    'bg-indigo-100 text-indigo-700 border-indigo-200',
+    'bg-emerald-100 text-emerald-700 border-emerald-200',
+    'bg-purple-100 text-purple-700 border-purple-200',
+    'bg-rose-100 text-rose-700 border-rose-200',
+    'bg-amber-100 text-amber-700 border-amber-200',
+    'bg-teal-100 text-teal-700 border-teal-200',
+    'bg-cyan-100 text-cyan-700 border-cyan-200',
+  ];
+  if (!nome) return cores[0];
+  let hash = 0;
+  for (let i = 0; i < nome.length; i++) {
+    hash = nome.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return cores[Math.abs(hash) % cores.length];
+}
+
+function getBadgeTipoEvento(evento: EstoqueHistoricoEvento) {
+  if (evento.type === 'estoque_entrada_registrada' || evento.movimento === 'entrada') {
+    return {
+      label: 'Entrada de Materiais',
+      tag: 'Entrada',
+      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      iconBg: 'bg-emerald-100 text-emerald-600',
+      icon: '📥',
+      tipo: 'entrada' as const,
+    };
+  }
+  if (evento.movimento === 'saida') {
+    return {
+      label: 'Saída / Baixa de Estoque',
+      tag: 'Saída / Baixa',
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      iconBg: 'bg-rose-100 text-rose-600',
+      icon: '📤',
+      tipo: 'saida' as const,
+    };
+  }
+  if (evento.type === 'estoque_produto_excluido') {
+    return {
+      label: 'Exclusão de Produto',
+      tag: 'Exclusão',
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+      iconBg: 'bg-amber-100 text-amber-700',
+      icon: '🗑️',
+      tipo: 'exclusao' as const,
+    };
+  }
+  if (evento.type === 'estoque_lote_atualizado' || evento.movimento === 'ajuste' || evento.origem === 'inventario') {
+    return {
+      label: 'Ajuste / Inventário',
+      tag: 'Ajuste / Lote',
+      badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+      iconBg: 'bg-blue-100 text-blue-600',
+      icon: '⚙️',
+      tipo: 'ajuste' as const,
+    };
+  }
+  return {
+    label: 'Ação no Estoque',
+    tag: 'Ação',
+    badgeClass: 'bg-gray-50 text-gray-700 border-gray-200',
+    iconBg: 'bg-gray-100 text-gray-600',
+    icon: '📋',
+    tipo: 'outro' as const,
+  };
 }
 
 function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
@@ -565,6 +646,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [historicoLoading, setHistoricoLoading] = useState(true);
   const [historicoErro, setHistoricoErro] = useState<string | null>(null);
   const [historicoSelecionado, setHistoricoSelecionado] = useState<EstoqueHistoricoEvento | null>(null);
+  const [historicoFiltroColaborador, setHistoricoFiltroColaborador] = useState('Todos');
+  const [historicoFiltroDataInicio, setHistoricoFiltroDataInicio] = useState('');
+  const [historicoFiltroDataFim, setHistoricoFiltroDataFim] = useState('');
+  const [historicoFiltroTipoAcao, setHistoricoFiltroTipoAcao] = useState('Todos');
+  const [historicoBuscaTexto, setHistoricoBuscaTexto] = useState('');
+  const [historicoAtalhoAtivo, setHistoricoAtalhoAtivo] = useState<'todos' | 'hoje' | '7dias' | '30dias' | 'mes'>('todos');
   const [pendingSyncCount, setPendingSyncCount] = useState(() => getPendingEstoqueSyncCount(queueScope, unidadeSlug));
   const [serverStatus, setServerStatus] = useState<'online' | 'degraded' | 'offline'>(() =>
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online',
@@ -885,6 +972,226 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setHistoricoLoading(false);
     }
   };
+
+  const aplicarAtalhoDataHistorico = (atalho: 'todos' | 'hoje' | '7dias' | '30dias' | 'mes') => {
+    setHistoricoAtalhoAtivo(atalho);
+    const hoje = new Date();
+    const formatarISO = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dia = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${dia}`;
+    };
+    const hojeStr = formatarISO(hoje);
+
+    if (atalho === 'todos') {
+      setHistoricoFiltroDataInicio('');
+      setHistoricoFiltroDataFim('');
+    } else if (atalho === 'hoje') {
+      setHistoricoFiltroDataInicio(hojeStr);
+      setHistoricoFiltroDataFim(hojeStr);
+    } else if (atalho === '7dias') {
+      const d7 = new Date();
+      d7.setDate(d7.getDate() - 6);
+      setHistoricoFiltroDataInicio(formatarISO(d7));
+      setHistoricoFiltroDataFim(hojeStr);
+    } else if (atalho === '30dias') {
+      const d30 = new Date();
+      d30.setDate(d30.getDate() - 29);
+      setHistoricoFiltroDataInicio(formatarISO(d30));
+      setHistoricoFiltroDataFim(hojeStr);
+    } else if (atalho === 'mes') {
+      const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+      setHistoricoFiltroDataInicio(formatarISO(inicioMes));
+      setHistoricoFiltroDataFim(hojeStr);
+    }
+  };
+
+  const limparFiltrosHistorico = () => {
+    setHistoricoFiltroColaborador('Todos');
+    setHistoricoFiltroDataInicio('');
+    setHistoricoFiltroDataFim('');
+    setHistoricoFiltroTipoAcao('Todos');
+    setHistoricoBuscaTexto('');
+    setHistoricoAtalhoAtivo('todos');
+  };
+
+  const colaboradoresHistorico = useMemo(() => {
+    const mapa = new Map<string, { nome: string; email?: string; total: number }>();
+    for (const ev of historico) {
+      const nome = getNomeActor(ev);
+      const key = nome.toLowerCase().trim();
+      if (!mapa.has(key)) {
+        mapa.set(key, { nome, email: ev.actor?.email, total: 1 });
+      } else {
+        mapa.get(key)!.total += 1;
+      }
+    }
+    return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [historico]);
+
+  const historicoFiltrado = useMemo(() => {
+    return historico.filter((ev) => {
+      // 1. Filtro por Colaborador
+      if (historicoFiltroColaborador !== 'Todos') {
+        const nomeActor = getNomeActor(ev).toLowerCase().trim();
+        if (nomeActor !== historicoFiltroColaborador.toLowerCase().trim()) {
+          return false;
+        }
+      }
+
+      // 2. Filtro por Data
+      if (ev.at) {
+        const dObj = new Date(ev.at);
+        if (!Number.isNaN(dObj.getTime())) {
+          const ano = dObj.getFullYear();
+          const mes = String(dObj.getMonth() + 1).padStart(2, '0');
+          const dia = String(dObj.getDate()).padStart(2, '0');
+          const dataLocal = `${ano}-${mes}-${dia}`;
+
+          if (historicoFiltroDataInicio && dataLocal < historicoFiltroDataInicio) {
+            return false;
+          }
+          if (historicoFiltroDataFim && dataLocal > historicoFiltroDataFim) {
+            return false;
+          }
+        }
+      }
+
+      // 3. Filtro por Tipo de Ação
+      if (historicoFiltroTipoAcao !== 'Todos') {
+        const infoTipo = getBadgeTipoEvento(ev);
+        if (infoTipo.tipo !== historicoFiltroTipoAcao) {
+          return false;
+        }
+      }
+
+      // 4. Busca Textual
+      if (historicoBuscaTexto.trim()) {
+        const termo = historicoBuscaTexto.trim().toLowerCase();
+        const msg = getMensagemHistorico(ev).toLowerCase();
+        const fornecedor = String(ev.fornecedor || '').toLowerCase();
+        const justificativa = String(ev.justificativa || '').toLowerCase();
+        const autor = getNomeActor(ev).toLowerCase();
+        const itensConcat = (ev.itens || [])
+          .map(i => `${i.nome || ''} ${i.codigo || ''} ${i.lote || ''} ${i.classificacao || ''}`)
+          .join(' ')
+          .toLowerCase();
+
+        const bateu = msg.includes(termo) ||
+          fornecedor.includes(termo) ||
+          justificativa.includes(termo) ||
+          autor.includes(termo) ||
+          itensConcat.includes(termo);
+
+        if (!bateu) return false;
+      }
+
+      return true;
+    });
+  }, [
+    historico,
+    historicoFiltroColaborador,
+    historicoFiltroDataInicio,
+    historicoFiltroDataFim,
+    historicoFiltroTipoAcao,
+    historicoBuscaTexto,
+  ]);
+
+  const historicoAgrupadoPorData = useMemo(() => {
+    const grupos = new Map<string, { label: string; dataFormatada: string; dataISO: string; eventos: EstoqueHistoricoEvento[] }>();
+    const hoje = new Date();
+    const anoH = hoje.getFullYear();
+    const mesH = String(hoje.getMonth() + 1).padStart(2, '0');
+    const diaH = String(hoje.getDate()).padStart(2, '0');
+    const hojeISO = `${anoH}-${mesH}-${diaH}`;
+
+    const ontem = new Date();
+    ontem.setDate(ontem.getDate() - 1);
+    const anoO = ontem.getFullYear();
+    const mesO = String(ontem.getMonth() + 1).padStart(2, '0');
+    const diaO = String(ontem.getDate()).padStart(2, '0');
+    const ontemISO = `${anoO}-${mesO}-${diaO}`;
+
+    for (const ev of historicoFiltrado) {
+      const dataObj = new Date(ev.at);
+      let dataISO = 'sem_data';
+      let label = 'Data não identificada';
+      let dataFormatada = '-';
+
+      if (!Number.isNaN(dataObj.getTime())) {
+        const ano = dataObj.getFullYear();
+        const mes = String(dataObj.getMonth() + 1).padStart(2, '0');
+        const dia = String(dataObj.getDate()).padStart(2, '0');
+        dataISO = `${ano}-${mes}-${dia}`;
+        dataFormatada = `${dia}/${mes}/${ano}`;
+
+        if (dataISO === hojeISO) {
+          label = 'Hoje';
+        } else if (dataISO === ontemISO) {
+          label = 'Ontem';
+        } else {
+          try {
+            const extenso = new Intl.DateTimeFormat('pt-BR', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric'
+            }).format(dataObj);
+            label = extenso.charAt(0).toUpperCase() + extenso.slice(1);
+          } catch {
+            label = dataFormatada;
+          }
+        }
+      }
+
+      if (!grupos.has(dataISO)) {
+        grupos.set(dataISO, { label, dataFormatada, dataISO, eventos: [ev] });
+      } else {
+        grupos.get(dataISO)!.eventos.push(ev);
+      }
+    }
+
+    return Array.from(grupos.values());
+  }, [historicoFiltrado]);
+
+  const statsHistorico = useMemo(() => {
+    const totalAcoes = historicoFiltrado.length;
+    const autoresUnicos = new Set(historicoFiltrado.map(e => getNomeActor(e))).size;
+    let totalEntradas = 0;
+    let totalSaidas = 0;
+    let totalItensMovimentados = 0;
+
+    for (const ev of historicoFiltrado) {
+      const tipo = getBadgeTipoEvento(ev).tipo;
+      if (tipo === 'entrada') totalEntradas += 1;
+      if (tipo === 'saida') totalSaidas += 1;
+      const itensQtd = ev.totalItensConsolidado ?? ev.totalProdutos ?? ev.itens?.length ?? 0;
+      totalItensMovimentados += Number(itensQtd) || 0;
+    }
+
+    return {
+      totalAcoes,
+      autoresUnicos,
+      totalEntradas,
+      totalSaidas,
+      totalItensMovimentados,
+      temFiltrosAtivos: Boolean(
+        historicoFiltroColaborador !== 'Todos' ||
+        historicoFiltroDataInicio !== '' ||
+        historicoFiltroDataFim !== '' ||
+        historicoFiltroTipoAcao !== 'Todos' ||
+        historicoBuscaTexto.trim() !== ''
+      ),
+    };
+  }, [
+    historicoFiltrado,
+    historicoFiltroColaborador,
+    historicoFiltroDataInicio,
+    historicoFiltroDataFim,
+    historicoFiltroTipoAcao,
+    historicoBuscaTexto,
+  ]);
 
   const abrirCriacaoGrupo = () => {
     setErroNovoGrupo(null);
@@ -1703,16 +2010,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       }
 
       const itensComTotalInvalido = produtosLeitura.filter(
-        (item) => calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo) <= 0
+        (item) => calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo, item.unidade ?? item.uCom) <= 0
       );
       if (itensComTotalInvalido.length > 0) {
-        alert('Todos os itens precisam ter um total individual válido (Qtd. x Qtd. por Apres.) maior que 0.');
+        alert('Todos os itens precisam ter um total individual válido maior que 0.');
         return;
       }
 
       const totalItensConsolidado = calcularTotalConsolidadoItens(produtosLeitura);
       const totalItensValidado = produtosLeitura.reduce(
-        (acc, item) => acc + calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo),
+        (acc, item) => acc + calcularTotalItemConsolidado(item.quantidade, item.qtdPorApresentacao, item.unidadesPorConteudo, item.unidade ?? item.uCom),
         0
       );
       if (Math.abs(totalItensConsolidado - totalItensValidado) > 0.0001) {
@@ -2058,11 +2365,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const totalItensEstoque = produtosComSaldo.reduce((acc, p) => {
     const qtdPorApresentacao = (p as any)?.qtdPorApresentacao ?? p.nfeDetails?.qtdPorApresentacao;
     const unidadesPorConteudo = (p as any)?.unidadesPorConteudo ?? (p.nfeDetails as any)?.unidadesPorConteudo;
-    return acc + calcularTotalItemConsolidado(p.qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo);
+    return acc + calcularTotalItemConsolidado(p.qtdDisponivel, qtdPorApresentacao, unidadesPorConteudo, p.unidade ?? (p as any)?.uCom);
   }, 0);
   const totalItensMovimento = calcularTotalConsolidadoItens(produtosLeitura);
   const itensMovimentoInvalidos = produtosLeitura.filter(
-    (p) => calcularTotalItemConsolidado(p.quantidade, p.qtdPorApresentacao, p.unidadesPorConteudo) <= 0
+    (p) => calcularTotalItemConsolidado(p.quantidade, p.qtdPorApresentacao, p.unidadesPorConteudo, p.unidade ?? p.uCom) <= 0
   );
   const gruposComAlerta = gruposResumo.filter((grupo) => grupo.status !== 'ok');
   const produtosVencendo = useMemo(
@@ -2468,7 +2775,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
                         const unNorm = normalizarUnidadeConteudo(unConteudo);
                         const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo);
+                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, p.unidade ?? (p as any)?.uCom);
                         return (
                           <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
                             <td className="px-6 py-4">
@@ -2915,86 +3222,450 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             </TabsContent>
 
             <TabsContent value="historico" className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Eventos registrados</p>
-                  <p className="text-2xl font-bold mt-1 text-[#4169E1]">{historico.length}</p>
+              {/* Cards de Métricas e Resumo Dinâmico */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Ações Registradas</p>
+                    <p className="text-2xl font-bold mt-1 text-[#4169E1]">{statsHistorico.totalAcoes}</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">
+                      {statsHistorico.temFiltrosAtivos ? `Filtradas de ${historico.length} no total` : 'Total no sistema'}
+                    </p>
+                  </div>
+                  <div className="w-[78px] h-[78px] rounded-2xl bg-blue-50/80 border border-blue-100 flex items-center justify-center p-2 shrink-0 shadow-xs">
+                    <img src={iconGraficoHistorico} alt="Ações Registradas" className="w-full h-full object-contain" />
+                  </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Última atualização</p>
-                  <p className="text-sm font-semibold mt-2 text-gray-900">
-                    {historico[0]?.at ? formatarDataHoraHistorico(historico[0].at) : 'Sem registros'}
-                  </p>
+
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Entradas vs Saídas</p>
+                    <div className="flex items-center gap-3 mt-1">
+                      <span className="text-sm font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                        +{statsHistorico.totalEntradas} ent
+                      </span>
+                      <span className="text-sm font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg border border-rose-200">
+                        -{statsHistorico.totalSaidas} saí
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-400 mt-1">Movimentações filtradas</p>
+                  </div>
+                  <div className="w-[78px] h-[78px] rounded-2xl bg-blue-50/80 border border-blue-100 flex items-center justify-center p-2 shrink-0 shadow-xs">
+                    <img src={iconSyncHistorico} alt="Entradas vs Saídas" className="w-full h-full object-contain" />
+                  </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5">
-                  <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Acesso rápido</p>
-                  <button
-                    type="button"
-                    onClick={carregarHistorico}
-                    className="mt-2 px-3 py-2 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
-                  >
-                    Atualizar histórico
-                  </button>
+
+                <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Itens Movimentados</p>
+                    <p className="text-2xl font-bold mt-1 text-indigo-600">{statsHistorico.totalItensMovimentados}</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">Volume total de unidades</p>
+                  </div>
+                  <div className="w-[90px] h-[90px] rounded-2xl bg-blue-50/80 border border-blue-100 flex items-center justify-center p-2 shrink-0 shadow-xs">
+                    <img src={iconCaixaHistorico} alt="Itens Movimentados" className="w-full h-full object-contain" />
+                  </div>
                 </div>
               </div>
 
-              <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E5E8F0]">
-                  <p className="text-sm font-semibold text-gray-900">Rastreabilidade das ações</p>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Histórico fiel das ações realizadas pelos usuários no estoque, com data, horário e lista de produtos.
-                  </p>
+              {/* Barra de Filtros e Controles Avançados */}
+              <section className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-[#F1F3F9] pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                      <span>Filtros do Histórico</span>
+                      {statsHistorico.temFiltrosAtivos && (
+                        <span className="px-2 py-0.5 bg-blue-50 border border-blue-200 text-[#3558C8] text-[11px] font-semibold rounded-full">
+                          Filtros Ativos ({statsHistorico.totalAcoes} resultados)
+                        </span>
+                      )}
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Filtre com precisão por colaborador, intervalo de datas, tipo de ação ou nome do produto.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {statsHistorico.temFiltrosAtivos && (
+                      <button
+                        type="button"
+                        onClick={limparFiltrosHistorico}
+                        className="px-3 py-1.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition text-xs font-medium flex items-center gap-1.5"
+                      >
+                        <svg className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                        Limpar filtros
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={carregarHistorico}
+                      disabled={historicoLoading}
+                      className="px-3.5 py-1.5 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      title="Recarregar dados do histórico"
+                    >
+                      <svg className={`w-3.5 h-3.5 ${historicoLoading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                      </svg>
+                      {historicoLoading ? 'Atualizando...' : 'Atualizar'}
+                    </button>
+                  </div>
                 </div>
-                <div className="p-4 space-y-3">
-                  {historicoLoading ? (
-                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
-                      Carregando histórico...
+
+                {/* Grid de Controles Principais */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {/* Filtro por Colaborador */}
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                      Colaborador / Responsável
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={historicoFiltroColaborador}
+                        onChange={(e) => setHistoricoFiltroColaborador(e.target.value)}
+                        className="w-full pl-3 pr-8 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none transition"
+                      >
+                        <option value="Todos">Todos os colaboradores ({colaboradoresHistorico.length})</option>
+                        {colaboradoresHistorico.map((colab) => (
+                          <option key={colab.nome} value={colab.nome}>
+                            {colab.nome} ({colab.total} ação{colab.total > 1 ? 'ões' : ''})
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  ) : historicoErro ? (
-                    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-4 text-sm text-red-700">
-                      {historicoErro}
+                  </div>
+
+                  {/* Filtro por Tipo de Ação */}
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                      Tipo de Ação
+                    </label>
+                    <select
+                      value={historicoFiltroTipoAcao}
+                      onChange={(e) => setHistoricoFiltroTipoAcao(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none transition"
+                    >
+                      <option value="Todos">Todas as ações</option>
+                      <option value="entrada">📥 Entradas de Materiais</option>
+                      <option value="saida">📤 Saídas / Baixas de Estoque</option>
+                      <option value="ajuste">⚙️ Ajustes / Inventário / Lote</option>
+                      <option value="exclusao">🗑️ Exclusões de Produto</option>
+                    </select>
+                  </div>
+
+                  {/* Busca Textual */}
+                  <div className="space-y-1 sm:col-span-2 lg:col-span-1">
+                    <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                      Pesquisa Rápida
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                        </svg>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Buscar por produto, lote, fornecedor, etc..."
+                        value={historicoBuscaTexto}
+                        onChange={(e) => setHistoricoBuscaTexto(e.target.value)}
+                        className="w-full pl-9 pr-8 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs font-medium text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none transition"
+                      />
+                      {historicoBuscaTexto && (
+                        <button
+                          type="button"
+                          onClick={() => setHistoricoBuscaTexto('')}
+                          className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                        </button>
+                      )}
                     </div>
-                  ) : historico.length ? (
-                    historico.map((evento) => (
-                      <div key={evento.id || `${evento.type}-${evento.at}`} className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-4">
-                        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
-                          <div className="space-y-1">
-                            <p className="text-sm font-semibold text-gray-900">{getMensagemHistorico(evento)}</p>
-                            <p className="text-xs text-gray-500">
-                              Perfil: {evento.actor?.role || '-'}
-                              {evento.unidadeSlug ? ` • Unidade: ${evento.unidadeSlug}` : ' • Estoque central'}
-                              {evento.fornecedor ? ` • Fornecedor: ${evento.fornecedor}` : ''}
-                              {evento.totalItensConsolidado ? ` • Total consolidado: ${Number.isInteger(evento.totalItensConsolidado) ? String(evento.totalItensConsolidado) : evento.totalItensConsolidado.toFixed(2).replace('.', ',')}` : ''}
-                            </p>
+                  </div>
+                </div>
+
+                {/* Filtro de Datas com Atalhos e Seletores */}
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  {/* Atalhos Rápidos */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold text-gray-500 mr-1 flex items-center gap-1">
+                      <span>📅 Período:</span>
+                    </span>
+                    {[
+                      { id: 'todos', label: 'Todos' },
+                      { id: 'hoje', label: 'Hoje' },
+                      { id: '7dias', label: 'Últimos 7 dias' },
+                      { id: '30dias', label: 'Últimos 30 dias' },
+                      { id: 'mes', label: 'Este Mês' },
+                    ].map((at) => {
+                      const isAtivo = historicoAtalhoAtivo === at.id;
+                      return (
+                        <button
+                          key={at.id}
+                          type="button"
+                          onClick={() => aplicarAtalhoDataHistorico(at.id as any)}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                            isAtivo
+                              ? 'bg-[#4169E1] text-white shadow-sm'
+                              : 'bg-white border border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          {at.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Seleção Manual de Datas */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-gray-500 font-medium">De:</span>
+                      <input
+                        type="date"
+                        value={historicoFiltroDataInicio}
+                        onChange={(e) => {
+                          setHistoricoFiltroDataInicio(e.target.value);
+                          setHistoricoAtalhoAtivo('todos');
+                        }}
+                        className="px-2.5 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs font-medium text-gray-800 focus:ring-1 focus:ring-[#4169E1] outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-gray-500 font-medium">Até:</span>
+                      <input
+                        type="date"
+                        value={historicoFiltroDataFim}
+                        onChange={(e) => {
+                          setHistoricoFiltroDataFim(e.target.value);
+                          setHistoricoAtalhoAtivo('todos');
+                        }}
+                        className="px-2.5 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs font-medium text-gray-800 focus:ring-1 focus:ring-[#4169E1] outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Linha do Tempo Organizada por Datas */}
+              <section className="space-y-4">
+                {historicoLoading ? (
+                  <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm p-12 text-center space-y-3">
+                    <div className="w-10 h-10 border-3 border-[#4169E1] border-t-transparent rounded-full animate-spin mx-auto" />
+                    <p className="text-sm font-medium text-gray-600">Carregando histórico do estoque...</p>
+                  </div>
+                ) : historicoErro ? (
+                  <div className="bg-white rounded-2xl border border-red-200 shadow-sm p-6 text-center space-y-3">
+                    <div className="w-12 h-12 bg-red-100 text-red-600 rounded-full flex items-center justify-center text-xl mx-auto">
+                      ⚠️
+                    </div>
+                    <p className="text-sm font-semibold text-red-700">{historicoErro}</p>
+                    <button
+                      type="button"
+                      onClick={carregarHistorico}
+                      className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-semibold hover:bg-red-700 transition"
+                    >
+                      Tentar Novamente
+                    </button>
+                  </div>
+                ) : historicoFiltrado.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-[#CBD5E1] shadow-sm p-12 text-center space-y-3">
+                    <div className="w-14 h-14 bg-gray-100 text-gray-400 rounded-2xl flex items-center justify-center text-2xl mx-auto">
+                      🔍
+                    </div>
+                    <div>
+                      <p className="text-base font-semibold text-gray-800">Nenhum evento encontrado</p>
+                      <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                        {statsHistorico.temFiltrosAtivos
+                          ? 'Não foram encontrados registros para o colaborador, datas ou filtros aplicados.'
+                          : 'Ainda não há ações registradas no histórico do estoque.'}
+                      </p>
+                    </div>
+                    {statsHistorico.temFiltrosAtivos && (
+                      <button
+                        type="button"
+                        onClick={limparFiltrosHistorico}
+                        className="px-4 py-2 bg-[#4169E1] text-white rounded-xl text-xs font-semibold hover:bg-[#3558C8] transition"
+                      >
+                        Redefinir Filtros
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {historicoAgrupadoPorData.map((grupoData) => (
+                      <div key={grupoData.dataISO} className="space-y-3">
+                        {/* Divisor do Dia com Badge */}
+                        <div className="flex items-center gap-3">
+                          <div className="h-px bg-[#E2E8F0] flex-1" />
+                          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-white border border-[#E2E8F0] rounded-full shadow-xs">
+                            <span className="text-xs font-bold text-gray-800">
+                              📅 {grupoData.label}
+                            </span>
+                            {grupoData.dataFormatada !== '-' && (
+                              <span className="text-[11px] text-gray-400 font-mono">
+                                ({grupoData.dataFormatada})
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 bg-[#EEF2FF] text-[#3558C8] text-[10px] font-bold rounded-full">
+                              {grupoData.eventos.length} ação{grupoData.eventos.length > 1 ? 'ões' : ''}
+                            </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                trocarAba('estoque');
-                                setSearch('');
-                              }}
-                              className="px-4 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F5F7FB] transition text-sm font-medium"
-                            >
-                              Ir para lista do estoque
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setHistoricoSelecionado(evento)}
-                              className="px-4 py-2 rounded-xl border border-[#C7D2FE] text-[#3558C8] hover:bg-[#EEF2FF] transition text-sm font-medium"
-                            >
-                              Ver produtos da ação
-                            </button>
-                          </div>
+                          <div className="h-px bg-[#E2E8F0] flex-1" />
+                        </div>
+
+                        {/* Lista de Cards de Eventos do Dia */}
+                        <div className="space-y-3">
+                          {grupoData.eventos.map((evento) => {
+                            const badge = getBadgeTipoEvento(evento);
+                            const nomeActor = getNomeActor(evento);
+                            const iniciais = getIniciaisColaborador(nomeActor);
+                            const corAvatar = getCorAvatarColaborador(nomeActor);
+                            const hora = formatarDataHoraHistorico(evento.at);
+                            const itensCount = evento.itens?.length || evento.totalProdutos || 0;
+
+                            return (
+                              <div
+                                key={evento.id || `${evento.type}-${evento.at}`}
+                                className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm hover:shadow-md transition p-4 sm:p-5"
+                              >
+                                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                                  {/* Lado Esquerdo: Avatar, Informações e Conteúdo */}
+                                  <div className="flex items-start gap-3.5 flex-1 min-w-0">
+                                    {/* Avatar do Colaborador */}
+                                    <div
+                                      className={`w-11 h-11 rounded-2xl border flex items-center justify-center font-bold text-xs shrink-0 shadow-xs ${corAvatar}`}
+                                      title={nomeActor}
+                                    >
+                                      {iniciais}
+                                    </div>
+
+                                    {/* Detalhes da Ação */}
+                                    <div className="space-y-1.5 flex-1 min-w-0">
+                                      {/* Header: Nome do Colaborador, Perfil e Badges */}
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-sm font-bold text-gray-900">
+                                          {nomeActor}
+                                        </span>
+                                        {evento.actor?.role && (
+                                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 text-[10px] font-medium rounded-md">
+                                            {evento.actor.role}
+                                          </span>
+                                        )}
+                                        <span className="text-xs text-gray-400 font-mono">
+                                          • {hora}
+                                        </span>
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${badge.badgeClass}`}
+                                        >
+                                          <span>{badge.icon}</span>
+                                          <span>{badge.tag}</span>
+                                        </span>
+                                      </div>
+
+                                      {/* Mensagem Descritiva da Ação */}
+                                      <p className="text-xs sm:text-sm font-medium text-gray-800 break-words">
+                                        {getMensagemHistorico(evento)}
+                                      </p>
+
+                                      {/* Metadados Adicionais (Fornecedor, Unidade, Justificativa) */}
+                                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-gray-500">
+                                        <span className="inline-flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg font-medium text-gray-700">
+                                          🏢 {evento.unidadeSlug ? `Unidade ${evento.unidadeSlug}` : 'Estoque Central da Matriz'}
+                                        </span>
+                                        {evento.fornecedor && (
+                                          <span className="inline-flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg font-medium text-gray-700">
+                                            🚚 Fornecedor: <strong className="text-gray-900">{evento.fornecedor}</strong>
+                                          </span>
+                                        )}
+                                        {evento.totalItensConsolidado ? (
+                                          <span className="inline-flex items-center gap-1 bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-lg font-medium text-gray-700">
+                                            📦 Total: <strong className="text-gray-900">{Number.isInteger(evento.totalItensConsolidado) ? String(evento.totalItensConsolidado) : evento.totalItensConsolidado.toFixed(2).replace('.', ',')} unidades</strong>
+                                          </span>
+                                        ) : null}
+                                      </div>
+
+                                      {/* Justificativa / Observação */}
+                                      {evento.justificativa && (
+                                        <div className="p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs text-amber-900 flex items-start gap-2 mt-1.5">
+                                          <span className="text-sm shrink-0">📝</span>
+                                          <div className="min-w-0">
+                                            <span className="font-semibold text-amber-950">Justificativa/Motivo: </span>
+                                            <span className="italic">{evento.justificativa}</span>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Prévia dos Produtos da Ação (se houver lista de itens) */}
+                                      {evento.itens && evento.itens.length > 0 && (
+                                        <div className="pt-2">
+                                          <div className="flex flex-wrap gap-1.5">
+                                            {evento.itens.slice(0, 3).map((it, idx) => (
+                                              <span
+                                                key={idx}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs text-gray-700 shadow-2xs font-medium"
+                                              >
+                                                <span className="font-semibold text-gray-900">{it.nome || 'Produto'}</span>
+                                                {it.quantidade !== undefined && (
+                                                  <span className="text-[#3558C8] font-bold">
+                                                    ({it.quantidade}{it.unidade ? ` ${it.unidade}` : ''})
+                                                  </span>
+                                                )}
+                                                {it.lote && (
+                                                  <span className="text-gray-400 text-[10px]">
+                                                    • L: {it.lote}
+                                                  </span>
+                                                )}
+                                              </span>
+                                            ))}
+                                            {evento.itens.length > 3 && (
+                                              <span className="inline-flex items-center px-2 py-1 bg-gray-100 border border-gray-200 rounded-lg text-xs text-gray-600 font-semibold">
+                                                +{evento.itens.length - 3} outro(s)
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Lado Direito: Ações */}
+                                  <div className="flex sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-gray-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoricoSelecionado(evento)}
+                                      className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] text-[#3558C8] hover:bg-[#E0E7FF] transition text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs"
+                                    >
+                                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                      </svg>
+                                      Ver produtos {itensCount > 0 ? `(${itensCount})` : ''}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        trocarAba('estoque');
+                                        setSearch('');
+                                      }}
+                                      className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F8FAFC] transition text-xs font-medium flex items-center justify-center gap-1"
+                                    >
+                                      Lista do estoque
+                                      <svg className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                      </svg>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    ))
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
-                      Nenhuma ação registrada no histórico do estoque até o momento.
-                    </div>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
             </TabsContent>
 
@@ -3115,7 +3786,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
                   const unNorm = normalizarUnidadeConteudo(unConteudo);
                   const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo);
+                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, p.unidade ?? (p as any)?.uCom);
                   return (
                     <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
                       <td className="px-6 py-4">

@@ -1,4 +1,5 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { extrairTextoBrutoDoPdf } from '../services/pdfImport/PdfTextExtractor';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
 
@@ -393,14 +394,133 @@ export const financeiroExcluirRegraImportacao = async (id: string) => {
 
 export const financeiroIngestTexto = (texto: string) => requestJson<IngestResponse>('POST', '/ingest/text', { texto });
 
-export const financeiroIngestArquivo = async (file: File) => {
-  if (file.type === 'application/pdf') {
-    throw new Error('Importação de PDF financeiro foi descontinuada. Utilize imagens ou arquivos CSV/TXT para importar transações.');
+const extrairDataHeuristica = (texto: string): string | null => {
+  const match = texto.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})\b/);
+  if (!match) {
+    const isoMatch = texto.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    return isoMatch ? isoMatch[0] : null;
   }
-  if (String(file.type || '').startsWith('image/')) {
-    return buildImageSuggestionFromFileName(file);
+  const dia = match[1].padStart(2, '0');
+  const mes = match[2].padStart(2, '0');
+  const ano = match[3];
+  return `${ano}-${mes}-${dia}`;
+};
+
+const extrairValorHeuristico = (texto: string): number | null => {
+  const match =
+    texto.match(/(?:R\$\s*|VALOR\s*[:=]?\s*|TOTAL\s*[:=]?\s*)([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})/i) ||
+    texto.match(/\b([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})\b/) ||
+    texto.match(/(?:R\$\s*)([0-9]+(?:\.[0-9]{2}))/i);
+  if (!match) return null;
+  const limpo = match[1].replace(/\./g, '').replace(',', '.');
+  const num = parseFloat(limpo);
+  return Number.isFinite(num) ? num : null;
+};
+
+const extrairFormaPagamentoHeuristica = (texto: string): string | null => {
+  const t = texto.toLowerCase();
+  if (t.includes('pix')) return 'PIX';
+  if (t.includes('boleto')) return 'Boleto';
+  if (t.includes('cartao de credito') || t.includes('cartão de crédito') || t.includes('credito') || t.includes('crédito')) return 'Cartão de Crédito';
+  if (t.includes('cartao de debito') || t.includes('cartão de débito') || t.includes('debito') || t.includes('débito')) return 'Cartão de Débito';
+  if (t.includes('transferencia') || t.includes('transferência') || t.includes('ted') || t.includes('doc')) return 'Transferência';
+  if (t.includes('dinheiro') || t.includes('especie') || t.includes('espécie')) return 'Dinheiro';
+  return null;
+};
+
+const extrairVencimentoHeuristico = (texto: string): string | null => {
+  const match = texto.match(/(?:vencimento|vence\s*em|data\s*de\s*vencimento)\s*[:=]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/i);
+  if (match) {
+    return extrairDataHeuristica(match[1]);
   }
-  const form = new FormData();
-  form.append('file', file);
-  return requestJson<IngestResponse>('POST', '/ingest/image', form);
+  return null;
+};
+
+const extrairDescricaoHeuristica = (texto: string, fileName?: string): string => {
+  const linhas = texto.split('\n').map((l) => l.trim()).filter(Boolean);
+  const linhaUtil = linhas.find(
+    (l) =>
+      l.length > 4 &&
+      !/^(comprovante|extrato|banco|autentic|chave|sac|ouvidoria|data|valor|pagamento|recebimento|total)/i.test(l) &&
+      !/^\d{2}\/\d{2}\/\d{4}/.test(l),
+  );
+  if (linhaUtil) return linhaUtil.slice(0, 100);
+  if (fileName) return fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  return 'Despesa importada';
+};
+
+export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string): IngestResponse => {
+  const data = extrairDataHeuristica(texto);
+  const valor = extrairValorHeuristico(texto);
+  const vencimento = extrairVencimentoHeuristico(texto);
+  const formaPagamento = extrairFormaPagamentoHeuristica(texto);
+  const descricao = extrairDescricaoHeuristica(texto, fileName);
+  const competencia = data ? data.slice(0, 7) : vencimento ? vencimento.slice(0, 7) : null;
+
+  return {
+    data_transacao: data,
+    valor,
+    competencia,
+    vencimento,
+    forma_pagamento: formaPagamento,
+    descricao,
+  };
+};
+
+export const financeiroIngestArquivo = async (file: File): Promise<IngestResponse> => {
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  const isText = file.type === 'text/plain' || file.type === 'text/csv' || /\.(txt|csv|ofx|ret)$/i.test(file.name);
+  const isImage = String(file.type || '').startsWith('image/');
+
+  if (isPdf) {
+    try {
+      const extracao = await extrairTextoBrutoDoPdf(file);
+      if (extracao.sucesso && extracao.textoBruto.trim()) {
+        try {
+          const resultadoRemoto = await financeiroIngestTexto(extracao.textoBruto);
+          if (resultadoRemoto && Object.keys(resultadoRemoto).length > 0) {
+            return resultadoRemoto;
+          }
+        } catch {
+          // Fallback para heurística local com o texto extraído do PDF
+        }
+        return inferirDadosFinanceirosDeTexto(extracao.textoBruto, file.name);
+      }
+    } catch (err) {
+      console.warn('[Financeiro] Falha na extração de texto do PDF, usando heurística de nome:', err);
+    }
+    return inferirDadosFinanceirosDeTexto('', file.name);
+  }
+
+  if (isText) {
+    try {
+      const texto = await file.text();
+      if (texto.trim()) {
+        try {
+          const resultadoRemoto = await financeiroIngestTexto(texto);
+          if (resultadoRemoto && Object.keys(resultadoRemoto).length > 0) {
+            return resultadoRemoto;
+          }
+        } catch {
+          // Fallback para heurística local
+        }
+        return inferirDadosFinanceirosDeTexto(texto, file.name);
+      }
+    } catch {
+      // ignore
+    }
+    return inferirDadosFinanceirosDeTexto('', file.name);
+  }
+
+  if (isImage) {
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      return await requestJson<IngestResponse>('POST', '/ingest/image', form);
+    } catch {
+      return inferirDadosFinanceirosDeTexto('', file.name);
+    }
+  }
+
+  return inferirDadosFinanceirosDeTexto('', file.name);
 };

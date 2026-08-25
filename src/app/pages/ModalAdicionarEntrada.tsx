@@ -16,6 +16,12 @@ import {
   Tabs, TabsContent, TabsList, TabsTrigger,
 } from '../components/ui/tabs';
 import { extrairValidadeELoteDoTexto } from '../utils/validade';
+import {
+  isApresentacaoUnitariaDireta,
+  calcularTotalConsolidadoItens,
+  calcularTotalItemConsolidado,
+  normalizarUnidadeConteudo,
+} from '../utils/conteudo';
 
 function ComboboxGrupoLinhaTabela({
   grupoId,
@@ -1859,14 +1865,10 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400 font-semibold">Quantidade Total</p>
                                 <p className="mt-1 text-lg font-semibold text-gray-900">
                                   {(() => {
-                                    const s = produtosLeitura.reduce((acc, p) => {
-                                      const q = Number(p.quantidade || p.qCom || 0) || 0;
-                                      const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                      return acc + (q * (por || 1));
-                                    }, 0);
+                                    const s = calcularTotalConsolidadoItens(produtosLeitura);
                                     return Number.isInteger(s) ? String(s) : s.toFixed(2).replace('.', ',');
                                   })()}
-                                  <span className="ml-1 text-sm font-normal text-gray-500">unidades (Qtd × Qtd. por Apres.)</span>
+                                  <span className="ml-1 text-sm font-normal text-gray-500">unidades consolidadas</span>
                                 </p>
                               </div>
                               <div className="bg-white px-4 sm:px-5 py-3.5">
@@ -1913,7 +1915,9 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 {produtosLeitura.map((p, i) => {
                                   const q = Number(p.quantidade || p.qCom || 0) || 0;
                                   const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                  const totalUnid = q * (por || 1);
+                                  const unApres = p.unidade ?? p.uCom;
+                                  const totalUnid = calcularTotalItemConsolidado(q, por, p.unidadesPorConteudo, unApres);
+                                  const isDireto = isApresentacaoUnitariaDireta(unApres) && normalizarUnidadeConteudo(p.unidadesPorConteudo) !== 'ML';
                                   const vUnit = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
                                   const vTot = Number(p.valorTotal ?? p.vProd ?? 0) || q * vUnit;
                                   return (
@@ -1930,7 +1934,11 @@ export default function ModalAdicionarEntrada(vars: any) {
                                         </p>
                                       </div>
                                       <div className="text-right text-xs text-gray-600 whitespace-nowrap">
-                                        <div>{q} × {por || 1} = <b className="text-gray-800">{Number.isInteger(totalUnid) ? totalUnid : totalUnid.toFixed(2).replace('.', ',')}</b></div>
+                                        {isDireto ? (
+                                          <div>{q} {unApres || 'UN'} = <b className="text-gray-800">{Number.isInteger(totalUnid) ? totalUnid : totalUnid.toFixed(2).replace('.', ',')}</b></div>
+                                        ) : (
+                                          <div>{q} × {por || 1} = <b className="text-gray-800">{Number.isInteger(totalUnid) ? totalUnid : totalUnid.toFixed(2).replace('.', ',')}</b></div>
+                                        )}
                                       </div>
                                       <div className="text-right text-xs text-gray-600 whitespace-nowrap min-w-[84px]">
                                         {vUnit > 0 ? formatarMoeda(vUnit) + ' un' : '—'}
@@ -1971,15 +1979,11 @@ export default function ModalAdicionarEntrada(vars: any) {
                         <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Quantidade Total</p>
                         <p className="mt-1 text-lg font-semibold text-gray-900">
                           {(() => {
-                            const s = produtosLeitura.reduce((acc, p) => {
-                              const q = Number(p.quantidade || p.qCom || 0) || 0;
-                              const por = Number(p.qtdPorApresentacao || 0) || 0;
-                              return acc + (q * (por || 1));
-                            }, 0);
+                            const s = calcularTotalConsolidadoItens(produtosLeitura);
                             return formatarNumeroCompacto(s);
                           })()}
                         </p>
-                        <p className="text-[10px] text-gray-500 mt-0.5">Qtd × Qtd. por Apres.</p>
+                        <p className="text-[10px] text-gray-500 mt-0.5">Total consolidado</p>
                       </div>
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 col-span-2">
                         <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-700">Valor Total</p>
