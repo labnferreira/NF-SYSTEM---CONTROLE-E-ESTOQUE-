@@ -27,6 +27,15 @@ vi.mock('../../components/ui/alert-dialog', () => ({
   AlertDialogAction: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button {...props}>{children}</button>,
 }));
 
+vi.mock('../../components/ui/dialog', () => ({
+  Dialog: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
 vi.mock('../../utils/amostrasApi', () => ({
   amostrasMe: (...args: unknown[]) => amostrasMeMock(...args),
   amostrasListSendDates: (...args: unknown[]) => amostrasListSendDatesMock(...args),
@@ -118,7 +127,7 @@ describe('AmostrasHistorico', () => {
     renderPage();
 
     expect(await screen.findByText('Conferência de Envios')).toBeInTheDocument();
-    expect(screen.getByText('Conferido')).toBeInTheDocument();
+    expect(screen.getAllByText('Conferido').length).toBeGreaterThan(0);
     expect(screen.getByText('Extra (1)')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('Cole ou escaneie os códigos recebidos aqui (um por linha)...'), {
@@ -159,6 +168,119 @@ describe('AmostrasHistorico', () => {
         barcode: '13745688',
         send_date: '2026-07-24',
       });
+    });
+  });
+
+  it('desabilita unidades sem envio e exibe badges com status pendente e conferido', async () => {
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u1', name: 'Vista Serrana' },
+      { id: 'u2', name: 'Brejinho' },
+      { id: 'u3', name: 'Condado' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      // u1: 1 enviado, 1 recebido => conferido
+      {
+        id: 'e1',
+        unit_id: 'u1',
+        barcode: '111',
+        event_type: 'sent',
+      },
+      {
+        id: 'e2',
+        unit_id: 'u1',
+        barcode: '111',
+        event_type: 'received',
+      },
+      // u2: 1 enviado, 0 recebido => pendente
+      {
+        id: 'e3',
+        unit_id: 'u2',
+        barcode: '222',
+        event_type: 'sent',
+      },
+      // u3: sem eventos => sem_envio
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+
+    const options = screen.getAllByRole('option');
+    // Option de Vista Serrana (u1) -> Conferido
+    const optU1 = options.find((o) => o.textContent?.includes('Vista Serrana'));
+    expect(optU1).toBeTruthy();
+    expect(optU1?.hasAttribute('disabled')).toBe(false);
+    expect(optU1?.textContent).toContain('Conferido');
+
+    // Option de Brejinho (u2) -> Pendente
+    const optU2 = options.find((o) => o.textContent?.includes('Brejinho'));
+    expect(optU2).toBeTruthy();
+    expect(optU2?.hasAttribute('disabled')).toBe(false);
+    expect(optU2?.textContent).toContain('Pendente');
+
+    // Option de Condado (u3) -> Sem envios (disabled)
+    const optU3 = options.find((o) => o.textContent?.includes('Condado'));
+    expect(optU3).toBeTruthy();
+    expect(optU3?.hasAttribute('disabled')).toBe(true);
+    expect(optU3?.textContent).toContain('Sem envios');
+  });
+
+  it('abre o modal de confirmação de recebimento ao selecionar unidade pendente com múltiplas caixas', async () => {
+    amostrasMeMock.mockResolvedValue({
+      id: 'usr-admin',
+      username: 'admin',
+      role: 'admin',
+      unit_id: null,
+    });
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-08-25', count: 2 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u1', name: 'Vista Serrana', code: 'VS' },
+      { id: 'u2', name: 'Brejinho', code: 'BR' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      // u1: conferido
+      { id: 'e1', unit_id: 'u1', barcode: '111', event_type: 'sent' },
+      { id: 'e2', unit_id: 'u1', barcode: '111', event_type: 'received' },
+      // u2: pendente com 2 caixas enviadas
+      {
+        id: 'e3',
+        unit_id: 'u2',
+        barcode: '222',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-24,2026-08-25',
+      },
+    ]);
+    amostrasCreateBatchMock.mockResolvedValue({ ok: true });
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+
+    // Ao selecionar a unidade pendente Brejinho (u2)
+    const selects = screen.getAllByRole('combobox');
+    const unitSelect = selects[0];
+    fireEvent.change(unitSelect, { target: { value: 'u2' } });
+
+    // Modal deve abrir automaticamente
+    expect(await screen.findByText('Confirmação de Recebimento de Caixas')).toBeInTheDocument();
+    expect(screen.getByText('Esta unidade enviou 2 caixas. Verifique cada uma:')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 1 de 2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2 de 2')).toBeInTheDocument();
+    expect(screen.getByText('24/08/2026')).toBeInTheDocument();
+    expect(screen.getAllByText('25/08/2026').length).toBeGreaterThan(0);
+
+    // Clica em confirmar recebimento
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Recebimento \(2 caixa\(s\)\)/i });
+    fireEvent.click(btnConfirmar);
+
+    await waitFor(() => {
+      expect(amostrasCreateBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_id: 'u2',
+          event_type: 'received',
+          box_status: 'sent|received',
+        }),
+      );
     });
   });
 });

@@ -467,6 +467,26 @@ export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string)
   };
 };
 
+const extrairTextoDeArquivo = async (file: File): Promise<string> => {
+  if (typeof file.text === 'function') {
+    try {
+      const t = await file.text();
+      if (typeof t === 'string') return t;
+    } catch {
+      /* fallback */
+    }
+  }
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
+      reader.readAsText(file);
+    });
+  }
+  return '';
+};
+
 export const financeiroIngestArquivo = async (file: File): Promise<IngestResponse> => {
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
   const isText = file.type === 'text/plain' || file.type === 'text/csv' || /\.(txt|csv|ofx|ret)$/i.test(file.name);
@@ -478,7 +498,7 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
       if (extracao.sucesso && extracao.textoBruto.trim()) {
         try {
           const resultadoRemoto = await financeiroIngestTexto(extracao.textoBruto);
-          if (resultadoRemoto && Object.keys(resultadoRemoto).length > 0) {
+          if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
             return resultadoRemoto;
           }
         } catch {
@@ -494,11 +514,11 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
 
   if (isText) {
     try {
-      const texto = await file.text();
+      const texto = await extrairTextoDeArquivo(file);
       if (texto.trim()) {
         try {
           const resultadoRemoto = await financeiroIngestTexto(texto);
-          if (resultadoRemoto && Object.keys(resultadoRemoto).length > 0) {
+          if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
             return resultadoRemoto;
           }
         } catch {

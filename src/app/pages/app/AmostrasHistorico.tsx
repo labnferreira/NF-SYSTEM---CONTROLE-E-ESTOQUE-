@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Loader2, MessageSquareText, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router';
+import { CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AlertDialog,
@@ -11,6 +12,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../../components/ui/alert-dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
 import {
   amostrasCreateBatch,
   amostrasDeleteSample,
@@ -86,16 +95,34 @@ const parseStatusCaixa = (status: string | null | undefined) => {
     .map((item) => item.trim())
     .filter(Boolean);
 
+  const envioToken = tokens.find((item) => item.startsWith('sent') || item === 'not_sent') || '';
+  const envio = envioToken.startsWith('sent') ? 'sent' : (envioToken === 'not_sent' ? 'not_sent' : '');
+  const recebimento = tokens.find((item) => item === 'received' || item === 'not_received') || '';
+
+  const boxesToken = tokens.find((t) => t.startsWith('boxes:') || t.startsWith('qtd:'));
+  const boxesCount = boxesToken ? parseInt(boxesToken.split(':')[1], 10) : 1;
+
+  const refToken = tokens.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
+  const refDates = refToken ? refToken.split(':')[1].split(',').filter(Boolean) : [];
+
   return {
-    envio: tokens.find((item) => item === 'sent' || item === 'not_sent') || '',
-    recebimento: tokens.find((item) => item === 'received' || item === 'not_received') || '',
+    envio,
+    recebimento,
+    boxesCount: Number.isNaN(boxesCount) || boxesCount < 1 ? 1 : boxesCount,
+    refDates,
   };
 };
 
-const obterMetaStatusCaixa = (token: string, tipo: 'envio' | 'recebimento') => {
+const obterMetaStatusCaixa = (
+  token: string,
+  tipo: 'envio' | 'recebimento',
+  extra?: { boxesCount?: number; refDates?: string[] },
+) => {
   if (tipo === 'envio' && token === 'sent') {
+    const qtd = extra?.boxesCount && extra.boxesCount > 1 ? `${extra.boxesCount} caixas enviadas` : 'Caixa enviada';
+    const ref = extra?.refDates && extra.refDates.length > 0 ? ` (Ref: ${extra.refDates.map(formatarDataBr).join(', ')})` : '';
     return {
-      label: 'Caixa enviada',
+      label: `${qtd}${ref}`,
       className: 'border-emerald-200 bg-emerald-50 text-emerald-700',
     };
   }
@@ -124,6 +151,52 @@ const obterMetaStatusCaixa = (token: string, tipo: 'envio' | 'recebimento') => {
   return {
     label: tipo === 'envio' ? 'Envio não informado' : 'Recebimento não informado',
     className: 'border-zinc-200 bg-white text-zinc-500',
+  };
+};
+
+type StatusUnidadeHistorico = 'sem_envio' | 'pendente' | 'conferido';
+
+type UnidadeComStatus = {
+  id: string;
+  name: string;
+  code?: string;
+  status: StatusUnidadeHistorico;
+  sentCount: number;
+  receivedCount: number;
+  caixaEnviada: boolean;
+  caixaRecebida: boolean;
+};
+
+const obterMetaStatusUnidade = (status: StatusUnidadeHistorico) => {
+  if (status === 'conferido') {
+    return {
+      label: 'Conferido',
+      prefixo: '🟢',
+      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+      dotClass: 'bg-emerald-500',
+      optionClass: 'text-emerald-800 bg-emerald-50 font-medium',
+      selectBorderClass: 'border-emerald-400 focus:border-emerald-500 focus:ring-emerald-200',
+    };
+  }
+
+  if (status === 'pendente') {
+    return {
+      label: 'Pendente',
+      prefixo: '🟡',
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+      dotClass: 'bg-amber-500',
+      optionClass: 'text-amber-800 bg-amber-50 font-medium',
+      selectBorderClass: 'border-amber-400 focus:border-amber-500 focus:ring-amber-200',
+    };
+  }
+
+  return {
+    label: 'Sem envios',
+    prefixo: '⚪',
+    badgeClass: 'bg-zinc-100 text-zinc-500 border-zinc-200',
+    dotClass: 'bg-zinc-400',
+    optionClass: 'text-zinc-400 bg-zinc-100',
+    selectBorderClass: 'border-zinc-300 focus:border-indigo-500 focus:ring-indigo-200',
   };
 };
 
@@ -159,6 +232,9 @@ const normalizarCodigos = (value: string) =>
 
 export default function AmostrasHistorico() {
   const session = getSession();
+  const [searchParams] = useSearchParams();
+  const dataFromUrl = searchParams.get('data') || '';
+
   const [user, setUser] = useState<AmostrasUser | null>(null);
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [sendDates, setSendDates] = useState<AmostrasSendDateCount[]>([]);
@@ -168,12 +244,23 @@ export default function AmostrasHistorico() {
   const [deletingSample, setDeletingSample] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [conferenceDate, setConferenceDate] = useState('');
+  const [conferenceDate, setConferenceDate] = useState(dataFromUrl);
   const [selectedUnitId, setSelectedUnitId] = useState('');
   const [receivedCodesText, setReceivedCodesText] = useState('');
   const [observationDraft, setObservationDraft] = useState('');
   const [observationsByContext, setObservationsByContext] = useState<Record<string, ObservacaoSessao[]>>({});
   const [samplePendingDelete, setSamplePendingDelete] = useState<ExclusaoAmostraPendente | null>(null);
+  const [modalCaixaAberto, setModalCaixaAberto] = useState(false);
+  const [unidadesComModalVisto, setUnidadesComModalVisto] = useState<Record<string, boolean>>({});
+  const [caixasCheckState, setCaixasCheckState] = useState<Record<number, boolean>>({});
+  const [submittingCaixaRecebimento, setSubmittingCaixaRecebimento] = useState(false);
+
+  useEffect(() => {
+    const d = searchParams.get('data');
+    if (d && d !== conferenceDate) {
+      setConferenceDate(d);
+    }
+  }, [searchParams]);
 
   const carregar = async () => {
     const targetDate = conferenceDate || isoToday();
@@ -226,6 +313,69 @@ export default function AmostrasHistorico() {
     const timer = window.setTimeout(() => setFeedback(null), 5000);
     return () => window.clearTimeout(timer);
   }, [feedback]);
+
+  const unidadesComStatus = useMemo<UnidadeComStatus[]>(() => {
+    return units.map((unit) => {
+      const unitEvents = events.filter((e) => String(e.unit_id || '') === String(unit.id));
+      const sentEvents = unitEvents.filter((e) => e.event_type === 'sent');
+      const receivedEvents = unitEvents.filter((e) => e.event_type === 'received');
+      const sentCount = sentEvents.length;
+      const receivedCount = receivedEvents.length;
+
+      const caixaEnviada = unitEvents.some((e) => {
+        const { envio } = parseStatusCaixa(e.box_status);
+        return envio === 'sent';
+      });
+      const caixaRecebida = unitEvents.some((e) => {
+        const { recebimento } = parseStatusCaixa(e.box_status);
+        return recebimento === 'received';
+      });
+
+      const temEnvio = sentCount > 0 || caixaEnviada;
+
+      if (!temEnvio) {
+        return {
+          id: unit.id,
+          name: unit.name,
+          code: unit.code,
+          status: 'sem_envio',
+          sentCount: 0,
+          receivedCount: 0,
+          caixaEnviada: false,
+          caixaRecebida: false,
+        };
+      }
+
+      const conferido = sentCount > 0 ? receivedCount >= sentCount : caixaRecebida;
+
+      return {
+        id: unit.id,
+        name: unit.name,
+        code: unit.code,
+        status: conferido ? 'conferido' : 'pendente',
+        sentCount,
+        receivedCount,
+        caixaEnviada,
+        caixaRecebida,
+      };
+    });
+  }, [units, events]);
+
+  const unidadeSelecionadaComStatus = useMemo(
+    () => unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId)) || null,
+    [unidadesComStatus, selectedUnitId],
+  );
+
+  useEffect(() => {
+    if (unidadesComStatus.length === 0) return;
+    const unidadeAtual = unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId));
+    if (!unidadeAtual || unidadeAtual.status === 'sem_envio') {
+      const primeiraComEnvio = unidadesComStatus.find((u) => u.status !== 'sem_envio');
+      if (primeiraComEnvio) {
+        setSelectedUnitId(primeiraComEnvio.id);
+      }
+    }
+  }, [unidadesComStatus, selectedUnitId]);
 
   const selectedUnit = useMemo(
     () => units.find((unit) => String(unit.id) === String(selectedUnitId)) || null,
@@ -337,6 +487,90 @@ export default function AmostrasHistorico() {
 
   const datasRecentes = useMemo(() => sendDates.slice(0, 6), [sendDates]);
 
+  useEffect(() => {
+    if (!selectedUnitId || !user) return;
+    const roleAtual = String(user.role || '').trim().toLowerCase();
+    if (roleAtual === 'unidade') return; // apenas matriz/gestor/recepção confere caixas
+
+    const unidadeAtual = unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId));
+    const chaveContexto = `${conferenceDate || isoToday()}::${selectedUnitId}`;
+
+    if (unidadeAtual?.status === 'pendente' && !unidadesComModalVisto[chaveContexto]) {
+      const total = statusCaixa.boxesCount || 1;
+      const checks: Record<number, boolean> = {};
+      for (let i = 0; i < total; i++) {
+        checks[i] = true;
+      }
+      setCaixasCheckState(checks);
+      setModalCaixaAberto(true);
+      setUnidadesComModalVisto((prev) => ({ ...prev, [chaveContexto]: true }));
+    }
+  }, [selectedUnitId, unidadesComStatus, statusCaixa.boxesCount, conferenceDate, user, unidadesComModalVisto]);
+
+  const abrirModalConferenciaCaixas = () => {
+    const total = statusCaixa.boxesCount || 1;
+    const checks: Record<number, boolean> = {};
+    for (let i = 0; i < total; i++) {
+      checks[i] = true;
+    }
+    setCaixasCheckState(checks);
+    setModalCaixaAberto(true);
+  };
+
+  const confirmarRecebimentoCaixas = async () => {
+    if (!selectedUnitId) return;
+    const totalCaixas = statusCaixa.boxesCount || 1;
+    const caixasRecebidasIndices = Object.entries(caixasCheckState)
+      .filter(([, checked]) => Boolean(checked))
+      .map(([idx]) => parseInt(idx, 10));
+    const totalRecebidas = caixasRecebidasIndices.length;
+
+    if (totalRecebidas === 0) {
+      setError('Selecione ao menos uma caixa para confirmar o recebimento ou cancele.');
+      return;
+    }
+
+    setSubmittingCaixaRecebimento(true);
+    setError(null);
+    try {
+      const statusRecebido = totalRecebidas === totalCaixas 
+        ? 'sent|received' 
+        : `sent|partial_received:${totalRecebidas}/${totalCaixas}`;
+
+      const barcodesPendentes = linhasConferencia
+        .filter((l) => l.status === 'pending' || l.sentCount > l.receivedCount)
+        .map((l) => l.barcode);
+
+      await amostrasCreateBatch({
+        unit_id: selectedUnitId,
+        send_date: conferenceDate || isoToday(),
+        event_type: 'received',
+        barcodes: barcodesPendentes,
+        box_status: statusRecebido,
+      });
+
+      const textoObs = `Confirmação de recebimento: ${totalRecebidas} de ${totalCaixas} caixa(s) recebida(s) pela matriz.`;
+      const itemObs: ObservacaoSessao = {
+        id: crypto.randomUUID(),
+        texto: textoObs,
+        autor: user?.full_name || user?.username || 'Matriz',
+        criadoEm: new Date().toISOString(),
+      };
+      setObservationsByContext((prev) => ({
+        ...prev,
+        [contextoObservacao]: [itemObs, ...(prev[contextoObservacao] || [])],
+      }));
+
+      setFeedback(`Recebimento de ${totalRecebidas} caixa(s) da unidade ${selectedUnit?.name || ''} confirmado com sucesso!`);
+      setModalCaixaAberto(false);
+      await carregar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível confirmar o recebimento das caixas.');
+    } finally {
+      setSubmittingCaixaRecebimento(false);
+    }
+  };
+
   const adicionarCodigoAoRascunho = (barcode: string) => {
     const atual = normalizarCodigos(receivedCodesText);
     if (atual.includes(barcode)) return;
@@ -418,13 +652,18 @@ export default function AmostrasHistorico() {
   }
 
   const capacidades = resolverCapacidadesAmostras(session, user);
-  const metaEnvio = obterMetaStatusCaixa(statusCaixa.envio, 'envio');
+  const metaEnvio = obterMetaStatusCaixa(statusCaixa.envio, 'envio', {
+    boxesCount: statusCaixa.boxesCount,
+    refDates: statusCaixa.refDates,
+  });
   const metaRecebimento = obterMetaStatusCaixa(statusCaixa.recebimento, 'recebimento');
   const tituloStatusCaixa =
     statusCaixa.envio === 'not_sent'
       ? 'Caixa não enviada'
       : statusCaixa.envio === 'sent'
-        ? 'Caixa enviada'
+        ? statusCaixa.boxesCount > 1
+          ? `${statusCaixa.boxesCount} caixas enviadas`
+          : 'Caixa enviada'
         : 'Status da caixa';
 
   return (
@@ -507,6 +746,20 @@ export default function AmostrasHistorico() {
                 <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${metaRecebimento.className}`}>
                   {metaRecebimento.label}
                 </span>
+                {capacidades.podeControlarRecebimento && statusCaixa.envio === 'sent' ? (
+                  <button
+                    type="button"
+                    onClick={abrirModalConferenciaCaixas}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer shadow-2xs ${
+                      statusCaixa.recebimento === 'received'
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-amber-300 bg-amber-500 text-white hover:bg-amber-600'
+                    }`}
+                  >
+                    <Package className="h-3.5 w-3.5" />
+                    {statusCaixa.recebimento === 'received' ? 'Revisar Caixas Recebidas' : 'Confirmar Recebimento de Caixas'}
+                  </button>
+                ) : null}
               </div>
             </div>
           </div>
@@ -519,20 +772,62 @@ export default function AmostrasHistorico() {
               Registro de Recebimento
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[240px_1fr]">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-zinc-600">Unidade</label>
+            <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[280px_1fr]">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-zinc-600">Unidade</label>
+                  {unidadeSelecionadaComStatus ? (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                        obterMetaStatusUnidade(unidadeSelecionadaComStatus.status).badgeClass
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          obterMetaStatusUnidade(unidadeSelecionadaComStatus.status).dotClass
+                        }`}
+                      />
+                      {obterMetaStatusUnidade(unidadeSelecionadaComStatus.status).label}
+                    </span>
+                  ) : null}
+                </div>
                 <select
                   value={selectedUnitId}
                   onChange={(e) => setSelectedUnitId(e.target.value)}
                   disabled={String(user.role || '').trim().toLowerCase() === 'unidade'}
-                  className="w-full rounded-xl border border-[#6366F1] bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:ring-2 focus:ring-[#6366F1]/20"
+                  className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none transition-all focus:ring-2 ${
+                    unidadeSelecionadaComStatus
+                      ? obterMetaStatusUnidade(unidadeSelecionadaComStatus.status).selectBorderClass
+                      : 'border-[#6366F1] focus:ring-[#6366F1]/20'
+                  }`}
                 >
-                  {units.map((unit) => (
-                    <option key={unit.id} value={unit.id}>
-                      {unit.name}
-                    </option>
-                  ))}
+                  {unidadesComStatus.map((unit) => {
+                    const meta = obterMetaStatusUnidade(unit.status);
+                    const isSemEnvio = unit.status === 'sem_envio';
+                    const isPendente = unit.status === 'pendente';
+                    const isConferido = unit.status === 'conferido';
+
+                    return (
+                      <option
+                        key={unit.id}
+                        value={unit.id}
+                        disabled={isSemEnvio}
+                        className={
+                          isSemEnvio
+                            ? 'text-zinc-400 bg-zinc-100'
+                            : isPendente
+                              ? 'text-amber-800 bg-amber-50 font-medium'
+                              : 'text-emerald-800 bg-emerald-50 font-medium'
+                        }
+                      >
+                        {isSemEnvio
+                          ? `⚪ ${unit.name} (Sem envios)`
+                          : isPendente
+                            ? `🟡 ${unit.name} (Pendente${unit.sentCount > 0 ? ` - ${unit.sentCount} itens` : ''})`
+                            : `🟢 ${unit.name} (Conferido${unit.receivedCount > 0 ? ` - ${unit.receivedCount} itens` : ''})`}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -725,6 +1020,129 @@ export default function AmostrasHistorico() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={modalCaixaAberto} onOpenChange={setModalCaixaAberto}>
+        <DialogContent className="sm:max-w-lg p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
+          <div className="bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-5 text-white">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-xs">
+                <Package className="h-6 w-6" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold text-white">
+                  Confirmação de Recebimento de Caixas
+                </DialogTitle>
+                <DialogDescription className="text-xs text-indigo-100 mt-0.5">
+                  Unidade: <span className="font-semibold text-white">{selectedUnit?.name || 'Unidade'}</span> · Data: {formatarDataBr(conferenceDate || isoToday())}
+                </DialogDescription>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-semibold text-zinc-700">
+                {statusCaixa.boxesCount > 1
+                  ? `Esta unidade enviou ${statusCaixa.boxesCount} caixas. Verifique cada uma:`
+                  : 'Esta unidade enviou 1 caixa. Confirme o recebimento:'}
+              </div>
+              {statusCaixa.boxesCount > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const todos = Object.values(caixasCheckState).every(Boolean);
+                    const novo: Record<number, boolean> = {};
+                    for (let i = 0; i < (statusCaixa.boxesCount || 1); i++) {
+                      novo[i] = !todos;
+                    }
+                    setCaixasCheckState(novo);
+                  }}
+                  className="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+                >
+                  {Object.values(caixasCheckState).every(Boolean) ? 'Desmarcar todas' : 'Marcar todas'}
+                </button>
+              ) : null}
+            </div>
+
+            {/* Lista de Caixas */}
+            <div className="space-y-2.5">
+              {Array.from({ length: Math.max(1, statusCaixa.boxesCount || 1) }).map((_, idx) => {
+                const isChecked = Boolean(caixasCheckState[idx]);
+                const dataRef = statusCaixa.refDates?.[idx] || null;
+
+                return (
+                  <label
+                    key={idx}
+                    className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
+                      isChecked
+                        ? 'border-emerald-300 bg-emerald-50/50 shadow-2xs'
+                        : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) => {
+                        setCaixasCheckState((prev) => ({
+                          ...prev,
+                          [idx]: e.target.checked,
+                        }));
+                      }}
+                      className="mt-0.5 h-4 w-4 rounded-sm border-zinc-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold text-zinc-900">
+                          Caixa {idx + 1} {statusCaixa.boxesCount > 1 ? `de ${statusCaixa.boxesCount}` : ''}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            isChecked
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {isChecked ? 'Recebida' : 'Pendente'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-600 mt-1">
+                        Referente a: <span className="font-medium text-zinc-900">{dataRef ? formatarDataBr(dataRef) : formatarDataBr(conferenceDate || isoToday())}</span>
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 flex items-start gap-2">
+              <span className="text-sm">ℹ️</span>
+              <span>
+                Ao confirmar o recebimento, o status da caixa será atualizado na matriz para esta unidade.
+              </span>
+            </div>
+          </div>
+
+          <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setModalCaixaAberto(false)}
+              disabled={submittingCaixaRecebimento}
+              className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+            >
+              Conferir mais tarde
+            </button>
+            <button
+              type="button"
+              onClick={confirmarRecebimentoCaixas}
+              disabled={submittingCaixaRecebimento || Object.values(caixasCheckState).filter(Boolean).length === 0}
+              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {submittingCaixaRecebimento ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-4 w-4" />}
+              Confirmar Recebimento ({Object.values(caixasCheckState).filter(Boolean).length} caixa(s))
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AmostrasShell>
   );
 }
