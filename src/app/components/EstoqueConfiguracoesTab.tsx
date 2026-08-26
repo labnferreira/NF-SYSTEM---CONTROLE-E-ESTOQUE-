@@ -31,9 +31,11 @@ type ProdutoBase = {
   qtdDisponivel: number;
   qtdPorApresentacao?: number;
   unidadesPorConteudo?: string;
+  grupoId?: string;
   nfeDetails?: {
     qtdPorApresentacao?: number;
     unidadesPorConteudo?: string;
+    grupoId?: string;
   };
 };
 
@@ -99,6 +101,52 @@ const countItensByClassificacao = (
     if (String(produto.classificacao || '').trim().toLowerCase() !== alvo) continue;
     const chave = `produto:${String(produto.codigo || '').trim()}|${String(produto.nome || '').trim().toLowerCase()}`;
     vistos.add(chave);
+  }
+
+  return vistos.size;
+};
+
+const countItensByGrupo = (
+  itens: EstoqueConfiguracaoItem[],
+  produtosBase: ProdutoBase[],
+  grupo: EstoqueGrupo,
+) => {
+  const grupoIdAlvo = String(grupo.id || '').trim();
+  const grupoNomeAlvo = String(grupo.nome || '').trim().toLowerCase();
+  const grupoPadraoRef = String(grupo.padraoReferencia || '').trim().toLowerCase();
+  const vistos = new Set<string>();
+
+  const codigosVinculados = new Set<string>();
+  const nomesVinculados = new Set<string>();
+
+  for (const item of itens) {
+    const itemGrupoId = String(item.grupoId || '').trim();
+    if (itemGrupoId && itemGrupoId === grupoIdAlvo) {
+      const chave = `item:${String(item.id || '') || `${String(item.codigo || '').trim()}|${String(item.produto || '').trim().toLowerCase()}`}`;
+      vistos.add(chave);
+      if (item.codigo) codigosVinculados.add(String(item.codigo).trim().toLowerCase());
+      if (item.produto) nomesVinculados.add(String(item.produto).trim().toLowerCase());
+    }
+  }
+
+  for (const produto of produtosBase) {
+    const prodGrupoId = String(produto.grupoId || produto.nfeDetails?.grupoId || '').trim();
+    const prodCodigo = String(produto.codigo || '').trim().toLowerCase();
+    const prodNome = String(produto.nome || '').trim().toLowerCase();
+
+    const vinculadoDireto = Boolean(
+      (prodGrupoId && prodGrupoId === grupoIdAlvo) ||
+      (prodGrupoId && (prodGrupoId.toLowerCase() === grupoNomeAlvo || (grupoPadraoRef && prodGrupoId.toLowerCase() === grupoPadraoRef)))
+    );
+    const vinculadoPorCatalogo = Boolean(
+      (prodCodigo && codigosVinculados.has(prodCodigo)) ||
+      (prodNome && nomesVinculados.has(prodNome))
+    );
+
+    if (vinculadoDireto || vinculadoPorCatalogo) {
+      const chave = `produto:${String(produto.codigo || '').trim()}|${String(produto.nome || '').trim().toLowerCase()}`;
+      vistos.add(chave);
+    }
   }
 
   return vistos.size;
@@ -944,13 +992,19 @@ export default function EstoqueConfiguracoesTab({
 
             {gruposFiltrados.length ? (
               gruposFiltrados.map((grupo) => {
+                const vinculados = countItensByGrupo(itens, produtosBase, grupo);
                 return (
                   <div key={grupo.id} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4">
                     <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                       <div className="space-y-1">
-                        <p className="text-sm font-semibold text-[#1D2939]">
-                          {String(grupo.nome || '').trim() || 'Novo grupo'}
-                        </p>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-semibold text-[#1D2939]">
+                            {String(grupo.nome || '').trim() || 'Novo grupo'}
+                          </p>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
+                            {vinculados} {vinculados === 1 ? 'item vinculado' : 'itens vinculados'}
+                          </span>
+                        </div>
                         <p className="text-xs text-gray-500">
                           Classificação:{' '}
                           <span className="font-medium text-gray-600">
@@ -1022,6 +1076,14 @@ export default function EstoqueConfiguracoesTab({
 
           {grupoEditandoDraft ? (
             <div className="space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-[#E5E8F0]">
+                <span className="text-xs font-medium text-gray-500">Itens vinculados</span>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
+                  {countItensByGrupo(itens, produtosBase, grupoEditandoDraft)}{' '}
+                  {countItensByGrupo(itens, produtosBase, grupoEditandoDraft) === 1 ? 'item vinculado' : 'itens vinculados'}
+                </span>
+              </div>
+
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700">Nome do grupo</label>
                 <input
