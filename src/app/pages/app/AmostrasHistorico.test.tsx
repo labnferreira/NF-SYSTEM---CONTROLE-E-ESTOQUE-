@@ -263,11 +263,9 @@ describe('AmostrasHistorico', () => {
 
     // Modal deve abrir automaticamente
     expect(await screen.findByText('Confirmação de Recebimento de Caixas')).toBeInTheDocument();
-    expect(screen.getByText('Esta unidade enviou 2 caixas. Verifique cada uma:')).toBeInTheDocument();
-    expect(screen.getByText('Caixa 1 de 2')).toBeInTheDocument();
-    expect(screen.getByText('Caixa 2 de 2')).toBeInTheDocument();
-    expect(screen.getByText('24/08/2026')).toBeInTheDocument();
-    expect(screen.getAllByText('25/08/2026').length).toBeGreaterThan(0);
+    expect(screen.getByText(/A unidade informou o envio de/i)).toBeInTheDocument();
+    expect(screen.getByText('2 caixas declaradas')).toBeInTheDocument();
+    expect(screen.getByText('Quantidade de Caixas Recebidas pela Matriz')).toBeInTheDocument();
 
     // Clica em confirmar recebimento
     const btnConfirmar = screen.getByRole('button', { name: /Confirmar Recebimento \(2 caixa\(s\)\)/i });
@@ -278,9 +276,184 @@ describe('AmostrasHistorico', () => {
         expect.objectContaining({
           unit_id: 'u2',
           event_type: 'received',
-          box_status: 'sent|received',
+          barcodes: ['__BOX__'],
+          box_status: expect.stringContaining('sent|received'),
         }),
       );
     });
+  });
+
+  it('permite marcar caixas enviados pela unidade como não recebidos no modal', async () => {
+    amostrasMeMock.mockResolvedValue({
+      id: 'usr-admin',
+      username: 'admin',
+      role: 'admin',
+      unit_id: null,
+    });
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-08-25', count: 1 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u3', name: 'São Bento', code: 'SB' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e30',
+        unit_id: 'u3',
+        barcode: '333',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-25',
+      },
+    ]);
+    amostrasCreateBatchMock.mockResolvedValue({ ok: true });
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+
+    // Modal deve abrir automaticamente para a unidade pendente
+    expect(await screen.findByText('Confirmação de Recebimento de Caixas')).toBeInTheDocument();
+
+    const btnNaoRecebido = screen.getByRole('button', { name: /Marcar como não recebido/i });
+    expect(btnNaoRecebido).toBeInTheDocument();
+    fireEvent.click(btnNaoRecebido);
+
+    await waitFor(() => {
+      expect(amostrasCreateBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_id: 'u3',
+          event_type: 'received',
+          box_status: expect.stringContaining('sent|not_received'),
+        }),
+      );
+    });
+  });
+
+  it('renderiza corretamente a tabela quando a unidade envia apenas caixa físico sem amostras com código de barras', async () => {
+    amostrasMeMock.mockResolvedValue({
+      id: 'usr-admin',
+      username: 'admin',
+      role: 'admin',
+      unit_id: null,
+    });
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-08-25', count: 1 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u4', name: 'Jardim do Seridó', code: 'JS' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e40',
+        unit_id: 'u4',
+        barcode: '__BOX__',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-24,2026-08-25',
+      },
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+    expect(await screen.findByText(/Envio de Caixa\(s\) Físico\(s\) \(2 caixas\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/24\/08\/2026, 25\/08\/2026/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('exibe o responsável apenas após a conferência dos códigos recebidos', async () => {
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-08-27', count: 2 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u5', name: 'Caicó', code: 'CA' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'ev-s1',
+        unit_id: 'u5',
+        unit_name: 'Caicó',
+        barcode: 'CODIGO-PENDENTE',
+        event_type: 'sent',
+        user_name: 'enviador_unidade',
+        event_timestamp: '2026-08-27T08:00:00Z',
+        box_status: 'sent|boxes:1',
+      },
+      {
+        id: 'ev-s2',
+        unit_id: 'u5',
+        unit_name: 'Caicó',
+        barcode: 'CODIGO-CONFERIDO',
+        event_type: 'sent',
+        user_name: 'enviador_unidade',
+        event_timestamp: '2026-08-27T08:01:00Z',
+      },
+      {
+        id: 'ev-r2',
+        unit_id: 'u5',
+        unit_name: 'Caicó',
+        barcode: 'CODIGO-CONFERIDO',
+        event_type: 'received',
+        user_name: 'conferente_matriz',
+        event_timestamp: '2026-08-27T08:30:00Z',
+      },
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+
+    // O código pendente deve ter '-' como responsável
+    const rowPendente = (await screen.findByText('CODIGO-PENDENTE')).closest('tr');
+    expect(rowPendente).toHaveTextContent('-');
+    expect(rowPendente).not.toHaveTextContent('enviador_unidade');
+
+    // O código conferido deve ter 'conferente_matriz' como responsável (quem recebeu)
+    const rowConferido = (await screen.findByText('CODIGO-CONFERIDO')).closest('tr');
+    expect(rowConferido).toHaveTextContent('conferente_matriz');
+  });
+
+  it('impede selecionar uma quantidade de caixas recebidas maior do que a quantidade enviada pela unidade', async () => {
+    amostrasMeMock.mockResolvedValue({
+      id: 'usr-admin',
+      username: 'admin',
+      role: 'admin',
+      unit_id: null,
+    });
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-08-25', count: 1 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u3', name: 'São Bento', code: 'SB' },
+    ]);
+    // Unidade enviou 2 caixas
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e30',
+        unit_id: 'u3',
+        barcode: '333',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-24,2026-08-25',
+      },
+    ]);
+    amostrasCreateBatchMock.mockResolvedValue({ ok: true });
+
+    renderPage();
+
+    await screen.findByText('Conferência de Envios');
+
+    // Abre modal de confirmação de recebimento de caixas
+    expect(await screen.findByText('Confirmação de Recebimento de Caixas')).toBeInTheDocument();
+
+    const inputQtd = screen.getByRole('spinbutton');
+    expect(inputQtd).toBeInTheDocument();
+    expect(inputQtd).toHaveAttribute('max', '2');
+    expect(inputQtd).toHaveValue(2);
+
+    // Botão de aumentar quantidade (+) deve estar desabilitado pois já está no máximo enviado (2)
+    const btnAumentar = screen.getByRole('button', { name: /Aumentar quantidade de caixas/i });
+    expect(btnAumentar).toBeDisabled();
+
+    // Se o usuário tentar digitar 5, deve ser limitado a 2
+    fireEvent.change(inputQtd, { target: { value: '5' } });
+    expect(inputQtd).toHaveValue(2);
+
+    // Diminui para 1 caixa
+    const btnDiminuir = screen.getByRole('button', { name: /Diminuir quantidade de caixas/i });
+    fireEvent.click(btnDiminuir);
+    expect(inputQtd).toHaveValue(1);
+
+    // Agora o botão + fica habilitado novamente
+    expect(btnAumentar).not.toBeDisabled();
   });
 });

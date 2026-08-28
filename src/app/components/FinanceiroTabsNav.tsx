@@ -1,21 +1,24 @@
 import { Link } from 'react-router';
 
 type FinanceiroTabsNavProps = {
-  value: 'entrada' | 'listagem' | 'configuracoes';
+  value: 'inicio' | 'despesas' | 'entrada' | 'listagem' | 'configuracoes';
 };
 
 const tabs = [
-  { value: 'entrada', label: 'Entrada', to: '/app/financeiro/entrada' },
+  { value: 'inicio', label: 'Início', to: '/app/financeiro' },
+  { value: 'despesas', label: 'Despesas', to: '/app/financeiro/despesas' },
   { value: 'listagem', label: 'Listagem', to: '/app/financeiro/listagem' },
   { value: 'configuracoes', label: 'Configurações', to: '/app/financeiro/configuracoes' },
 ] as const;
 
 export default function FinanceiroTabsNav({ value }: FinanceiroTabsNavProps) {
+  const normalizedValue = value === 'entrada' ? 'despesas' : value;
+
   return (
     <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
       <nav className="flex flex-wrap gap-2" aria-label="Navegação do financeiro">
         {tabs.map((tab) => {
-          const active = tab.value === value;
+          const active = tab.value === normalizedValue;
           return (
             <Link
               key={tab.value}

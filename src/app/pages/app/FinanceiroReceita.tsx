@@ -1,0 +1,2533 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Banknote,
+  Boxes,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  CreditCard,
+  Eye,
+  Filter,
+  Package,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  TrendingUp,
+  User,
+  UserCheck,
+  Wallet,
+} from 'lucide-react';
+import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
+import {
+  EquipeUsuarioResumo,
+  listarUsuariosEquipe,
+  MATRIZ_UNIDADE_VALUE,
+} from '../../utils/equipeApi';
+import {
+  amostrasCreateBatch,
+  amostrasListEvents,
+  amostrasListSendDates,
+  amostrasListUnits,
+  AmostrasSampleEvent,
+  AmostrasUnit,
+} from '../../utils/amostrasApi';
+import {
+  CaixaDiarioItem,
+  CaixaExcluidoItem,
+  FINANCEIRO_LOCAL_CAIXAS_KEY,
+  FINANCEIRO_LOCAL_EXCLUIDOS_KEY,
+  financeiroExcluirCaixaDiario,
+  financeiroListarCaixasDiarios,
+  financeiroRegistrarCaixaExcluido,
+  financeiroRegistrarCaixasExcluidosLote,
+  financeiroSalvarCaixaDiario,
+} from '../../utils/financeiroApi';
+
+export type { CaixaDiarioItem };
+
+export interface CaixaPendenteEnvio {
+  id: string;
+  loteId?: string;
+  unitId: string;
+  unidadeNome: string;
+  dataEnvio: string;
+  horaEnvio?: string;
+  boxesCount: number;
+  qtdRecebidaMatriz?: number;
+  refDates: string[];
+  eventTimestamp?: string;
+  boxStatus?: string | null;
+  statusEnvio: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido';
+  numeroCaixa?: number;
+  totalCaixasLote?: number;
+}
+
+export interface FluxoLancamentoMultiplo {
+  pendenteId: string;
+  unidadeNome: string;
+  totalCaixas: number;
+  caixaAtualIndex: number; // 0 para 1/3, 1 para 2/3, etc.
+  refDates: string[];
+  dataEnvio: string;
+  caixasSalvos: {
+    id: string;
+    dataCaixa: string;
+    valorTotal: number;
+  }[];
+}
+
+const formatMoney = (val: number) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+export const calcularTotalCaixa = (c: Partial<CaixaDiarioItem> | null | undefined): number => {
+  if (!c) return 0;
+  const entradas =
+    (Number(c.valorDinheiro) || 0) +
+    (Number(c.valorPix) || 0) +
+    (Number(c.valorDebito) || 0) +
+    (Number(c.valorCredito) || 0) +
+    (Number(c.valorEnvioCaixa) || 0) +
+    (Number(c.valorOutros) || 0);
+  const saidas = Number(c.valorSaida) || 0;
+  return Math.max(0, entradas - saidas);
+};
+
+export const normalizarCaixa = (c: CaixaDiarioItem): CaixaDiarioItem => ({
+  ...c,
+  valorDinheiro: Number(c.valorDinheiro) || 0,
+  valorPix: Number(c.valorPix) || 0,
+  valorDebito: Number(c.valorDebito) || 0,
+  valorCredito: Number(c.valorCredito) || 0,
+  valorEnvioCaixa: Number(c.valorEnvioCaixa) || 0,
+  valorSaida: Number(c.valorSaida) || 0,
+  valorOutros: Number(c.valorOutros) || 0,
+  valorTotal: calcularTotalCaixa(c),
+});
+
+const formatDate = (iso: string) => {
+  if (!iso) return '—';
+  const parts = iso.split('-');
+  if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  return iso;
+};
+
+const parseStatusCaixa = (status: string | null | undefined) => {
+  const tokens = String(status || '')
+    .split('|')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  const envioToken = tokens.find((item) => item.startsWith('sent') || item === 'not_sent') || '';
+  const envio = envioToken.startsWith('sent') ? 'sent' : envioToken === 'not_sent' ? 'not_sent' : '';
+  const recebimento = tokens.find(
+    (item) => item === 'received' || item === 'not_received' || item === 'conferido' || item === 'checked'
+  ) || '';
+  const conferido = tokens.includes('checked') || tokens.includes('conferido');
+
+  const boxesToken = tokens.find((t) => t.startsWith('boxes:') || t.startsWith('qtd:'));
+  const boxesCount = boxesToken ? parseInt(boxesToken.split(':')[1], 10) : 1;
+
+  const refToken = tokens.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
+  const refDates = refToken ? refToken.split(':')[1].split(',').filter(Boolean) : [];
+
+  return {
+    envio,
+    recebimento,
+    conferido,
+    boxesCount: Number.isNaN(boxesCount) || boxesCount < 1 ? 1 : boxesCount,
+    refDates,
+  };
+};
+
+export default function FinanceiroReceita() {
+  const [abaAtiva, setAbaAtiva] = useState<'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>('caixas_diarios');
+
+  const [caixas, setCaixas] = useState<CaixaDiarioItem[]>(() => {
+    try {
+      const salvas =
+        localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) ||
+        localStorage.getItem('caixas_diarios_financeiro_cache');
+      if (salvas) {
+        const parsed = JSON.parse(salvas);
+        if (Array.isArray(parsed)) {
+          return parsed.map(normalizarCaixa);
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+
+  const [caixasExcluidos, setCaixasExcluidos] = useState<CaixaExcluidoItem[]>(() => {
+    try {
+      const salvas = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
+      if (salvas) return JSON.parse(salvas);
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+
+  const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
+  const [usuariosEquipe, setUsuariosEquipe] = useState<EquipeUsuarioResumo[]>([]);
+  const [dropdownResponsavelAberto, setDropdownResponsavelAberto] = useState(false);
+  const responsavelContainerRef = useRef<HTMLDivElement>(null);
+  const [caixasPendentesAmostras, setCaixasPendentesAmostras] = useState<CaixaPendenteEnvio[]>([]);
+  const [statusIndividualPorCaixa, setStatusIndividualPorCaixa] = useState<
+    Record<string, 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'>
+  >(() => {
+    try {
+      const saved = localStorage.getItem('status_caixas_individuais_financeiro');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return {};
+  });
+  const [carregandoPendentes, setCarregandoPendentes] = useState(false);
+  const [fluxoMultiplo, setFluxoMultiplo] = useState<FluxoLancamentoMultiplo | null>(null);
+
+  const [busca, setBusca] = useState('');
+  const [unidadeFiltro, setUnidadeFiltro] = useState('Todas');
+  const [statusFiltro, setStatusFiltro] = useState<'todos' | 'conferido' | 'pendente' | 'divergente'>('todos');
+  const [dataFiltro, setDataFiltro] = useState('');
+
+  const [modalNovoAberto, setModalNovoAberto] = useState(false);
+  const [modalDetalhesAberto, setModalDetalhesAberto] = useState<CaixaDiarioItem | null>(null);
+  const [caixaEditandoId, setCaixaEditandoId] = useState<string | null>(null);
+  const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
+  const timeoutMsgRef = useRef<any>(null);
+  const isMountedRef = useRef(true);
+
+  const exibirSucessoMsg = (msg: string, tempo = 3500) => {
+    setSucessoMsg(msg);
+    if (timeoutMsgRef.current) clearTimeout(timeoutMsgRef.current);
+    timeoutMsgRef.current = setTimeout(() => {
+      if (isMountedRef.current && typeof window !== 'undefined') {
+        setSucessoMsg(null);
+      }
+    }, tempo);
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (timeoutMsgRef.current) clearTimeout(timeoutMsgRef.current);
+    };
+  }, []);
+
+  const [form, setForm] = useState({
+    unidadeNome: 'Matriz',
+    dataCaixa: new Date().toISOString().slice(0, 10),
+    dataRecebimento: new Date().toISOString().slice(0, 10),
+    valorDinheiro: '',
+    valorPix: '',
+    valorDebito: '',
+    valorCredito: '',
+    valorEnvioCaixa: '',
+    valorSaida: '',
+    valorOutros: '',
+    status: 'conferido' as 'conferido' | 'pendente' | 'divergente',
+    responsavel: '',
+    observacoes: '',
+    origemPendenteId: undefined as string | undefined,
+  });
+
+  // Fecha dropdown ao clicar fora do container
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        responsavelContainerRef.current &&
+        !responsavelContainerRef.current.contains(event.target as Node)
+      ) {
+        setDropdownResponsavelAberto(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, []);
+
+  // Carrega lista de unidades, usuários da equipe e caixas diários do banco de dados
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      listarUnidades().catch(() => [] as UnidadeResumo[]),
+      listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
+      financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
+    ]).then(([unidadesRes, usuariosRes, caixasDbRes]) => {
+      if (active && isMountedRef.current && typeof window !== 'undefined') {
+        setUnidades(unidadesRes);
+        setUsuariosEquipe(usuariosRes);
+        if (caixasDbRes?.items && Array.isArray(caixasDbRes.items)) {
+          setCaixas(caixasDbRes.items.map(normalizarCaixa));
+        }
+        if (caixasDbRes?.excluidos && Array.isArray(caixasDbRes.excluidos)) {
+          setCaixasExcluidos(caixasDbRes.excluidos);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Carrega caixas pendentes enviados pelas unidades em /app/amostras
+  const carregarCaixasPendentes = async () => {
+    setCarregandoPendentes(true);
+    try {
+      const [unidadesAmostras, todosEventosRes, datasEnvioRes] = await Promise.all([
+        amostrasListUnits().catch(() => [] as AmostrasUnit[]),
+        amostrasListEvents().catch(() => [] as AmostrasSampleEvent[]),
+        amostrasListSendDates().catch(() => [] as AmostrasSendDateCount[]),
+      ]);
+
+      const unitMap = new Map(unidadesAmostras.map((u) => [String(u.id), u.name]));
+      const todosEventos = Array.isArray(todosEventosRes) ? [...todosEventosRes] : [];
+
+      // Se houver datas em datasEnvioRes que não vieram na listagem geral de eventos, busca por data
+      const datasConhecidas = new Set(todosEventos.map((e) => String(e.send_date || '').trim()).filter(Boolean));
+      const datasExtras = (datasEnvioRes || [])
+        .map((d) => d.send_date)
+        .filter((d) => d && !datasConhecidas.has(d))
+        .slice(0, 10);
+
+      if (datasExtras.length > 0) {
+        const eventosExtrasPorData = await Promise.all(
+          datasExtras.map((dt) =>
+            amostrasListEvents({ start_date: dt, end_date: dt }).catch(() => [] as AmostrasSampleEvent[])
+          )
+        );
+        todosEventos.push(...eventosExtrasPorData.flat());
+      }
+
+      // Agrupa todos os eventos por unidade e data de envio (pois cada unidade envia no máximo 1 lote por dia)
+      const gruposPorUnidadeELote = new Map<
+        string,
+        {
+          unitId: string;
+          unitName: string;
+          sendDate: string;
+          sendTime?: string;
+          batchId?: string;
+          eventTimestamp?: string;
+          eventos: AmostrasSampleEvent[];
+        }
+      >();
+
+      for (const evt of todosEventos) {
+        if (!evt.box_status || !String(evt.box_status).trim()) continue;
+        const uId = String(evt.unit_id || evt.unit_name || 'unidade');
+        const sDate = String(evt.send_date || evt.event_timestamp?.slice(0, 10) || new Date().toISOString().slice(0, 10));
+        const sTime = evt.send_time || (evt.event_timestamp ? evt.event_timestamp.slice(11, 16) : undefined);
+        const bId = evt.batch_id || `${sDate}_${sTime || '00:00'}`;
+        const chaveGrupo = `${uId}_${sDate}`;
+
+        if (!gruposPorUnidadeELote.has(chaveGrupo)) {
+          const nomeUnidade = evt.unit_name || unitMap.get(String(evt.unit_id)) || 'Unidade';
+          gruposPorUnidadeELote.set(chaveGrupo, {
+            unitId: evt.unit_id || '',
+            unitName: nomeUnidade,
+            sendDate: sDate,
+            sendTime: sTime,
+            batchId: evt.batch_id || bId,
+            eventTimestamp: evt.eventTimestamp || evt.event_timestamp,
+            eventos: [],
+          });
+        }
+        gruposPorUnidadeELote.get(chaveGrupo)!.eventos.push(evt);
+      }
+
+      const pendentes: CaixaPendenteEnvio[] = [];
+
+      for (const [chaveGrupo, grupo] of gruposPorUnidadeELote.entries()) {
+        const eventosOrdenados = [...grupo.eventos].sort((a, b) =>
+          String(b.event_timestamp || '').localeCompare(String(a.event_timestamp || ''))
+        );
+
+        const eventoEnvio = eventosOrdenados.find((e) => e.event_type === 'sent') || eventosOrdenados[0];
+        const { envio, boxesCount: envioBoxesCount, refDates: envioRefDates } = parseStatusCaixa(
+          eventoEnvio?.box_status
+        );
+
+        const algumEnviado = eventosOrdenados.some((e) => parseStatusCaixa(e.box_status).envio === 'sent');
+        if (!algumEnviado && envio !== 'sent') continue;
+
+        let todasDatas = envioRefDates && envioRefDates.length > 0 ? [...envioRefDates] : [];
+        if (todasDatas.length === 0) {
+          for (const ev of eventosOrdenados) {
+            const parsed = parseStatusCaixa(ev.box_status);
+            if (parsed.refDates && parsed.refDates.length > 0) {
+              for (const rd of parsed.refDates) {
+                if (!todasDatas.includes(rd)) todasDatas.push(rd);
+              }
+            }
+          }
+        }
+        if (todasDatas.length === 0) {
+          const total = Math.max(envioBoxesCount || 1, 1);
+          todasDatas = Array.from({ length: total }, () => grupo.sendDate);
+        }
+
+        const eventoRecebimento = eventosOrdenados.find(
+          (e) => e.event_type === 'received' && String(e.box_status || '').trim()
+        );
+
+        const totalEnviado = Math.max(envioBoxesCount || 1, todasDatas.length || 1);
+        let statusEnvio: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido' = 'pendente';
+        let qtdRecebidaMatriz = totalEnviado;
+
+        if (eventoRecebimento) {
+          const parsedConf = parseStatusCaixa(eventoRecebimento.box_status);
+          if (parsedConf.conferido || parsedConf.recebimento === 'conferido' || parsedConf.recebimento === 'checked') {
+            statusEnvio = 'conferido';
+            qtdRecebidaMatriz = parsedConf.boxesCount ?? totalEnviado;
+          } else if (parsedConf.recebimento === 'received') {
+            statusEnvio = 'recebido';
+            qtdRecebidaMatriz = parsedConf.boxesCount ?? totalEnviado;
+          } else if (parsedConf.recebimento === 'not_received') {
+            statusEnvio = 'nao_recebido';
+            qtdRecebidaMatriz = 0;
+          }
+        } else if (eventoEnvio) {
+          const parsedEnvio = parseStatusCaixa(eventoEnvio.box_status);
+          if (parsedEnvio.recebimento === 'not_received') {
+            statusEnvio = 'nao_recebido';
+            qtdRecebidaMatriz = 0;
+          } else if (parsedEnvio.conferido || parsedEnvio.recebimento === 'checked' || parsedEnvio.recebimento === 'conferido') {
+            statusEnvio = 'conferido';
+            qtdRecebidaMatriz = parsedEnvio.boxesCount ?? totalEnviado;
+          } else if (parsedEnvio.recebimento === 'received') {
+            statusEnvio = 'recebido';
+            qtdRecebidaMatriz = parsedEnvio.boxesCount ?? totalEnviado;
+          }
+        }
+
+        pendentes.push({
+          id: `cx-pend-${chaveGrupo}`,
+          loteId: grupo.batchId,
+          unitId: grupo.unitId,
+          unidadeNome: grupo.unitName,
+          dataEnvio: grupo.sendDate,
+          horaEnvio: grupo.sendTime || (grupo.eventTimestamp ? grupo.eventTimestamp.slice(11, 16) : undefined),
+          boxesCount: totalEnviado,
+          qtdRecebidaMatriz: qtdRecebidaMatriz,
+          refDates: todasDatas,
+          statusEnvio: statusEnvio,
+          boxStatus: eventoRecebimento?.box_status || eventoEnvio?.box_status || null,
+          eventTimestamp: grupo.eventTimestamp,
+        });
+      }
+
+      setCaixasPendentesAmostras(pendentes);
+    } catch (err) {
+      console.error('Erro ao carregar caixas pendentes de amostras:', err);
+    } finally {
+      setCarregandoPendentes(false);
+    }
+  };
+
+  useEffect(() => {
+    void carregarCaixasPendentes();
+  }, []);
+
+  const persistirCaixas = (novos: CaixaDiarioItem[]) => {
+    setCaixas(novos);
+    try {
+      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(novos));
+      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(novos));
+    } catch {
+      // ignore
+    }
+  };
+
+  const currencyInputFormatter = new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  const formatCurrencyMask = (value: string) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits) return '';
+    const num = Number(digits) / 100;
+    return currencyInputFormatter.format(num);
+  };
+
+  const parseCurrencyValue = (val: string | number) => {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    const digits = String(val || '').replace(/\D/g, '');
+    if (!digits) return 0;
+    return Number(digits) / 100;
+  };
+
+  const temAlgumValorPreenchido = useMemo(() => {
+    const d = parseCurrencyValue(form.valorDinheiro);
+    const p = parseCurrencyValue(form.valorPix);
+    const db = parseCurrencyValue(form.valorDebito);
+    const c = parseCurrencyValue(form.valorCredito);
+    const ec = parseCurrencyValue(form.valorEnvioCaixa);
+    const s = parseCurrencyValue(form.valorSaida);
+    const o = parseCurrencyValue(form.valorOutros);
+    return d > 0 || p > 0 || db > 0 || c > 0 || ec > 0 || s > 0 || o > 0;
+  }, [
+    form.valorDinheiro,
+    form.valorPix,
+    form.valorDebito,
+    form.valorCredito,
+    form.valorEnvioCaixa,
+    form.valorSaida,
+    form.valorOutros,
+  ]);
+
+  const formValorTotal = useMemo(() => {
+    const d = parseCurrencyValue(form.valorDinheiro);
+    const p = parseCurrencyValue(form.valorPix);
+    const db = parseCurrencyValue(form.valorDebito);
+    const c = parseCurrencyValue(form.valorCredito);
+    const ec = parseCurrencyValue(form.valorEnvioCaixa);
+    const s = parseCurrencyValue(form.valorSaida);
+    const o = parseCurrencyValue(form.valorOutros);
+    return calcularTotalCaixa({
+      valorDinheiro: d,
+      valorPix: p,
+      valorDebito: db,
+      valorCredito: c,
+      valorEnvioCaixa: ec,
+      valorSaida: s,
+      valorOutros: o,
+    });
+  }, [
+    form.valorDinheiro,
+    form.valorPix,
+    form.valorDebito,
+    form.valorCredito,
+    form.valorEnvioCaixa,
+    form.valorSaida,
+    form.valorOutros,
+  ]);
+
+  const handleSalvarCaixa = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.dataCaixa || !temAlgumValorPreenchido) return;
+
+    const hoje = new Date().toISOString().slice(0, 10);
+    if (form.dataCaixa > hoje) {
+      alert('A data do caixa não pode ser futura.');
+      return;
+    }
+
+    const targetId =
+      caixaEditandoId || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const novoItem: CaixaDiarioItem = {
+      id: targetId,
+      unidadeNome: form.unidadeNome || 'Matriz',
+      dataCaixa: form.dataCaixa,
+      dataRecebimento: form.dataRecebimento || new Date().toISOString().slice(0, 10),
+      valorDinheiro: parseCurrencyValue(form.valorDinheiro),
+      valorPix: parseCurrencyValue(form.valorPix),
+      valorDebito: parseCurrencyValue(form.valorDebito),
+      valorCredito: parseCurrencyValue(form.valorCredito),
+      valorEnvioCaixa: parseCurrencyValue(form.valorEnvioCaixa),
+      valorSaida: parseCurrencyValue(form.valorSaida),
+      valorOutros: parseCurrencyValue(form.valorOutros),
+      valorTotal: formValorTotal,
+      status: form.status,
+      responsavel: form.responsavel.trim() || 'Operador',
+      observacoes: form.observacoes.trim() || undefined,
+      origemPendenteId:
+        form.origemPendenteId ||
+        (caixaEditandoId ? caixas.find((c) => c.id === caixaEditandoId)?.origemPendenteId : undefined),
+    };
+
+    const atualizados = [
+      novoItem,
+      ...caixas.filter((c) => c.id !== novoItem.id),
+    ];
+    persistirCaixas(atualizados);
+    void financeiroSalvarCaixaDiario(novoItem);
+
+    // Se estiver em fluxo de múltiplas caixas e ainda houver caixas pendentes de lançamento
+    if (fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas) {
+      const proximoIndex = fluxoMultiplo.caixaAtualIndex + 1;
+      const proximaData =
+        fluxoMultiplo.refDates[proximoIndex] ||
+        fluxoMultiplo.refDates[0] ||
+        fluxoMultiplo.dataEnvio ||
+        new Date().toISOString().slice(0, 10);
+
+      const novosSalvos = [
+        ...fluxoMultiplo.caixasSalvos,
+        { id: novoItem.id, dataCaixa: form.dataCaixa, valorTotal: formValorTotal },
+      ];
+
+      setFluxoMultiplo({
+        ...fluxoMultiplo,
+        caixaAtualIndex: proximoIndex,
+        caixasSalvos: novosSalvos,
+      });
+
+      setForm({
+        unidadeNome: fluxoMultiplo.unidadeNome,
+        dataCaixa: proximaData,
+        dataRecebimento: form.dataRecebimento || new Date().toISOString().slice(0, 10),
+        valorDinheiro: '',
+        valorPix: '',
+        valorDebito: '',
+        valorCredito: '',
+        valorEnvioCaixa: '',
+        valorSaida: '',
+        valorOutros: '',
+        status: 'conferido',
+        responsavel: form.responsavel, // mantém o responsável preenchido para agilizar
+        observacoes: `Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas} — Ref: ${formatDate(proximaData)}`,
+        origemPendenteId: `${fluxoMultiplo.pendenteId}-cx-${proximoIndex + 1}`,
+      });
+
+      exibirSucessoMsg(
+        `Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} (${formatDate(
+          form.dataCaixa,
+        )}) registrado com sucesso! Agora preencha o Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas}.`,
+        3500,
+      );
+    } else {
+      // Concluiu todos os caixas do fluxo ou caixa único / edição
+      const msg = caixaEditandoId
+        ? `Informações do caixa de ${form.unidadeNome} atualizadas com sucesso!`
+        : fluxoMultiplo
+        ? `Todos os ${fluxoMultiplo.totalCaixas} caixas da unidade ${fluxoMultiplo.unidadeNome} foram lançados com sucesso!`
+        : 'Caixa diário registrado com sucesso!';
+
+      setCaixaEditandoId(null);
+      setFluxoMultiplo(null);
+      setForm({
+        unidadeNome: 'Matriz',
+        dataCaixa: new Date().toISOString().slice(0, 10),
+        dataRecebimento: new Date().toISOString().slice(0, 10),
+        valorDinheiro: '',
+        valorPix: '',
+        valorDebito: '',
+        valorCredito: '',
+        valorEnvioCaixa: '',
+        valorSaida: '',
+        valorOutros: '',
+        status: 'conferido',
+        responsavel: '',
+        observacoes: '',
+        origemPendenteId: undefined,
+      });
+
+      setModalNovoAberto(false);
+      exibirSucessoMsg(msg, 4000);
+    }
+  };
+
+  const handleAbrirNovoCaixa = () => {
+    setCaixaEditandoId(null);
+    setFluxoMultiplo(null);
+    setForm({
+      unidadeNome: 'Matriz',
+      dataCaixa: new Date().toISOString().slice(0, 10),
+      dataRecebimento: new Date().toISOString().slice(0, 10),
+      valorDinheiro: '',
+      valorPix: '',
+      valorDebito: '',
+      valorCredito: '',
+      valorEnvioCaixa: '',
+      valorSaida: '',
+      valorOutros: '',
+      status: 'conferido',
+      responsavel: '',
+      observacoes: '',
+      origemPendenteId: undefined,
+    });
+    setModalNovoAberto(true);
+  };
+
+  const handleAbrirEdicaoCaixa = (item: CaixaDiarioItem) => {
+    setCaixaEditandoId(item.id);
+    setFluxoMultiplo(null);
+    setForm({
+      unidadeNome: item.unidadeNome,
+      dataCaixa: item.dataCaixa,
+      dataRecebimento: item.dataRecebimento || item.dataCaixa,
+      valorDinheiro: item.valorDinheiro > 0 ? currencyInputFormatter.format(item.valorDinheiro) : '',
+      valorPix: item.valorPix > 0 ? currencyInputFormatter.format(item.valorPix) : '',
+      valorDebito: item.valorDebito > 0 ? currencyInputFormatter.format(item.valorDebito) : '',
+      valorCredito: item.valorCredito > 0 ? currencyInputFormatter.format(item.valorCredito) : '',
+      valorEnvioCaixa: (item.valorEnvioCaixa || 0) > 0 ? currencyInputFormatter.format(item.valorEnvioCaixa || 0) : '',
+      valorSaida: (item.valorSaida || 0) > 0 ? currencyInputFormatter.format(item.valorSaida || 0) : '',
+      valorOutros: item.valorOutros > 0 ? currencyInputFormatter.format(item.valorOutros) : '',
+      status: item.status,
+      responsavel: item.responsavel || '',
+      observacoes: item.observacoes || '',
+      origemPendenteId: item.origemPendenteId,
+    });
+    setModalNovoAberto(true);
+  };
+
+  const handleAbrirRegistroParaPendente = (pendente: CaixaPendenteEnvio) => {
+    setCaixaEditandoId(null);
+    // Regra: Apenas caixas com status 'conferido' podem ser lançados no financeiro
+    if (pendente.statusEnvio !== 'conferido') {
+      alert('Apenas caixas com status "Conferido" podem ser lançados.');
+      return;
+    }
+
+    // Se o item for uma caixa individual dividida de um lote:
+    if (pendente.numeroCaixa && pendente.totalCaixasLote && pendente.totalCaixasLote > 1) {
+      const dataRef = pendente.refDates[0] || pendente.dataEnvio || new Date().toISOString().slice(0, 10);
+      setFluxoMultiplo(null);
+      setForm({
+        unidadeNome: pendente.unidadeNome,
+        dataCaixa: dataRef,
+        dataRecebimento: new Date().toISOString().slice(0, 10),
+        valorDinheiro: '',
+        valorPix: '',
+        valorDebito: '',
+        valorCredito: '',
+        valorEnvioCaixa: '',
+        valorSaida: '',
+        valorOutros: '',
+        status: 'conferido',
+        responsavel: '',
+        observacoes: `Caixa ${pendente.numeroCaixa}/${pendente.totalCaixasLote} — Ref: ${formatDate(dataRef)}`,
+        origemPendenteId: pendente.id,
+      });
+      setModalNovoAberto(true);
+      return;
+    }
+
+    // Pega apenas as datas referentes restantes que ainda não foram lançadas
+    const refDatesRestantes = (pendente.refDates || []).filter((dt) => {
+      const jaLancado = caixas.some(
+        (c) =>
+          (c.origemPendenteId && c.origemPendenteId === pendente.id) ||
+          ((c.unidadeNome.trim().toLowerCase() === pendente.unidadeNome.trim().toLowerCase() ||
+           (c.unidadeSlug && pendente.unitId && c.unidadeSlug === pendente.unitId)) &&
+          c.dataCaixa === dt)
+      );
+      return !jaLancado;
+    });
+
+    const refDates =
+      refDatesRestantes.length > 0
+        ? refDatesRestantes
+        : [pendente.dataEnvio || new Date().toISOString().slice(0, 10)];
+    const total = refDates.length;
+
+    if (total > 1) {
+      const primeiraData = refDates[0];
+      setFluxoMultiplo({
+        pendenteId: pendente.loteId || pendente.id,
+        unidadeNome: pendente.unidadeNome,
+        totalCaixas: total,
+        caixaAtualIndex: 0,
+        refDates,
+        dataEnvio: pendente.dataEnvio,
+        caixasSalvos: [],
+      });
+
+      setForm({
+        unidadeNome: pendente.unidadeNome,
+        dataCaixa: primeiraData,
+        dataRecebimento: new Date().toISOString().slice(0, 10),
+        valorDinheiro: '',
+        valorPix: '',
+        valorDebito: '',
+        valorCredito: '',
+        valorEnvioCaixa: '',
+        valorSaida: '',
+        valorOutros: '',
+        status: 'conferido',
+        responsavel: '',
+        observacoes: `Caixa 1/${total} — Ref: ${formatDate(primeiraData)}`,
+        origemPendenteId: `${pendente.id}-cx-1`,
+      });
+    } else {
+      setFluxoMultiplo(null);
+      setForm({
+        unidadeNome: pendente.unidadeNome,
+        dataCaixa: refDates[0] || pendente.dataEnvio || new Date().toISOString().slice(0, 10),
+        dataRecebimento: new Date().toISOString().slice(0, 10),
+        valorDinheiro: '',
+        valorPix: '',
+        valorDebito: '',
+        valorCredito: '',
+        valorEnvioCaixa: '',
+        valorSaida: '',
+        valorOutros: '',
+        status: 'conferido',
+        responsavel: '',
+        observacoes: `Caixa referente ao dia ${formatDate(refDates[0] || pendente.dataEnvio)}`,
+        origemPendenteId: pendente.id,
+      });
+    }
+    setModalNovoAberto(true);
+  };
+
+  const handleAlterarStatusPendente = async (
+    item: CaixaPendenteEnvio,
+    novoStatus: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
+  ) => {
+    // Atualiza o status individual da caixa selecionada (conferência 1 a 1)
+    setStatusIndividualPorCaixa((prev) => {
+      const atualizado = { ...prev, [item.id]: novoStatus };
+      try {
+        localStorage.setItem('status_caixas_individuais_financeiro', JSON.stringify(atualizado));
+      } catch {
+        // ignore
+      }
+      return atualizado;
+    });
+
+    const totalCaixas = item.totalCaixasLote || item.boxesCount;
+
+    // Se for um lote único (sem caixas múltiplas divididas), atualiza o estado consolidado
+    if (!item.numeroCaixa || (item.totalCaixasLote && item.totalCaixasLote <= 1)) {
+      const loteIdAlvo = item.loteId || item.id;
+      setCaixasPendentesAmostras((prev) =>
+        prev.map((p) => (p.id === loteIdAlvo || p.id === item.id ? { ...p, statusEnvio: novoStatus } : p))
+      );
+    }
+
+    try {
+      let boxStatusPayload: string;
+      let eventType: 'sent' | 'received';
+
+      if (novoStatus === 'conferido') {
+        boxStatusPayload = `sent|received|checked|boxes:${totalCaixas}`;
+        eventType = 'received';
+      } else if (novoStatus === 'recebido') {
+        boxStatusPayload = `sent|received|boxes:${totalCaixas}`;
+        eventType = 'received';
+      } else if (novoStatus === 'nao_recebido') {
+        boxStatusPayload = `sent|not_received|boxes:${totalCaixas}`;
+        eventType = 'received';
+      } else {
+        boxStatusPayload = `sent|boxes:${totalCaixas}`;
+        eventType = 'sent';
+      }
+
+      await amostrasCreateBatch({
+        unit_id: item.unitId,
+        send_date: item.dataEnvio,
+        event_type: eventType,
+        barcodes: ['__BOX__'],
+        box_status: boxStatusPayload,
+      });
+    } catch (err) {
+      console.error('Erro ao atualizar status do lote de caixas:', err);
+    }
+  };
+
+  const handleConfirmarRecebimento = (id: string) => {
+    const atualizados = caixas.map((c) => (c.id === id ? { ...c, status: 'conferido' as const } : c));
+    persistirCaixas(atualizados);
+  };
+
+  const handleExcluirCaixa = (id: string) => {
+    if (!window.confirm('Tem certeza que deseja excluir permanentemente este registro de caixa diário?')) return;
+    const itemAlvo = caixas.find((c) => c.id === id);
+    const atualizados = caixas.filter((c) => c.id !== id);
+    persistirCaixas(atualizados);
+
+    if (itemAlvo) {
+      const itemExclusao: CaixaExcluidoItem = {
+        id,
+        unidadeNome: itemAlvo.unidadeNome,
+        dataCaixa: itemAlvo.dataCaixa,
+        deletedAt: new Date().toISOString(),
+      };
+      setCaixasExcluidos((prev) => [
+        ...prev.filter(
+          (e) =>
+            !(
+              e.id === id ||
+              (e.unidadeNome.toLowerCase() === itemAlvo.unidadeNome.toLowerCase() &&
+                e.dataCaixa === itemAlvo.dataCaixa)
+            )
+        ),
+        itemExclusao,
+      ]);
+      void financeiroExcluirCaixaDiario(id, itemAlvo.unidadeNome, itemAlvo.dataCaixa);
+    }
+  };
+
+  const handleExcluirCaixaResolver = async (item: CaixaPendenteEnvio) => {
+    if (
+      !window.confirm(
+        `Tem certeza que deseja excluir permanentemente este caixa não recebido da unidade ${item.unidadeNome}?`
+      )
+    ) {
+      return;
+    }
+
+    const novasExclusoes: CaixaExcluidoItem[] = [];
+    const datas =
+      item.refDates && item.refDates.length > 0
+        ? item.refDates
+        : [item.dataEnvio || new Date().toISOString().slice(0, 10)];
+
+    for (const dt of datas) {
+      const itemExclusao: CaixaExcluidoItem = {
+        id: `${item.id}-${dt}`,
+        unidadeNome: item.unidadeNome,
+        unidadeSlug: item.unitId,
+        dataCaixa: dt,
+        deletedAt: new Date().toISOString(),
+      };
+      novasExclusoes.push(itemExclusao);
+      void financeiroRegistrarCaixaExcluido(item.unidadeNome, dt, itemExclusao.id);
+      void financeiroExcluirCaixaDiario(itemExclusao.id, item.unidadeNome, dt);
+    }
+
+    setCaixasExcluidos((prev) => {
+      const combinados = [...prev, ...novasExclusoes];
+      const unicos: CaixaExcluidoItem[] = [];
+      for (const e of combinados) {
+        if (
+          !unicos.some(
+            (u) =>
+              u.id === e.id ||
+              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa)
+          )
+        ) {
+          unicos.push(e);
+        }
+      }
+      try {
+        localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(unicos));
+      } catch {
+        // ignore
+      }
+      return unicos;
+    });
+
+    exibirSucessoMsg(`Caixa da unidade ${item.unidadeNome} excluído com sucesso.`, 3000);
+  };
+
+  const handleExcluirTodosResolver = async () => {
+    if (resolverFiltrados.length === 0) return;
+    if (
+      !window.confirm(
+        `Tem certeza que deseja excluir permanentemente todos os ${resolverFiltrados.length} caixas a serem resolvidos?`
+      )
+    ) {
+      return;
+    }
+
+    const novasExclusoes: CaixaExcluidoItem[] = [];
+
+    for (const item of resolverFiltrados) {
+      const datas =
+        item.refDates && item.refDates.length > 0
+          ? item.refDates
+          : [item.dataEnvio || new Date().toISOString().slice(0, 10)];
+
+      for (const dt of datas) {
+        const itemExclusao: CaixaExcluidoItem = {
+          id: `${item.id}-${dt}`,
+          unidadeNome: item.unidadeNome,
+          unidadeSlug: item.unitId,
+          dataCaixa: dt,
+          deletedAt: new Date().toISOString(),
+        };
+        novasExclusoes.push(itemExclusao);
+      }
+    }
+
+    void financeiroRegistrarCaixasExcluidosLote(novasExclusoes);
+    for (const exc of novasExclusoes) {
+      void financeiroExcluirCaixaDiario(exc.id, exc.unidadeNome, exc.dataCaixa);
+    }
+
+    setCaixasExcluidos((prev) => {
+      const combinados = [...prev, ...novasExclusoes];
+      const unicos: CaixaExcluidoItem[] = [];
+      for (const e of combinados) {
+        if (
+          !unicos.some(
+            (u) =>
+              u.id === e.id ||
+              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa)
+          )
+        ) {
+          unicos.push(e);
+        }
+      }
+      try {
+        localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(unicos));
+      } catch {
+        // ignore
+      }
+      return unicos;
+    });
+
+    exibirSucessoMsg(`Todos os ${resolverFiltrados.length} caixas a serem resolvidos foram excluídos com sucesso!`, 4000);
+  };
+
+  const caixasFiltrados = useMemo(() => {
+    return caixas.filter((c) => {
+      const matchBusca =
+        !busca.trim() ||
+        c.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
+        c.responsavel.toLowerCase().includes(busca.toLowerCase()) ||
+        (c.observacoes && c.observacoes.toLowerCase().includes(busca.toLowerCase()));
+
+      const matchUnidade = unidadeFiltro === 'Todas' || c.unidadeNome === unidadeFiltro;
+      const matchStatus = statusFiltro === 'todos' || c.status === statusFiltro;
+      const matchData = !dataFiltro || c.dataCaixa === dataFiltro;
+
+      return matchBusca && matchUnidade && matchStatus && matchData;
+    });
+  }, [caixas, busca, unidadeFiltro, statusFiltro, dataFiltro]);
+
+  const todosCaixasAbertos = useMemo(() => {
+    const itensResultado: CaixaPendenteEnvio[] = [];
+
+    for (const p of caixasPendentesAmostras) {
+      const matchUnidade = (c: CaixaDiarioItem | CaixaExcluidoItem) => {
+        const cNome = String(c.unidadeNome || '').trim().toLowerCase();
+        const pNome = String(p.unidadeNome || '').trim().toLowerCase();
+        if (cNome && pNome && (cNome === pNome || cNome.includes(pNome) || pNome.includes(cNome))) return true;
+        if (
+          'unidadeSlug' in c &&
+          c.unidadeSlug &&
+          p.unitId &&
+          String(c.unidadeSlug).trim().toLowerCase() === String(p.unitId).trim().toLowerCase()
+        ) {
+          return true;
+        }
+        return false;
+      };
+
+      const isItemExcluido = (itemId: string, dt: string) => {
+        return caixasExcluidos.some(
+          (e) =>
+            e.id === itemId ||
+            e.id === p.id ||
+            e.id === p.loteId ||
+            e.id === `${p.id}-${dt}` ||
+            (matchUnidade(e) &&
+              String(e.dataCaixa || '').trim() === String(dt || '').trim() &&
+              (totalEsperado === 1 || e.id === itemId))
+        );
+      };
+
+      const isItemLancado = (itemId: string, dt: string, idx: number) => {
+        return caixas.some(
+          (c) =>
+            c.origemPendenteId === itemId ||
+            c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
+            (totalEsperado === 1 &&
+              (c.origemPendenteId === p.id ||
+                (matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())))
+        );
+      };
+
+      let todasDatas = p.refDates && p.refDates.length > 0 ? [...p.refDates] : [];
+      const totalEsperado = Math.max(p.boxesCount || 1, todasDatas.length || 1);
+      while (todasDatas.length < totalEsperado) {
+        todasDatas.push(p.dataEnvio || new Date().toISOString().slice(0, 10));
+      }
+
+      // Filtra apenas as caixas que NÃO foram lançadas E NÃO foram excluídas
+      const caixasNaoLancados: { index: number; dataRef: string }[] = [];
+      todasDatas.forEach((dt, idx) => {
+        const itemId = `${p.id}-cx-${idx + 1}`;
+        if (!isItemLancado(itemId, dt, idx) && !isItemExcluido(itemId, dt)) {
+          caixasNaoLancados.push({ index: idx, dataRef: dt });
+        }
+      });
+
+      if (caixasNaoLancados.length === 0) continue;
+
+      // Se o lote tiver mais de 1 caixa, divide SEMPRE em caixas individuais
+      if (totalEsperado > 1) {
+        for (const un of caixasNaoLancados) {
+          const itemId = `${p.id}-cx-${un.index + 1}`;
+          let statusItem = statusIndividualPorCaixa[itemId];
+
+          if (!statusItem) {
+            // Se a Matriz recebeu apenas X caixas de N (ex: recebeu 1 de 2):
+            // Os primeiros X caixas mantêm o status recebido/conferido
+            // Os demais caixas recebem o status 'nao_recebido'
+            if (p.statusEnvio === 'recebido' || p.statusEnvio === 'conferido') {
+              const qtdRecebida = p.qtdRecebidaMatriz ?? totalEsperado;
+              statusItem = un.index < qtdRecebida ? p.statusEnvio : 'nao_recebido';
+            } else {
+              statusItem = p.statusEnvio;
+            }
+          }
+
+          itensResultado.push({
+            id: itemId,
+            loteId: p.loteId || p.id,
+            unitId: p.unitId,
+            unidadeNome: p.unidadeNome,
+            dataEnvio: p.dataEnvio,
+            horaEnvio: p.horaEnvio,
+            boxesCount: 1,
+            refDates: [un.dataRef],
+            statusEnvio: statusItem,
+            numeroCaixa: un.index + 1,
+            totalCaixasLote: totalEsperado,
+            boxStatus: p.boxStatus,
+            eventTimestamp: p.eventTimestamp,
+          });
+        }
+      } else {
+        // Lote de apenas 1 caixa
+        const statusItem = statusIndividualPorCaixa[p.id] || p.statusEnvio;
+        itensResultado.push({
+          ...p,
+          loteId: p.loteId || p.id,
+          horaEnvio: p.horaEnvio,
+          boxesCount: 1,
+          refDates: caixasNaoLancados.map((u) => u.dataRef),
+          statusEnvio: statusItem,
+          totalCaixasLote: 1,
+        });
+      }
+    }
+
+    const chavesVistas = new Set<string>();
+    const itensUnicos: CaixaPendenteEnvio[] = [];
+
+    for (const item of itensResultado) {
+      const dataPrincipal = item.refDates[0] || item.dataEnvio || '';
+      const numCaixa = item.numeroCaixa ? `_cx_${item.numeroCaixa}` : '';
+      const chave = `${item.unidadeNome.trim().toLowerCase()}_${item.loteId || item.id}_${dataPrincipal}${numCaixa}`;
+      if (!chavesVistas.has(chave)) {
+        chavesVistas.add(chave);
+        itensUnicos.push(item);
+      }
+    }
+
+    return itensUnicos;
+  }, [caixasPendentesAmostras, caixas, caixasExcluidos, statusIndividualPorCaixa]);
+
+  const caixasPendentesVisiveis = useMemo(() => {
+    // Na aba "Caixas Pendentes" (Lotes Enviados pelas Unidades), exibe todas as caixas pendentes de lançamento.
+    // Lotes com mais de 1 caixa são sempre mantidos visíveis e individuais para permitir ao usuário ajustar o status de cada um.
+    return todosCaixasAbertos.filter(
+      (item) => item.statusEnvio !== 'nao_recebido' || (item.totalCaixasLote && item.totalCaixasLote > 1)
+    );
+  }, [todosCaixasAbertos]);
+
+  const caixasResolverVisiveis = useMemo(() => {
+    return todosCaixasAbertos.filter((item) => item.statusEnvio === 'nao_recebido');
+  }, [todosCaixasAbertos]);
+
+  const pendentesFiltrados = useMemo(() => {
+    return caixasPendentesVisiveis
+      .filter((p) => {
+        const matchBusca =
+          !busca.trim() ||
+          p.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
+          p.refDates.some((d) => d.includes(busca.trim()));
+
+        const matchUnidade = unidadeFiltro === 'Todas' || p.unidadeNome === unidadeFiltro;
+        return matchBusca && matchUnidade;
+      })
+      .sort((a, b) => {
+        const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
+        if (cmpUnidade !== 0) return cmpUnidade;
+
+        if (a.numeroCaixa && b.numeroCaixa) {
+          return a.numeroCaixa - b.numeroCaixa;
+        }
+
+        return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
+      });
+  }, [caixasPendentesVisiveis, busca, unidadeFiltro]);
+
+  const resolverFiltrados = useMemo(() => {
+    return caixasResolverVisiveis
+      .filter((p) => {
+        const matchBusca =
+          !busca.trim() ||
+          p.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
+          p.refDates.some((d) => d.includes(busca.trim()));
+
+        const matchUnidade = unidadeFiltro === 'Todas' || p.unidadeNome === unidadeFiltro;
+        return matchBusca && matchUnidade;
+      })
+      .sort((a, b) => {
+        const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
+        if (cmpUnidade !== 0) return cmpUnidade;
+
+        if (a.numeroCaixa && b.numeroCaixa) {
+          return a.numeroCaixa - b.numeroCaixa;
+        }
+
+        return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
+      });
+  }, [caixasResolverVisiveis, busca, unidadeFiltro]);
+
+  const totais = useMemo(() => {
+    let totalRecebido = 0;
+    let totalPendente = 0;
+    let totalDinheiro = 0;
+    let totalPix = 0;
+    let totalCartoes = 0;
+    let qtdPendentes = 0;
+
+    for (const c of caixas) {
+      const valTotal = calcularTotalCaixa(c);
+      if (c.status === 'conferido') {
+        totalRecebido += valTotal;
+      } else {
+        totalPendente += valTotal;
+        qtdPendentes += 1;
+      }
+      totalDinheiro += Number(c.valorDinheiro) || 0;
+      totalPix += Number(c.valorPix) || 0;
+      totalCartoes += (Number(c.valorDebito) || 0) + (Number(c.valorCredito) || 0) + (Number(c.valorOutros) || 0);
+    }
+
+    return {
+      totalRecebido,
+      totalPendente,
+      totalDinheiro,
+      totalPix,
+      totalCartoes,
+      qtdPendentes,
+      totalGeral: totalRecebido + totalPendente,
+    };
+  }, [caixas]);
+
+  const opcoesUnidades = useMemo(() => {
+    const lista = ['Matriz'];
+    unidades.forEach((u) => {
+      if (u.nome && !lista.includes(u.nome)) {
+        lista.push(u.nome);
+      }
+    });
+    if (form.unidadeNome && !lista.includes(form.unidadeNome)) {
+      lista.push(form.unidadeNome);
+    }
+    return lista;
+  }, [unidades, form.unidadeNome]);
+
+  const usuariosDaUnidadeSelecionada = useMemo(() => {
+    const unidadeObj = unidades.find((u) => u.nome === form.unidadeNome);
+    const slug = unidadeObj?.slug;
+    const isMatriz = form.unidadeNome === 'Matriz';
+
+    return usuariosEquipe.filter((usr) => {
+      if (isMatriz) {
+        return (
+          !usr.unidadeSlug ||
+          usr.unidadeSlug === MATRIZ_UNIDADE_VALUE ||
+          ['admin', 'gestor', 'diretoria', 'recepcao', 'tecnico'].includes(String(usr.role || '').toLowerCase())
+        );
+      }
+      if (slug && usr.unidadeSlug === slug) return true;
+      return false;
+    });
+  }, [usuariosEquipe, unidades, form.unidadeNome]);
+
+  return (
+    <div className="space-y-6">
+      {/* Cabeçalho */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Link
+            to="/app/financeiro"
+            className="p-2.5 rounded-2xl border border-[#E5E8F0] bg-white text-gray-600 hover:text-gray-900 hover:bg-[#F5F7FB] transition shadow-xs cursor-pointer"
+            title="Voltar ao Painel Financeiro"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <h1 className="text-gray-900 text-xl font-semibold">Receitas — Caixas Diários</h1>
+            <p className="text-sm text-gray-500 mt-0.5">
+              Controle e conferência dos caixas diários
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleAbrirNovoCaixa}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Registrar Caixa Diário
+        </button>
+      </div>
+
+      {/* Navegação Superior com Abas: Caixas Diários | Caixas Pendentes */}
+      <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
+        <nav className="flex flex-wrap gap-2" aria-label="Navegação de receitas">
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('caixas_diarios')}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${
+              abaAtiva === 'caixas_diarios'
+                ? 'bg-[#2952F3] text-white shadow-sm'
+                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+            }`}
+          >
+            Caixas Diários
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('caixas_pendentes')}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
+              abaAtiva === 'caixas_pendentes'
+                ? 'bg-[#2952F3] text-white shadow-sm'
+                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+            }`}
+          >
+            <span>Caixas Pendentes</span>
+            {caixasPendentesVisiveis.length > 0 ? (
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                  abaAtiva === 'caixas_pendentes' ? 'bg-white text-[#2952F3]' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {caixasPendentesVisiveis.length}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('caixas_resolver')}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
+              abaAtiva === 'caixas_resolver'
+                ? 'bg-[#2952F3] text-white shadow-sm'
+                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+            }`}
+          >
+            <span>Caixas a serem resolvidos</span>
+            {caixasResolverVisiveis.length > 0 ? (
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                  abaAtiva === 'caixas_resolver' ? 'bg-white text-[#2952F3]' : 'bg-rose-100 text-rose-800'
+                }`}
+              >
+                {caixasResolverVisiveis.length}
+              </span>
+            ) : null}
+          </button>
+        </nav>
+      </div>
+
+      {sucessoMsg ? (
+        <div className="rounded-2xl border border-green-200 bg-green-50 p-4 text-sm text-green-800 flex items-center justify-between shadow-sm animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-green-600" />
+            <span className="font-semibold">{sucessoMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSucessoMsg(null)}
+            className="text-xs text-green-700 hover:underline cursor-pointer"
+          >
+            Fechar
+          </button>
+        </div>
+      ) : null}
+
+      {/* Cards de Indicadores de Caixas Diários */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+              Total Conferido (Recebido)
+            </span>
+            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalRecebido)}</p>
+          <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+              Lotes Enviados Pendentes
+            </span>
+            <span className="p-2 rounded-xl bg-amber-50 text-amber-600">
+              <Clock className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold text-amber-900">
+            {caixasPendentesVisiveis.length} {caixasPendentesVisiveis.length === 1 ? 'lote' : 'lotes'}
+          </p>
+          <p className="mt-1 text-xs text-amber-700 font-medium">Aguardando conferência da matriz</p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">PIX & Dinheiro</span>
+            <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
+              <Banknote className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold text-gray-900">
+            {formatMoney(totais.totalDinheiro + totais.totalPix)}
+          </p>
+          <p className="mt-1 text-xs text-gray-500">
+            Dinheiro: {formatMoney(totais.totalDinheiro)} • PIX: {formatMoney(totais.totalPix)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Cartões & Outros</span>
+            <span className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+              <CreditCard className="w-5 h-5" />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalCartoes)}</p>
+          <p className="mt-1 text-xs text-gray-500">Débito, Crédito e Convênios</p>
+        </div>
+      </div>
+
+      {/* ABA 1: Caixas Diários (Lançamentos Gerais) */}
+      {abaAtiva === 'caixas_diarios' ? (
+        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-6">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input
+                type="text"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar por unidade, responsável ou observação..."
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#E5E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                <Filter className="w-3.5 h-3.5" />
+                <span>Unidade:</span>
+              </div>
+              <select
+                value={unidadeFiltro}
+                onChange={(e) => setUnidadeFiltro(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 focus:outline-none focus:border-[#2952F3]"
+              >
+                <option value="Todas">Todas as unidades</option>
+                {opcoesUnidades.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFiltro}
+                onChange={(e) => setStatusFiltro(e.target.value as any)}
+                className="px-3 py-2 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 focus:outline-none focus:border-[#2952F3]"
+              >
+                <option value="todos">Todos os status</option>
+                <option value="conferido">Conferidos / Recebidos</option>
+                <option value="pendente">Pendentes</option>
+                <option value="divergente">Divergentes</option>
+              </select>
+
+              <input
+                type="date"
+                value={dataFiltro}
+                onChange={(e) => setDataFiltro(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 focus:outline-none focus:border-[#2952F3]"
+                title="Filtrar por data do caixa"
+              />
+              {dataFiltro ? (
+                <button
+                  type="button"
+                  onClick={() => setDataFiltro('')}
+                  className="px-2 py-1 text-xs text-gray-500 hover:text-gray-700 cursor-pointer"
+                >
+                  Limpar data
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Tabela de Caixas Diários */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#E5E8F0] text-xs font-semibold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
+                  <th className="py-3 px-4 rounded-l-xl">Unidade / Origem</th>
+                  <th className="py-3 px-4">Data do Caixa</th>
+                  <th className="py-3 px-4">Recebimento</th>
+                  <th className="py-3 px-4">Detalhamento</th>
+                  <th className="py-3 px-4">Total do Caixa</th>
+                  <th className="py-3 px-4 text-center">Status</th>
+                  <th className="py-3 px-4">Responsável</th>
+                  <th className="py-3 px-4 text-center rounded-r-xl">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E8F0]">
+                {caixasFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-2">
+                        <div className="p-3 rounded-2xl bg-gray-100 text-gray-400">
+                          <Wallet className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-700">
+                          {caixas.length === 0
+                            ? 'Nenhum caixa diário registrado ainda'
+                            : 'Nenhum caixa encontrado para os filtros selecionados'}
+                        </p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          {caixas.length === 0
+                            ? 'Clique em "+ Registrar Caixa Diário" para lançar o fechamento de caixa recebido da matriz ou de uma unidade.'
+                            : 'Tente alterar os termos de busca ou filtros selecionados.'}
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  caixasFiltrados.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#F8FAFF] transition">
+                      <td className="py-3.5 px-4 font-semibold text-gray-900">
+                        <div className="flex items-center gap-2">
+                          <span className="p-1.5 rounded-lg bg-blue-50 text-[#2952F3]">
+                            <Building2 className="w-4 h-4" />
+                          </span>
+                          <span>{item.unidadeNome}</span>
+                        </div>
+                        {item.observacoes ? (
+                          <div className="text-xs text-gray-400 font-normal mt-0.5 max-w-xs truncate">
+                            {item.observacoes}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-700 font-medium whitespace-nowrap">
+                        {formatDate(item.dataCaixa)}
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-500 text-xs whitespace-nowrap">
+                        {formatDate(item.dataRecebimento)}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-gray-600">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.valorDinheiro > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Espécie: {formatMoney(item.valorDinheiro)}
+                            </span>
+                          ) : null}
+                          {item.valorPix > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                              PIX: {formatMoney(item.valorPix)}
+                            </span>
+                          ) : null}
+                          {item.valorDebito + item.valorCredito > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">
+                              Cartões: {formatMoney(item.valorDebito + item.valorCredito)}
+                            </span>
+                          ) : null}
+                          {(item.valorEnvioCaixa || 0) > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                              Envio: {formatMoney(item.valorEnvioCaixa || 0)}
+                            </span>
+                          ) : null}
+                          {(item.valorSaida || 0) > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+                              Saída: -{formatMoney(item.valorSaida || 0)}
+                            </span>
+                          ) : null}
+                          {item.valorOutros > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md bg-gray-50 text-gray-700 border border-gray-200">
+                              Outros: {formatMoney(item.valorOutros)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-bold text-emerald-600 text-base whitespace-nowrap">
+                        {formatMoney(calcularTotalCaixa(item))}
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${
+                            item.status === 'conferido'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : item.status === 'pendente'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
+                          }`}
+                        >
+                          {item.status === 'conferido'
+                            ? 'Conferido / Recebido'
+                            : item.status === 'pendente'
+                            ? 'Pendente'
+                            : 'Divergente'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-700 text-xs whitespace-nowrap">
+                        {item.responsavel || '—'}
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {item.status === 'pendente' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmarRecebimento(item.id)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-medium hover:bg-emerald-100 transition cursor-pointer"
+                              title="Marcar como conferido e recebido"
+                            >
+                              Conferir
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => handleAbrirEdicaoCaixa(item)}
+                            className="p-1.5 rounded-lg text-gray-500 hover:text-[#2952F3] hover:bg-blue-50 transition cursor-pointer"
+                            title="Editar informações do caixa"
+                            aria-label={`Editar informações do caixa de ${item.unidadeNome}`}
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExcluirCaixa(item.id)}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                            title="Excluir registro"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ABA 2: Caixas Pendentes de Envio das Unidades (/app/amostras) */}
+      {abaAtiva === 'caixas_pendentes' ? (
+        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <Package className="w-5 h-5 text-[#2952F3]" />
+                Lotes Enviados pelas Unidades
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Exibe as caixas e lotes que as unidades marcaram como enviadas em Amostras e aguardam conferência
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void carregarCaixasPendentes()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${carregandoPendentes ? 'animate-spin' : ''}`} />
+              Atualizar
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-950 flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#2952F3] shrink-0" />
+            <span>
+              <strong>Regra de Conferência:</strong> O lançamento de caixa é permitido somente para caixas marcados como <strong className="text-emerald-700">🟢 Conferido</strong>. Altere o status do caixa para &quot;Conferido&quot; após a conferência para liberar o lançamento.
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#E5E8F0] text-xs font-semibold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
+                  <th className="py-3 px-4 rounded-l-xl">Unidade</th>
+                  <th className="py-3 px-4 text-center">Qtd. Caixas</th>
+                  <th className="py-3 px-4">Lote do dia</th>
+                  <th className="py-3 px-4">Dias Referentes das Caixas</th>
+                  <th className="py-3 px-4 text-center">Status</th>
+                  <th className="py-3 px-4 text-center rounded-r-xl">Ação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E8F0]">
+                {pendentesFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-2">
+                        <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-600">
+                          <CheckCircle2 className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-700">Nenhum caixa pendente de recebimento</p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Quando alguma unidade marcar "Caixa Enviado" no módulo de Amostras, o registro aparecerá aqui automaticamente.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  pendentesFiltrados.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#F8FAFF] transition">
+                      <td className="py-3.5 px-4 font-bold text-gray-900">
+                        <div className="flex items-center gap-2">
+                          <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
+                            <Building2 className="w-4 h-4" />
+                          </span>
+                          <div className="flex flex-col">
+                            <span>{item.unidadeNome}</span>
+                            {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1 ? (
+                              <span className="text-[11px] font-semibold text-[#2952F3]">
+                                Caixa {item.numeroCaixa} de {item.totalCaixasLote}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                          <Boxes className="w-3.5 h-3.5" />
+                          {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1
+                            ? `Caixa ${item.numeroCaixa}/${item.totalCaixasLote}`
+                            : `${item.boxesCount} ${item.boxesCount > 1 ? 'caixas' : 'caixa'}`}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-700 font-semibold whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span>{formatDate(item.dataEnvio)}</span>
+                          {item.horaEnvio ? (
+                            <span className="text-[11px] font-normal text-gray-500">às {item.horaEnvio}</span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-600">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.refDates.map((rd, i) => (
+                            <span
+                              key={`${rd}-${i}`}
+                              className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#2952F3] text-xs font-medium border border-[#D0DEFF]"
+                            >
+                              {formatDate(rd)}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <select
+                          aria-label={`Status do lote ${item.unidadeNome}${item.numeroCaixa ? ` Caixa ${item.numeroCaixa}` : ''}`}
+                          value={item.statusEnvio}
+                          onChange={(e) =>
+                            void handleAlterarStatusPendente(
+                              item,
+                              e.target.value as 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
+                            )
+                          }
+                          className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${
+                            item.statusEnvio === 'conferido'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
+                              : item.statusEnvio === 'recebido'
+                              ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
+                              : item.statusEnvio === 'nao_recebido'
+                              ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
+                              : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
+                          }`}
+                        >
+                          <option value="pendente">🟡 Pendente</option>
+                          <option value="nao_recebido">🔴 Não recebido</option>
+                          <option value="recebido">🔵 Recebido (Matriz)</option>
+                          <option value="conferido">🟢 Conferido</option>
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        {item.statusEnvio === 'nao_recebido' ? (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200">
+                            Não recebido na matriz
+                          </span>
+                        ) : item.statusEnvio === 'conferido' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAbrirRegistroParaPendente(item)}
+                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
+                          >
+                            Lançar Caixa
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled
+                            title="O caixa precisa ser marcado como Conferido para permitir o lançamento financeiro"
+                            className="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-400 border border-gray-200 text-xs font-semibold cursor-not-allowed"
+                          >
+                            Aguardando conferência
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ABA 3: Caixas a serem resolvidos (Marcados como Não Recebidos) */}
+      {abaAtiva === 'caixas_resolver' ? (
+        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 text-rose-600" />
+                Caixas a serem resolvidos
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Exibe as caixas e lotes marcados como não recebidos na Matriz para alinhamento e resolução com as unidades
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {resolverFiltrados.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleExcluirTodosResolver}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100 active:scale-95 transition cursor-pointer shadow-xs"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                  Deletar tudo
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => void carregarCaixasPendentes()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${carregandoPendentes ? 'animate-spin' : ''}`} />
+                Atualizar
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-rose-100 bg-rose-50/70 p-3.5 text-xs text-rose-950 flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              <strong>Caixas Não Recebidos:</strong> Estes itens foram marcados como não recebidos pela Matriz. Ao localizar ou alinhar com a unidade, altere o status para <strong className="text-amber-800">🟡 Pendente</strong>, <strong className="text-blue-800">🔵 Recebido</strong> ou <strong className="text-emerald-800">🟢 Conferido</strong> para prosseguir com o fluxo.
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-[#E5E8F0] text-xs font-semibold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
+                  <th className="py-3 px-4 rounded-l-xl">Unidade</th>
+                  <th className="py-3 px-4 text-center">Qtd. Caixas</th>
+                  <th className="py-3 px-4">Lote do dia</th>
+                  <th className="py-3 px-4">Dias Referentes das Caixas</th>
+                  <th className="py-3 px-4 text-center">Status</th>
+                  <th className="py-3 px-4 text-center rounded-r-xl">Ação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E8F0]">
+                {resolverFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-2">
+                        <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-600">
+                          <CheckCircle2 className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-700">Nenhum caixa a ser resolvido</p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Não há caixas marcados como não recebidos pendentes de resolução no momento.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  resolverFiltrados.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#F8FAFF] transition">
+                      <td className="py-3.5 px-4 font-bold text-gray-900">
+                        <div className="flex items-center gap-2">
+                          <span className="p-1.5 rounded-lg bg-rose-50 text-rose-700">
+                            <Building2 className="w-4 h-4" />
+                          </span>
+                          <div className="flex flex-col">
+                            <span>{item.unidadeNome}</span>
+                            {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1 ? (
+                              <span className="text-[11px] font-semibold text-rose-700">
+                                Caixa {item.numeroCaixa} de {item.totalCaixasLote}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                          <Boxes className="w-3.5 h-3.5" />
+                          {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1
+                            ? `Caixa ${item.numeroCaixa}/${item.totalCaixasLote}`
+                            : `${item.boxesCount} ${item.boxesCount > 1 ? 'caixas' : 'caixa'}`}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-700 font-semibold whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span>{formatDate(item.dataEnvio)}</span>
+                          {item.horaEnvio ? (
+                            <span className="text-[11px] font-normal text-gray-500">às {item.horaEnvio}</span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-gray-600">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.refDates.map((rd, i) => (
+                            <span
+                              key={`${rd}-${i}`}
+                              className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-xs font-medium border border-rose-200"
+                            >
+                              {formatDate(rd)}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <select
+                          aria-label={`Status do lote ${item.unidadeNome}${item.numeroCaixa ? ` Caixa ${item.numeroCaixa}` : ''}`}
+                          value={item.statusEnvio}
+                          onChange={(e) =>
+                            void handleAlterarStatusPendente(
+                              item,
+                              e.target.value as 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
+                            )
+                          }
+                          className="rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400"
+                        >
+                          <option value="pendente">🟡 Pendente</option>
+                          <option value="nao_recebido">🔴 Não recebido</option>
+                          <option value="recebido">🔵 Recebido (Matriz)</option>
+                          <option value="conferido">🟢 Conferido</option>
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-2">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200">
+                            Requer resolução
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleExcluirCaixaResolver(item)}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                            title="Excluir este caixa"
+                            aria-label={`Excluir caixa ${item.unidadeNome}${item.numeroCaixa ? ` Caixa ${item.numeroCaixa}` : ''}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal Registrar Caixa Diário */}
+      {modalNovoAberto ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="w-full max-w-xl rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-[#E5E8F0] animate-in zoom-in-95 duration-150 my-8">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`p-2.5 rounded-2xl ${
+                    caixaEditandoId
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-[#EEF2FF] text-[#2952F3]'
+                  }`}
+                >
+                  {caixaEditandoId ? <Pencil className="w-6 h-6" /> : <Wallet className="w-6 h-6" />}
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">
+                    {caixaEditandoId
+                      ? 'Editar Informações do Caixa'
+                      : fluxoMultiplo
+                      ? `Lançamento de Caixas — Entrada ${fluxoMultiplo.caixaAtualIndex + 1} de ${fluxoMultiplo.totalCaixas}`
+                      : 'Registrar Caixa Diário'}
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    {caixaEditandoId
+                      ? `Edição das informações e valores do caixa referente a ${formatDate(form.dataCaixa)} da unidade ${form.unidadeNome}`
+                      : fluxoMultiplo
+                      ? `Entrada individual referente ao dia ${formatDate(form.dataCaixa)} da unidade ${fluxoMultiplo.unidadeNome}`
+                      : 'Lançamento do movimento de caixa recebido da Matriz ou Unidade'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCaixaEditandoId(null);
+                  setFluxoMultiplo(null);
+                  setModalNovoAberto(false);
+                }}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-xl hover:bg-gray-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Stepper de Múltiplos Caixas (1/3, 2/3, 3/3) */}
+            {fluxoMultiplo ? (
+              <div className="mb-5 p-4 rounded-2xl bg-linear-to-r from-[#EEF2FF] to-[#F5F7FB] border border-[#C7D2FE] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#2952F3] text-white text-xs font-bold uppercase tracking-wider shadow-xs">
+                      Caixa {fluxoMultiplo.caixaAtualIndex + 1} de {fluxoMultiplo.totalCaixas}
+                    </span>
+                    <span className="text-xs font-bold text-gray-800">
+                      Entrada {fluxoMultiplo.caixaAtualIndex + 1}/{fluxoMultiplo.totalCaixas}
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-[#2952F3]">
+                    {fluxoMultiplo.unidadeNome}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {fluxoMultiplo.refDates.map((dt, idx) => {
+                    const salvo = idx < fluxoMultiplo.caixaAtualIndex;
+                    const ativo = idx === fluxoMultiplo.caixaAtualIndex;
+                    return (
+                      <div
+                        key={`${dt}-${idx}`}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                          salvo
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : ativo
+                            ? 'bg-[#2952F3] text-white shadow-xs scale-102 ring-2 ring-[#2952F3]/30'
+                            : 'bg-white/80 text-gray-400 border border-gray-200'
+                        }`}
+                      >
+                        {salvo ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : null}
+                        {ativo ? <Clock className="w-3.5 h-3.5 text-white animate-pulse" /> : null}
+                        <span>
+                          Caixa {idx + 1}/{fluxoMultiplo.totalCaixas} ({formatDate(dt)})
+                          {salvo ? ' ✓' : ativo ? ' (atual)' : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleSalvarCaixa} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1 flex items-center justify-between">
+                    <span>Unidades</span>
+                    {!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo) ? (
+                      <span className="text-[10px] text-amber-700 font-medium normal-case">
+                        Bloqueada para este caixa
+                      </span>
+                    ) : null}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      list="unidades-datalist"
+                      value={form.unidadeNome}
+                      disabled={!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo)}
+                      onChange={(e) => setForm({ ...form, unidadeNome: e.target.value })}
+                      placeholder="Digite ou selecione a unidade..."
+                      className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3] disabled:bg-gray-100 disabled:text-gray-600 disabled:cursor-not-allowed"
+                    />
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  </div>
+                  <datalist id="unidades-datalist">
+                    {opcoesUnidades.map((u) => (
+                      <option key={u} value={u} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div ref={responsavelContainerRef} className="relative">
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1 flex items-center justify-between">
+                    <span>Responsável pelo Fechamento</span>
+                    {usuariosDaUnidadeSelecionada.length > 0 ? (
+                      <span className="text-[11px] text-[#2952F3] font-medium lowercase">
+                        {usuariosDaUnidadeSelecionada.length} usuário(s) em {form.unidadeNome}
+                      </span>
+                    ) : null}
+                  </label>
+
+                  <div className="relative">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      value={form.responsavel}
+                      onChange={(e) => {
+                        setForm({ ...form, responsavel: e.target.value });
+                        setDropdownResponsavelAberto(true);
+                      }}
+                      onFocus={() => setDropdownResponsavelAberto(true)}
+                      placeholder="Digite ou selecione o responsável..."
+                      className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-[#E5E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                    />
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <button
+                      type="button"
+                      onClick={() => setDropdownResponsavelAberto(!dropdownResponsavelAberto)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 rounded-md transition cursor-pointer"
+                      title="Ver lista de usuários da unidade"
+                    >
+                      <ChevronDown className={`w-4 h-4 transition-transform ${dropdownResponsavelAberto ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+
+                  {/* Dropdown Customizado com os Usuários Cadastrados na Unidade */}
+                  {dropdownResponsavelAberto && usuariosDaUnidadeSelecionada.length > 0 ? (
+                    <div
+                      className="absolute z-60 left-0 right-0 mt-1 max-h-56 overflow-y-auto rounded-2xl bg-white border border-[#E5E8F0] shadow-xl p-1.5 space-y-1 animate-in fade-in zoom-in-95 duration-100"
+                    >
+                      <div className="px-3 py-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wider border-b border-[#F0F2F6] flex items-center justify-between">
+                        <span>Usuários de {form.unidadeNome}</span>
+                        <button
+                          type="button"
+                          onClick={() => setDropdownResponsavelAberto(false)}
+                          className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      {usuariosDaUnidadeSelecionada
+                        .filter((u) => {
+                          if (!form.responsavel.trim()) return true;
+                          const q = form.responsavel.toLowerCase();
+                          return u.nome.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                        })
+                        .map((usr) => (
+                          <button
+                            key={usr.email}
+                            type="button"
+                            onClick={() => {
+                              setForm({ ...form, responsavel: usr.nome });
+                              setDropdownResponsavelAberto(false);
+                            }}
+                            className={`w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition cursor-pointer ${
+                              form.responsavel === usr.nome
+                                ? 'bg-[#EEF2FF] text-[#2952F3]'
+                                : 'hover:bg-[#F8FAFC] text-gray-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-7 h-7 rounded-full bg-[#E0E7FF] text-[#2952F3] flex items-center justify-center text-xs font-bold shrink-0">
+                                {usr.nome ? usr.nome.charAt(0).toUpperCase() : 'U'}
+                              </div>
+                              <div className="truncate">
+                                <div className="text-sm font-semibold truncate">{usr.nome}</div>
+                                <div className="text-xs text-gray-400 truncate">{usr.email}</div>
+                              </div>
+                            </div>
+                            {usr.role ? (
+                              <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 shrink-0">
+                                {usr.role}
+                              </span>
+                            ) : null}
+                          </button>
+                        ))}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1 flex items-center justify-between">
+                    <span>Data do Caixa (Referente) *</span>
+                    {!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo) ? (
+                      <span className="text-[10px] text-amber-700 font-medium normal-case">
+                        Bloqueada para este caixa
+                      </span>
+                    ) : null}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={form.dataCaixa}
+                    disabled={!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo)}
+                    onChange={(e) => setForm({ ...form, dataCaixa: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-gray-900 text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3] disabled:bg-gray-100 disabled:text-gray-600 disabled:cursor-not-allowed"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1 flex items-center justify-between">
+                    <span>Data de Recebimento na Matriz *</span>
+                    {!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo) ? (
+                      <span className="text-[10px] text-amber-700 font-medium normal-case">
+                        Bloqueada para este caixa
+                      </span>
+                    ) : null}
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={form.dataRecebimento}
+                    disabled={!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo)}
+                    onChange={(e) => setForm({ ...form, dataRecebimento: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3] disabled:bg-gray-100 disabled:text-gray-600 disabled:cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              {/* Valores Discriminados em Moeda R$ */}
+              <div className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                    Detalhamento dos Valores do Caixa (R$)
+                  </span>
+                  <span className="text-[11px] text-gray-400 font-medium">Valores em Reais</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Dinheiro em Espécie
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorDinheiro}
+                        onChange={(e) => setForm({ ...form, valorDinheiro: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      PIX / Transferência
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorPix}
+                        onChange={(e) => setForm({ ...form, valorPix: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Cartão de Débito
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorDebito}
+                        onChange={(e) => setForm({ ...form, valorDebito: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Cartão de Crédito
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorCredito}
+                        onChange={(e) => setForm({ ...form, valorCredito: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Envio de Dinheiro em Espécie
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorEnvioCaixa}
+                        onChange={(e) => setForm({ ...form, valorEnvioCaixa: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Saída
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorSaida}
+                        onChange={(e) => setForm({ ...form, valorSaida: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
+                      Outros / Convênios
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={form.valorOutros}
+                        onChange={(e) => setForm({ ...form, valorOutros: formatCurrencyMask(e.target.value) })}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Total Calculado */}
+                <div className="pt-3 border-t border-[#E5E8F0] flex items-center justify-between">
+                  <span className="text-sm font-bold text-gray-800">Total Geral do Caixa:</span>
+                  <span className="text-xl font-extrabold text-emerald-600">
+                    {formatMoney(formValorTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+                    Status da Conferência
+                  </label>
+                  <select
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value as any })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                  >
+                    <option value="conferido">Conferido / Recebido</option>
+                    <option value="pendente">Pendente de Conferência</option>
+                    <option value="divergente">Com Divergência</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
+                    Observações
+                  </label>
+                  <input
+                    type="text"
+                    value={form.observacoes}
+                    onChange={(e) => setForm({ ...form, observacoes: e.target.value })}
+                    placeholder="Ex: Sem divergências / Lote #102"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] text-sm focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-4 border-t border-[#E5E8F0]">
+                <div>
+                  {fluxoMultiplo ? (
+                    <span className="text-xs text-gray-500 font-medium">
+                      Caixa <strong className="text-gray-800">{fluxoMultiplo.caixaAtualIndex + 1}</strong> de <strong className="text-gray-800">{fluxoMultiplo.totalCaixas}</strong>
+                      {fluxoMultiplo.caixasSalvos.length > 0 ? ` (${fluxoMultiplo.caixasSalvos.length} salvo(s))` : ''}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaixaEditandoId(null);
+                      setFluxoMultiplo(null);
+                      setModalNovoAberto(false);
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] text-sm font-medium text-gray-600 hover:bg-gray-50 transition cursor-pointer"
+                  >
+                    {fluxoMultiplo && fluxoMultiplo.caixaAtualIndex > 0 ? 'Fechar' : 'Cancelar'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!temAlgumValorPreenchido}
+                    className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  >
+                    {caixaEditandoId
+                      ? 'Salvar Alterações'
+                      : fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas
+                      ? `Salvar Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} e Avançar →`
+                      : fluxoMultiplo
+                      ? `Concluir Entrada Final (${fluxoMultiplo.totalCaixas}/${fluxoMultiplo.totalCaixas})`
+                      : 'Salvar Caixa Diário'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal Detalhes do Caixa */}
+      {modalDetalhesAberto ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-[#E5E8F0] animate-in zoom-in-95 duration-150 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-2xl bg-blue-50 text-[#2952F3]">
+                  <Building2 className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">{modalDetalhesAberto.unidadeNome}</h3>
+                  <p className="text-xs text-gray-500">
+                    Caixa referente a {formatDate(modalDetalhesAberto.dataCaixa)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalDetalhesAberto(null)}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-xl hover:bg-gray-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E8F0] p-4 space-y-2.5 text-sm">
+              <div className="flex justify-between text-gray-600">
+                <span>Dinheiro em Espécie:</span>
+                <span className="font-semibold text-gray-900">
+                  {formatMoney(modalDetalhesAberto.valorDinheiro)}
+                </span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>PIX / Transferência:</span>
+                <span className="font-semibold text-gray-900">
+                  {formatMoney(modalDetalhesAberto.valorPix)}
+                </span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>Cartão de Débito:</span>
+                <span className="font-semibold text-gray-900">
+                  {formatMoney(modalDetalhesAberto.valorDebito)}
+                </span>
+              </div>
+              <div className="flex justify-between text-gray-600">
+                <span>Cartão de Crédito:</span>
+                <span className="font-semibold text-gray-900">
+                  {formatMoney(modalDetalhesAberto.valorCredito)}
+                </span>
+              </div>
+              {(modalDetalhesAberto.valorEnvioCaixa || 0) > 0 ? (
+                <div className="flex justify-between text-gray-600">
+                  <span>Envio de Dinheiro em Espécie:</span>
+                  <span className="font-semibold text-gray-900">
+                    {formatMoney(modalDetalhesAberto.valorEnvioCaixa || 0)}
+                  </span>
+                </div>
+              ) : null}
+              {(modalDetalhesAberto.valorSaida || 0) > 0 ? (
+                <div className="flex justify-between text-gray-600">
+                  <span>Saída:</span>
+                  <span className="font-semibold text-rose-600">
+                    -{formatMoney(modalDetalhesAberto.valorSaida || 0)}
+                  </span>
+                </div>
+              ) : null}
+              {modalDetalhesAberto.valorOutros > 0 ? (
+                <div className="flex justify-between text-gray-600">
+                  <span>Outros / Convênios:</span>
+                  <span className="font-semibold text-gray-900">
+                    {formatMoney(modalDetalhesAberto.valorOutros)}
+                  </span>
+                </div>
+              ) : null}
+              <div className="pt-2 border-t border-[#E5E8F0] flex justify-between text-base font-bold">
+                <span className="text-gray-800">Total do Caixa:</span>
+                <span className="text-emerald-600">{formatMoney(modalDetalhesAberto.valorTotal)}</span>
+              </div>
+            </div>
+
+            <div className="space-y-1 text-xs text-gray-500">
+              <div>
+                <span className="font-semibold text-gray-700">Data de Recebimento:</span>{' '}
+                {formatDate(modalDetalhesAberto.dataRecebimento)}
+              </div>
+              <div>
+                <span className="font-semibold text-gray-700">Responsável:</span>{' '}
+                {modalDetalhesAberto.responsavel || '—'}
+              </div>
+              {modalDetalhesAberto.observacoes ? (
+                <div>
+                  <span className="font-semibold text-gray-700">Observações:</span>{' '}
+                  {modalDetalhesAberto.observacoes}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex justify-end pt-3">
+              <button
+                type="button"
+                onClick={() => setModalDetalhesAberto(null)}
+                className="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200 transition cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

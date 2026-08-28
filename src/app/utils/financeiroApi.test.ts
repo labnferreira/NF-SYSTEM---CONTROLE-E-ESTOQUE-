@@ -141,6 +141,7 @@ describe('financeiroApi fallback local', () => {
   });
 
   it('processa ingestão de arquivo de texto TXT sem erro', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
     const { financeiroIngestArquivo } = await import('./financeiroApi');
     const file = new File(
       ['Pagamento de boleto Energia Eletrica 10/08/2026 R$ 1.250,00'],

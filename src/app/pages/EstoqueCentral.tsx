@@ -58,6 +58,7 @@ import {
 import { notificarFaltaPedido } from '../utils/estoqueFaltasApi';
 import { getSession } from '../utils/session';
 import { validarConteudoManual } from '../utils/validarConteudoManual';
+import { listarUnidades, type UnidadeResumo } from '../utils/unidadesApi';
 import iconGraficoHistorico from '../assets/icon-grafico-historico.png';
 import iconSyncHistorico from '../assets/icon-sync-historico.png';
 import iconCaixaHistorico from '../assets/icon-caixa-historico.png';
@@ -417,8 +418,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [saidaGrupoDropdownAberto, setSaidaGrupoDropdownAberto] = useState(false);
   const [saidaDropdownAberto, setSaidaDropdownAberto] = useState(false);
   const [saidaQtd, setSaidaQtd] = useState(1);
-  const [saidaMotivo, setSaidaMotivo] = useState<'validade' | 'avaria' | 'uso_interno' | 'outro'>('uso_interno');
+  const [saidaModoUnidade, setSaidaModoUnidade] = useState<'disponivel' | 'apresentacao'>('disponivel');
+  const [saidaMotivo, setSaidaMotivo] = useState<'validade' | 'avaria' | 'uso_interno' | 'envio_unidade' | 'outro'>('uso_interno');
   const [saidaUnidadeDestino, setSaidaUnidadeDestino] = useState('');
+  const [unidadesLista, setUnidadesLista] = useState<UnidadeResumo[]>([]);
   const [saidaObservacao, setSaidaObservacao] = useState('');
   const [saidaMensagemErro, setSaidaMensagemErro] = useState('');
   const [processandoSaida, setProcessandoSaida] = useState(false);
@@ -441,6 +444,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     dataHora: string;
   } | null>(null);
 
+  useEffect(() => {
+    listarUnidades()
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setUnidadesLista(data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const abrirModalSaida = (produtoId?: string) => {
     const idPadrao = produtoId || (produtos.length > 0 ? produtos[0].id : '');
     setSaidaProdutoId(idPadrao);
@@ -449,11 +462,19 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setSaidaGrupoTextoBusca('');
     setSaidaGrupoDropdownAberto(false);
     setSaidaDropdownAberto(false);
+    setSaidaModoUnidade('disponivel');
     setSaidaQtd(1);
     setSaidaMotivo('uso_interno');
     setSaidaUnidadeDestino('');
     setSaidaObservacao('');
     setSaidaMensagemErro('');
+    listarUnidades()
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setUnidadesLista(data);
+        }
+      })
+      .catch(() => {});
     setModal('saida');
   };
 
@@ -473,13 +494,22 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     const unConteudoRaw = String(((prod as any)?.unidadesPorConteudo ?? (prod.nfeDetails as any)?.unidadesPorConteudo) || '').trim();
     const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
     const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || prod.unidade || 'UN');
+    const unPrincipal = prod.unidade || 'UN';
 
-    const totalItensDisponiveis = porApres > 1
-      ? Math.round(prod.qtdDisponivel * porApres)
-      : prod.qtdDisponivel;
+    const isModoDisponivel = saidaModoUnidade === 'disponivel' || porApres <= 1;
 
-    if (saidaQtd > totalItensDisponiveis) {
-      setSaidaMensagemErro(`Quantidade informada (${saidaQtd} ${unConteudoLabel}) é maior do que o total disponível em estoque (${totalItensDisponiveis} ${unConteudoLabel}).`);
+    const maxDisponivel = isModoDisponivel
+      ? prod.qtdDisponivel
+      : (porApres > 1 ? Math.round(prod.qtdDisponivel * porApres) : prod.qtdDisponivel);
+
+    const unExibida = isModoDisponivel ? unPrincipal : unConteudoLabel;
+
+    if (saidaQtd > maxDisponivel) {
+      setSaidaMensagemErro(`Quantidade informada (${saidaQtd} ${unExibida}) é maior do que o total disponível em estoque (${maxDisponivel} ${unExibida}).`);
+      return;
+    }
+    if (saidaMotivo === 'envio_unidade' && !String(saidaUnidadeDestino || '').trim()) {
+      setSaidaMensagemErro('Selecione a unidade de destino para o envio.');
       return;
     }
     if (saidaMotivo === 'outro' && !String(saidaObservacao || '').trim()) {
@@ -491,40 +521,63 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setProcessandoSaida(true);
       setStatusProcessamentoSaida('Registrando saída e calculando saldos...');
 
-      const novoTotalItens = totalItensDisponiveis - saidaQtd;
-      const novaQtdDisponivel = porApres > 1
-        ? Number((novoTotalItens / porApres).toFixed(4))
-        : novoTotalItens;
+      let novaQtdDisponivel: number;
+      let qtdItensConteudo: number;
+      let qtdEmbalagensPrincipal: number;
+
+      if (isModoDisponivel) {
+        qtdEmbalagensPrincipal = saidaQtd;
+        novaQtdDisponivel = Number(Math.max(0, prod.qtdDisponivel - saidaQtd).toFixed(4));
+        qtdItensConteudo = porApres > 1 ? Math.round(saidaQtd * porApres) : saidaQtd;
+      } else {
+        qtdItensConteudo = saidaQtd;
+        const totalItensAtual = porApres > 1 ? Math.round(prod.qtdDisponivel * porApres) : prod.qtdDisponivel;
+        const novoTotalItens = Math.max(0, totalItensAtual - saidaQtd);
+        novaQtdDisponivel = porApres > 1 ? Number((novoTotalItens / porApres).toFixed(4)) : novoTotalItens;
+        qtdEmbalagensPrincipal = porApres > 1 ? Number((saidaQtd / porApres).toFixed(4)) : saidaQtd;
+      }
 
       const atualizado: Produto = { ...prod, qtdDisponivel: novaQtdDisponivel };
       const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
 
       setProdutos(novaLista);
 
+      const destinoObj = unidadesLista.find(
+        (u) => u.slug === saidaUnidadeDestino || u.id === saidaUnidadeDestino || u.nome === saidaUnidadeDestino,
+      );
+      const slugUnidadeDestino = String(destinoObj?.slug || saidaUnidadeDestino || '').trim();
+      const nomeUnidadeDestino = String(destinoObj?.nome || saidaUnidadeDestino || '').trim();
+
       const motivoRotuloMap: Record<string, string> = {
         validade: 'Baixa por Validade / Vencimento',
         avaria: 'Baixa por Avaria / Perda',
         uso_interno: 'Uso Interno / Consumo Próprio',
+        envio_unidade: `Envio a Unidade (${nomeUnidadeDestino})`,
         outro: 'Outro motivo',
       };
 
       const motivoRotulo = motivoRotuloMap[saidaMotivo] || saidaMotivo;
 
+      const detalheEquivalente = porApres > 1
+        ? (isModoDisponivel ? ` (${qtdItensConteudo} ${unConteudoLabel})` : ` (${qtdEmbalagensPrincipal} ${unPrincipal})`)
+        : '';
+
       const justificativaFormatada = [
         `Motivo: ${motivoRotulo}`,
-        `Baixa: ${saidaQtd} ${unConteudoLabel}`,
+        `Baixa: ${saidaQtd} ${unExibida}${detalheEquivalente}`,
+        saidaMotivo === 'envio_unidade' && nomeUnidadeDestino ? `Destino: ${nomeUnidadeDestino}` : '',
         saidaObservacao ? `Obs: ${saidaObservacao}` : '',
       ].filter(Boolean).join(' | ');
 
-      setStatusProcessamentoSaida('Salvando movimentação de baixa no estoque...');
+      setStatusProcessamentoSaida('Salvando movimentação de baixa no estoque central...');
 
       await salvarLote(novaLista, {
         type: 'movimentacao',
         movimento: 'saida',
         produtoId: atualizado.id,
         quantidade: saidaQtd,
-        quantidadeAnterior: prod.qtdDisponivel,
-        quantidadeAtual: novaQtdDisponivel,
+        quantidadeAnterior: isModoDisponivel ? prod.qtdDisponivel : (porApres > 1 ? Math.round(prod.qtdDisponivel * porApres) : prod.qtdDisponivel),
+        quantidadeAtual: isModoDisponivel ? novaQtdDisponivel : (porApres > 1 ? Math.round(novaQtdDisponivel * porApres) : novaQtdDisponivel),
         justificativa: justificativaFormatada,
         itens: [
           {
@@ -533,16 +586,103 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             nome: atualizado.nome,
             classificacao: atualizado.classificacao,
             quantidade: saidaQtd,
-            quantidadeAnterior: prod.qtdDisponivel,
-            quantidadeAtual: novaQtdDisponivel,
-            unidade: unConteudoLabel,
+            quantidadeAnterior: isModoDisponivel ? prod.qtdDisponivel : (porApres > 1 ? Math.round(prod.qtdDisponivel * porApres) : prod.qtdDisponivel),
+            quantidadeAtual: isModoDisponivel ? novaQtdDisponivel : (porApres > 1 ? Math.round(novaQtdDisponivel * porApres) : novaQtdDisponivel),
+            unidade: unExibida,
             lote: atualizado.lote,
             validade: atualizado.validade,
           },
         ],
       });
 
-      setStatusProcessamentoSaida('Finalizando baixa...');
+      if (saidaMotivo === 'envio_unidade' && slugUnidadeDestino) {
+        setStatusProcessamentoSaida(`Creditando ${saidaQtd} ${unExibida} no estoque de ${nomeUnidadeDestino}...`);
+
+        let estoqueAtualUnidade: Produto[] = [];
+        try {
+          const { data: dataUnidade } = await fetchSupabaseJson<any>(
+            `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}`,
+            undefined,
+            { retries: 2 },
+          );
+          estoqueAtualUnidade = Array.isArray(dataUnidade?.produtos) ? dataUnidade.produtos : [];
+        } catch {
+          if (typeof localStorage !== 'undefined') {
+            const localUnidade = localStorage.getItem(`estoque-unidade-${slugUnidadeDestino}-produtos`);
+            if (localUnidade) {
+              try {
+                estoqueAtualUnidade = JSON.parse(localUnidade);
+              } catch {}
+            }
+          }
+        }
+
+        const indexUnidade = estoqueAtualUnidade.findIndex(
+          (p) =>
+            p.id === prod.id ||
+            (p.codigo &&
+              prod.codigo &&
+              String(p.codigo).trim().toLowerCase() === String(prod.codigo).trim().toLowerCase() &&
+              String(p.lote || '').trim() === String(prod.lote || '').trim() &&
+              String(p.validade || '').trim() === String(prod.validade || '').trim()),
+        );
+
+        let novoEstoqueUnidade: Produto[];
+        if (indexUnidade >= 0) {
+          const itemUn = estoqueAtualUnidade[indexUnidade];
+          const unApres = Number(((itemUn as any)?.qtdPorApresentacao ?? (itemUn.nfeDetails as any)?.qtdPorApresentacao) || 1);
+          const qtdAdicional = isModoDisponivel
+            ? saidaQtd
+            : (unApres > 1 ? Number((saidaQtd / unApres).toFixed(4)) : saidaQtd);
+
+          novoEstoqueUnidade = estoqueAtualUnidade.map((item, idx) =>
+            idx === indexUnidade
+              ? { ...item, qtdDisponivel: Number((Number(item.qtdDisponivel || 0) + qtdAdicional).toFixed(4)) }
+              : item,
+          );
+        } else {
+          const qtdInicialUnidade = isModoDisponivel
+            ? saidaQtd
+            : (porApres > 1 ? Number((saidaQtd / porApres).toFixed(4)) : saidaQtd);
+
+          const novoProdutoUnidade: Produto = {
+            ...prod,
+            id: prod.id || `prod_${Date.now()}`,
+            qtdDisponivel: qtdInicialUnidade,
+            qtdReservada: 0,
+          };
+          novoEstoqueUnidade = [...estoqueAtualUnidade, novoProdutoUnidade];
+        }
+
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(`estoque-unidade-${slugUnidadeDestino}-produtos`, JSON.stringify(novoEstoqueUnidade));
+        }
+
+        try {
+          await fetchSupabaseJson(
+            `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}/lote`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                produtos: novoEstoqueUnidade,
+                audit: {
+                  type: 'movimentacao',
+                  movimento: 'entrada',
+                  motivo: `Transferência / Envio recebido da Matriz: ${prod.nome}`,
+                  justificativa: `Recebido da Matriz: ${saidaQtd} ${unExibida}${detalheEquivalente}${saidaObservacao ? ` | Obs: ${saidaObservacao}` : ''}`,
+                  quantidade: saidaQtd,
+                  unidadeDestino: nomeUnidadeDestino,
+                },
+              }),
+            },
+            { retries: 2 },
+          );
+        } catch (e) {
+          console.warn('[salvarSaidaEstoque] Erro ao sincronizar estoque da unidade de destino:', e);
+        }
+      }
+
+      setStatusProcessamentoSaida('Finalizando...');
       await new Promise((r) => setTimeout(r, 600));
 
       const infoProdutoConfirmacao = {
@@ -552,7 +692,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         lote: atualizado.lote,
         validade: atualizado.validade,
         classificacao: atualizado.classificacao,
-        unidade: unConteudoLabel,
+        unidade: unExibida,
       };
 
       const qtdBaixada = saidaQtd;
@@ -564,8 +704,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setModalConfirmacaoSaida({
         produto: infoProdutoConfirmacao,
         quantidadeBaixada: qtdBaixada,
-        quantidadeAnterior: totalItensDisponiveis,
-        quantidadeAtual: novoTotalItens,
+        quantidadeAnterior: maxDisponivel,
+        quantidadeAtual: isModoDisponivel ? novaQtdDisponivel : Math.max(0, maxDisponivel - saidaQtd),
         motivoRotulo,
         observacao: obsFinal,
         dataHora: new Date().toLocaleString('pt-BR'),
@@ -3985,16 +4125,26 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const unConteudoRaw = prodSelecionado ? String(((prodSelecionado as any)?.unidadesPorConteudo ?? (prodSelecionado.nfeDetails as any)?.unidadesPorConteudo) || '').trim() : '';
         const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
         const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || prodSelecionado?.unidade || 'UN');
+        const unPrincipal = prodSelecionado?.unidade || 'UN';
+
+        const isModoDisponivel = saidaModoUnidade === 'disponivel' || porApres <= 1;
 
         const totalItensDisponiveis = prodSelecionado
           ? (porApres > 1 ? Math.round(prodSelecionado.qtdDisponivel * porApres) : prodSelecionado.qtdDisponivel)
           : 0;
 
-        const novoTotalItens = Math.max(0, totalItensDisponiveis - saidaQtd);
-        const excedeEstoque = prodSelecionado ? saidaQtd > totalItensDisponiveis : false;
+        const maxDisponivel = prodSelecionado
+          ? (isModoDisponivel ? prodSelecionado.qtdDisponivel : totalItensDisponiveis)
+          : 0;
+
+        const unExibida = isModoDisponivel ? unPrincipal : unConteudoLabel;
+
+        const novoSaldoCalculado = Math.max(0, maxDisponivel - saidaQtd);
+        const excedeEstoque = prodSelecionado ? saidaQtd > maxDisponivel : false;
 
         const motivosLista = [
           { id: 'uso_interno', label: 'Uso Interno', icon: '📦', desc: 'Consumo na própria matriz' },
+          { id: 'envio_unidade', label: 'Envio a Unidade', icon: '🚚', desc: 'Creditar no estoque da unidade' },
           { id: 'validade', label: 'Vencimento', icon: '⏳', desc: 'Produto vencido/expirado' },
           { id: 'avaria', label: 'Avaria / Perda', icon: '⚠️', desc: 'Danificado ou estragado' },
           { id: 'outro', label: 'Outro', icon: '📝', desc: 'Outro motivo' },
@@ -4172,7 +4322,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           setSaidaFiltroTexto('');
                           setSaidaDropdownAberto(true);
                         }}
-                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 cursor-pointer"
                         title="Limpar pesquisa"
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -4225,7 +4375,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   setSaidaMensagemErro('');
                                   setSaidaDropdownAberto(false);
                                 }}
-                                className={`w-full text-left p-3 hover:bg-red-50/50 transition flex items-center justify-between group ${
+                                className={`w-full text-left p-3 hover:bg-red-50/50 transition flex items-center justify-between group cursor-pointer ${
                                   isSelected ? 'bg-red-50/80' : ''
                                 }`}
                               >
@@ -4251,8 +4401,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 </div>
                                 <div className="text-right shrink-0 ml-2">
                                   <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-gray-700 group-hover:bg-red-100 group-hover:text-[#DC2626]">
-                                    {pTotalItens} {pUnLabel}
+                                    {p.qtdDisponivel} {p.unidade}
                                   </span>
+                                  {pApres > 1 && (
+                                    <p className="text-[10px] text-gray-400 mt-0.5">
+                                      ({pTotalItens} {pUnLabel})
+                                    </p>
+                                  )}
                                 </div>
                               </button>
                             );
@@ -4265,22 +4420,23 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
                 {/* Detalhes do Produto Selecionado */}
                 {prodSelecionado && (
-                  <div className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl flex items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-gray-900 break-words">{prodSelecionado.nome}</p>
-                      <p className="text-gray-500 mt-0.5 text-[11px] break-words">
-                        Código: <span className="font-mono text-gray-700">{prodSelecionado.codigo || '-'}</span>
-                        {prodSelecionado.lote ? ` • Lote: ${prodSelecionado.lote}` : ''}
-                        {prodSelecionado.validade ? ` • Val: ${prodSelecionado.validade}` : ''}
+                  <div className="p-3.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl flex items-center justify-between text-xs">
+                    <div>
+                      <span className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold block">Item Selecionado</span>
+                      <strong className="text-gray-900 text-sm font-semibold">{prodSelecionado.nome}</strong>
+                      <p className="text-gray-500 text-[11px] mt-0.5">
+                        {prodSelecionado.lote ? `Lote: ${prodSelecionado.lote}` : ''}{' '}
+                        {prodSelecionado.validade ? `• Validade: ${prodSelecionado.validade}` : ''}
                       </p>
                     </div>
-                    <div className="text-right shrink-0">
-                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap inline-flex items-center">
-                        Total: {totalItensDisponiveis} {unConteudoLabel}
-                      </span>
+                    <div className="text-right">
+                      <span className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold block">Disponível</span>
+                      <strong className="text-emerald-700 font-bold text-sm">
+                        {prodSelecionado.qtdDisponivel} {unPrincipal}
+                      </strong>
                       {porApres > 1 && (
-                        <p className="text-[10px] text-gray-500 mt-1 whitespace-nowrap">
-                          {prodSelecionado.qtdDisponivel} {prodSelecionado.unidade} × {porApres} {unConteudoLabel}/cada
+                        <p className="text-[11px] text-gray-500 mt-0.5">
+                          ({totalItensDisponiveis} {unConteudoLabel})
                         </p>
                       )}
                     </div>
@@ -4292,12 +4448,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
                     Motivo da Saída
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {motivosLista.map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setSaidaMotivo(m.id as any)}
+                        onClick={() => {
+                          setSaidaMotivo(m.id as any);
+                          if (saidaMensagemErro) setSaidaMensagemErro('');
+                        }}
                         className={`p-2.5 text-left rounded-xl border text-xs font-medium transition flex flex-col justify-between gap-1 ${
                           saidaMotivo === m.id
                             ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B] shadow-sm'
@@ -4312,15 +4471,106 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   </div>
                 </div>
 
+                {/* Seleção de Unidade de Destino quando for Envio a Unidade */}
+                {saidaMotivo === 'envio_unidade' && (
+                  <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl space-y-1.5 animate-in fade-in duration-200">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-blue-900">
+                        Unidade de Destino <span className="text-red-500 font-bold">*</span>
+                      </label>
+                      <span className="text-[11px] text-blue-700 font-medium">
+                        Credita diretamente no estoque da unidade
+                      </span>
+                    </div>
+                    <select
+                      value={saidaUnidadeDestino}
+                      onChange={(e) => {
+                        setSaidaUnidadeDestino(e.target.value);
+                        if (saidaMensagemErro) setSaidaMensagemErro('');
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-lg text-xs font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-blue-400"
+                    >
+                      <option value="">Selecione a unidade que receberá o material...</option>
+                      {unidadesLista.map((u) => (
+                        <option key={u.id || u.slug} value={u.slug || u.id}>
+                          {u.nome} {u.cidade ? `(${u.cidade})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Seleção do Modo de Saída (quando houver apresentação fracionada/conteúdo) */}
+                {prodSelecionado && porApres > 1 && (
+                  <div className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl space-y-1.5 animate-in fade-in duration-200">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600">
+                      Unidade de Medida da Baixa
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaidaModoUnidade('disponivel');
+                          setSaidaQtd(1);
+                          if (saidaMensagemErro) setSaidaMensagemErro('');
+                        }}
+                        className={`p-2.5 rounded-xl border text-xs font-medium transition flex items-center justify-center gap-2 cursor-pointer ${
+                          saidaModoUnidade === 'disponivel'
+                            ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
+                            : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="text-sm">📦</span>
+                        <div className="text-left">
+                          <p className="leading-tight">Qtd Disponível ({unPrincipal})</p>
+                          <p className={`text-[10px] ${saidaModoUnidade === 'disponivel' ? 'text-blue-100' : 'text-gray-400'}`}>
+                            Embalagem ({prodSelecionado.qtdDisponivel} {unPrincipal})
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaidaModoUnidade('apresentacao');
+                          setSaidaQtd(1);
+                          if (saidaMensagemErro) setSaidaMensagemErro('');
+                        }}
+                        className={`p-2.5 rounded-xl border text-xs font-medium transition flex items-center justify-center gap-2 cursor-pointer ${
+                          saidaModoUnidade === 'apresentacao'
+                            ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
+                            : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="text-sm">🧪</span>
+                        <div className="text-left">
+                          <p className="leading-tight">Apresentação ({unConteudoLabel})</p>
+                          <p className={`text-[10px] ${saidaModoUnidade === 'apresentacao' ? 'text-blue-100' : 'text-gray-400'}`}>
+                            Conteúdo ({totalItensDisponiveis} {unConteudoLabel})
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Quantidade a Dar Saída */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                      Quantidade a Baixar ({unConteudoLabel})
+                      Quantidade a Baixar ({unExibida})
                     </label>
                     {prodSelecionado && (
                       <span className="text-xs font-medium text-gray-500">
-                        Total Disponível: <strong className="text-gray-900">{totalItensDisponiveis}</strong> {unConteudoLabel}
+                        Disponível:{' '}
+                        <strong className="text-gray-900">
+                          {maxDisponivel} {unExibida}
+                        </strong>
+                        {porApres > 1 && (
+                          <span className="text-gray-400 ml-1">
+                            ({isModoDisponivel ? `${totalItensDisponiveis} ${unConteudoLabel}` : `${prodSelecionado.qtdDisponivel} ${unPrincipal}`})
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
@@ -4329,7 +4579,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     <input
                       type="number"
                       min={1}
-                      max={totalItensDisponiveis > 0 ? totalItensDisponiveis : 1}
+                      max={maxDisponivel > 0 ? maxDisponivel : 1}
                       value={saidaQtd}
                       onChange={(e) => setSaidaQtd(Math.max(1, parseInt(e.target.value) || 0))}
                       className={`flex-1 px-3.5 py-2.5 bg-[#F5F7FB] border rounded-xl text-base font-semibold text-gray-900 outline-none transition ${
@@ -4353,10 +4603,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSaidaQtd(totalItensDisponiveis > 0 ? totalItensDisponiveis : 1)}
+                        onClick={() => setSaidaQtd(maxDisponivel > 0 ? maxDisponivel : 1)}
                         className="px-3 py-2 bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-lg text-xs font-semibold hover:bg-red-200 transition"
                       >
-                        Máx ({totalItensDisponiveis})
+                        Máx ({maxDisponivel})
                       </button>
                     </div>
                   </div>
@@ -4369,19 +4619,34 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   }`}>
                     <div>
                       <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">Estoque Total</p>
-                      <p className="text-base font-bold text-gray-800">{totalItensDisponiveis} <span className="text-xs font-normal">{unConteudoLabel}</span></p>
+                      <p className="text-base font-bold text-gray-800">{maxDisponivel} <span className="text-xs font-normal">{unExibida}</span></p>
+                      {porApres > 1 && (
+                        <p className="text-[10px] text-gray-400">
+                          {isModoDisponivel ? `${totalItensDisponiveis} ${unConteudoLabel}` : `${prodSelecionado.qtdDisponivel} ${unPrincipal}`}
+                        </p>
+                      )}
                     </div>
                     <div className="text-gray-400 font-bold text-lg">➔</div>
                     <div>
                       <p className="text-[11px] font-medium uppercase tracking-wider text-red-600">Saída</p>
-                      <p className="text-base font-bold text-red-700">-{saidaQtd} <span className="text-xs font-normal">{unConteudoLabel}</span></p>
+                      <p className="text-base font-bold text-red-700">-{saidaQtd} <span className="text-xs font-normal">{unExibida}</span></p>
+                      {porApres > 1 && (
+                        <p className="text-[10px] text-red-500">
+                          {isModoDisponivel ? `-${Math.round(saidaQtd * porApres)} ${unConteudoLabel}` : `-${(saidaQtd / porApres).toFixed(2)} ${unPrincipal}`}
+                        </p>
+                      )}
                     </div>
                     <div className="text-gray-400 font-bold text-lg">➔</div>
                     <div>
                       <p className="text-[11px] font-medium uppercase tracking-wider text-emerald-600">Novo Saldo</p>
                       <p className={`text-base font-bold ${excedeEstoque ? 'text-red-700' : 'text-emerald-700'}`}>
-                        {novoTotalItens} <span className="text-xs font-normal">{unConteudoLabel}</span>
+                        {novoSaldoCalculado} <span className="text-xs font-normal">{unExibida}</span>
                       </p>
+                      {porApres > 1 && (
+                        <p className={`text-[10px] ${excedeEstoque ? 'text-red-500' : 'text-emerald-600'}`}>
+                          {isModoDisponivel ? `${Math.round(novoSaldoCalculado * porApres)} ${unConteudoLabel}` : `${(novoSaldoCalculado / porApres).toFixed(2)} ${unPrincipal}`}
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
@@ -4425,7 +4690,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   <button
                     type="button"
                     onClick={salvarSaidaEstoque}
-                    disabled={processandoSaida || !saidaProdutoId || excedeEstoque || (saidaMotivo === 'outro' && !saidaObservacao.trim())}
+                    disabled={processandoSaida || !saidaProdutoId || excedeEstoque || (saidaMotivo === 'envio_unidade' && !saidaUnidadeDestino) || (saidaMotivo === 'outro' && !saidaObservacao.trim())}
                     className="flex-1 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] active:bg-[#991B1B] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {processandoSaida ? (

@@ -544,3 +544,248 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
 
   return inferirDadosFinanceirosDeTexto('', file.name);
 };
+
+// ==================== CAIXAS DIÁRIOS & EXCLUSÕES PERMANENTES ====================
+
+export interface CaixaDiarioItem {
+  id: string;
+  unidadeNome: string;
+  unidadeSlug?: string;
+  dataCaixa: string; // Data referente do caixa
+  dataRecebimento: string; // Data em que o caixa foi recebido/lançado
+  valorDinheiro: number;
+  valorPix: number;
+  valorDebito: number;
+  valorCredito: number;
+  valorEnvioCaixa?: number;
+  valorSaida?: number;
+  valorOutros: number;
+  valorTotal: number;
+  status: 'conferido' | 'pendente' | 'divergente';
+  responsavel: string;
+  observacoes?: string;
+  origemPendenteId?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CaixaExcluidoItem {
+  id: string;
+  unidadeNome: string;
+  dataCaixa: string;
+  deletedAt?: string;
+}
+
+export const FINANCEIRO_LOCAL_CAIXAS_KEY = 'caixas_diarios_financeiro';
+export const FINANCEIRO_LOCAL_EXCLUIDOS_KEY = 'caixas_excluidos_financeiro';
+
+const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
+  const vistos = new Map<string, CaixaDiarioItem>();
+  for (const item of items) {
+    if (!item) continue;
+    const chave = String(item.id || '').trim();
+    if (chave) {
+      vistos.set(chave, item);
+    }
+  }
+  return Array.from(vistos.values()).sort((a, b) =>
+    String(b.dataCaixa || b.created_at || '').localeCompare(String(a.dataCaixa || a.created_at || ''))
+  );
+};
+
+export const financeiroListarCaixasDiarios = async () => {
+  try {
+    const res = await requestJson<{ items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] }>(
+      'GET',
+      '/caixas-diarios',
+    );
+    if (res && Array.isArray(res.items)) {
+      const deduplicados = deduplicarCaixas(res.items);
+      writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
+      writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, res.excluidos || []);
+      try {
+        localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(deduplicados));
+        localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(deduplicados));
+        localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(res.excluidos || []));
+      } catch {}
+      return { items: deduplicados, excluidos: res.excluidos || [] };
+    }
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.warn('[Financeiro] Falha ao carregar caixas diários do servidor, usando cache local:', err);
+    }
+  }
+
+  let localItems = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+  if (!localItems.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
+      if (raw) localItems = JSON.parse(raw);
+    } catch {}
+  }
+  localItems = deduplicarCaixas(localItems);
+
+  let localExcluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
+  if (!localExcluidos.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
+      if (raw) localExcluidos = JSON.parse(raw);
+    } catch {}
+  }
+  return { items: localItems, excluidos: localExcluidos };
+};
+
+export const financeiroSalvarCaixaDiario = async (payload: CaixaDiarioItem) => {
+  try {
+    const res = await requestJson<CaixaDiarioItem>('POST', '/caixas-diarios', payload);
+    const saved = res || payload;
+    let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+    if (!current.length) {
+      try {
+        const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
+        if (raw) current = JSON.parse(raw);
+      } catch {}
+    }
+    const filtered = current.filter((c) => c.id !== saved.id);
+    const updated = deduplicarCaixas([saved, ...filtered]);
+    writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
+    try {
+      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
+      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
+    } catch {}
+    return saved;
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.warn('[Financeiro] Falha ao salvar caixa diário no servidor, persistindo localmente:', err);
+    }
+    let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+    if (!current.length) {
+      try {
+        const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
+        if (raw) current = JSON.parse(raw);
+      } catch {}
+    }
+    const filtered = current.filter((c) => c.id !== payload.id);
+    const updated = deduplicarCaixas([payload, ...filtered]);
+    writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
+    try {
+      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
+      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
+    } catch {}
+    return payload;
+  }
+};
+
+export const financeiroExcluirCaixaDiario = async (id: string, unidadeNome?: string, dataCaixa?: string) => {
+  const query: Record<string, string | undefined> = {};
+  if (unidadeNome) query.unidadeNome = unidadeNome;
+  if (dataCaixa) query.dataCaixa = dataCaixa;
+
+  try {
+    await requestJson<{ deleted: boolean; id: string }>('DELETE', `/caixas-diarios/${id}`, undefined, query);
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.warn('[Financeiro] Falha ao excluir caixa diário no servidor:', err);
+    }
+  }
+
+  // Se foram informados unidadeNome e dataCaixa, garante persistência imediata no endpoint de exclusões
+  if (unidadeNome && dataCaixa) {
+    try {
+      await requestJson('POST', '/caixas-excluidos', { id, unidadeNome, dataCaixa });
+    } catch {
+      // ignore
+    }
+  }
+
+  let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+  if (!current.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+  }
+  const target = current.find((c) => c.id === id);
+  const updated = current.filter((c) => c.id !== id);
+  writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
+
+  const uNome = unidadeNome || target?.unidadeNome || '';
+  const dCaixa = dataCaixa || target?.dataCaixa || '';
+  let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
+  if (!excluidos.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
+      if (raw) excluidos = JSON.parse(raw);
+    } catch {}
+  }
+  if (uNome && dCaixa) {
+    const itemExclusao: CaixaExcluidoItem = { id, unidadeNome: uNome, dataCaixa: dCaixa, deletedAt: new Date().toISOString() };
+    if (!excluidos.some((e) => e.id === id || (e.unidadeNome.toLowerCase() === uNome.toLowerCase() && e.dataCaixa === dCaixa))) {
+      excluidos.push(itemExclusao);
+      writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, excluidos);
+    }
+  }
+
+  try {
+    localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
+    localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
+    localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(excluidos));
+  } catch {}
+  return true;
+};
+
+export const financeiroRegistrarCaixaExcluido = async (unidadeNome: string, dataCaixa: string, id?: string) => {
+  const excluidoId = id || `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await requestJson('POST', '/caixas-excluidos', { id: excluidoId, unidadeNome, dataCaixa });
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.warn('[Financeiro] Falha ao registrar exclusão de caixa no servidor:', err);
+    }
+  }
+  let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
+  if (!excluidos.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
+      if (raw) excluidos = JSON.parse(raw);
+    } catch {}
+  }
+  const itemExclusao: CaixaExcluidoItem = { id: excluidoId, unidadeNome, dataCaixa, deletedAt: new Date().toISOString() };
+  if (!excluidos.some((e) => e.id === excluidoId || (e.unidadeNome.toLowerCase() === unidadeNome.toLowerCase() && e.dataCaixa === dataCaixa))) {
+    excluidos.push(itemExclusao);
+    writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, excluidos);
+    try {
+      localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(excluidos));
+    } catch {}
+  }
+  return true;
+};
+
+export const financeiroRegistrarCaixasExcluidosLote = async (itens: CaixaExcluidoItem[]) => {
+  if (!itens.length) return true;
+  try {
+    await requestJson('POST', '/caixas-excluidos', { items: itens });
+  } catch (err) {
+    if (!isNotFoundError(err)) {
+      console.warn('[Financeiro] Falha ao registrar lote de exclusões no servidor:', err);
+    }
+  }
+  let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
+  if (!excluidos.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
+      if (raw) excluidos = JSON.parse(raw);
+    } catch {}
+  }
+  for (const item of itens) {
+    if (!excluidos.some((e) => e.id === item.id || (e.unidadeNome.toLowerCase() === item.unidadeNome.toLowerCase() && e.dataCaixa === item.dataCaixa))) {
+      excluidos.push(item);
+    }
+  }
+  writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, excluidos);
+  try {
+    localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(excluidos));
+  } catch {}
+  return true;
+};
+

@@ -98,6 +98,8 @@ export default function Login() {
 
         if (role === 'admin') {
           navigate('/dashboard-admin');
+        } else if (user.unidadeSlug && user.unidadeSlug !== 'matriz' && user.unidadeSlug !== '__matriz__') {
+          navigate(`/dashboard-unidade/${user.unidadeSlug}`);
         } else if (role === 'unidade' && user.unidadeSlug) {
           navigate(`/dashboard-unidade/${user.unidadeSlug}`);
         } else {

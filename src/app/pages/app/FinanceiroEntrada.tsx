@@ -351,7 +351,7 @@ export default function FinanceiroEntrada() {
         </Link>
       </div>
 
-      <FinanceiroTabsNav value="entrada" />
+      <FinanceiroTabsNav value="despesas" />
 
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}

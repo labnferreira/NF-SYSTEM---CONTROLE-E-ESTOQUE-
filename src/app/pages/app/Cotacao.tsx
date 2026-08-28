@@ -70,6 +70,7 @@ export default function Cotacao() {
   const [pdfsDaCotacao, setPdfsDaCotacao] = useState<CotacaoPdfBibliotecaItem[]>([]);
   const [gruposSelecionadosIds, setGruposSelecionadosIds] = useState<string[]>([]);
   const [termoPesquisa, setTermoPesquisa] = useState('');
+  const [filtroCategoria, setFiltroCategoria] = useState<string>('Todas');
   const [modalNovaCotacaoAberto, setModalNovaCotacaoAberto] = useState(false);
   const [nomeNovaCotacao, setNomeNovaCotacao] = useState('');
   const [erroNovaCotacao, setErroNovaCotacao] = useState<string | null>(null);
@@ -126,6 +127,32 @@ export default function Cotacao() {
     [gruposResumo],
   );
 
+  const categoriasDisponiveis = useMemo(() => {
+    const unicos = new Set<string>();
+    for (const g of gruposParaCotacao) {
+      if (g.categoria) unicos.add(g.categoria.trim());
+      if (g.classificacao) unicos.add(g.classificacao.trim());
+      if (Array.isArray(g.categorias)) {
+        g.categorias.forEach((c) => c && unicos.add(c.trim()));
+      }
+    }
+    return Array.from(unicos).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [gruposParaCotacao]);
+
+  const contagemPorCategoria = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const cat of categoriasDisponiveis) {
+      counts[cat] = gruposParaCotacao.filter((g) => {
+        return (
+          g.categoria === cat ||
+          g.classificacao === cat ||
+          (Array.isArray(g.categorias) && g.categorias.includes(cat))
+        );
+      }).length;
+    }
+    return counts;
+  }, [categoriasDisponiveis, gruposParaCotacao]);
+
   const totalSugestaoCotacao = useMemo(
     () =>
       gruposParaCotacao.reduce((acc, grupo) => {
@@ -179,14 +206,30 @@ export default function Cotacao() {
 
   const gruposFiltradosParaCotacao = useMemo(() => {
     const termo = normalizarTextoBusca(termoPesquisa);
-    if (!termo) return gruposParaCotacao;
-
     return gruposParaCotacao.filter((grupo) => {
+      // Filtro por Categoria
+      if (filtroCategoria !== 'Todas') {
+        const matchesCategoria =
+          grupo.categoria === filtroCategoria ||
+          grupo.classificacao === filtroCategoria ||
+          (Array.isArray(grupo.categorias) && grupo.categorias.includes(filtroCategoria));
+        if (!matchesCategoria) return false;
+      }
+
+      // Filtro por Texto
+      if (!termo) return true;
       const nome = normalizarTextoBusca(grupo.nome);
       const descricao = normalizarTextoBusca(grupo.descricao || '');
-      return nome.includes(termo) || descricao.includes(termo);
+      const categoria = normalizarTextoBusca(grupo.categoria || '');
+      const classificacao = normalizarTextoBusca(grupo.classificacao || '');
+      return (
+        nome.includes(termo) ||
+        descricao.includes(termo) ||
+        categoria.includes(termo) ||
+        classificacao.includes(termo)
+      );
     });
-  }, [gruposParaCotacao, termoPesquisa]);
+  }, [gruposParaCotacao, termoPesquisa, filtroCategoria]);
 
   const gruposSelecionadosVisiveis = useMemo(
     () => gruposFiltradosParaCotacao.filter((grupo) => gruposSelecionadosIds.includes(grupo.id)),
@@ -350,23 +393,157 @@ export default function Cotacao() {
             </div>
           </div>
 
-          <div className="px-6 py-4 border-b border-[#E5E8F0] bg-white">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              <div className="max-w-xl flex-1">
-                <label className="block text-sm font-medium text-gray-900 mb-1">Pesquisar grupos</label>
-                <input
-                  type="text"
-                  value={termoPesquisa}
-                  onChange={(e) => setTermoPesquisa(e.target.value)}
-                  placeholder="Digite o nome ou a descrição do grupo"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1]"
-                />
+          <div className="px-6 py-4 border-b border-[#E5E8F0] bg-white space-y-3">
+            <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
+                    Pesquisar grupos
+                  </label>
+                  <div className="relative">
+                    <svg className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                    </svg>
+                    <input
+                      type="text"
+                      value={termoPesquisa}
+                      onChange={(e) => setTermoPesquisa(e.target.value)}
+                      placeholder="Digite o nome, código ou descrição..."
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1">
+                    Filtrar por Categoria
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={filtroCategoria}
+                      onChange={(e) => setFiltroCategoria(e.target.value)}
+                      aria-label="Filtrar por Categoria"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] text-sm font-medium text-gray-800 outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] appearance-none cursor-pointer"
+                    >
+                      <option value="Todas">Todas as Categorias ({gruposParaCotacao.length})</option>
+                      {categoriasDisponiveis.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat} ({contagemPorCategoria[cat] || 0})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <p className="text-sm text-gray-500">
-                {termoPesquisa.trim()
-                  ? `${gruposFiltradosParaCotacao.length} grupo(s) encontrado(s) na pesquisa`
-                  : `${gruposParaCotacao.length} grupo(s) disponíveis na lista`}
-              </p>
+
+              <div className="flex items-center gap-2">
+                {(termoPesquisa.trim() || filtroCategoria !== 'Todas') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTermoPesquisa('');
+                      setFiltroCategoria('Todas');
+                    }}
+                    className="px-3 py-2 text-xs font-semibold text-[#DC2626] hover:bg-red-50 rounded-lg border border-red-200 transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                    Limpar Filtros
+                  </button>
+                )}
+                <span className="text-xs font-medium text-gray-500 bg-[#F5F7FB] px-3 py-2 rounded-lg border border-[#E5E8F0]">
+                  {gruposFiltradosParaCotacao.length} de {gruposParaCotacao.length} grupo(s)
+                </span>
+              </div>
+            </div>
+
+            {/* Chips Rápidos de Categorias */}
+            {categoriasDisponiveis.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-0.5 no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setFiltroCategoria('Todas')}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                    filtroCategoria === 'Todas'
+                      ? 'bg-[#4169E1] text-white shadow-xs'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  Todas ({gruposParaCotacao.length})
+                </button>
+                {categoriasDisponiveis.map((cat) => {
+                  const isActive = filtroCategoria === cat;
+                  const count = contagemPorCategoria[cat] || 0;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFiltroCategoria(cat)}
+                      className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer flex items-center gap-1 ${
+                        isActive
+                          ? 'bg-[#4169E1] text-white font-bold shadow-xs'
+                          : 'bg-[#F0F3FA] text-gray-700 hover:bg-[#E2E8F0]'
+                      }`}
+                    >
+                      <span>{cat}</span>
+                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-600'}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Barra de Ações Rápidas de Seleção */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F1F3F9] text-xs text-gray-600">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-gray-700">
+                  {gruposSelecionadosVisiveis.length} de {gruposFiltradosParaCotacao.length} visíveis selecionados
+                </span>
+                <span className="text-gray-300">•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idsVisiveis = gruposFiltradosParaCotacao.map((g) => g.id);
+                    setGruposSelecionadosIds((current) => Array.from(new Set([...current, ...idsVisiveis])));
+                  }}
+                  className="font-medium text-[#4169E1] hover:underline cursor-pointer"
+                >
+                  Selecionar todos desta lista
+                </button>
+                <span className="text-gray-300">•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idsVisiveis = gruposFiltradosParaCotacao.map((g) => g.id);
+                    setGruposSelecionadosIds((current) => current.filter((id) => !idsVisiveis.includes(id)));
+                  }}
+                  className="font-medium text-gray-500 hover:text-gray-700 cursor-pointer"
+                >
+                  Desmarcar desta lista
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const idsNecessitamCompra = gruposFiltradosParaCotacao
+                    .filter((g) => g.status === 'zerado' || g.status === 'baixo' || g.status === 'proximo')
+                    .map((g) => g.id);
+                  setGruposSelecionadosIds((current) => Array.from(new Set([...current, ...idsNecessitamCompra])));
+                }}
+                className="font-medium text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-md transition cursor-pointer flex items-center gap-1"
+              >
+                <span>⚠️</span>
+                <span>Selecionar itens que precisam de compra</span>
+              </button>
             </div>
           </div>
 
@@ -378,7 +555,7 @@ export default function Cotacao() {
             </div>
           ) : gruposFiltradosParaCotacao.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-gray-500">
-              Nenhum grupo corresponde à pesquisa digitada.
+              Nenhum grupo corresponde aos filtros selecionados.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -400,6 +577,7 @@ export default function Cotacao() {
                       </label>
                     </th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Grupo</th>
+                    <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Categoria</th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque atual</th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque mínimo</th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
@@ -440,6 +618,11 @@ export default function Cotacao() {
                             <p className="text-sm font-medium text-gray-900">{grupo.nome}</p>
                             <p className="text-xs text-gray-500 mt-1">{grupo.descricao || 'Sem descrição informada'}</p>
                           </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EEF2FF] text-[#3558C8] border border-[#C7D2FE]">
+                            {grupo.categoria || grupo.classificacao || 'Geral'}
+                          </span>
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-600">
                           {grupo.totalAtual} {grupo.unidade}

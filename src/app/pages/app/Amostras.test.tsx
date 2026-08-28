@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Amostras from './Amostras';
@@ -134,22 +134,37 @@ describe('Amostras', () => {
     expect(screen.getByText(/Limite de 1 dia atingido/i)).toBeInTheDocument();
     expect(screen.getByText('+ Adicionar')).toBeDisabled();
 
-    // Aumenta para 2 caixas: botão volta a ficar disponível
+    // Aumenta para 2 caixas: botão volta a ficar disponível e adiciona a segunda data (ontem)
     fireEvent.click(screen.getByLabelText('Aumentar quantidade de caixas'));
     expect(screen.getByText('2 caixas')).toBeInTheDocument();
+
+    const dataOntemObj = new Date();
+    dataOntemObj.setDate(dataOntemObj.getDate() - 1);
+    const dataOntemIso = dataOntemObj.toISOString().slice(0, 10);
+
+    const inputDataRef = screen.getByDisplayValue(hoje);
+    fireEvent.change(inputDataRef, { target: { value: dataOntemIso } });
+    fireEvent.click(screen.getByText('+ Adicionar'));
 
     fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
       target: { value: '111\n222' },
     });
     fireEvent.click(screen.getByText('Registrar Envios'));
 
+    // Modal de confirmação é exibido
+    expect(await screen.findByText('Confirmar Registro de Envios')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar e Registrar Envio/i }));
+
     await waitFor(() => {
-      expect(amostrasCreateBatchMock).toHaveBeenCalledWith({
-        unit_id: 'u2',
-        event_type: 'sent',
-        barcodes: ['111', '222'],
-        box_status: `sent|boxes:2|ref:${hoje}`,
-      });
+      expect(amostrasCreateBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_id: 'u2',
+          event_type: 'sent',
+          barcodes: ['111', '222'],
+          box_status: `sent|boxes:2|ref:${hoje},${dataOntemIso}`,
+          send_date: hoje,
+        })
+      );
     });
   });
 
@@ -167,12 +182,288 @@ describe('Amostras', () => {
     expect(navigateMock).toHaveBeenCalledWith(`/app/amostras/historico?data=${encodeURIComponent(hoje)}`);
   });
 
-  it('exibe mensagem quando não há registros cadastrados', async () => {
-    amostrasListEventsMock.mockResolvedValueOnce([]);
+  it('impede que uma unidade envie mais de um lote no mesmo dia', async () => {
+    const hoje = new Date().toISOString().slice(0, 10);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e-hoje',
+        unit_id: 'u2',
+        unit_name: 'Vista Serrana',
+        barcode: '111',
+        event_type: 'sent',
+        send_date: hoje,
+        event_timestamp: `${hoje}T08:00:00Z`,
+        box_status: 'sent|boxes:1',
+      },
+    ]);
 
     renderPage();
 
-    expect(await screen.findByText('Últimos registros')).toBeInTheDocument();
-    expect(screen.getByText('Nenhum registro encontrado.')).toBeInTheDocument();
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'u2' } });
+
+    // Deve exibir aviso de que a unidade já enviou o lote do dia e desabilitar o botão
+    expect(await screen.findByText(/Esta unidade já enviou o lote do dia de hoje. Não é permitido enviar mais de um lote por dia/i)).toBeInTheDocument();
+    const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
+    expect(btnRegistrar).toBeDisabled();
+  });
+
+  it('impede que uma unidade selecione ou envie caixas com data futura', async () => {
+    const dataAmanha = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'u2' } });
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+
+    const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
+    expect(inputData).toBeTruthy();
+    expect(inputData).toHaveAttribute('max', new Date().toISOString().slice(0, 10));
+
+    // Seleciona data futura
+    fireEvent.change(inputData!, { target: { value: dataAmanha } });
+
+    // Botão + Adicionar deve ficar desabilitado e aviso exibido
+    expect(screen.getByText(/Não é permitido selecionar datas futuras/i)).toBeInTheDocument();
+    const btnAdicionar = screen.getByText('+ Adicionar');
+    expect(btnAdicionar).toBeDisabled();
+  });
+
+  it('bloqueia envio de caixa do mesmo dia quando o colaborador não possui a permissão canSendSameDayBox', async () => {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const ontem = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+
+    getSessionMock.mockReturnValue({ role: 'unidade', email: 'tecnico@lab.com' });
+    amostrasMeMock.mockResolvedValue({
+      id: 'u-tec',
+      username: 'tecnico',
+      full_name: 'Técnico Unidade',
+      role: 'unidade',
+      unit_id: 'u2',
+      permissions: {
+        canSendSameDayBox: false,
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    // seleciona status enviado
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+
+    const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
+    expect(inputData).toBeTruthy();
+    // Limite máximo deve ser ontem
+    expect(inputData).toHaveAttribute('max', ontem);
+    expect(screen.getByText(/Permissão do usuário: envio restrito a caixas de dias anteriores/i)).toBeInTheDocument();
+
+    // Tenta selecionar hoje
+    fireEvent.change(inputData!, { target: { value: hoje } });
+
+    expect(screen.getByText(/O seu usuário não possui permissão para enviar caixa referente ao mesmo dia/i)).toBeInTheDocument();
+    const btnAdicionar = screen.getByText('+ Adicionar');
+    expect(btnAdicionar).toBeDisabled();
+  });
+
+  it('permite envio de caixa do mesmo dia quando o colaborador possui a permissão canSendSameDayBox', async () => {
+    const hoje = new Date().toISOString().slice(0, 10);
+
+    getSessionMock.mockReturnValue({ role: 'unidade', email: 'tecnico@lab.com' });
+    amostrasMeMock.mockResolvedValue({
+      id: 'u-tec',
+      username: 'tecnico',
+      full_name: 'Técnico Unidade',
+      role: 'unidade',
+      unit_id: 'u2',
+      permissions: {
+        canSendSameDayBox: true,
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+
+    const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
+    expect(inputData).toBeTruthy();
+    // Limite máximo deve ser hoje
+    expect(inputData).toHaveAttribute('max', hoje);
+
+    fireEvent.change(inputData!, { target: { value: hoje } });
+    const btnAdicionar = screen.getByText('+ Adicionar');
+    expect(btnAdicionar).not.toBeDisabled();
+  });
+
+  it('impede selecionar ou adicionar um caixa referente a uma data já enviada anteriormente em outro lote', async () => {
+    const dataJaEnviada = '2026-08-20';
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e-passado',
+        unit_id: 'u2',
+        unit_name: 'Vista Serrana',
+        barcode: '111',
+        event_type: 'sent',
+        send_date: '2026-08-21',
+        event_timestamp: '2026-08-21T08:00:00Z',
+        box_status: `sent|boxes:1|ref:${dataJaEnviada}`,
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'u2' } });
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+
+    const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
+    expect(inputData).toBeTruthy();
+
+    // Seleciona a data que já foi enviada no lote anterior
+    fireEvent.change(inputData!, { target: { value: dataJaEnviada } });
+
+    // Deve exibir o aviso informando que o caixa já foi enviado anteriormente e desabilitar o botão + Adicionar
+    expect(
+      screen.getByText(/já foi enviado em um lote anterior por esta unidade. Não é permitido enviar o mesmo caixa duas vezes/i)
+    ).toBeInTheDocument();
+
+    const btnAdicionar = screen.getByText('+ Adicionar');
+    expect(btnAdicionar).toBeDisabled();
+  });
+
+  it('permite registrar envio normalmente para unidade que não enviou lote hoje, mesmo se existirem eventos passados ou de outras unidades', async () => {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const ontem = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+
+    // Eventos: unidade u1 enviou hoje, unidade u2 enviou apenas ontem
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'e-u1-hoje',
+        unit_id: 'u1',
+        unit_name: 'Brejinho',
+        barcode: '111',
+        event_type: 'sent',
+        send_date: hoje,
+        event_timestamp: `${hoje}T08:00:00Z`,
+        box_status: 'sent|boxes:1',
+      },
+      {
+        id: 'e-u2-passado',
+        unit_id: 'u2',
+        unit_name: 'Vista Serrana',
+        barcode: '222',
+        event_type: 'sent',
+        send_date: ontem,
+        event_timestamp: `${hoje}T07:00:00Z`, // timestamp de sincronização hoje, mas send_date ontem
+        box_status: 'sent|boxes:1',
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    // Seleciona a unidade u2 (Vista Serrana)
+    fireEvent.change(selects[2], { target: { value: 'u2' } });
+
+    // NÃO deve exibir o aviso de lote já enviado hoje para a unidade u2
+    expect(screen.queryByText(/Esta unidade já enviou o lote do dia de hoje/i)).not.toBeInTheDocument();
+
+    // O botão deve estar habilitado para registrar amostras/caixas
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
+    expect(btnRegistrar).not.toBeDisabled();
+  });
+
+  it('exibe modal de confirmação com resumo do lote e permite cancelar sem enviar', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'u2' } });
+    fireEvent.change(selects[3], { target: { value: 'sent' } });
+
+    fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
+      target: { value: 'AMO-999\nAMO-888' },
+    });
+
+    const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
+    fireEvent.click(btnRegistrar);
+
+    // Modal de confirmação deve ser exibido com os dados
+    const modal = await screen.findByRole('dialog');
+    expect(modal).toBeInTheDocument();
+    expect(within(modal).getByText('Confirmar Registro de Envios')).toBeInTheDocument();
+    expect(within(modal).getByText('Vista Serrana')).toBeInTheDocument();
+    expect(within(modal).getByText('2 códigos')).toBeInTheDocument();
+    expect(within(modal).getByText('AMO-999')).toBeInTheDocument();
+    expect(within(modal).getByText('AMO-888')).toBeInTheDocument();
+
+    // Clica em "Voltar e Editar" para fechar o modal
+    const btnVoltar = within(modal).getByRole('button', { name: /Voltar e Editar/i });
+    fireEvent.click(btnVoltar);
+
+    expect(screen.queryByText('Confirmar Registro de Envios')).not.toBeInTheDocument();
+    expect(amostrasCreateBatchMock).not.toHaveBeenCalled();
+  });
+
+  it('impede que o usuário envie o mesmo caixa duas vezes na mesma unidade em /app/amostras', async () => {
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'evt-anterior-1',
+        unit_id: 'u2',
+        unit_name: 'Vista Serrana',
+        send_date: '2026-08-25',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-25',
+        event_timestamp: '2026-08-25T14:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'u2' } }); // Vista Serrana
+    fireEvent.change(selects[3], { target: { value: 'sent' } }); // Caixa enviado
+
+    // Define a data referente como a data que já foi enviada anteriormente (2026-08-25)
+    const inputDate = screen.getByLabelText(/De quais dias são referentes\?/i);
+    fireEvent.change(inputDate, { target: { value: '2026-08-25' } });
+
+    // Deve exibir o aviso informando que o caixa já foi enviado anteriormente e não pode ser reenviado
+    expect(
+      await screen.findByText(/O caixa referente à data 25\/08\/2026 já foi enviado em um lote anterior por esta unidade/i)
+    ).toBeInTheDocument();
+
+    // Botão Registrar Envios e botão + Adicionar devem estar desabilitados
+    const btnAdicionar = screen.getByRole('button', { name: /\+ Adicionar/i });
+    expect(btnAdicionar).toBeDisabled();
+
+    const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
+    expect(btnRegistrar).toBeDisabled();
+
+    // Ao mudar para uma data nova que ainda não foi enviada (2026-08-26)
+    fireEvent.change(inputDate, { target: { value: '2026-08-26' } });
+    expect(
+      screen.queryByText(/O caixa referente à data 25\/08\/2026 já foi enviado em um lote anterior/i)
+    ).not.toBeInTheDocument();
+
+    expect(btnAdicionar).not.toBeDisabled();
+    expect(btnRegistrar).not.toBeDisabled();
   });
 });

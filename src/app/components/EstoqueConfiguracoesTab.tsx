@@ -122,7 +122,10 @@ const countItensByGrupo = (
   for (const item of itens) {
     const itemGrupoId = String(item.grupoId || '').trim();
     if (itemGrupoId && itemGrupoId === grupoIdAlvo) {
-      const chave = `item:${String(item.id || '') || `${String(item.codigo || '').trim()}|${String(item.produto || '').trim().toLowerCase()}`}`;
+      const chave =
+        String(item.codigo || '').trim().toLowerCase() ||
+        String(item.produto || '').trim().toLowerCase() ||
+        String(item.id || '');
       vistos.add(chave);
       if (item.codigo) codigosVinculados.add(String(item.codigo).trim().toLowerCase());
       if (item.produto) nomesVinculados.add(String(item.produto).trim().toLowerCase());
@@ -144,8 +147,10 @@ const countItensByGrupo = (
     );
 
     if (vinculadoDireto || vinculadoPorCatalogo) {
-      const chave = `produto:${String(produto.codigo || '').trim()}|${String(produto.nome || '').trim().toLowerCase()}`;
-      vistos.add(chave);
+      const chave = prodCodigo || prodNome;
+      if (chave) {
+        vistos.add(chave);
+      }
     }
   }
 
@@ -217,19 +222,21 @@ export default function EstoqueConfiguracoesTab({
       const config = data.configuracao;
       const itensConfig = config?.itens || [];
       const gruposConfig = config?.grupos || [];
-      const gruposMesclados = mergeGruposPadrao(gruposConfig);
+      const gruposCarregados = config?.updatedAt
+        ? gruposConfig
+        : (gruposConfig.length > 0 ? gruposConfig : mergeGruposPadrao([]));
       const classificacoesConfig = mergeClassificacoes(config?.classificacoes || [], itensConfig);
-      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(itensConfig, gruposMesclados, classificacoesConfig);
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(itensConfig, gruposCarregados, classificacoesConfig);
       lastSavedGroupSnapshotsRef.current = Object.fromEntries(
-        gruposMesclados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+        gruposCarregados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
       );
       setItens(itensConfig);
-      setGrupos(gruposMesclados);
+      setGrupos(gruposCarregados);
       setClassificacoes(classificacoesConfig);
       setUpdatedAt(config?.updatedAt || null);
       onConfiguracaoAtualizada?.(
         config
-          ? { ...config, grupos: gruposMesclados, classificacoes: classificacoesConfig }
+          ? { ...config, grupos: gruposCarregados, classificacoes: classificacoesConfig }
           : null,
       );
     } catch (e) {
@@ -310,26 +317,62 @@ export default function EstoqueConfiguracoesTab({
   };
 
   const removerGrupo = async (id: string) => {
-    // Calcula novos grupos e itens sem o grupo a ser removido
+    // 1. Limpar timers de autosave pendentes para este grupo
+    if (groupSaveTimersRef.current[id]) {
+      window.clearTimeout(groupSaveTimersRef.current[id]);
+      delete groupSaveTimersRef.current[id];
+    }
+    delete lastSavedGroupSnapshotsRef.current[id];
+
+    // 2. Calcula novos grupos e itens sem o grupo a ser removido
     const newGrupos = grupos.filter((grupo) => grupo.id !== id);
     const newItens = itens.map((item) => (item.grupoId === id ? { ...item, grupoId: undefined } : item));
+    const classificacoesNorm = normalizarClassificacoes(classificacoes);
 
-    // Atualiza o estado local de forma otimista
+    // 3. Atualizar snapshot de referência antes de disparar a persistência
+    lastSavedSnapshotRef.current = criarSnapshotConfiguracao(newItens, newGrupos, classificacoesNorm);
+    lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+      newGrupos.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+    );
+
+    // 4. Atualiza o estado local
     setGrupos(newGrupos);
     setItens(newItens);
+    setSalvando(true);
+    setErro(null);
 
-    // Persiste a exclusão no backend usando os dados já atualizados
+    // 5. Persiste a exclusão no backend
     try {
-      const response = await salvarConfiguracoesEstoque(newItens, newGrupos, normalizarClassificacoes(classificacoes));
+      const response = await salvarConfiguracoesEstoque(newItens, newGrupos, classificacoesNorm);
       const config = response.configuracao;
-      setGrupos(config?.grupos || []);
-      setItens(config?.itens || []);
-      setClassificacoes(config?.classificacoes || []);
-      setFeedback('Grupo removido e salvo.');
+      const gruposAtualizados = config?.grupos || newGrupos;
+      const itensAtualizados = config?.itens || newItens;
+      const classificacoesAtualizadas = config?.classificacoes || classificacoes;
+
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
+        itensAtualizados,
+        gruposAtualizados,
+        normalizarClassificacoes(classificacoesAtualizadas),
+      );
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+
+      setGrupos(gruposAtualizados);
+      setItens(itensAtualizados);
+      setClassificacoes(classificacoesAtualizadas);
+      setUpdatedAt(config?.updatedAt || new Date().toISOString());
+      setFeedback('Grupo excluído com sucesso.');
+      onConfiguracaoAtualizada?.(
+        config
+          ? { ...config, itens: itensAtualizados, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
+          : null,
+      );
     } catch (e) {
       setErro(formatarErro(e));
-      // Opcional: recarrega configurações antigas caso falhe
       await carregarConfiguracoes();
+    } finally {
+      setSalvando(false);
     }
   };
 
@@ -1016,14 +1059,29 @@ export default function EstoqueConfiguracoesTab({
                           {grupo.descricao ? ` • ${grupo.descricao}` : ''}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => abrirModalEditarGrupo(grupo)}
-                        disabled={!canManageStock}
-                        className="px-3 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-white transition text-xs font-medium"
-                      >
-                        Editar grupo
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => abrirModalEditarGrupo(grupo)}
+                          disabled={!canManageStock}
+                          className="px-3 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-white transition text-xs font-medium cursor-pointer"
+                        >
+                          Editar grupo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nomeGrupo = grupo.nome || 'este grupo';
+                            if (window.confirm(`Deseja realmente excluir o grupo "${nomeGrupo}"?`)) {
+                              void removerGrupo(grupo.id);
+                            }
+                          }}
+                          disabled={!canManageStock || salvando}
+                          className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 transition text-xs font-medium cursor-pointer"
+                        >
+                          Excluir
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1162,12 +1220,15 @@ export default function EstoqueConfiguracoesTab({
               type="button"
               onClick={() => {
                 if (grupoEditandoDraft) {
-                  removerGrupo(grupoEditandoDraft.id);
+                  const nomeGrupo = grupoEditandoDraft.nome || 'este grupo';
+                  if (window.confirm(`Deseja realmente excluir o grupo "${nomeGrupo}"?`)) {
+                    void removerGrupo(grupoEditandoDraft.id);
+                    fecharModalEditarGrupo();
+                  }
                 }
-                fecharModalEditarGrupo();
               }}
-              disabled={!canManageStock || !grupoEditandoDraft}
-              className="mr-auto px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 transition"
+              disabled={!canManageStock || !grupoEditandoDraft || salvando}
+              className="mr-auto px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 transition cursor-pointer"
             >
               Excluir grupo
             </button>

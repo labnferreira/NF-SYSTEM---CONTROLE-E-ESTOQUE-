@@ -50,6 +50,7 @@ export type EquipeUsuarioResumo = {
   organizationalLevel?: string;
   permissions?: {
     manageStock?: boolean;
+    canSendSameDayBox?: boolean;
     rights?: Record<
       string,
       {

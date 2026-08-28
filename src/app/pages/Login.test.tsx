@@ -137,6 +137,33 @@ describe('Login', () => {
     });
   });
 
+  it('realiza login de técnico de unidade vinculado a brejinho e navega para /dashboard-unidade/brejinho', async () => {
+    loginUsuarioRegistradoMock.mockResolvedValueOnce({
+      nome: 'Carlos',
+      email: 'carlos@lab.com',
+      role: 'unidade',
+      unidadeSlug: 'brejinho',
+      matrizId: 'm1',
+      matrizSlug: 'matriz-central',
+      matrizNome: 'Laboratório NF',
+      matrizGestorNome: 'Rafael',
+      matrizCodigo: '0001',
+      organizationalLevel: 'Técnico de Unidade/Aux. Laboratório',
+      permissions: { rights: { exames: { read: true, write: true, delete: false } } },
+    });
+
+    renderLogin();
+
+    fireEvent.change(getIdInput(), { target: { value: '0001' } });
+    fireEvent.change(getUsuarioInput(), { target: { value: 'Carlos' } });
+    fireEvent.change(getSenhaInput(), { target: { value: 'Senha@123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    await waitFor(() => {
+      expect(navigateMock).toHaveBeenCalledWith('/dashboard-unidade/brejinho');
+    });
+  });
+
   it('mostra erro amigável quando a autenticação remota falha por exceção', async () => {
     loginUsuarioRegistradoMock.mockRejectedValueOnce(new Error('offline'));
 

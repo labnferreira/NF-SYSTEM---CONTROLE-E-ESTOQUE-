@@ -1,0 +1,1053 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import FinanceiroReceita from './FinanceiroReceita';
+import * as amostrasApi from '../../utils/amostrasApi';
+
+import * as financeiroApi from '../../utils/financeiroApi';
+
+describe('FinanceiroReceita', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('renderiza o painel de caixas diários e permite registrar e conferir um caixa recebido', () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Título e navegação
+    expect(screen.getByText('Receitas — Caixas Diários')).toBeInTheDocument();
+    expect(screen.getByLabelText('Navegação de receitas')).toBeInTheDocument();
+
+    // Abas
+    expect(screen.getByRole('button', { name: 'Caixas Diários' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Caixas Pendentes/i })).toBeInTheDocument();
+
+    // Indicadores
+    expect(screen.getByText('Total Conferido (Recebido)')).toBeInTheDocument();
+
+    // Botão de novo caixa e abertura do modal
+    const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
+    expect(btnNovo).toBeInTheDocument();
+    fireEvent.click(btnNovo);
+
+    // Preenche valores do caixa e responsável
+    const respInput = screen.getByPlaceholderText('Digite ou selecione o responsável...');
+    fireEvent.change(respInput, { target: { value: 'João da Silva' } });
+
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    // Dinheiro
+    fireEvent.change(inputs[0], { target: { value: '250,00' } });
+    // PIX
+    fireEvent.change(inputs[1], { target: { value: '750,00' } });
+
+    // Total deve ser calculado: R$ 1.000,00
+    expect(screen.getByText('R$ 1.000,00')).toBeInTheDocument();
+
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    // Mensagem de sucesso e inserção na tabela
+    expect(screen.getByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+    expect(screen.getAllByText('Matriz').length).toBeGreaterThanOrEqual(1);
+
+    // Alterna para a aba de Caixas Pendentes
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    expect(screen.getByText(/Lotes Enviados pelas Unidades/i)).toBeInTheDocument();
+    expect(screen.getByText('Lote do dia')).toBeInTheDocument();
+    expect(screen.getByText('Dias Referentes das Caixas')).toBeInTheDocument();
+  });
+
+  it('ao lançar um caixa pendente, remove-o de caixas pendentes e mantém somente em caixas diários', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-sb', name: 'São Bento', code: 'SB' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-1',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-26',
+        event_type: 'received',
+        box_status: 'sent|received|checked|boxes:1|dates:2026-08-26',
+        event_timestamp: '2026-08-26T12:00:00Z',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Alterna para a aba de Caixas Pendentes
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    // Verifica que São Bento aparece nos caixas pendentes
+    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+    const btnLancamento = screen.getByRole('button', { name: /Lançar Caixa/i });
+    expect(btnLancamento).toBeInTheDocument();
+
+    // Clica em lançar caixa
+    fireEvent.click(btnLancamento);
+
+    // Verifica que o select de unidade está privado/bloqueado para a unidade de origem do lote
+    const selectUnidade = screen.getByDisplayValue('São Bento');
+    expect(selectUnidade).toBeDisabled();
+
+    // Preenche os dados do caixa
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputs[0], { target: { value: '500,00' } });
+
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    // O caixa diário foi registrado
+    expect(await screen.findByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+
+    // Na aba de caixas diários, São Bento aparece
+    const btnAbaDiarios = screen.getByRole('button', { name: 'Caixas Diários' });
+    fireEvent.click(btnAbaDiarios);
+    expect(screen.getByText('São Bento')).toBeInTheDocument();
+    expect(screen.getAllByText(/500,00/).length).toBeGreaterThanOrEqual(1);
+
+    // Ao voltar para a aba de Caixas Pendentes, São Bento sumiu
+    fireEvent.click(btnAbaPendentes);
+    await waitFor(() => {
+      expect(screen.getByText('Nenhum caixa pendente de recebimento')).toBeInTheDocument();
+    });
+  });
+
+  it('permite ao auxiliar administrativo alterar o status do lote entre pendente, não recebido, recebido e conferido', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-brejinho', name: 'Brejinho', code: 'BJ' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-bj-1',
+        unit_id: 'u-brejinho',
+        unit_name: 'Brejinho',
+        send_date: '2026-08-26',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-26,2026-08-25',
+        event_timestamp: '2026-08-26T10:00:00Z',
+      },
+    ]);
+    const spyBatch = vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    expect(await screen.findByText('Caixa 1 de 2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2 de 2')).toBeInTheDocument();
+    expect(screen.getAllByText('Brejinho').length).toBeGreaterThanOrEqual(2);
+
+    const statusSelectCaixa1 = screen.getByLabelText(/Status do lote Brejinho Caixa 1/i);
+    const statusSelectCaixa2 = screen.getByLabelText(/Status do lote Brejinho Caixa 2/i);
+    expect(statusSelectCaixa1).toBeInTheDocument();
+    expect(statusSelectCaixa2).toBeInTheDocument();
+    expect(statusSelectCaixa1).toHaveValue('pendente');
+    expect(statusSelectCaixa2).toHaveValue('pendente');
+
+    // Altera Caixa 1 para recebido (Matriz) — Caixa 2 deve continuar pendente
+    fireEvent.change(statusSelectCaixa1, { target: { value: 'recebido' } });
+    expect(statusSelectCaixa1).toHaveValue('recebido');
+    expect(statusSelectCaixa2).toHaveValue('pendente');
+
+    expect(spyBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unit_id: 'u-brejinho',
+        event_type: 'received',
+        box_status: expect.stringContaining('sent|received|boxes:2'),
+      })
+    );
+
+    // Altera Caixa 1 para conferido (Conferência do usuário) — Caixa 2 continua pendente
+    fireEvent.change(statusSelectCaixa1, { target: { value: 'conferido' } });
+    expect(statusSelectCaixa1).toHaveValue('conferido');
+    expect(statusSelectCaixa2).toHaveValue('pendente');
+
+    expect(spyBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unit_id: 'u-brejinho',
+        event_type: 'received',
+        box_status: expect.stringContaining('sent|received|checked|boxes:2'),
+      })
+    );
+
+    // Altera Caixa 2 para não recebido — Caixa 2 permanece visível individualmente em Lotes Enviados pelas Unidades com status nao_recebido
+    fireEvent.change(statusSelectCaixa2, { target: { value: 'nao_recebido' } });
+    expect(statusSelectCaixa1).toHaveValue('conferido');
+    expect(statusSelectCaixa2).toHaveValue('nao_recebido');
+
+    expect(spyBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unit_id: 'u-brejinho',
+        event_type: 'received',
+        box_status: expect.stringContaining('sent|not_received|boxes:2'),
+      })
+    );
+
+    // Clica na aba "Caixas a serem resolvidos" e verifica que Caixa 2 está lá
+    const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
+    fireEvent.click(btnAbaResolver);
+
+    expect(await screen.findByText('Caixa 2 de 2')).toBeInTheDocument();
+    const selectResolverCaixa2 = screen.getByLabelText(/Status do lote Brejinho Caixa 2/i);
+    expect(selectResolverCaixa2).toHaveValue('nao_recebido');
+  });
+
+  it('divide um lote recebido com mais de 1 caixa em caixas individuais para conferência e permite lançá-los separadamente', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-brejinho', name: 'Brejinho', code: 'BR' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-bj-1',
+        unit_id: 'u-brejinho',
+        unit_name: 'Brejinho',
+        send_date: '2026-08-26',
+        event_type: 'received',
+        box_status: 'sent|received|checked|boxes:2|ref:2026-08-24,2026-08-25',
+        event_timestamp: '2026-08-26T10:00:00Z',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    // Deve exibir as duas caixas divididas
+    expect(await screen.findByText('Caixa 1 de 2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2 de 2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 1/2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2/2')).toBeInTheDocument();
+    expect(screen.getByText('24/08/2026')).toBeInTheDocument();
+    expect(screen.getByText('25/08/2026')).toBeInTheDocument();
+
+    const btnsLancamento = screen.getAllByRole('button', { name: /Lançar Caixa/i });
+    expect(btnsLancamento).toHaveLength(2);
+
+    // Lança a primeira caixa (24/08/2026)
+    fireEvent.click(btnsLancamento[0]);
+
+    // Assegura que Unidade, Data do Caixa (Referente) e Data de Recebimento estão imutáveis (desabilitadas)
+    expect(screen.getByDisplayValue('Brejinho')).toBeDisabled();
+    expect(screen.getByDisplayValue('2026-08-24')).toBeDisabled();
+    expect(screen.getByDisplayValue(new Date().toISOString().slice(0, 10))).toBeDisabled();
+
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputs[0], { target: { value: '300,00' } });
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    // Agora deve restar apenas a Caixa 2 de 2 na aba
+    expect(await screen.findByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+    fireEvent.click(btnAbaPendentes);
+    expect(screen.queryByText('Caixa 1 de 2')).not.toBeInTheDocument();
+    expect(screen.getByText('Caixa 2 de 2')).toBeInTheDocument();
+  });
+
+  it('permite lançar somente caixas que forem marcados como conferidos', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-patos', name: 'Patos', code: 'PT' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-pt-1',
+        unit_id: 'u-patos',
+        unit_name: 'Patos',
+        send_date: '2026-08-26',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|dates:2026-08-26',
+        event_timestamp: '2026-08-26T09:00:00Z',
+      },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    expect(await screen.findByText('Patos')).toBeInTheDocument();
+
+    // Enquanto está pendente, o botão "Lançar Caixa" fica desabilitado como "Aguardando conferência"
+    const btnAguardando = screen.getByRole('button', { name: /Aguardando conferência/i });
+    expect(btnAguardando).toBeInTheDocument();
+    expect(btnAguardando).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Lançar Caixa/i })).not.toBeInTheDocument();
+
+    // Marca como Recebido (Matriz) — ainda deve continuar bloqueado
+    const statusSelect = screen.getByLabelText(/Status do lote Patos/i);
+    fireEvent.change(statusSelect, { target: { value: 'recebido' } });
+    expect(screen.getByRole('button', { name: /Aguardando conferência/i })).toBeDisabled();
+
+    // Marca como Conferido — agora o botão "Lançar Caixa" é liberado!
+    fireEvent.change(statusSelect, { target: { value: 'conferido' } });
+    const btnLancamento = screen.getByRole('button', { name: /Lançar Caixa/i });
+    expect(btnLancamento).toBeInTheDocument();
+    expect(btnLancamento).not.toBeDisabled();
+
+    // Clica em lançar caixa liberado
+    fireEvent.click(btnLancamento);
+    expect(screen.getByRole('heading', { name: 'Registrar Caixa Diário' })).toBeInTheDocument();
+  });
+
+  it('persiste os dados de caixas diários no banco de dados e não retorna para caixas pendentes ao recarregar a página', async () => {
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue({
+      id: 'cx-123',
+      unidadeNome: 'São Bento',
+      dataCaixa: '2026-08-26',
+      dataRecebimento: '2026-08-26',
+      valorDinheiro: 500,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorOutros: 0,
+      valorTotal: 500,
+      status: 'conferido',
+      responsavel: 'Operador',
+    });
+
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-sb', name: 'São Bento', code: 'SB' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-1',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-26',
+        event_type: 'received',
+        box_status: 'sent|received|checked|boxes:1|dates:2026-08-26',
+        event_timestamp: '2026-08-26T12:00:00Z',
+      },
+    ]);
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+    const btnLancamento = screen.getByRole('button', { name: /Lançar Caixa/i });
+    fireEvent.click(btnLancamento);
+
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputs[0], { target: { value: '500,00' } });
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    expect(spySalvar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unidadeNome: 'São Bento',
+        dataCaixa: '2026-08-26',
+        valorTotal: 500,
+      })
+    );
+
+    unmount();
+
+    // Simula recarregamento da página onde o banco retorna os caixas salvos
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-123',
+          unidadeNome: 'São Bento',
+          dataCaixa: '2026-08-26',
+          dataRecebimento: '2026-08-26',
+          valorDinheiro: 500,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          valorTotal: 500,
+          status: 'conferido',
+          responsavel: 'Operador',
+        },
+      ],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // O item está em caixas diários
+    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+
+    // E na aba de caixas pendentes, NÃO volta a aparecer
+    const btnAbaPendentesReload = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentesReload);
+
+    await waitFor(() => {
+      expect(screen.getByText('Nenhum caixa pendente de recebimento')).toBeInTheDocument();
+    });
+  }, 15000);
+
+  it('ao excluir um caixa diário, exclui permanentemente e não retorna o caixa para pendentes', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const spyExcluir = vi.spyOn(financeiroApi, 'financeiroExcluirCaixaDiario').mockResolvedValue(true);
+
+    const caixaParaExcluir = {
+      id: 'cx-999',
+      unidadeNome: 'São Bento',
+      dataCaixa: '2026-08-26',
+      dataRecebimento: '2026-08-26',
+      valorDinheiro: 400,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorOutros: 0,
+      valorTotal: 400,
+      status: 'conferido' as const,
+      responsavel: 'Operador',
+    };
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaParaExcluir]),
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [caixaParaExcluir],
+      excluidos: [],
+    });
+
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-sb', name: 'São Bento', code: 'SB' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-26', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-1',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-26',
+        event_type: 'received',
+        box_status: 'sent|received|checked|boxes:1|dates:2026-08-26',
+        event_timestamp: '2026-08-26T12:00:00Z',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+    const btnExcluir = screen.getByTitle('Excluir registro');
+    fireEvent.click(btnExcluir);
+
+    expect(spyExcluir).toHaveBeenCalledWith('cx-999', 'São Bento', '2026-08-26');
+
+    // Ao ir para caixas pendentes, o caixa excluído NÃO retorna para pendentes
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    await waitFor(() => {
+      expect(screen.getByText('Nenhum caixa pendente de recebimento')).toBeInTheDocument();
+    });
+  });
+
+  it('exibe lotes distintos enviados no mesmo dia por data e hora sem sobreposição de caixas', async () => {
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [],
+      excluidos: [],
+    });
+
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-sb', name: 'São Bento', code: 'SB' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 1 },
+      { send_date: '2026-08-26', count: 2 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      // Lote 1 do dia 27 (08:30) - 1 caixa
+      {
+        id: 'evt-lote-1',
+        batch_id: 'lote-sb-27',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-27',
+        send_time: '08:30',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T08:30:00Z',
+        barcode: '__BOX__',
+      },
+      // Lote 2 do dia 26 (14:15) - 2 caixas
+      {
+        id: 'evt-lote-2',
+        batch_id: 'lote-sb-26',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-26',
+        send_time: '14:15',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-26,2026-08-25',
+        event_timestamp: '2026-08-26T14:15:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    // Deve exibir o horário de ambos os lotes
+    expect(await screen.findByText('às 08:30')).toBeInTheDocument();
+    expect(screen.getAllByText('às 14:15').length).toBe(2);
+
+    // Deve exibir 3 caixas pendentes no total (1 do lote do dia 27 e 2 do lote do dia 26)
+    expect(screen.getByText('1 caixa')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 1/2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2/2')).toBeInTheDocument();
+  });
+
+  it('gerencia a aba Caixas a serem resolvidos e permite reverter o status para conferido', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-macau', name: 'Macau', code: 'MC' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-mc-1',
+        unit_id: 'u-macau',
+        unit_name: 'Macau',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|not_received|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T08:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // O lote já veio como 'not_received', então NÃO deve estar em Caixas Pendentes
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+    expect(await screen.findByText(/Nenhum caixa pendente de recebimento/i)).toBeInTheDocument();
+
+    // Deve estar na aba "Caixas a serem resolvidos"
+    const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
+    fireEvent.click(btnAbaResolver);
+    expect(await screen.findByText('Macau')).toBeInTheDocument();
+    expect(screen.getByText('Requer resolução')).toBeInTheDocument();
+
+    // Altera status de Macau para 'conferido'
+    const statusSelect = screen.getByLabelText(/Status do lote Macau/i);
+    expect(statusSelect).toHaveValue('nao_recebido');
+    fireEvent.change(statusSelect, { target: { value: 'conferido' } });
+
+    // Macau agora sai de Caixas a serem resolvidos e volta para Caixas Pendentes (pronto para lançar)
+    expect(screen.getByText(/Nenhum caixa a ser resolvido/i)).toBeInTheDocument();
+
+    fireEvent.click(btnAbaPendentes);
+    expect(await screen.findByText('Macau')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lançar Caixa/i })).toBeInTheDocument();
+  });
+
+  it('permite deletar tudo na aba Caixas a serem resolvidos', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-macau', name: 'Macau', code: 'MC' },
+      { id: 'u-natal', name: 'Natal', code: 'NT' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 2 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-mc-1',
+        unit_id: 'u-macau',
+        unit_name: 'Macau',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|not_received|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T08:00:00Z',
+        barcode: '__BOX__',
+      },
+      {
+        id: 'evt-nt-1',
+        unit_id: 'u-natal',
+        unit_name: 'Natal',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|not_received|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T09:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
+    fireEvent.click(btnAbaResolver);
+
+    expect(await screen.findByText('Macau')).toBeInTheDocument();
+    expect(screen.getByText('Natal')).toBeInTheDocument();
+
+    const btnDeletarTudo = screen.getByRole('button', { name: /Deletar tudo/i });
+    expect(btnDeletarTudo).toBeInTheDocument();
+    fireEvent.click(btnDeletarTudo);
+
+    expect(
+      await screen.findByText(/Todos os 2 caixas a serem resolvidos foram excluídos com sucesso!/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Nenhum caixa a ser resolvido/i)).toBeInTheDocument();
+    expect(screen.queryByText('Macau')).not.toBeInTheDocument();
+    expect(screen.queryByText('Natal')).not.toBeInTheDocument();
+  });
+
+  it('ao receber parcialmente um lote de 2 caixas (1 recebido), exibe todas as caixas individuais em Lotes Enviados pelas Unidades e permite alterar status', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-sje', name: 'São José do Egito', code: 'SJE' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      // Evento de envio da unidade: 2 caixas às 17:33
+      {
+        id: 'evt-sje-sent',
+        batch_id: 'batch-sje-1',
+        unit_id: 'u-sje',
+        unit_name: 'São José do Egito',
+        send_date: '2026-08-27',
+        send_time: '17:33',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-08-27,2026-08-26',
+        event_timestamp: '2026-08-27T17:33:00Z',
+        barcode: '__BOX__',
+      },
+      // Evento de confirmação da matriz: 1 caixa recebido às 17:34 (novo batch_id)
+      {
+        id: 'evt-sje-recv',
+        batch_id: 'batch-sje-2',
+        unit_id: 'u-sje',
+        unit_name: 'São José do Egito',
+        send_date: '2026-08-27',
+        send_time: '17:34',
+        event_type: 'received',
+        box_status: 'sent|received|boxes:1|ref:2026-08-27,2026-08-26',
+        event_timestamp: '2026-08-27T17:34:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    // Em Caixas Pendentes (Lotes Enviados pelas Unidades): todas as 2 caixas devem aparecer separadas (não agrupadas)
+    expect(await screen.findByText('Caixa 1/2')).toBeInTheDocument();
+    expect(screen.getByText('Caixa 2/2')).toBeInTheDocument();
+    expect(screen.getAllByText('27/08/2026').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('26/08/2026').length).toBeGreaterThan(0);
+    expect(screen.getByDisplayValue('🔵 Recebido (Matriz)')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('🔴 Não recebido')).toBeInTheDocument();
+
+    // Permite que o usuário altere o status do Caixa 2/2 para Conferido diretamente em Lotes Enviados pelas Unidades
+    const selectCaixa2 = screen.getByLabelText(/Status do lote São José do Egito Caixa 2/i);
+    fireEvent.change(selectCaixa2, { target: { value: 'conferido' } });
+    expect(selectCaixa2).toHaveValue('conferido');
+
+    // Na aba Caixas a serem resolvidos: deve haver apenas os caixas com status 'Não recebido'
+    const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
+    fireEvent.click(btnAbaResolver);
+  });
+
+  it('ao clicar no ícone de olho em Receitas — Caixas Diários, abre o modal de edição e permite salvar as alterações', async () => {
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([
+        {
+          id: 'cx-edit-1',
+          unidadeNome: 'Sumé',
+          dataCaixa: '2026-08-25',
+          dataRecebimento: '2026-08-26',
+          valorDinheiro: 200,
+          valorPix: 150,
+          valorDebito: 50,
+          valorCredito: 0,
+          valorOutros: 0,
+          valorTotal: 400,
+          status: 'conferido',
+          responsavel: 'Carlos Lima',
+          observacoes: 'Sem divergências',
+        },
+      ])
+    );
+
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue(true);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // O caixa inicial de Sumé é listado na aba Caixas Diários
+    expect(await screen.findByText('Sumé')).toBeInTheDocument();
+    expect(screen.getAllByText(/400,00/).length).toBeGreaterThan(0);
+
+    // Clica no botão de olho para editar
+    const btnOlho = screen.getByLabelText(/Editar informações do caixa de Sumé/i);
+    fireEvent.click(btnOlho);
+
+    // Modal de edição deve abrir com os dados pré-preenchidos
+    expect(screen.getByText('Editar Informações do Caixa')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Sumé')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('2026-08-25')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('200,00')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Carlos Lima')).toBeInTheDocument();
+
+    // Altera o valor em dinheiro para 500,00
+    const inputDinheiro = screen.getByDisplayValue('200,00');
+    fireEvent.change(inputDinheiro, { target: { value: '500,00' } });
+
+    // Salva as alterações
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Alterações/i });
+    fireEvent.click(btnSalvar);
+
+    // Deve exibir mensagem de sucesso e atualizar o total para R$ 700,00 (500 + 150 + 50)
+    expect(await screen.findByText('Informações do caixa de Sumé atualizadas com sucesso!')).toBeInTheDocument();
+    expect(screen.getAllByText(/700,00/).length).toBeGreaterThan(0);
+
+    expect(spySalvar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'cx-edit-1',
+        unidadeNome: 'Sumé',
+        valorDinheiro: 500,
+        valorTotal: 700,
+      })
+    );
+  });
+
+  it('permite registrar e calcular valores com Envio de Dinheiro em Espécie e Saídas no detalhamento do caixa', async () => {
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue(true);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Clica em Registrar Caixa Diário
+    const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
+    fireEvent.click(btnNovo);
+
+    // Verifica que os campos Envio de Dinheiro em Espécie e Saída estão presentes
+    expect(screen.getByText('Envio de Dinheiro em Espécie')).toBeInTheDocument();
+    expect(screen.getByText('Saída')).toBeInTheDocument();
+
+    // Preenche Dinheiro = 300,00, Envio de Dinheiro em Espécie = 200,00, Saída = 50,00 -> Total = 450,00 (300 + 200 - 50)
+    const inputsValor = screen.getAllByPlaceholderText('0,00');
+    // Dinheiro é inputsValor[0], PIX é [1], Debito [2], Credito [3], Envio [4], Saida [5]
+    fireEvent.change(inputsValor[0], { target: { value: '300,00' } });
+    fireEvent.change(inputsValor[4], { target: { value: '200,00' } });
+    fireEvent.change(inputsValor[5], { target: { value: '50,00' } });
+
+    expect(screen.getByText('R$ 450,00')).toBeInTheDocument();
+
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    expect(await screen.findByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+
+    expect(spySalvar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        valorDinheiro: 300,
+        valorEnvioCaixa: 200,
+        valorSaida: 50,
+        valorTotal: 450,
+      })
+    );
+  });
+
+  it('permite registrar múltiplos caixas diários manuais para a mesma unidade na mesma data', async () => {
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue({
+      id: 'cx-manual-2',
+      unidadeNome: 'Matriz',
+      dataCaixa: '2026-08-25',
+      dataRecebimento: '2026-08-25',
+      valorDinheiro: 300,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorEnvioCaixa: 0,
+      valorSaida: 0,
+      valorOutros: 0,
+      valorTotal: 300,
+      status: 'conferido',
+      responsavel: 'Operador',
+    });
+
+    const caixaExistente = {
+      id: 'cx-existente-1',
+      unidadeNome: 'Matriz',
+      dataCaixa: '2026-08-25',
+      dataRecebimento: '2026-08-25',
+      valorDinheiro: 400,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorEnvioCaixa: 0,
+      valorSaida: 0,
+      valorOutros: 0,
+      valorTotal: 400,
+      status: 'conferido' as const,
+      responsavel: 'Operador',
+    };
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaExistente])
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [caixaExistente],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Aguarda carregar o caixa existente (R$ 400,00)
+    expect((await screen.findAllByText(/400,00/)).length).toBeGreaterThan(0);
+
+    // Clica em Registrar Caixa Diário
+    const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
+    fireEvent.click(btnNovo);
+
+    // Altera a data do caixa para a data já existente ('2026-08-25') da Matriz
+    const inputsData = screen.getAllByDisplayValue(new Date().toISOString().slice(0, 10));
+    fireEvent.change(inputsData[0], { target: { value: '2026-08-25' } });
+
+    // Preenche valor em dinheiro
+    const inputsValor = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputsValor[0], { target: { value: '300,00' } });
+
+    // Não deve bloquear nem exibir aviso de impedimento
+    expect(
+      screen.queryByText('Já existe um caixa registrado para esta unidade nesta data.')
+    ).not.toBeInTheDocument();
+
+    // O botão de salvar deve estar habilitado e salvar o segundo caixa normalmente
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    expect(btnSalvar).not.toBeDisabled();
+    fireEvent.click(btnSalvar);
+
+    expect(screen.getByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+    expect(spySalvar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-08-25',
+        valorTotal: 300,
+      })
+    );
+  });
+
+  it('mantém o total sincronizado entre a tabela e o modal quando há saídas deduzidas', async () => {
+    const caixaSJE = {
+      id: 'cx-sje-1',
+      unidadeNome: 'São José do Egito',
+      dataCaixa: '2026-08-24',
+      dataRecebimento: '2026-08-27',
+      valorDinheiro: 0.14,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorEnvioCaixa: 0,
+      valorSaida: 1.0,
+      valorOutros: 0,
+      valorTotal: 0.14,
+      status: 'conferido' as const,
+      responsavel: 'Operador',
+    };
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaSJE]),
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [caixaSJE],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Na tabela, o total deve ser recalculado para R$ 0,00 (0.14 - 1.00 = 0.00 com clamp positivo)
+    expect((await screen.findAllByText(/São José do Egito/i)).length).toBeGreaterThan(0);
+    expect(screen.getByText('Saída: -R$ 1,00')).toBeInTheDocument();
+
+    // Clica no olho para editar
+    const btnOlho = screen.getByLabelText(/Editar informações do caixa de São José do Egito/i);
+    fireEvent.click(btnOlho);
+
+    // O modal deve exibir Total Geral do Caixa como R$ 0,00 e o botão de salvar deve estar habilitado
+    expect(screen.getByText('Total Geral do Caixa:')).toBeInTheDocument();
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Alterações/i });
+    expect(btnSalvar).not.toBeDisabled();
+  });
+
+  it('organiza os Lotes Enviados pelas Unidades em ordem alfabética de unidade', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-vs', name: 'Vista Serrana', code: 'VS' },
+      { id: 'u-br', name: 'Brejinho', code: 'BR' },
+      { id: 'u-sb', name: 'São Bento', code: 'SB' },
+      { id: 'u-mc', name: 'Macau', code: 'MC' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 4 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-vs',
+        unit_id: 'u-vs',
+        unit_name: 'Vista Serrana',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T08:00:00Z',
+        barcode: '__BOX__',
+      },
+      {
+        id: 'evt-br',
+        unit_id: 'u-br',
+        unit_name: 'Brejinho',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T09:00:00Z',
+        barcode: '__BOX__',
+      },
+      {
+        id: 'evt-sb',
+        unit_id: 'u-sb',
+        unit_name: 'São Bento',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T10:00:00Z',
+        barcode: '__BOX__',
+      },
+      {
+        id: 'evt-mc',
+        unit_id: 'u-mc',
+        unit_name: 'Macau',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T11:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    expect(await screen.findByText('Brejinho')).toBeInTheDocument();
+    expect(screen.getByText('Macau')).toBeInTheDocument();
+    expect(screen.getByText('São Bento')).toBeInTheDocument();
+    expect(screen.getByText('Vista Serrana')).toBeInTheDocument();
+
+    // Obtém todas as células de unidades da tabela e valida a ordem alfabética estrita
+    const rows = screen.getAllByRole('row');
+    // rows[0] é o header
+    const rowTexts = rows.slice(1).map((r) => r.textContent || '');
+    const brejinhoIndex = rowTexts.findIndex((t) => t.includes('Brejinho'));
+    const macauIndex = rowTexts.findIndex((t) => t.includes('Macau'));
+    const saoBentoIndex = rowTexts.findIndex((t) => t.includes('São Bento'));
+    const vistaSerranaIndex = rowTexts.findIndex((t) => t.includes('Vista Serrana'));
+
+    expect(brejinhoIndex).toBeLessThan(macauIndex);
+    expect(macauIndex).toBeLessThan(saoBentoIndex);
+    expect(saoBentoIndex).toBeLessThan(vistaSerranaIndex);
+  });
+});

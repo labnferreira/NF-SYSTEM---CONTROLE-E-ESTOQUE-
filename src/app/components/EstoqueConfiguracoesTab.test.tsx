@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import EstoqueConfiguracoesTab from './EstoqueConfiguracoesTab';
 
@@ -114,6 +114,81 @@ describe('EstoqueConfiguracoesTab', () => {
     expect(screen.getByText('2 itens vinculados')).toBeInTheDocument();
 
     // Grupo vazio: 0 itens vinculados
-    expect(screen.getByText('0 itens vinculados')).toBeInTheDocument();
+    expect(screen.getAllByText('0 itens vinculados').length).toBeGreaterThan(0);
+  });
+
+  it('exclui um grupo personalizado e persiste a remoção no backend', async () => {
+    window.confirm = vi.fn().mockReturnValue(true);
+
+    listarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:00:00Z',
+        classificacoes: ['Tubos'],
+        grupos: [
+          {
+            id: 'grupo-excluir',
+            nome: 'Grupo Para Deletar',
+            classificacao: 'Tubos',
+            estoqueMinimo: 10,
+          },
+          {
+            id: 'grupo-manter',
+            nome: 'Grupo Que Fica',
+            classificacao: 'Tubos',
+            estoqueMinimo: 5,
+          },
+        ],
+        itens: [],
+      },
+      permissions: {
+        canManageStock: true,
+      },
+    });
+
+    salvarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:05:00Z',
+        classificacoes: ['Tubos'],
+        grupos: [
+          {
+            id: 'grupo-manter',
+            nome: 'Grupo Que Fica',
+            classificacao: 'Tubos',
+            estoqueMinimo: 5,
+          },
+        ],
+        itens: [],
+      },
+      permissions: {
+        canManageStock: true,
+      },
+    });
+
+    render(
+      <EstoqueConfiguracoesTab
+        produtosBase={[]}
+        canManageStock={true}
+      />,
+    );
+
+    expect(await screen.findByText('Grupo Para Deletar')).toBeInTheDocument();
+    expect(screen.getByText('Grupo Que Fica')).toBeInTheDocument();
+
+    const grupoParaDeletarEl = screen.getByText('Grupo Para Deletar').closest('.rounded-2xl') as HTMLElement;
+    const deleteButton = within(grupoParaDeletarEl).getByRole('button', { name: 'Excluir' });
+    fireEvent.click(deleteButton);
+
+    await waitFor(() => {
+      expect(salvarConfiguracoesEstoqueMock).toHaveBeenCalledWith(
+        [],
+        [expect.objectContaining({ id: 'grupo-manter', nome: 'Grupo Que Fica' })],
+        expect.arrayContaining(['Tubos']),
+      );
+    });
+
+    expect(screen.queryByText('Grupo Para Deletar')).not.toBeInTheDocument();
+    expect(screen.getByText('Grupo Que Fica')).toBeInTheDocument();
   });
 });

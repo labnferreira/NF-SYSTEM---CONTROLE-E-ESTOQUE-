@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar, Loader2 } from 'lucide-react';
+import { AlertCircle, Building2, Calendar, FileText, Loader2, Package, Send, X } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AmostrasSampleBatchCreate,
@@ -79,6 +79,23 @@ const obterMetaTipoRegistro = (eventType: string) => {
   };
 };
 
+const isUnidadeMatch = (
+  evUnitId: string,
+  evUnitName: string,
+  targetUnitId: string,
+  targetUnit?: AmostrasUnit
+) => {
+  if (!targetUnitId) return false;
+  if (evUnitId && evUnitId === String(targetUnitId)) return true;
+  if (targetUnit) {
+    if (targetUnit.id && evUnitId === String(targetUnit.id)) return true;
+    if (targetUnit.code && evUnitId === String(targetUnit.code)) return true;
+    if (targetUnit.name && evUnitName && evUnitName.toLowerCase() === String(targetUnit.name).toLowerCase()) return true;
+    if (targetUnit.code && evUnitName && evUnitName.toLowerCase() === String(targetUnit.code).toLowerCase()) return true;
+  }
+  return false;
+};
+
 export default function Amostras() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -103,6 +120,72 @@ export default function Amostras() {
   const [inputRefDate, setInputRefDate] = useState<string>(isoToday());
   const [barcodesText, setBarcodesText] = useState('');
 
+  const podeEnviarMesmoDia = useMemo(() => {
+    const roleSessao = String(session?.role || '').toLowerCase();
+    if (roleSessao === 'gestor' || roleSessao === 'admin') return true;
+    if (user) {
+      const role = String(user.role || '').toLowerCase();
+      if (role === 'gestor' || role === 'admin') return true;
+      return Boolean(user.permissions?.canSendSameDayBox);
+    }
+    return Boolean((session as any)?.permissions?.canSendSameDayBox);
+  }, [session, user]);
+
+  const dataOntem = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }, []);
+
+  const dataMaximaPermitida = podeEnviarMesmoDia ? isoToday() : dataOntem;
+
+  useEffect(() => {
+    if (!podeEnviarMesmoDia) {
+      setInputRefDate((prev) => (prev >= isoToday() ? dataOntem : prev));
+    }
+  }, [podeEnviarMesmoDia, dataOntem]);
+
+  const datasCaixasJaEnviados = useMemo(() => {
+    if (!registerUnitId) return new Set<string>();
+    const targetUnit = units.find((u) => String(u.id) === String(registerUnitId) || u.code === registerUnitId);
+    const set = new Set<string>();
+
+    for (const e of events) {
+      if (e.event_type !== 'sent' || !e.box_status) continue;
+      const evUnitId = String(e.unit_id || '');
+      const evUnitName = String(e.unit_name || '');
+      if (!isUnidadeMatch(evUnitId, evUnitName, registerUnitId, targetUnit)) continue;
+
+      const tokens = String(e.box_status).split('|').map((t) => t.trim());
+      const refToken = tokens.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
+      if (refToken) {
+        const dates = refToken.split(':')[1].split(',').filter(Boolean);
+        for (const d of dates) {
+          if (d.trim()) set.add(d.trim());
+        }
+      } else if (e.send_date) {
+        set.add(String(e.send_date).trim());
+      }
+    }
+    return set;
+  }, [events, registerUnitId, units]);
+
+  useEffect(() => {
+    setBoxRefDates([]);
+  }, [registerUnitId]);
+
+  const temDataCaixaJaEnviada = useMemo(() => {
+    if (boxStatusEnvio !== 'sent') return false;
+    if (boxRefDates.length > 0) {
+      return boxRefDates.some((d) => datasCaixasJaEnviados.has(d));
+    }
+    if (boxQuantity === 1) {
+      const dt = inputRefDate || (podeEnviarMesmoDia ? isoToday() : dataOntem);
+      return datasCaixasJaEnviados.has(dt);
+    }
+    return false;
+  }, [boxStatusEnvio, boxRefDates, boxQuantity, inputRefDate, podeEnviarMesmoDia, dataOntem, datasCaixasJaEnviados]);
+
   const alterarQuantidadeCaixas = (novaQtdOuFn: number | ((prev: number) => number)) => {
     setBoxQuantity((prev) => {
       const proxima = typeof novaQtdOuFn === 'function' ? novaQtdOuFn(prev) : novaQtdOuFn;
@@ -115,8 +198,21 @@ export default function Amostras() {
   const adicionarDataRef = (dataStr: string) => {
     const d = String(dataStr || '').trim();
     if (!d) return;
+    if (d > isoToday()) {
+      setError(`A data ${formatarDataBr(d)} é futura. O envio de caixas é restrito à data de hoje para trás.`);
+      return;
+    }
+    if (!podeEnviarMesmoDia && d >= isoToday()) {
+      setError(`Você não possui permissão para enviar caixa referente ao mesmo dia (${formatarDataBr(d)}). Selecione apenas dias anteriores.`);
+      return;
+    }
+    if (datasCaixasJaEnviados.has(d)) {
+      setError(`O caixa referente à data ${formatarDataBr(d)} já foi enviado anteriormente em outro lote por esta unidade. Não é permitido enviar o mesmo caixa duas vezes.`);
+      return;
+    }
     if (boxRefDates.length >= boxQuantity) return;
     if (!boxRefDates.includes(d)) {
+      setError(null);
       setBoxRefDates((prev) => {
         if (prev.length >= boxQuantity) return prev;
         return [...prev, d].sort((a, b) => b.localeCompare(a));
@@ -140,7 +236,7 @@ export default function Amostras() {
     const me = await amostrasMe();
     const [unitsData, eventsData, sendDatesData] = await Promise.all([
       amostrasListUnits(),
-      amostrasListEvents({ end_date: isoToday() }),
+      amostrasListEvents(),
       amostrasListSendDates(),
     ]);
     setUser(me);
@@ -208,24 +304,131 @@ export default function Amostras() {
       .filter(Boolean);
   }, [barcodesText]);
 
-  const registerSamples = async () => {
-    if (!registerUnitId || parsedBarcodes.length === 0) return;
+  const jaEnviouLoteHoje = useMemo(() => {
+    if (!registerUnitId) return false;
+    const hoje = isoToday();
+    const targetUnit = units.find((u) => String(u.id) === String(registerUnitId) || u.code === registerUnitId);
+
+    return events.some((e) => {
+      if (e.event_type !== 'sent') return false;
+      const evUnitId = String(e.unit_id || '');
+      const evUnitName = String(e.unit_name || '');
+      if (!isUnidadeMatch(evUnitId, evUnitName, registerUnitId, targetUnit)) return false;
+
+      // Validação estrita pela data de envio registrada no lote (send_date)
+      const dataEnvioLote = String(e.send_date || '').trim();
+      return dataEnvioLote === hoje;
+    });
+  }, [events, registerUnitId, units]);
+
+  const [modalConfirmacaoAberto, setModalConfirmacaoAberto] = useState(false);
+
+  const nomeUnidadeSelecionada = useMemo(() => {
+    const u = units.find((item) => String(item.id) === String(registerUnitId) || item.code === registerUnitId);
+    return u?.name || 'Unidade selecionada';
+  }, [units, registerUnitId]);
+
+  const datasReferentesParaExibicao = useMemo(() => {
+    if (boxRefDates.length > 0) return boxRefDates;
+    if (boxQuantity === 1) {
+      const hoje = isoToday();
+      return [inputRefDate || (podeEnviarMesmoDia ? hoje : dataOntem)];
+    }
+    return [];
+  }, [boxRefDates, boxQuantity, inputRefDate, podeEnviarMesmoDia, dataOntem]);
+
+  const handleAbrirConfirmacao = () => {
+    if (!registerUnitId) return;
+    if (jaEnviouLoteHoje) {
+      setError('Esta unidade já enviou o lote referente ao dia de hoje. Não é permitido enviar mais de um lote por dia.');
+      return;
+    }
+    if (parsedBarcodes.length === 0 && !boxStatusEnvio) return;
+
+    setError(null);
+    const hoje = isoToday();
+    let datesFinal = [...boxRefDates];
+
+    if (boxStatusEnvio === 'sent') {
+      const qtd = Math.max(1, boxQuantity || 1);
+      if (qtd > 1 && datesFinal.length < qtd) {
+        setError(`Você selecionou ${qtd} caixas, mas informou apenas ${datesFinal.length} datas referentes. Selecione uma data diferente para cada caixa.`);
+        return;
+      }
+      if (qtd === 1 && datesFinal.length === 0) {
+        const dtPadrao = inputRefDate || (podeEnviarMesmoDia ? hoje : dataOntem);
+        datesFinal = [dtPadrao];
+      }
+
+      const setUnicas = new Set(datesFinal);
+      if (setUnicas.size !== datesFinal.length) {
+        setError('Não é permitido selecionar datas repetidas para caixas no mesmo lote.');
+        return;
+      }
+
+      for (const d of datesFinal) {
+        if (d > hoje) {
+          setError(`A data referente ${formatarDataBr(d)} é futura. O envio de caixas é restrito à data atual para trás.`);
+          return;
+        }
+        if (!podeEnviarMesmoDia && d >= hoje) {
+          setError(`Você não possui permissão para enviar caixa referente ao mesmo dia (${formatarDataBr(d)}). Selecione apenas dias anteriores.`);
+          return;
+        }
+        if (datasCaixasJaEnviados.has(d)) {
+          setError(`O caixa referente à data ${formatarDataBr(d)} já foi enviado anteriormente em outro lote por esta unidade.`);
+          return;
+        }
+      }
+    }
+
+    setModalConfirmacaoAberto(true);
+  };
+
+  const executarEnvioAmostras = async () => {
+    if (!registerUnitId) return;
+    if (jaEnviouLoteHoje) {
+      setError('Esta unidade já enviou o lote referente ao dia de hoje. Não é permitido enviar mais de um lote por dia.');
+      setModalConfirmacaoAberto(false);
+      return;
+    }
+    if (parsedBarcodes.length === 0 && !boxStatusEnvio) return;
+
     setRegistering(true);
     setError(null);
     try {
+      const hoje = isoToday();
+      let datesFinal = [...boxRefDates];
+
+      if (boxStatusEnvio === 'sent') {
+        const qtd = Math.max(1, boxQuantity || 1);
+        if (qtd === 1 && datesFinal.length === 0) {
+          const dtPadrao = inputRefDate || (podeEnviarMesmoDia ? hoje : dataOntem);
+          datesFinal = [dtPadrao];
+        }
+      }
+
       let statusCaixaPayload: string | null = null;
       if (boxStatusEnvio === 'sent') {
         const qtd = Math.max(1, boxQuantity || 1);
-        const refPart = boxRefDates.length > 0 ? `|ref:${boxRefDates.join(',')}` : '';
+        const refPart = datesFinal.length > 0 ? `|ref:${datesFinal.join(',')}` : '';
         statusCaixaPayload = `sent|boxes:${qtd}${refPart}`;
       } else if (boxStatusEnvio === 'not_sent') {
         statusCaixaPayload = 'not_sent';
       }
 
+      const barcodesToSend = parsedBarcodes.length > 0 ? parsedBarcodes : ['__BOX__'];
+      const now = new Date().toISOString();
+      const sendTime = now.slice(11, 16);
+      const batchId = `lote_${registerUnitId}_${isoToday()}`;
+
       const payload: AmostrasSampleBatchCreate = {
+        batch_id: batchId,
         unit_id: String(registerUnitId),
+        send_date: isoToday(),
+        send_time: sendTime,
         event_type: 'sent',
-        barcodes: parsedBarcodes,
+        barcodes: barcodesToSend,
         box_status: statusCaixaPayload,
       };
       await amostrasCreateBatch(payload);
@@ -234,6 +437,7 @@ export default function Amostras() {
       setBoxQuantity(1);
       setBoxRefDates([]);
       setInputRefDate(isoToday());
+      setModalConfirmacaoAberto(false);
       await refreshAll();
     } catch (e) {
       setError(String(e));
@@ -330,145 +534,194 @@ export default function Amostras() {
         </div>
       </div>
 
+      {/* Status de Envio da Caixa (Separado) */}
+      <div className="rounded-xl bg-white p-6 shadow-sm border border-zinc-200">
+        <div className="flex items-center gap-2.5 text-zinc-900 font-semibold text-base">
+          <Package className="h-5 w-5 text-indigo-600" />
+          <span>Status de envio da caixa</span>
+        </div>
+        <p className="mt-1 text-xs text-zinc-500">
+          Informe se a caixa/malote físico foi despachado pela unidade e configure a quantidade e dias referentes.
+        </p>
+
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-zinc-600">Unidade</label>
+            <select
+              value={registerUnitId}
+              onChange={(e) => setRegisterUnitId(e.target.value)}
+              disabled={!capacidades.podeSelecionarOutraUnidade}
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+            >
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+            {!capacidades.podeSelecionarOutraUnidade ? (
+              <p className="text-xs text-zinc-500">A unidade fica travada no perfil operacional vinculado ao usuário.</p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-zinc-600">Status de envio da caixa</label>
+            <select
+              value={boxStatusEnvio}
+              onChange={(e) => setBoxStatusEnvio(e.target.value as '' | 'sent' | 'not_sent')}
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+            >
+              <option value="">Selecione...</option>
+              <option value="sent">Caixa enviado</option>
+              <option value="not_sent">Caixa não enviado</option>
+            </select>
+          </div>
+        </div>
+
+        {boxStatusEnvio === 'sent' ? (
+          <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-4 transition-all animate-in fade-in duration-200">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-indigo-950">Detalhes do Envio</span>
+              <span className="text-[11px] font-medium text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">
+                {boxQuantity} {boxQuantity === 1 ? 'caixa' : 'caixas'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-zinc-700">Quantas caixas?</label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Diminuir quantidade de caixas"
+                    onClick={() => alterarQuantidadeCaixas((q) => Math.max(1, q - 1))}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-300 bg-white text-sm font-bold text-zinc-700 hover:bg-zinc-50 active:scale-95 transition cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    value={boxQuantity}
+                    onChange={(e) => alterarQuantidadeCaixas(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    className="h-9 w-24 rounded-lg border border-zinc-300 bg-white px-2 text-center text-sm font-semibold text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Aumentar quantidade de caixas"
+                    onClick={() => alterarQuantidadeCaixas((q) => q + 1)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-300 bg-white text-sm font-bold text-zinc-700 hover:bg-zinc-50 active:scale-95 transition cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="input-ref-date" className="text-xs font-medium text-zinc-700">De quais dias são referentes?</label>
+                  <span className="text-[11px] font-medium text-zinc-500">
+                    {boxRefDates.length}/{boxQuantity} selecionado(s)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="input-ref-date"
+                    type="date"
+                    value={inputRefDate}
+                    max={dataMaximaPermitida}
+                    onChange={(e) => {
+                      setInputRefDate(e.target.value);
+                      setError(null);
+                    }}
+                    disabled={boxRefDates.length >= boxQuantity}
+                    className="h-9 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-zinc-100 disabled:cursor-not-allowed"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => adicionarDataRef(inputRefDate)}
+                    disabled={
+                      boxRefDates.length >= boxQuantity ||
+                      !inputRefDate ||
+                      inputRefDate > dataMaximaPermitida ||
+                      datasCaixasJaEnviados.has(inputRefDate) ||
+                      boxRefDates.includes(inputRefDate)
+                    }
+                    className="h-9 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700 active:scale-95 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    + Adicionar
+                  </button>
+                </div>
+                {inputRefDate > isoToday() ? (
+                  <p className="text-[11px] font-semibold text-red-600">
+                    ⚠️ Não é permitido selecionar datas futuras ({formatarDataBr(inputRefDate)}). O envio é restrito à data de hoje para trás.
+                  </p>
+                ) : !podeEnviarMesmoDia && inputRefDate >= isoToday() ? (
+                  <p className="text-[11px] font-semibold text-amber-700">
+                    ⚠️ O seu usuário não possui permissão para enviar caixa referente ao mesmo dia ({formatarDataBr(inputRefDate)}). Selecione apenas dias anteriores.
+                  </p>
+                ) : datasCaixasJaEnviados.has(inputRefDate) ? (
+                  <p className="text-[11px] font-semibold text-amber-700">
+                    ⚠️ O caixa referente à data {formatarDataBr(inputRefDate)} já foi enviado em um lote anterior por esta unidade. Não é permitido enviar o mesmo caixa duas vezes.
+                  </p>
+                ) : null}
+                {!podeEnviarMesmoDia ? (
+                  <p className="text-[11px] font-medium text-zinc-500">
+                    🔒 Permissão do usuário: envio restrito a caixas de dias anteriores.
+                  </p>
+                ) : null}
+                {boxRefDates.length >= boxQuantity ? (
+                  <p className="text-[11px] font-medium text-amber-700">
+                    Limite de {boxQuantity} {boxQuantity === 1 ? 'dia' : 'dias'} atingido (conforme os {boxQuantity} {boxQuantity === 1 ? 'caixa enviado' : 'caixas enviados'}).
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1 pt-1">
+              <span className="text-[11px] font-medium text-zinc-500">
+                Dias selecionados ({boxRefDates.length}/{boxQuantity}):
+              </span>
+              {boxRefDates.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-indigo-200 bg-white/70 px-3 py-2 text-xs text-zinc-500 italic">
+                  Nenhum dia selecionado. Selecione uma data acima e clique em &quot;+ Adicionar&quot; (máx. {boxQuantity}).
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {boxRefDates.map((dataStr) => (
+                    <span
+                      key={dataStr}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-xs font-medium text-indigo-950 shadow-2xs"
+                    >
+                      <span>{formatarDataBr(dataStr)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removerDataRef(dataStr)}
+                        className="ml-0.5 text-zinc-400 hover:text-red-600 transition cursor-pointer"
+                        title="Remover data"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Registro de Amostras */}
       <div className="rounded-xl bg-white p-6 shadow-sm border border-zinc-200">
         <div className="text-sm font-semibold text-zinc-900 flex items-center gap-2">
           <span className="text-indigo-600 text-lg leading-none">+</span> Registro de amostras
         </div>
-        <div className="mt-4 grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6">
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Unidade</label>
-              <select
-                value={registerUnitId}
-                onChange={(e) => setRegisterUnitId(e.target.value)}
-                disabled={!capacidades.podeSelecionarOutraUnidade}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
-              >
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-              </select>
-              {!capacidades.podeSelecionarOutraUnidade ? (
-                <p className="text-xs text-zinc-500">A unidade fica travada no perfil operacional vinculado ao usuário.</p>
-              ) : null}
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Status de envio da caixa</label>
-              <select
-                value={boxStatusEnvio}
-                onChange={(e) => setBoxStatusEnvio(e.target.value as '' | 'sent' | 'not_sent')}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
-              >
-                <option value="">Selecione...</option>
-                <option value="sent">Caixa enviado</option>
-                <option value="not_sent">Caixa não enviado</option>
-              </select>
-            </div>
+        <p className="mt-1 text-xs text-zinc-500">
+          Escaneie ou digite os códigos de barras das amostras coletadas para envio à matriz.
+        </p>
 
-            {boxStatusEnvio === 'sent' ? (
-              <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 space-y-3 transition-all animate-in fade-in duration-200">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-indigo-950">Detalhes do Envio</span>
-                  <span className="text-[11px] font-medium text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full">
-                    {boxQuantity} {boxQuantity === 1 ? 'caixa' : 'caixas'}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-zinc-700">Quantas caixas?</label>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-label="Diminuir quantidade de caixas"
-                      onClick={() => alterarQuantidadeCaixas((q) => Math.max(1, q - 1))}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-300 bg-white text-sm font-bold text-zinc-700 hover:bg-zinc-50 active:scale-95 transition"
-                    >
-                      -
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      value={boxQuantity}
-                      onChange={(e) => alterarQuantidadeCaixas(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className="h-8 w-20 rounded-lg border border-zinc-300 bg-white px-2 text-center text-sm font-semibold text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Aumentar quantidade de caixas"
-                      onClick={() => alterarQuantidadeCaixas((q) => q + 1)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-300 bg-white text-sm font-bold text-zinc-700 hover:bg-zinc-50 active:scale-95 transition"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-zinc-700">De quais dias são referentes?</label>
-                    <span className="text-[11px] font-medium text-zinc-500">
-                      {boxRefDates.length}/{boxQuantity} selecionado(s)
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="date"
-                      value={inputRefDate}
-                      onChange={(e) => setInputRefDate(e.target.value)}
-                      disabled={boxRefDates.length >= boxQuantity}
-                      className="h-8 flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-zinc-100 disabled:cursor-not-allowed"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => adicionarDataRef(inputRefDate)}
-                      disabled={boxRefDates.length >= boxQuantity || !inputRefDate || boxRefDates.includes(inputRefDate)}
-                      className="h-8 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700 active:scale-95 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      + Adicionar
-                    </button>
-                  </div>
-                  {boxRefDates.length >= boxQuantity ? (
-                    <p className="text-[11px] font-medium text-amber-700">
-                      Limite de {boxQuantity} {boxQuantity === 1 ? 'dia' : 'dias'} atingido (conforme as {boxQuantity} {boxQuantity === 1 ? 'caixa enviada' : 'caixas enviadas'}).
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="space-y-1 pt-1">
-                  <span className="text-[11px] font-medium text-zinc-500">
-                    Dias selecionados ({boxRefDates.length}/{boxQuantity}):
-                  </span>
-                  {boxRefDates.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-indigo-200 bg-white/70 px-3 py-2 text-xs text-zinc-500 italic">
-                      Nenhum dia selecionado. Selecione uma data acima e clique em &quot;+ Adicionar&quot; (máx. {boxQuantity}).
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {boxRefDates.map((dataStr) => (
-                        <span
-                          key={dataStr}
-                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-xs font-medium text-indigo-950 shadow-2xs"
-                        >
-                          <span>{formatarDataBr(dataStr)}</span>
-                          <button
-                            type="button"
-                            onClick={() => removerDataRef(dataStr)}
-                            className="ml-0.5 text-zinc-400 hover:text-red-600 transition cursor-pointer"
-                            title="Remover data"
-                          >
-                            &times;
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : null}
-          </div>
-          <div className="space-y-2">
+        <div className="mt-4 space-y-3">
+          <div className="space-y-1">
             <label className="text-xs font-medium text-zinc-600">Códigos de barras</label>
             <textarea
               value={barcodesText}
@@ -476,18 +729,28 @@ export default function Amostras() {
               placeholder="Escaneie ou digite os códigos aqui..."
               className="w-full min-h-[140px] rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
             />
-            <div className="flex items-center justify-between pt-2">
-              <div className="text-xs text-zinc-500">{parsedBarcodes.length} código(s) informado(s)</div>
-              <button
-                type="button"
-                onClick={registerSamples}
-                disabled={registering || !registerUnitId || parsedBarcodes.length === 0}
-                className="min-w-[220px] flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-xs"
-              >
-                {registering ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                Registrar Envios
-              </button>
+          </div>
+
+          {jaEnviouLoteHoje ? (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-800 flex items-center gap-2">
+              <span>⚠️ Esta unidade já enviou o lote do dia de hoje. Não é permitido enviar mais de um lote por dia.</span>
             </div>
+          ) : null}
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+            <div className="text-xs text-zinc-500">
+              {parsedBarcodes.length} código(s) informado(s)
+              {boxStatusEnvio ? ` · Status da caixa: ${boxStatusEnvio === 'sent' ? `Enviado (${boxQuantity} cx)` : 'Não enviado'}` : ''}
+            </div>
+            <button
+              type="button"
+              onClick={handleAbrirConfirmacao}
+              disabled={registering || !registerUnitId || jaEnviouLoteHoje || temDataCaixaJaEnviada || (parsedBarcodes.length === 0 && !boxStatusEnvio)}
+              className="w-full sm:w-auto min-w-[220px] flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-xs cursor-pointer"
+            >
+              {registering ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Registrar Envios
+            </button>
           </div>
         </div>
       </div>
@@ -537,6 +800,172 @@ export default function Amostras() {
           </table>
         </div>
       </div>
+
+      {/* Modal de Confirmação de Registro de Envios */}
+      {modalConfirmacaoAberto ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-modal-confirmacao"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
+        >
+          <div className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-zinc-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Cabeçalho */}
+            <div className="flex items-center justify-between px-6 py-5 border-b border-zinc-100 bg-gradient-to-r from-indigo-50/60 via-white to-white">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-100/80 text-indigo-700">
+                  <Send className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="titulo-modal-confirmacao" className="text-base font-bold text-zinc-900">
+                    Confirmar Registro de Envios
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Revise os dados da remessa antes de confirmar o envio à Matriz
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoAberto(false)}
+                disabled={registering}
+                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Corpo do Modal */}
+            <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+              {/* Unidade e Data */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
+                  <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block">
+                    Unidade de Origem
+                  </span>
+                  <div className="flex items-center gap-2 mt-1.5 font-bold text-zinc-900 text-sm">
+                    <Building2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span className="truncate">{nomeUnidadeSelecionada}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
+                  <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block">
+                    Data do Envio
+                  </span>
+                  <div className="flex items-center gap-2 mt-1.5 font-bold text-zinc-900 text-sm">
+                    <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>{formatarDataBr(isoToday())}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Status do Malote / Caixas */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-600 flex items-center gap-1.5">
+                    <Package className="w-4 h-4 text-indigo-600" />
+                    Status da Caixa / Malote Físico
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                      boxStatusEnvio === 'sent'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : boxStatusEnvio === 'not_sent'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                        : 'bg-zinc-100 text-zinc-700'
+                    }`}
+                  >
+                    {boxStatusEnvio === 'sent'
+                      ? `Enviado (${boxQuantity} ${boxQuantity > 1 ? 'caixas' : 'caixa'})`
+                      : boxStatusEnvio === 'not_sent'
+                      ? 'Não enviado'
+                      : 'Não informado'}
+                  </span>
+                </div>
+
+                {boxStatusEnvio === 'sent' && datasReferentesParaExibicao.length > 0 ? (
+                  <div className="pt-2 border-t border-zinc-200/80">
+                    <span className="text-[11px] font-medium text-zinc-500 block mb-1.5">
+                      Dias referentes das caixas:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {datasReferentesParaExibicao.map((dt, idx) => (
+                        <span
+                          key={`${dt}-${idx}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold"
+                        >
+                          <Calendar className="w-3 h-3 text-indigo-500" />
+                          Caixa {idx + 1}: {formatarDataBr(dt)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Amostras / Códigos de Barras */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-600 flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-indigo-600" />
+                    Amostras Registradas
+                  </span>
+                  <span className="text-xs font-bold text-zinc-900 bg-white px-2.5 py-0.5 rounded-lg border border-zinc-200">
+                    {parsedBarcodes.length} {parsedBarcodes.length === 1 ? 'código' : 'códigos'}
+                  </span>
+                </div>
+
+                {parsedBarcodes.length > 0 ? (
+                  <div className="max-h-28 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-2.5 flex flex-wrap gap-1.5">
+                    {parsedBarcodes.map((code, i) => (
+                      <span
+                        key={`${code}-${i}`}
+                        className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-xs font-mono border border-zinc-200"
+                      >
+                        {code}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500 italic">
+                    Nenhum código de barras escaneado (será registrado apenas o envio da caixa física).
+                  </p>
+                )}
+              </div>
+
+              {/* Aviso de Confirmação */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  Após confirmar, este lote será transmitido para o módulo de <strong>Conferência da Matriz</strong> e <strong>Receitas Financeiras</strong>. Não será possível enviar outro lote para esta unidade hoje.
+                </span>
+              </div>
+            </div>
+
+            {/* Rodapé com Ações */}
+            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-zinc-100 bg-zinc-50">
+              <button
+                type="button"
+                onClick={() => setModalConfirmacaoAberto(false)}
+                disabled={registering}
+                className="px-4 py-2 rounded-xl border border-zinc-300 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer disabled:opacity-50"
+              >
+                Voltar e Editar
+              </button>
+              <button
+                type="button"
+                onClick={executarEnvioAmostras}
+                disabled={registering}
+                className="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 shadow-sm transition cursor-pointer disabled:opacity-60 flex items-center gap-2"
+              >
+                {registering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                Confirmar e Registrar Envio
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AmostrasShell>
   );
 }

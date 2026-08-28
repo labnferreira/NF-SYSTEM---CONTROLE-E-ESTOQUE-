@@ -21,7 +21,9 @@ import Equipe from './pages/app/Equipe';
 import Relatorios from './pages/app/Relatorios';
 import Amostras from './pages/app/Amostras';
 import AmostrasHistorico from './pages/app/AmostrasHistorico';
+import FinanceiroHome from './pages/app/FinanceiroHome';
 import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
+import FinanceiroReceita from './pages/app/FinanceiroReceita';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
 import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
@@ -142,10 +144,42 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        path: 'financeiro/entrada',
+        path: 'financeiro',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroHome />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/despesas',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroEntrada />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receitas',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/receita" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/entrada',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/despesas" replace />
           </RequireRole>
         ),
       },

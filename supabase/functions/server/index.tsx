@@ -180,6 +180,7 @@ const normalizeRights = (value: any) => {
 };
 const normalizePermissions = (value: any) => ({
   manageStock: Boolean(value?.manageStock),
+  canSendSameDayBox: Boolean(value?.canSendSameDayBox),
   rights: normalizeRights(value?.rights),
 });
 const RIGHTS_KEYS = [
@@ -1870,11 +1871,17 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
     const rights = normalizeRights(body?.rights);
     const manageStock = Boolean(body?.manageStock || rights?.estoque?.write);
+    const canSendSameDayBox = body?.canSendSameDayBox !== undefined ? Boolean(body?.canSendSameDayBox) : undefined;
 
     const atualizado = {
       ...usuario,
       organizationalLevel: organizationalLevel || undefined,
-      permissions: { ...normalizePermissions(usuario?.permissions), manageStock, rights },
+      permissions: {
+        ...normalizePermissions(usuario?.permissions),
+        manageStock,
+        ...(canSendSameDayBox !== undefined ? { canSendSameDayBox } : {}),
+        rights,
+      },
       updatedAt: new Date().toISOString(),
     };
 
@@ -2606,6 +2613,7 @@ app.get("/server/amostras/me", async (c) => {
       role: String(usuario?.role || actor?.role || "gestor"),
       active: true,
       unit_id: unidade?.id ? String(unidade.id) : null,
+      permissions: normalizePermissions(usuario?.permissions),
     });
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
@@ -2682,9 +2690,8 @@ app.get("/server/amostras/samples/send-dates", async (c) => {
     const events = await listAmostrasEvents(store);
     const map = new Map<string, number>();
     for (const e of events) {
-      if (String(e?.event_type || "") !== "sent") continue;
       if (actorUnitId && String(e?.unit_id || "") !== actorUnitId) continue;
-      const d = String(e?.send_date || "").trim();
+      const d = String(e?.send_date || "").trim() || (e?.event_timestamp ? String(e.event_timestamp).slice(0, 10) : "");
       if (!d) continue;
       map.set(d, (map.get(d) || 0) + 1);
     }
@@ -2758,23 +2765,35 @@ app.get("/server/amostras/samples/discrepancies", async (c) => {
     for (const e of events) {
       if (!inRange(e)) continue;
       const u = String(e?.unit_id || "").trim();
-      if (actorUnitId && u !== actorUnitId) continue;
-      if (unitId && u !== unitId) continue;
-      const barcode = String(e?.barcode || "").trim();
-      if (!barcode || !u) continue;
-      const key = `${u}::${barcode}`;
-      const cur = map.get(key) || { barcode, unit_id: u, sent_count: 0, received_count: 0 };
-      if (String(e?.event_type || "") === "sent") cur.sent_count += 1;
-      if (String(e?.event_type || "") === "received") cur.received_count += 1;
-      map.set(key, cur);
+    const unit_id = c.req.query("unit_id");
+    const prefix = "amostras:event:";
+    const items = await store.list({ prefix });
+    const counts = new Map<string, { sent: number; received: number }>();
+    for (const item of items) {
+      if (!item.value) continue;
+      const event = item.value;
+      if (unit_id && event.unit_id !== unit_id) continue;
+      if (event.barcode === "__BOX__") continue;
+      const key = `${event.unit_id || "unidade"}_${event.barcode}`;
+      const cur = counts.get(key) || { sent: 0, received: 0 };
+      if (event.event_type === "sent") cur.sent += 1;
+      if (event.event_type === "received") cur.received += 1;
+      counts.set(key, cur);
     }
-
-    const out = Array.from(map.values())
-      .map((v) => ({ ...v, pending: v.sent_count - v.received_count }))
-      .filter((v) => v.pending !== 0)
-      .sort((a, b) => (a.unit_id === b.unit_id ? a.barcode.localeCompare(b.barcode) : a.unit_id.localeCompare(b.unit_id)));
-
-    return c.json(out);
+    const discrepancies = [];
+    for (const [key, cur] of counts.entries()) {
+      if (cur.sent > cur.received) {
+        const [uId, barcode] = key.split("_");
+        discrepancies.push({
+          unit_id: uId,
+          barcode,
+          sent_count: cur.sent,
+          received_count: cur.received,
+          pending: cur.sent - cur.received,
+        });
+      }
+    }
+    return c.json(discrepancies);
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
   }
@@ -2786,34 +2805,113 @@ app.post("/server/amostras/samples/batch", async (c) => {
   if (!auth.ok) return deny(c, auth.reason);
   try {
     const store = await getTenantKvForActor(actor);
-    const body = await c.req.json();
+    const body = await c.req.json().catch(() => ({}));
+    const event_type = String(body?.event_type || "").trim();
+    const now = new Date().toISOString();
+    const send_date = String(body?.send_date || "").trim() || now.slice(0, 10);
+    const send_time = String(body?.send_time || "").trim() || now.slice(11, 16);
     const { email: actorEmail, actorUser, unidade } = await getAmostrasActorContext(actor, store);
     const unit_id = actor?.role === "unidade" && unidade?.id
       ? String(unidade.id)
       : String(body?.unit_id || "").trim();
-    const event_type = String(body?.event_type || "").trim();
-    const send_date = String(body?.send_date || "").trim() || isoDate();
-    const barcodes = Array.isArray(body?.barcodes) ? body.barcodes.map((b: any) => String(b || "").trim()).filter(Boolean) : [];
+    const barcodes = Array.isArray(body?.barcodes)
+      ? body.barcodes.map((b: any) => String(b || "").trim()).filter(Boolean)
+      : [];
+    const box_status = body?.box_status !== undefined && body?.box_status !== null ? String(body.box_status) : null;
     if (!unit_id) return c.json({ error: "unit_id obrigatório." }, 400);
     if (event_type !== "sent" && event_type !== "received") return c.json({ error: "event_type inválido." }, 400);
     if (barcodes.length === 0) return c.json({ error: "barcodes deve ser um array não vazio." }, 400);
 
+    const todayDate = now.slice(0, 10);
+    if (send_date > todayDate) {
+      return c.json({ error: "Não é permitido registrar envio de caixas ou amostras com data futura." }, 400);
+    }
+
     const unidades = await listUnidades(store);
-    const unidadeRegistro = unidades.find((u: any) => String(u?.id || "") === unit_id) || null;
+    const unidadeRegistro = unidades.find((u: any) => String(u?.id || "") === unit_id || String(u?.slug || "") === unit_id || String(u?.codigo || "") === unit_id) || null;
     const unit_name = unidadeRegistro ? String(unidadeRegistro?.nome || "") : null;
 
+    const isUnidadeMatch = (evUnitId: any, evUnitName: any) => {
+      const uIdStr = String(unit_id).toLowerCase().trim();
+      const evUIdStr = String(evUnitId || "").toLowerCase().trim();
+      const evUNameStr = String(evUnitName || "").toLowerCase().trim();
+      if (evUIdStr && evUIdStr === uIdStr) return true;
+      if (unidadeRegistro) {
+        if (unidadeRegistro.id && evUIdStr === String(unidadeRegistro.id).toLowerCase()) return true;
+        if (unidadeRegistro.slug && evUIdStr === String(unidadeRegistro.slug).toLowerCase()) return true;
+        if (unidadeRegistro.codigo && evUIdStr === String(unidadeRegistro.codigo).toLowerCase()) return true;
+        if (unidadeRegistro.nome && evUNameStr && evUNameStr === String(unidadeRegistro.nome).toLowerCase()) return true;
+      }
+      return false;
+    };
+    
+    const isGestorOuAdmin = actor?.role === "gestor" || actor?.role === "admin";
+    const podeMesmoDia = isGestorOuAdmin || Boolean(actorUser?.permissions?.canSendSameDayBox);
+    if (!podeMesmoDia && event_type === "sent" && box_status && box_status.includes("ref:")) {
+      const refMatch = box_status.match(/ref:([^|]+)/);
+      if (refMatch && refMatch[1]) {
+        const refDates = refMatch[1].split(",");
+        for (const rd of refDates) {
+          if (rd.trim() && rd.trim() >= todayDate) {
+            return c.json({ error: "O seu usuário não possui permissão para enviar caixa referente ao mesmo dia. Selecione apenas dias anteriores." }, 403);
+          }
+        }
+      }
+    }
+
+    if (event_type === "sent") {
+      const existingEvents = await listAmostrasEvents(store);
+      const jaEnviou = existingEvents.some((ev: any) => {
+        if (!ev || ev.event_type !== "sent") return false;
+        if (!isUnidadeMatch(ev.unit_id, ev.unit_name)) return false;
+        const evSendDate = String(ev.send_date || "").trim();
+        return evSendDate === send_date;
+      });
+      if (jaEnviou) {
+        return c.json({ error: "Esta unidade já enviou o lote desta data. Não é permitido enviar mais de um lote por dia." }, 400);
+      }
+
+      if (box_status && box_status.includes("ref:")) {
+        const refMatch = box_status.match(/ref:([^|]+)/);
+        if (refMatch && refMatch[1]) {
+          const refDates = refMatch[1].split(",").map((d) => d.trim()).filter(Boolean);
+          const uniqueRefDates = new Set(refDates);
+          if (uniqueRefDates.size !== refDates.length) {
+            return c.json({ error: "Não é permitido enviar caixas com datas repetidas no mesmo lote." }, 400);
+          }
+
+          for (const ev of existingEvents) {
+            if (!ev || ev.event_type !== "sent" || !ev.box_status) continue;
+            if (!isUnidadeMatch(ev.unit_id, ev.unit_name)) continue;
+
+            const evRefMatch = String(ev.box_status).match(/ref:([^|]+)/);
+            if (evRefMatch && evRefMatch[1]) {
+              const evRefDates = evRefMatch[1].split(",").map((d) => d.trim()).filter(Boolean);
+              for (const rd of refDates) {
+                if (evRefDates.includes(rd)) {
+                  return c.json({ error: `O caixa referente à data ${rd} já foi enviado anteriormente por esta unidade.` }, 400);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const batch_id = String(body?.batch_id || `lote_${unit_id}_${send_date}`);
     const user_name = actorUser?.nome ? String(actorUser.nome) : String(actor?.name || actorEmail);
 
-    const now = new Date().toISOString();
     const out = [];
     for (const barcode of barcodes) {
       const id = crypto.randomUUID();
       const event = {
         id,
+        batch_id,
         unit_id,
         barcode,
         event_type,
         send_date,
+        send_time,
         event_timestamp: now,
         user_id: actorEmail || null,
         unit_name,
@@ -3709,6 +3807,187 @@ app.post("/server/financeiro/ingest/image", async (c) => {
   }
 });
 
+// ==================== FINANCEIRO: CAIXAS DIÁRIOS & EXCLUSÕES ====================
+const financeiroCaixaDiarioKey = (id: string) => `financeiro:caixa_diario:${id}`;
+const financeiroCaixasExcluidosKey = () => `financeiro:caixas_excluidos`;
+
+app.get("/server/financeiro/caixas-diarios", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const entries = await store.getByPrefix("financeiro:caixa_diario:");
+    const itemsRaw = entries
+      .map((e: any) => {
+        try {
+          return typeof e === "string" ? JSON.parse(e) : e;
+        } catch {
+          return e;
+        }
+      })
+      .filter(Boolean);
+
+    const vistos = new Map<string, any>();
+    for (const item of itemsRaw) {
+      if (item && item.id) {
+        vistos.set(item.id, item);
+      }
+    }
+
+    const items = Array.from(vistos.values()).sort((a: any, b: any) =>
+      String(b.dataCaixa || b.created_at || "").localeCompare(String(a.dataCaixa || a.created_at || ""))
+    );
+
+    const excluidosRaw = await store.get(financeiroCaixasExcluidosKey());
+    const excluidos = Array.isArray(excluidosRaw) ? excluidosRaw : [];
+
+    return c.json({ items, excluidos });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.post("/server/financeiro/caixas-diarios", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json();
+    const now = new Date().toISOString();
+    const unidadeNome = String(body.unidadeNome || "Matriz").trim();
+    const dataCaixa = String(body.dataCaixa || now.slice(0, 10)).trim();
+
+    const id = String(body.id || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+
+    let parsedExisting: any = null;
+    const existingRaw = await store.get(financeiroCaixaDiarioKey(id));
+    if (existingRaw) {
+      try {
+        parsedExisting = typeof existingRaw === "string" ? JSON.parse(existingRaw) : existingRaw;
+      } catch {}
+    }
+
+    const payload = {
+      id,
+      unidadeNome,
+      unidadeSlug: body.unidadeSlug ? String(body.unidadeSlug).trim() : parsedExisting?.unidadeSlug,
+      dataCaixa,
+      dataRecebimento: String(body.dataRecebimento || now.slice(0, 10)).trim(),
+      valorDinheiro: Number(body.valorDinheiro) || 0,
+      valorPix: Number(body.valorPix) || 0,
+      valorDebito: Number(body.valorDebito) || 0,
+      valorCredito: Number(body.valorCredito) || 0,
+      valorEnvioCaixa: Number(body.valorEnvioCaixa) || 0,
+      valorSaida: Number(body.valorSaida) || 0,
+      valorOutros: Number(body.valorOutros) || 0,
+      valorTotal: Number(body.valorTotal) || 0,
+      status: body.status === "pendente" || body.status === "divergente" ? body.status : "conferido",
+      responsavel: String(body.responsavel || "Operador").trim(),
+      observacoes: body.observacoes ? String(body.observacoes).trim() : undefined,
+      origemPendenteId: body.origemPendenteId ? String(body.origemPendenteId).trim() : parsedExisting?.origemPendenteId,
+      created_at: parsedExisting?.created_at || body.created_at || now,
+      updated_at: now,
+    };
+
+    await store.set(financeiroCaixaDiarioKey(id), payload);
+    return c.json(payload, 201);
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.delete("/server/financeiro/caixas-diarios/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "delete"))) return deny(c, "financeiro_delete_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const id = String(c.req.param("id"));
+    if (!id) return c.json({ error: "ID inválido." }, 400);
+
+    const qUnidadeNome = String(c.req.query("unidadeNome") || "").trim();
+    const qDataCaixa = String(c.req.query("dataCaixa") || "").trim();
+
+    const existing = await store.get(financeiroCaixaDiarioKey(id));
+    await store.del(financeiroCaixaDiarioKey(id));
+
+    const finalUnidadeNome = existing?.unidadeNome || qUnidadeNome;
+    const finalDataCaixa = existing?.dataCaixa || qDataCaixa;
+
+    const excluidosRaw = await store.get(financeiroCaixasExcluidosKey());
+    const excluidos = Array.isArray(excluidosRaw) ? excluidosRaw : [];
+
+    if (finalUnidadeNome && finalDataCaixa) {
+      const itemExclusao = {
+        id,
+        unidadeNome: finalUnidadeNome,
+        dataCaixa: finalDataCaixa,
+        deletedAt: new Date().toISOString(),
+      };
+      if (
+        !excluidos.some(
+          (e: any) =>
+            e.id === id ||
+            (String(e.unidadeNome || "").toLowerCase() === finalUnidadeNome.toLowerCase() &&
+              String(e.dataCaixa || "") === finalDataCaixa)
+        )
+      ) {
+        excluidos.push(itemExclusao);
+        await store.set(financeiroCaixasExcluidosKey(), excluidos);
+      }
+    }
+
+    return c.json({ deleted: true, id, excluidos });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.post("/server/financeiro/caixas-excluidos", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "delete"))) return deny(c, "financeiro_delete_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const excluidosRaw = await store.get(financeiroCaixasExcluidosKey());
+    const excluidos = Array.isArray(excluidosRaw) ? excluidosRaw : [];
+
+    const rawList = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : [body]);
+    const now = new Date().toISOString();
+
+    for (const raw of rawList) {
+      if (!raw) continue;
+      const id = String(raw.id || `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+      const unidadeNome = String(raw.unidadeNome || "").trim();
+      const dataCaixa = String(raw.dataCaixa || "").trim();
+      if (unidadeNome && dataCaixa) {
+        if (
+          !excluidos.some(
+            (e: any) =>
+              e.id === id ||
+              (String(e.unidadeNome || "").toLowerCase() === unidadeNome.toLowerCase() &&
+                String(e.dataCaixa || "") === dataCaixa)
+          )
+        ) {
+          excluidos.push({ id, unidadeNome, dataCaixa, deletedAt: now });
+        }
+      }
+    }
+
+    await store.set(financeiroCaixasExcluidosKey(), excluidos);
+    return c.json({ excluidos });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
 app.get("/server/unidades", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   if (!actor) return deny(c, "missing_principal");
@@ -3900,20 +4179,18 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
     const nome = String(body?.nome || "").trim();
     const email = normalizeEmail(String(body?.email || ""));
     const senha = String(body?.senha || "");
-    const role = String(body?.role || "unidade").trim() || "unidade";
+    const initialRole = String(body?.role || "unidade").trim() || "unidade";
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
+    const isNivelUnidade = /t[eé]cnico\s+de\s+(an[aá]lises\s+cl[ií]nicas|unidade)|aux\.\s*(de\s+)?laborat[oó]rio/i.test(organizationalLevel);
+    const role = isNivelUnidade ? "unidade" : initialRole;
     if (nome.length < 2 || nome.length > 100) return c.json({ error: "Nome inválido." }, 400);
     if (!isValidEmail(email)) return c.json({ error: "Informe um e-mail válido." }, 400);
     if (!isStrongPassword(senha)) return c.json({ error: "Senha fora do padrão exigido." }, 400);
     if (!["gestor", "tecnico", "recepcao", "auditoria", "unidade"].includes(role)) {
       return c.json({ error: "Perfil inválido." }, 400);
     }
-    if (
-      isMatriz &&
-      organizationalLevel &&
-      /t[eé]cnico\s+de\s+an[aá]lises\s+cl[ií]nicas|aux\.\s*de\s+laborat[oó]rio/i.test(organizationalLevel)
-    ) {
-      return c.json({ error: "Este perfil precisa estar vinculado a uma unidade." }, 400);
+    if (isMatriz && isNivelUnidade) {
+      return c.json({ error: "Este perfil precisa estar vinculado a uma unidade (não a Matriz)." }, 400);
     }
 
     const actorUser = actor?.email ? await hubKv.get(emailKey(String(actor.email))) : null;

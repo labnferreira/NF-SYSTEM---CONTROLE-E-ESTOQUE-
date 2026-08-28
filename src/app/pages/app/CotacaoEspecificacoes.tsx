@@ -190,6 +190,38 @@ export default function CotacaoEspecificacoes() {
     return gruposDosAlertas.filter((grupo) => !grupoIdsNoSubgrupo.has(grupo.id));
   }, [gruposDosAlertas, subgrupoModal]);
 
+  const [modalTermoPesquisa, setModalTermoPesquisa] = useState('');
+  const [modalFiltroCategoria, setModalFiltroCategoria] = useState('Todas');
+
+  const categoriasModal = useMemo(() => {
+    const unicos = new Set<string>();
+    for (const g of gruposDosAlertas) {
+      if (g.categoria) unicos.add(g.categoria.trim());
+      if (g.classificacao) unicos.add(g.classificacao.trim());
+      if (Array.isArray(g.categorias)) {
+        g.categorias.forEach((c) => c && unicos.add(c.trim()));
+      }
+    }
+    return Array.from(unicos).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [gruposDosAlertas]);
+
+  const gruposDisponiveisFiltradosModal = useMemo(() => {
+    const termo = (modalTermoPesquisa || '').toLowerCase().trim();
+    return gruposDisponiveisNoModal.filter((grupo) => {
+      if (modalFiltroCategoria !== 'Todas') {
+        const matchCat =
+          grupo.categoria === modalFiltroCategoria ||
+          grupo.classificacao === modalFiltroCategoria ||
+          (Array.isArray(grupo.categorias) && grupo.categorias.includes(modalFiltroCategoria));
+        if (!matchCat) return false;
+      }
+      if (!termo) return true;
+      const nome = (grupo.nome || '').toLowerCase();
+      const desc = (grupo.descricao || '').toLowerCase();
+      return nome.includes(termo) || desc.includes(termo);
+    });
+  }, [gruposDisponiveisNoModal, modalTermoPesquisa, modalFiltroCategoria]);
+
   const salvarSubgrupos = async (next: CotacaoSubgrupo[]) => {
     try {
       setSalvandoSubgrupos(true);
@@ -246,12 +278,16 @@ export default function CotacaoEspecificacoes() {
   const abrirModalAdicionarItens = async (subgrupoId: string) => {
     setSubgrupoModalId(subgrupoId);
     setGrupoIdsSelecionadosModal([]);
+    setModalTermoPesquisa('');
+    setModalFiltroCategoria('Todas');
     await carregarGruposDosAlertas();
   };
 
   const fecharModalAdicionarItens = () => {
     setSubgrupoModalId(null);
     setGrupoIdsSelecionadosModal([]);
+    setModalTermoPesquisa('');
+    setModalFiltroCategoria('Todas');
     setErroGruposModal(null);
   };
 
@@ -543,29 +579,96 @@ export default function CotacaoEspecificacoes() {
               Não há novos grupos disponíveis para este subgrupo no momento.
             </div>
           ) : (
-            <div className="max-h-[420px] overflow-y-auto rounded-xl border border-[#E5E8F0]">
-              <div className="divide-y divide-[#F1F3F9]">
-                {gruposDisponiveisNoModal.map((grupo) => {
-                  const checked = grupoIdsSelecionadosModal.includes(grupo.id);
-                  return (
-                    <label
-                      key={grupo.id}
-                      className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition ${
-                        checked ? 'bg-[#F5F8FF]' : 'bg-white hover:bg-[#FAFBFF]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-gray-900">{grupo.nome}</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleGrupoModal(grupo.id)}
-                        className="h-4 w-4 rounded border-[#C7D2FE] text-[#4169E1] focus:ring-[#4169E1]/30"
-                      />
-                    </label>
-                  );
-                })}
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={modalTermoPesquisa}
+                  onChange={(e) => setModalTermoPesquisa(e.target.value)}
+                  placeholder="Pesquisar por nome ou descrição..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#E5E8F0] bg-[#F8FAFC] outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1]"
+                />
+                <select
+                  value={modalFiltroCategoria}
+                  onChange={(e) => setModalFiltroCategoria(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#E5E8F0] bg-[#F8FAFC] outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] cursor-pointer"
+                >
+                  <option value="Todas">Todas as Categorias ({gruposDisponiveisNoModal.length})</option>
+                  {categoriasModal.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-gray-500 px-1">
+                <span>{gruposDisponiveisFiltradosModal.length} de {gruposDisponiveisNoModal.length} itens disponíveis</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = gruposDisponiveisFiltradosModal.map((g) => g.id);
+                      setGrupoIdsSelecionadosModal((curr) => Array.from(new Set([...curr, ...ids])));
+                    }}
+                    className="text-[#4169E1] font-medium hover:underline cursor-pointer"
+                  >
+                    Selecionar todos
+                  </button>
+                  <span>•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = new Set(gruposDisponiveisFiltradosModal.map((g) => g.id));
+                      setGrupoIdsSelecionadosModal((curr) => curr.filter((id) => !ids.has(id)));
+                    }}
+                    className="text-gray-500 hover:text-gray-700 cursor-pointer"
+                  >
+                    Desmarcar
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-[360px] overflow-y-auto rounded-xl border border-[#E5E8F0]">
+                {gruposDisponiveisFiltradosModal.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-gray-500">
+                    Nenhum item corresponde à pesquisa ou categoria selecionada.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#F1F3F9]">
+                    {gruposDisponiveisFiltradosModal.map((grupo) => {
+                      const checked = grupoIdsSelecionadosModal.includes(grupo.id);
+                      return (
+                        <label
+                          key={grupo.id}
+                          className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition ${
+                            checked ? 'bg-[#F5F8FF]' : 'bg-white hover:bg-[#FAFBFF]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-gray-900">{grupo.nome}</p>
+                              {(grupo.categoria || grupo.classificacao) && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-[#EEF2FF] text-[#3558C8] border border-[#C7D2FE]">
+                                  {grupo.categoria || grupo.classificacao}
+                                </span>
+                              )}
+                            </div>
+                            {grupo.descricao && (
+                              <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{grupo.descricao}</p>
+                            )}
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleGrupoModal(grupo.id)}
+                            className="h-4 w-4 rounded border-[#C7D2FE] text-[#4169E1] focus:ring-[#4169E1]/30"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

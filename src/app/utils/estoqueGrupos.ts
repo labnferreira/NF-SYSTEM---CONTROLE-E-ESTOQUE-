@@ -72,6 +72,9 @@ export type EstoqueGrupoResumo = {
   id: string;
   nome: string;
   descricao?: string;
+  classificacao?: string;
+  categoria?: string;
+  categorias?: string[];
   estoqueMinimo: number;
   totalAtual: number;
   unidade: string;
@@ -89,11 +92,28 @@ export const calcularResumoGrupos = (
 
   const lookup = buildItemLookup(itens);
   const grouped = new Map<string, { total: number; unidade: string; itensRelacionados: number }>();
+  const groupCategoriasMap = new Map<string, Set<string>>();
+
+  for (const item of itens || []) {
+    if (item.grupoId) {
+      const set = groupCategoriasMap.get(item.grupoId) || new Set<string>();
+      if (item.categoria) set.add(item.categoria.trim());
+      if (item.classificacao) set.add(item.classificacao.trim());
+      groupCategoriasMap.set(item.grupoId, set);
+    }
+  }
 
   for (const produto of produtos || []) {
     const item = resolveItem(produto, lookup);
     const grupoId = item?.grupoId || String(produto.grupoId || produto.nfeDetails?.grupoId || '').trim();
     if (!grupoId) continue;
+
+    const set = groupCategoriasMap.get(grupoId) || new Set<string>();
+    if ((produto as any)?.categoria) set.add(String((produto as any).categoria).trim());
+    if (produto.classificacao) set.add(produto.classificacao.trim());
+    if (item?.categoria) set.add(item.categoria.trim());
+    if (item?.classificacao) set.add(item.classificacao.trim());
+    groupCategoriasMap.set(grupoId, set);
 
     const total = getProdutoTotal(produto, item);
     const unidadeBase = item?.unidadesPorConteudo || (produto as any)?.unidadesPorConteudo || produto.nfeDetails?.unidadesPorConteudo;
@@ -117,10 +137,18 @@ export const calcularResumoGrupos = (
     else if (current.total <= grupo.estoqueMinimo) status = 'baixo';
     else if (current.total <= nearThreshold) status = 'proximo';
 
+    const catSet = groupCategoriasMap.get(grupo.id) || new Set<string>();
+    if (grupo.classificacao) catSet.add(grupo.classificacao.trim());
+    const categorias = Array.from(catSet).filter(Boolean);
+    const categoriaPrincipal = categorias[0] || grupo.classificacao || 'Geral';
+
     return {
       id: grupo.id,
       nome: grupo.nome,
       descricao: grupo.descricao,
+      classificacao: grupo.classificacao,
+      categoria: categoriaPrincipal,
+      categorias,
       estoqueMinimo: grupo.estoqueMinimo,
       totalAtual: current.total,
       unidade: current.unidade || 'UN',

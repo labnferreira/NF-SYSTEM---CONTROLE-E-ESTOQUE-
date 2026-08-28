@@ -37,13 +37,17 @@ export type EstoqueConfiguracao = {
   classificacoes: string[];
 };
 
-const withMergedGrupos = (configuracao: EstoqueConfiguracao | null) =>
-  configuracao
-    ? {
-        ...configuracao,
-        grupos: mergeGruposPadrao(configuracao.grupos || []),
-      }
-    : null;
+const withMergedGrupos = (configuracao: EstoqueConfiguracao | null) => {
+  if (!configuracao) return null;
+  // Apenas se a configuração for nova e nunca foi salva inicializamos os grupos padrão
+  if (!configuracao.updatedAt && (!configuracao.grupos || configuracao.grupos.length === 0)) {
+    return {
+      ...configuracao,
+      grupos: mergeGruposPadrao([]),
+    };
+  }
+  return configuracao;
+};
 
 export const listarConfiguracoesEstoque = async () => {
   const { data } = await fetchSupabaseJson<any>('/estoque-configuracoes', undefined, { retries: 2 });

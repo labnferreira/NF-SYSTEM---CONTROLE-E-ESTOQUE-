@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Package, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Boxes, CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Minus, Package, Pencil, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AlertDialog,
@@ -119,7 +119,7 @@ const obterMetaStatusCaixa = (
   extra?: { boxesCount?: number; refDates?: string[] },
 ) => {
   if (tipo === 'envio' && token === 'sent') {
-    const qtd = extra?.boxesCount && extra.boxesCount > 1 ? `${extra.boxesCount} caixas enviadas` : 'Caixa enviada';
+    const qtd = extra?.boxesCount && extra.boxesCount > 1 ? `${extra.boxesCount} caixas enviados` : 'Caixa enviado';
     const ref = extra?.refDates && extra.refDates.length > 0 ? ` (Ref: ${extra.refDates.map(formatarDataBr).join(', ')})` : '';
     return {
       label: `${qtd}${ref}`,
@@ -129,21 +129,21 @@ const obterMetaStatusCaixa = (
 
   if (tipo === 'envio' && token === 'not_sent') {
     return {
-      label: 'Caixa não enviada',
+      label: 'Caixa não enviado',
       className: 'border-zinc-200 bg-zinc-100 text-zinc-700',
     };
   }
 
   if (tipo === 'recebimento' && token === 'received') {
     return {
-      label: 'Recebida',
+      label: 'Recebido',
       className: 'border-indigo-200 bg-indigo-50 text-indigo-700',
     };
   }
 
   if (tipo === 'recebimento' && token === 'not_received') {
     return {
-      label: 'Não recebida',
+      label: 'Não recebido',
       className: 'border-amber-200 bg-amber-50 text-amber-700',
     };
   }
@@ -252,7 +252,7 @@ export default function AmostrasHistorico() {
   const [samplePendingDelete, setSamplePendingDelete] = useState<ExclusaoAmostraPendente | null>(null);
   const [modalCaixaAberto, setModalCaixaAberto] = useState(false);
   const [unidadesComModalVisto, setUnidadesComModalVisto] = useState<Record<string, boolean>>({});
-  const [caixasCheckState, setCaixasCheckState] = useState<Record<number, boolean>>({});
+  const [quantidadeCaixasRecebidas, setQuantidadeCaixasRecebidas] = useState<number>(1);
   const [submittingCaixaRecebimento, setSubmittingCaixaRecebimento] = useState(false);
 
   useEffect(() => {
@@ -317,8 +317,9 @@ export default function AmostrasHistorico() {
   const unidadesComStatus = useMemo<UnidadeComStatus[]>(() => {
     return units.map((unit) => {
       const unitEvents = events.filter((e) => String(e.unit_id || '') === String(unit.id));
-      const sentEvents = unitEvents.filter((e) => e.event_type === 'sent');
-      const receivedEvents = unitEvents.filter((e) => e.event_type === 'received');
+      const sampleEvents = unitEvents.filter((e) => e.barcode !== '__BOX__');
+      const sentEvents = sampleEvents.filter((e) => e.event_type === 'sent');
+      const receivedEvents = sampleEvents.filter((e) => e.event_type === 'received');
       const sentCount = sentEvents.length;
       const receivedCount = receivedEvents.length;
 
@@ -402,14 +403,13 @@ export default function AmostrasHistorico() {
         barcode: string;
         sentCount: number;
         receivedCount: number;
-        responsavelPadrao: string;
         responsavelRecebimento: string;
       }
     >();
 
     for (const event of conferenceEvents) {
       const barcode = String(event.barcode || '').trim();
-      if (!barcode) continue;
+      if (!barcode || barcode === '__BOX__') continue;
 
       const unitId = String(event.unit_id || selectedUnitId || '').trim();
       const key = `${unitId}::${barcode}`;
@@ -419,16 +419,15 @@ export default function AmostrasHistorico() {
         barcode,
         sentCount: 0,
         receivedCount: 0,
-        responsavelPadrao: '',
         responsavelRecebimento: '',
       };
 
       if (event.event_type === 'sent') current.sentCount += 1;
-      if (event.event_type === 'received') current.receivedCount += 1;
-
-      if (event.user_name) current.responsavelPadrao = String(event.user_name);
-      if (event.event_type === 'received' && event.user_name) {
-        current.responsavelRecebimento = String(event.user_name);
+      if (event.event_type === 'received') {
+        current.receivedCount += 1;
+        if (event.user_name) {
+          current.responsavelRecebimento = String(event.user_name);
+        }
       }
 
       map.set(key, current);
@@ -440,13 +439,20 @@ export default function AmostrasHistorico() {
         const status: LinhaConferencia['status'] =
           item.sentCount === item.receivedCount ? 'confirmed' : item.sentCount > item.receivedCount ? 'pending' : 'extra';
 
+        // O responsável só é adicionado após a conferência de códigos recebidos,
+        // sendo colocado como responsável quem recebeu o código/amostra
+        const responsavel =
+          item.receivedCount > 0 && item.responsavelRecebimento
+            ? item.responsavelRecebimento
+            : '-';
+
         return {
           unitId: item.unitId,
           unitName: item.unitName,
           barcode: item.barcode,
           sentCount: item.sentCount,
           receivedCount: item.receivedCount,
-          responsavel: item.responsavelRecebimento || item.responsavelPadrao || '-',
+          responsavel,
           status,
           diferenca,
         };
@@ -471,15 +477,75 @@ export default function AmostrasHistorico() {
     [linhasConferencia],
   );
 
+  const eventosOrdenados = useMemo(
+    () =>
+      [...conferenceEvents].sort((a, b) =>
+        String(b.event_timestamp || '').localeCompare(String(a.event_timestamp || ''))
+      ),
+    [conferenceEvents]
+  );
+
+  const eventoEnvio = useMemo(
+    () => eventosOrdenados.find((event) => event.event_type === 'sent' && String(event.box_status || '').trim()),
+    [eventosOrdenados]
+  );
+
   const eventoComStatusCaixa = useMemo(
-    () => conferenceEvents.find((event) => String(event.box_status || '').trim()),
-    [conferenceEvents],
+    () => eventoEnvio || eventosOrdenados.find((event) => String(event.box_status || '').trim()),
+    [eventoEnvio, eventosOrdenados]
   );
 
   const statusCaixa = useMemo(
     () => parseStatusCaixa(eventoComStatusCaixa?.box_status),
-    [eventoComStatusCaixa],
+    [eventoComStatusCaixa]
   );
+
+  const totalCaixasEnviadas = useMemo(
+    () => Math.max(statusCaixa.boxesCount || 1, statusCaixa.refDates?.length || 1, 1),
+    [statusCaixa]
+  );
+
+  const ultimoEventoConferencia = useMemo(
+    () => eventosOrdenados.find((event) => event.event_type === 'received' && String(event.box_status || '').trim()),
+    [eventosOrdenados]
+  );
+
+  const statusConferencia = useMemo(
+    () => parseStatusCaixa(ultimoEventoConferencia?.box_status),
+    [ultimoEventoConferencia]
+  );
+
+  const houveConferencia = Boolean(ultimoEventoConferencia);
+  const totalRecebidas = statusConferencia.recebimento === 'received'
+    ? (statusConferencia.boxesCount || totalCaixasEnviadas)
+    : 0;
+
+  const metaRecebimento = useMemo(() => {
+    if (houveConferencia) {
+      if (statusConferencia.recebimento === 'received') {
+        const qtd = statusConferencia.boxesCount || totalCaixasEnviadas;
+        return {
+          label:
+            qtd >= totalCaixasEnviadas
+              ? totalCaixasEnviadas > 1
+                ? `${totalCaixasEnviadas} caixas recebidos ✓`
+                : 'Caixa recebido ✓'
+              : `${qtd} de ${totalCaixasEnviadas} recebido(s) ✓`,
+          className: 'border-emerald-300 bg-emerald-50 text-emerald-800 font-bold',
+        };
+      }
+      if (statusConferencia.recebimento === 'not_received') {
+        return {
+          label: totalCaixasEnviadas > 1 ? `${totalCaixasEnviadas} caixas não recebidos ✕` : 'Caixa não recebido ✕',
+          className: 'border-rose-300 bg-rose-50 text-rose-800 font-bold',
+        };
+      }
+    }
+    return {
+      label: 'Pendente de conferência',
+      className: 'border-amber-300 bg-amber-50 text-amber-800 font-medium',
+    };
+  }, [houveConferencia, statusConferencia, totalCaixasEnviadas]);
 
   const codigosRecebidos = useMemo(() => normalizarCodigos(receivedCodesText), [receivedCodesText]);
   const contextoObservacao = `${conferenceDate || isoToday()}::${selectedUnitId || 'todas'}`;
@@ -495,61 +561,123 @@ export default function AmostrasHistorico() {
     const unidadeAtual = unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId));
     const chaveContexto = `${conferenceDate || isoToday()}::${selectedUnitId}`;
 
-    if (unidadeAtual?.status === 'pendente' && !unidadesComModalVisto[chaveContexto]) {
-      const total = statusCaixa.boxesCount || 1;
-      const checks: Record<number, boolean> = {};
-      for (let i = 0; i < total; i++) {
-        checks[i] = true;
-      }
-      setCaixasCheckState(checks);
+    // Não reabre o modal automaticamente se a unidade já teve conferência
+    if (
+      unidadeAtual?.status === 'pendente' &&
+      !houveConferencia &&
+      !unidadesComModalVisto[chaveContexto]
+    ) {
+      setQuantidadeCaixasRecebidas(totalCaixasEnviadas);
       setModalCaixaAberto(true);
       setUnidadesComModalVisto((prev) => ({ ...prev, [chaveContexto]: true }));
     }
-  }, [selectedUnitId, unidadesComStatus, statusCaixa.boxesCount, conferenceDate, user, unidadesComModalVisto]);
+  }, [
+    selectedUnitId,
+    unidadesComStatus,
+    conferenceDate,
+    user,
+    unidadesComModalVisto,
+    houveConferencia,
+    totalCaixasEnviadas,
+  ]);
 
   const abrirModalConferenciaCaixas = () => {
-    const total = statusCaixa.boxesCount || 1;
-    const checks: Record<number, boolean> = {};
-    for (let i = 0; i < total; i++) {
-      checks[i] = true;
-    }
-    setCaixasCheckState(checks);
+    const qtdInicial = statusConferencia.recebimento === 'received' && statusConferencia.boxesCount
+      ? Math.min(totalCaixasEnviadas, statusConferencia.boxesCount)
+      : totalCaixasEnviadas;
+    setQuantidadeCaixasRecebidas(qtdInicial);
     setModalCaixaAberto(true);
   };
 
   const confirmarRecebimentoCaixas = async () => {
     if (!selectedUnitId) return;
-    const totalCaixas = statusCaixa.boxesCount || 1;
-    const caixasRecebidasIndices = Object.entries(caixasCheckState)
-      .filter(([, checked]) => Boolean(checked))
-      .map(([idx]) => parseInt(idx, 10));
-    const totalRecebidas = caixasRecebidasIndices.length;
-
-    if (totalRecebidas === 0) {
-      setError('Selecione ao menos uma caixa para confirmar o recebimento ou cancele.');
-      return;
-    }
+    const qtd = Math.max(0, Math.min(totalCaixasEnviadas, quantidadeCaixasRecebidas));
+    const datasRefOriginais = eventoComStatusCaixa
+      ? parseStatusCaixa(eventoComStatusCaixa.box_status).refDates
+      : [];
+    const refSuffix = datasRefOriginais.length > 0 ? `|ref:${datasRefOriginais.join(',')}` : '';
 
     setSubmittingCaixaRecebimento(true);
     setError(null);
     try {
-      const statusRecebido = totalRecebidas === totalCaixas 
-        ? 'sent|received' 
-        : `sent|partial_received:${totalRecebidas}/${totalCaixas}`;
+      if (qtd > 0) {
+        const statusRecebido = `sent|received|boxes:${qtd}${refSuffix}`;
+        await amostrasCreateBatch({
+          unit_id: selectedUnitId,
+          send_date: conferenceDate || isoToday(),
+          event_type: 'received',
+          barcodes: ['__BOX__'],
+          box_status: statusRecebido,
+        });
 
-      const barcodesPendentes = linhasConferencia
-        .filter((l) => l.status === 'pending' || l.sentCount > l.receivedCount)
-        .map((l) => l.barcode);
+        const textoObs = `Confirmação de recebimento: ${qtd} caixa(s) recebido(s) no lote (total declarado pela unidade: ${totalCaixasEnviadas}).`;
+        const itemObs: ObservacaoSessao = {
+          id: crypto.randomUUID(),
+          texto: textoObs,
+          autor: user?.full_name || user?.username || 'Matriz',
+          criadoEm: new Date().toISOString(),
+        };
+        setObservationsByContext((prev) => ({
+          ...prev,
+          [contextoObservacao]: [itemObs, ...(prev[contextoObservacao] || [])],
+        }));
+
+        setFeedback(`Recebimento de ${qtd} caixa(s) confirmado com sucesso!`);
+      } else {
+        const statusNaoRecebido = `sent|not_received|boxes:${totalCaixasEnviadas}${refSuffix}`;
+        await amostrasCreateBatch({
+          unit_id: selectedUnitId,
+          send_date: conferenceDate || isoToday(),
+          event_type: 'received',
+          barcodes: ['__BOX__'],
+          box_status: statusNaoRecebido,
+        });
+
+        const textoObs = `Aviso de não recebimento: Lote com ${totalCaixasEnviadas} caixa(s) da unidade ${selectedUnit?.name || ''} marcado como NÃO RECEBIDO.`;
+        const itemObs: ObservacaoSessao = {
+          id: crypto.randomUUID(),
+          texto: textoObs,
+          autor: user?.full_name || user?.username || 'Matriz',
+          criadoEm: new Date().toISOString(),
+        };
+        setObservationsByContext((prev) => ({
+          ...prev,
+          [contextoObservacao]: [itemObs, ...(prev[contextoObservacao] || [])],
+        }));
+
+        setFeedback(`Lote marcado como não recebido.`);
+      }
+
+      setModalCaixaAberto(false);
+      await carregar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível confirmar o recebimento dos caixas.');
+    } finally {
+      setSubmittingCaixaRecebimento(false);
+    }
+  };
+
+  const marcarCaixasNaoRecebidas = async () => {
+    if (!selectedUnitId) return;
+    const datasRefOriginais = eventoComStatusCaixa
+      ? parseStatusCaixa(eventoComStatusCaixa.box_status).refDates
+      : [];
+    const refSuffix = datasRefOriginais.length > 0 ? `|ref:${datasRefOriginais.join(',')}` : '';
+
+    setSubmittingCaixaRecebimento(true);
+    setError(null);
+    try {
+      const statusNaoRecebido = `sent|not_received|boxes:${totalCaixasEnviadas}${refSuffix}`;
 
       await amostrasCreateBatch({
         unit_id: selectedUnitId,
         send_date: conferenceDate || isoToday(),
         event_type: 'received',
-        barcodes: barcodesPendentes,
-        box_status: statusRecebido,
+        barcodes: ['__BOX__'],
+        box_status: statusNaoRecebido,
       });
 
-      const textoObs = `Confirmação de recebimento: ${totalRecebidas} de ${totalCaixas} caixa(s) recebida(s) pela matriz.`;
+      const textoObs = `Aviso de não recebimento: Lote com ${totalCaixasEnviadas} caixa(s) da unidade ${selectedUnit?.name || ''} marcado como NÃO RECEBIDO.`;
       const itemObs: ObservacaoSessao = {
         id: crypto.randomUUID(),
         texto: textoObs,
@@ -561,11 +689,11 @@ export default function AmostrasHistorico() {
         [contextoObservacao]: [itemObs, ...(prev[contextoObservacao] || [])],
       }));
 
-      setFeedback(`Recebimento de ${totalRecebidas} caixa(s) da unidade ${selectedUnit?.name || ''} confirmado com sucesso!`);
+      setFeedback(`Lote da unidade ${selectedUnit?.name || ''} marcado como não recebido.`);
       setModalCaixaAberto(false);
       await carregar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível confirmar o recebimento das caixas.');
+      setError(e instanceof Error ? e.message : 'Não foi possível registrar o não recebimento dos caixas.');
     } finally {
       setSubmittingCaixaRecebimento(false);
     }
@@ -653,18 +781,18 @@ export default function AmostrasHistorico() {
 
   const capacidades = resolverCapacidadesAmostras(session, user);
   const metaEnvio = obterMetaStatusCaixa(statusCaixa.envio, 'envio', {
-    boxesCount: statusCaixa.boxesCount,
+    boxesCount: totalCaixasEnviadas,
     refDates: statusCaixa.refDates,
   });
-  const metaRecebimento = obterMetaStatusCaixa(statusCaixa.recebimento, 'recebimento');
+
   const tituloStatusCaixa =
     statusCaixa.envio === 'not_sent'
-      ? 'Caixa não enviada'
+      ? 'Caixa não enviado'
       : statusCaixa.envio === 'sent'
-        ? statusCaixa.boxesCount > 1
-          ? `${statusCaixa.boxesCount} caixas enviadas`
-          : 'Caixa enviada'
-        : 'Status da caixa';
+        ? totalCaixasEnviadas > 1
+          ? `${totalCaixasEnviadas} caixas enviados`
+          : 'Caixa enviado'
+        : 'Status do caixa';
 
   return (
     <AmostrasShell title="Histórico de Envios" user={user}>
@@ -737,7 +865,7 @@ export default function AmostrasHistorico() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-gray-900">{tituloStatusCaixa}</p>
               <p className="mt-1 text-xs text-gray-500">
-                A leitura abaixo respeita a separação atual entre envio da caixa e fluxo de recebimento.
+                A leitura abaixo respeita a separação atual entre envio do caixa e fluxo de recebimento.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${metaEnvio.className}`}>
@@ -751,13 +879,21 @@ export default function AmostrasHistorico() {
                     type="button"
                     onClick={abrirModalConferenciaCaixas}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer shadow-2xs ${
-                      statusCaixa.recebimento === 'received'
+                      totalRecebidas === totalCaixasEnviadas && totalCaixasEnviadas > 0 && houveConferencia
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : totalRecebidas > 0
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
                         : 'border-amber-300 bg-amber-500 text-white hover:bg-amber-600'
                     }`}
                   >
                     <Package className="h-3.5 w-3.5" />
-                    {statusCaixa.recebimento === 'received' ? 'Revisar Caixas Recebidas' : 'Confirmar Recebimento de Caixas'}
+                    {totalRecebidas === totalCaixasEnviadas && totalCaixasEnviadas > 0 && houveConferencia
+                      ? 'Caixas Confirmados (Revisar)'
+                      : totalRecebidas > 0
+                      ? 'Revisar Caixas Recebidos'
+                      : houveConferencia
+                      ? 'Revisar Recebimento de Caixas'
+                      : 'Confirmar Recebimento de Caixas'}
                   </button>
                 ) : null}
               </div>
@@ -889,8 +1025,33 @@ export default function AmostrasHistorico() {
             <tbody>
               {linhasConferencia.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-sm text-gray-500">
-                    Nenhum registro encontrado para a data e unidade selecionadas.
+                  <td colSpan={7} className="px-6 py-10 text-center">
+                    {statusCaixa.envio === 'sent' || (unidadeSelecionadaComStatus && unidadeSelecionadaComStatus.caixaEnviada) ? (
+                      <div className="flex flex-col items-center justify-center space-y-2 max-w-md mx-auto">
+                        <div className="p-3 rounded-2xl bg-indigo-50 text-[#635BFF]">
+                          <Package className="w-6 h-6" />
+                        </div>
+                        <p className="font-bold text-gray-900 text-sm">
+                          Envio de Caixa(s) Físico(s) ({totalCaixasEnviadas} {totalCaixasEnviadas > 1 ? 'caixas' : 'caixa'})
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          Esta unidade registrou o envio de {totalCaixasEnviadas} {totalCaixasEnviadas > 1 ? 'caixas' : 'caixa'}
+                          {statusCaixa.refDates && statusCaixa.refDates.length > 0 ? (
+                            <>
+                              {' '}referente(s) ao dia{' '}
+                              <strong className="text-gray-700">
+                                {statusCaixa.refDates.map(formatarDataBr).join(', ')}
+                              </strong>
+                            </>
+                          ) : null}{' '}
+                          sem amostras biológicas com código de barras.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-500">
+                        Nenhum registro de amostra encontrado para a data e unidade selecionadas.
+                      </p>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -915,11 +1076,9 @@ export default function AmostrasHistorico() {
                             <button
                               type="button"
                               onClick={() => adicionarCodigoAoRascunho(linha.barcode)}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#C7D2FE] bg-white text-[#4F46E5] transition hover:bg-[#EEF2FF]"
-                              title="Adicionar código ao recebimento"
-                              aria-label={`Adicionar código ${linha.barcode} ao recebimento`}
+                              className="rounded-lg border border-[#D1D5DB] bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 transition hover:border-[#6366F1] hover:text-[#4F46E5] active:scale-95 cursor-pointer"
                             >
-                              <Pencil className="h-4 w-4" />
+                              + Recebido
                             </button>
                           ) : null}
                           <button
@@ -1013,7 +1172,7 @@ export default function AmostrasHistorico() {
                 void confirmarExclusaoAmostra();
               }}
               disabled={deletingSample}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-red-600 text-white hover:bg-red-700"
             >
               {deletingSample ? 'Excluindo...' : 'Confirmar exclusão'}
             </AlertDialogAction>
@@ -1033,96 +1192,122 @@ export default function AmostrasHistorico() {
                   Confirmação de Recebimento de Caixas
                 </DialogTitle>
                 <DialogDescription className="text-xs text-indigo-100 mt-0.5">
-                  Unidade: <span className="font-semibold text-white">{selectedUnit?.name || 'Unidade'}</span> · Data: {formatarDataBr(conferenceDate || isoToday())}
+                  Unidade: <span className="font-semibold text-white">{selectedUnit?.name || 'Unidade'}</span> · Lote do dia: {formatarDataBr(conferenceDate || isoToday())}
                 </DialogDescription>
               </div>
             </div>
           </div>
 
-          <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold text-zinc-700">
-                {statusCaixa.boxesCount > 1
-                  ? `Esta unidade enviou ${statusCaixa.boxesCount} caixas. Verifique cada uma:`
-                  : 'Esta unidade enviou 1 caixa. Confirme o recebimento:'}
+          <div className="p-6 space-y-5 max-h-[65vh] overflow-y-auto">
+            {/* Resumo do envio do lote */}
+            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-indigo-900">Resumo do Lote Enviado</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                  <Boxes className="h-3.5 w-3.5" />
+                  {totalCaixasEnviadas} {totalCaixasEnviadas > 1 ? 'caixas declaradas' : 'caixa declarada'}
+                </span>
               </div>
-              {statusCaixa.boxesCount > 1 ? (
+              <p className="text-xs text-indigo-700">
+                A unidade informou o envio de <strong>{totalCaixasEnviadas} {totalCaixasEnviadas > 1 ? 'caixas' : 'caixa'}</strong> para este lote.
+              </p>
+            </div>
+
+            {/* Controle de Quantidade Recebida */}
+            <div className="space-y-3">
+              <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider">
+                Quantidade de Caixas Recebidas pela Matriz
+              </label>
+
+              <div className="flex items-center justify-center gap-3 bg-zinc-50 border border-zinc-200 rounded-2xl p-4">
                 <button
                   type="button"
-                  onClick={() => {
-                    const todos = Object.values(caixasCheckState).every(Boolean);
-                    const novo: Record<number, boolean> = {};
-                    for (let i = 0; i < (statusCaixa.boxesCount || 1); i++) {
-                      novo[i] = !todos;
-                    }
-                    setCaixasCheckState(novo);
-                  }}
-                  className="text-xs font-medium text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+                  onClick={() => setQuantidadeCaixasRecebidas((prev) => Math.max(0, prev - 1))}
+                  disabled={quantidadeCaixasRecebidas <= 0}
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-300 bg-white text-xl font-bold text-zinc-700 hover:bg-zinc-100 active:scale-95 transition cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
+                  aria-label="Diminuir quantidade de caixas"
                 >
-                  {Object.values(caixasCheckState).every(Boolean) ? 'Desmarcar todas' : 'Marcar todas'}
+                  <Minus className="h-5 w-5" />
                 </button>
-              ) : null}
+
+                <div className="flex flex-col items-center">
+                  <input
+                    type="number"
+                    min="0"
+                    max={totalCaixasEnviadas}
+                    value={quantidadeCaixasRecebidas}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      const safeVal = Number.isNaN(val) ? 0 : Math.max(0, Math.min(totalCaixasEnviadas, val));
+                      setQuantidadeCaixasRecebidas(safeVal);
+                    }}
+                    className="w-24 text-center text-3xl font-extrabold text-indigo-700 bg-white border border-indigo-200 rounded-xl py-2 outline-none focus:ring-2 focus:ring-indigo-400"
+                  />
+                  <span className="text-[11px] font-semibold text-zinc-500 mt-1">
+                    {quantidadeCaixasRecebidas === 1 ? 'caixa recebido' : 'caixas recebidos'}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setQuantidadeCaixasRecebidas((prev) => Math.min(totalCaixasEnviadas, prev + 1))}
+                  disabled={quantidadeCaixasRecebidas >= totalCaixasEnviadas}
+                  className="flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-300 bg-white text-xl font-bold text-zinc-700 hover:bg-zinc-100 active:scale-95 transition cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
+                  aria-label="Aumentar quantidade de caixas"
+                >
+                  <Plus className="h-5 w-5" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-zinc-500 text-center">
+                A quantidade recebida é limitada ao total informado no envio (máx: {totalCaixasEnviadas} {totalCaixasEnviadas === 1 ? 'caixa' : 'caixas'}).
+              </p>
+
+              {/* Botões rápidos */}
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setQuantidadeCaixasRecebidas(totalCaixasEnviadas)}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+                >
+                  Confirmar Total ({totalCaixasEnviadas})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuantidadeCaixasRecebidas(0)}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                >
+                  Zerar (0)
+                </button>
+              </div>
             </div>
 
-            {/* Lista de Caixas */}
-            <div className="space-y-2.5">
-              {Array.from({ length: Math.max(1, statusCaixa.boxesCount || 1) }).map((_, idx) => {
-                const isChecked = Boolean(caixasCheckState[idx]);
-                const dataRef = statusCaixa.refDates?.[idx] || null;
-
-                return (
-                  <label
-                    key={idx}
-                    className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
-                      isChecked
-                        ? 'border-emerald-300 bg-emerald-50/50 shadow-2xs'
-                        : 'border-zinc-200 bg-white hover:bg-zinc-50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={(e) => {
-                        setCaixasCheckState((prev) => ({
-                          ...prev,
-                          [idx]: e.target.checked,
-                        }));
-                      }}
-                      className="mt-0.5 h-4 w-4 rounded-sm border-zinc-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-zinc-900">
-                          Caixa {idx + 1} {statusCaixa.boxesCount > 1 ? `de ${statusCaixa.boxesCount}` : ''}
-                        </span>
-                        <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                            isChecked
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-zinc-100 text-zinc-600'
-                          }`}
-                        >
-                          {isChecked ? 'Recebida' : 'Pendente'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-zinc-600 mt-1">
-                        Referente a: <span className="font-medium text-zinc-900">{dataRef ? formatarDataBr(dataRef) : formatarDataBr(conferenceDate || isoToday())}</span>
-                      </p>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 flex items-start gap-2">
-              <span className="text-sm">ℹ️</span>
-              <span>
-                Ao confirmar o recebimento, o status da caixa será atualizado na matriz para esta unidade.
-              </span>
-            </div>
+            {/* Aviso visual do status a ser registrado */}
+            {quantidadeCaixasRecebidas === totalCaixasEnviadas && totalCaixasEnviadas > 0 ? (
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 p-3 text-xs text-emerald-900 flex items-center gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                <span>
+                  Lote completo: <strong>{quantidadeCaixasRecebidas} caixa(s)</strong> serão confirmados como recebidos.
+                </span>
+              </div>
+            ) : quantidadeCaixasRecebidas > 0 ? (
+              <div className="rounded-xl border border-indigo-300 bg-indigo-50/80 p-3 text-xs text-indigo-900 flex items-center gap-2.5">
+                <Package className="h-5 w-5 text-indigo-600 shrink-0" />
+                <span>
+                  Recebimento registrado: <strong>{quantidadeCaixasRecebidas} de {totalCaixasEnviadas} caixa(s)</strong> recebidos.
+                </span>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-rose-300 bg-rose-50/80 p-3 text-xs text-rose-900 flex items-center gap-2.5">
+                <XCircle className="h-5 w-5 text-rose-600 shrink-0" />
+                <span>
+                  Aviso: <strong>0 caixas recebidos</strong>. O lote será registrado como não recebido na matriz.
+                </span>
+              </div>
+            )}
           </div>
 
-          <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+          <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <button
               type="button"
               onClick={() => setModalCaixaAberto(false)}
@@ -1131,15 +1316,34 @@ export default function AmostrasHistorico() {
             >
               Conferir mais tarde
             </button>
-            <button
-              type="button"
-              onClick={confirmarRecebimentoCaixas}
-              disabled={submittingCaixaRecebimento || Object.values(caixasCheckState).filter(Boolean).length === 0}
-              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
-            >
-              {submittingCaixaRecebimento ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-4 w-4" />}
-              Confirmar Recebimento ({Object.values(caixasCheckState).filter(Boolean).length} caixa(s))
-            </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <button
+                type="button"
+                onClick={marcarCaixasNaoRecebidas}
+                disabled={submittingCaixaRecebimento}
+                className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {submittingCaixaRecebimento ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <XCircle className="mr-1.5 h-3.5 w-3.5 text-rose-600" />
+                )}
+                Marcar como não recebido
+              </button>
+              <button
+                type="button"
+                onClick={confirmarRecebimentoCaixas}
+                disabled={submittingCaixaRecebimento}
+                className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+              >
+                {submittingCaixaRecebimento ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                )}
+                Confirmar Recebimento ({quantidadeCaixasRecebidas} caixa(s))
+              </button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

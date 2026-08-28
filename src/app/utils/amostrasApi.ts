@@ -5,6 +5,11 @@ export type AmostrasUser = {
   role: string;
   active: boolean;
   unit_id?: string | null;
+  permissions?: {
+    manageStock?: boolean;
+    canSendSameDayBox?: boolean;
+    rights?: Record<string, { read?: boolean; write?: boolean; delete?: boolean }>;
+  };
 };
 
 export type AmostrasUnit = {
@@ -18,6 +23,8 @@ export type AmostrasUnit = {
 export type AmostrasSendDateCount = {
   send_date: string;
   count: number;
+  batch_id?: string | null;
+  send_time?: string | null;
 };
 
 export type AmostrasDiscrepancy = {
@@ -30,10 +37,12 @@ export type AmostrasDiscrepancy = {
 
 export type AmostrasSampleEvent = {
   id: string;
+  batch_id?: string | null;
   unit_id?: string | null;
   barcode: string;
   event_type: string;
   send_date?: string | null;
+  send_time?: string | null;
   event_timestamp: string;
   user_id?: string | null;
   unit_name?: string | null;
@@ -42,8 +51,10 @@ export type AmostrasSampleEvent = {
 };
 
 export type AmostrasSampleBatchCreate = {
+  batch_id?: string | null;
   unit_id?: string | null;
   send_date?: string | null;
+  send_time?: string | null;
   event_type: 'sent' | 'received';
   barcodes: string[];
   box_status?: string | null;

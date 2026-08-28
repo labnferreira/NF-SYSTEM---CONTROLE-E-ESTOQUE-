@@ -68,7 +68,7 @@ export const LAB_MENU: LabMenuItem[] = [
   {
     key: 'financeiro',
     label: 'Financeiro',
-    path: '/app/financeiro/entrada',
+    path: '/app/financeiro',
     iconPath: 'M5 3a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V9.414a2 2 0 00-.586-1.414l-4.414-4.414A2 2 0 0014.586 3H5zm7 3a1 1 0 011 1v1h1a1 1 0 110 2h-1v1a1 1 0 11-2 0v-1h-1a1 1 0 110-2h1V7a1 1 0 011-1z',
     allow: ['gestor'],
   },

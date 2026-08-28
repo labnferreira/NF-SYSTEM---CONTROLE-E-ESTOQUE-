@@ -90,7 +90,12 @@ const normalizarDireitos = (value: unknown): DireitosPorModulo => {
 
 const nivelExigeUnidade = (nivel: string) => {
   const value = String(nivel || '').toLowerCase();
-  return value.includes('técnico de análises clínicas') || value.includes('aux. de laboratório') || value.includes('técnico de unidade');
+  return (
+    value.includes('técnico de análises clínicas') ||
+    value.includes('aux. de laboratório') ||
+    value.includes('técnico de unidade') ||
+    value.includes('aux. laboratório')
+  );
 };
 
 const rolePorNivel = (nivel: string) => {
@@ -98,6 +103,14 @@ const rolePorNivel = (nivel: string) => {
   if (value.includes('direção') || value.includes('sócios') || value.includes('gerente geral')) return 'gestor';
   if (value.includes('recepcionista')) return 'recepcao';
   if (value.includes('tesoureiro')) return 'auditoria';
+  if (
+    value.includes('técnico de unidade') ||
+    value.includes('aux. laboratório') ||
+    value.includes('técnico de análises clínicas') ||
+    value.includes('aux. de laboratório')
+  ) {
+    return 'unidade';
+  }
   if (value.includes('técnico') || value.includes('analista') || value.includes('qualidade')) return 'tecnico';
   return 'unidade';
 };
@@ -142,7 +155,12 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
     return direitos;
   }
 
-  if (value.includes('técnico de análises clínicas') || value.includes('aux. de laboratório') || value.includes('técnico de unidade')) {
+  if (
+    value.includes('técnico de análises clínicas') ||
+    value.includes('aux. de laboratório') ||
+    value.includes('técnico de unidade') ||
+    value.includes('aux. laboratório')
+  ) {
     aplicar(['exames', 'laudos', 'amostras'], CRUD_EDICAO);
     aplicar(['estoque', 'equipamentos', 'solicitacoes'], CRUD_LEITURA);
     return direitos;
@@ -190,6 +208,7 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
 
 export default function Equipe() {
   const session = getSession();
+  const [abaPrincipal, setAbaPrincipal] = useState<'colaboradores' | 'criar' | 'terceirizado'>('colaboradores');
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
   const [loading, setLoading] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
@@ -201,6 +220,7 @@ export default function Equipe() {
   const [configUsuario, setConfigUsuario] = useState<EquipeUsuarioResumo | null>(null);
   const [configNivel, setConfigNivel] = useState('');
   const [configDireitos, setConfigDireitos] = useState<DireitosPorModulo>({});
+  const [configCanSendSameDayBox, setConfigCanSendSameDayBox] = useState(false);
   const [configErro, setConfigErro] = useState<string | null>(null);
   const [configSalvando, setConfigSalvando] = useState(false);
   const [permissoesModalAberto, setPermissoesModalAberto] = useState(false);
@@ -350,6 +370,7 @@ export default function Equipe() {
     const direitosExistentes = normalizarDireitos(usuario.permissions?.rights);
     setConfigUsuario(usuario);
     setConfigNivel(String(usuario.organizationalLevel || '').trim());
+    setConfigCanSendSameDayBox(Boolean(usuario.permissions?.canSendSameDayBox));
     setConfigDireitos(
       Object.keys(direitosExistentes).length
         ? direitosExistentes
@@ -400,11 +421,13 @@ export default function Equipe() {
         organizationalLevel: configNivel || undefined,
         rights: configDireitos,
         manageStock: Boolean(configDireitos?.estoque?.write),
+        canSendSameDayBox: configCanSendSameDayBox,
       });
       if (atualizado) {
         setUsuarios((prev) => prev.map((item) => (item.email === atualizado.email ? atualizado : item)));
         setConfigUsuario(atualizado);
         setConfigNivel(String(atualizado.organizationalLevel || '').trim());
+        setConfigCanSendSameDayBox(Boolean(atualizado.permissions?.canSendSameDayBox));
         setPermissoesModalAberto(false);
       }
     } catch (e) {
@@ -437,8 +460,12 @@ export default function Equipe() {
         setManualErro('Selecione o nível do usuário.');
         return;
       }
-      if (nivelExigeUnidade(manualForm.nivel) && manualForm.unidadeSlug === MATRIZ_UNIDADE_VALUE) {
-        setManualErro('Este nível precisa estar vinculado a uma unidade.');
+      if (nivelExigeUnidade(manualForm.nivel) && (!manualForm.unidadeSlug || manualForm.unidadeSlug === MATRIZ_UNIDADE_VALUE)) {
+        setManualErro('Para o nível Técnico de Unidade/Aux. Laboratório, é obrigatório selecionar uma unidade (não a Matriz).');
+        return;
+      }
+      if (!manualForm.unidadeSlug) {
+        setManualErro('Selecione uma unidade.');
         return;
       }
       if (!senhaOk) {
@@ -637,11 +664,11 @@ export default function Equipe() {
             </Tabs>
           </div>
         ) : (
-        <Tabs defaultValue="colaboradores">
+        <Tabs value={abaPrincipal} onValueChange={(v) => setAbaPrincipal(v as any)}>
           <TabsList className="bg-[#F5F7FB] border border-[#E5E8F0] flex-wrap h-auto">
-            <TabsTrigger value="colaboradores">Colaboradores</TabsTrigger>
-            <TabsTrigger value="criar">Criar usuário</TabsTrigger>
-            <TabsTrigger value="terceirizado">Convite terceirizado</TabsTrigger>
+            <TabsTrigger value="colaboradores" onClick={() => setAbaPrincipal('colaboradores')}>Colaboradores</TabsTrigger>
+            <TabsTrigger value="criar" onClick={() => setAbaPrincipal('criar')}>Criar usuário</TabsTrigger>
+            <TabsTrigger value="terceirizado" onClick={() => setAbaPrincipal('terceirizado')}>Convite terceirizado</TabsTrigger>
           </TabsList>
 
           <TabsContent value="colaboradores" className="mt-5">
@@ -759,9 +786,10 @@ export default function Equipe() {
 
               <form onSubmit={onSubmitManual} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-4 gap-4">
-                <label className="block">
+                <label htmlFor="manual-nome" className="block">
                   <span className="text-sm text-gray-700">Usuário</span>
                   <input
+                    id="manual-nome"
                     value={manualForm.nome}
                     onChange={(e) => setManualForm((prev) => ({ ...prev, nome: e.target.value }))}
                     placeholder="ex.: monica"
@@ -770,9 +798,10 @@ export default function Equipe() {
                   />
                 </label>
 
-                 <label className="block md:col-span-2">
+                 <label htmlFor="manual-email" className="block md:col-span-2">
                    <span className="text-sm text-gray-700">E-mail válido</span>
                    <input
+                     id="manual-email"
                      type="email"
                      value={manualForm.email}
                      onChange={(e) => setManualForm((prev) => ({ ...prev, email: e.target.value }))}
@@ -785,11 +814,24 @@ export default function Equipe() {
                    </p>
                  </label>
 
-                <label className="block">
-                  <span className="text-sm text-gray-700">Nível</span>
+                <div className="block">
+                  <label htmlFor="manual-nivel" className="block text-sm text-gray-700">Nível</label>
                   <select
+                    id="manual-nivel"
                     value={manualForm.nivel}
-                    onChange={(e) => setManualForm((prev) => ({ ...prev, nivel: e.target.value }))}
+                    onChange={(e) => {
+                      const novoNivel = e.target.value;
+                      setManualForm((prev) => {
+                        let novaUnidade = prev.unidadeSlug;
+                        if (nivelExigeUnidade(novoNivel)) {
+                          if (!novaUnidade || novaUnidade === MATRIZ_UNIDADE_VALUE) {
+                            const primeiraUnidade = unidades.find((u) => u.slug !== MATRIZ_UNIDADE_VALUE);
+                            if (primeiraUnidade) novaUnidade = primeiraUnidade.slug;
+                          }
+                        }
+                        return { ...prev, nivel: novoNivel, unidadeSlug: novaUnidade };
+                      });
+                    }}
                     className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
                     disabled={manualSalvando}
                   >
@@ -804,16 +846,19 @@ export default function Equipe() {
                     <p className="mt-2 text-xs text-gray-500">
                       Perfil do sistema: <span className="font-semibold text-gray-700">{roleLabel(rolePorNivel(manualForm.nivel))}</span>
                       {nivelExigeUnidade(manualForm.nivel) ? (
-                        <span className="block mt-1 text-amber-700">Este nível exige vínculo com uma unidade (não usar Matriz).</span>
+                        <span className="block mt-1 font-medium text-amber-700">
+                          ⚠️ Este nível exige vínculo com uma unidade (não a Matriz). O usuário será direcionado ao dashboard da unidade ao fazer login.
+                        </span>
                       ) : null}
                     </p>
                   ) : null}
                   <p className="mt-2 text-xs text-[#3558C8]">As permissões iniciais do usuário serão aplicadas automaticamente conforme o nível selecionado.</p>
-                </label>
+                </div>
 
-                <label className="block">
-                  <span className="text-sm text-gray-700">Unidade</span>
+                <div className="block">
+                  <label htmlFor="manual-unidade" className="block text-sm text-gray-700">Unidade</label>
                   <select
+                    id="manual-unidade"
                     value={manualForm.unidadeSlug}
                     onChange={(e) => setManualForm((prev) => ({ ...prev, unidadeSlug: e.target.value }))}
                     className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
@@ -822,20 +867,33 @@ export default function Equipe() {
                     {loading ? <option value="">Carregando...</option> : null}
                     {!loading && !unidades.length ? <option value="">Nenhuma unidade cadastrada</option> : null}
                     {!loading
-                      ? unidades.map((unidade) => (
-                          <option key={unidade.slug} value={unidade.slug}>
-                            {unidade.slug === MATRIZ_UNIDADE_VALUE ? unidade.nome : `${unidade.nome} (${unidade.slug})`}
-                          </option>
-                        ))
+                      ? unidades
+                          .filter((unidade) => {
+                            if (nivelExigeUnidade(manualForm.nivel)) {
+                              return unidade.slug !== MATRIZ_UNIDADE_VALUE;
+                            }
+                            return true;
+                          })
+                          .map((unidade) => (
+                            <option key={unidade.slug} value={unidade.slug}>
+                              {unidade.slug === MATRIZ_UNIDADE_VALUE ? unidade.nome : `${unidade.nome} (${unidade.slug})`}
+                            </option>
+                          ))
                       : null}
                   </select>
-                </label>
+                  {nivelExigeUnidade(manualForm.nivel) ? (
+                    <p className="mt-1 text-xs text-indigo-600 font-medium">
+                      O usuário estará vinculado ao dashboard da unidade selecionada.
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
-              <label className="block">
-                <span className="text-sm text-gray-700">Senha</span>
+              <div className="block">
+                <label htmlFor="manual-senha" className="block text-sm text-gray-700">Senha</label>
                 <div className="mt-1 relative">
                   <input
+                    id="manual-senha"
                     type={showSenha ? 'text' : 'password'}
                     value={manualForm.senha}
                     onChange={(e) => setManualForm((prev) => ({ ...prev, senha: e.target.value }))}
@@ -850,12 +908,13 @@ export default function Equipe() {
                     <IconEye open={showSenha} />
                   </button>
                 </div>
-              </label>
+              </div>
 
-              <label className="block">
-                <span className="text-sm text-gray-700">Confirmar senha</span>
+              <div className="block">
+                <label htmlFor="manual-confirmar-senha" className="block text-sm text-gray-700">Confirmar senha</label>
                 <div className="mt-1 relative">
                   <input
+                    id="manual-confirmar-senha"
                     type={showConfirmarSenha ? 'text' : 'password'}
                     value={manualForm.confirmarSenha}
                     onChange={(e) => setManualForm((prev) => ({ ...prev, confirmarSenha: e.target.value }))}
@@ -870,7 +929,7 @@ export default function Equipe() {
                     <IconEye open={showConfirmarSenha} />
                   </button>
                 </div>
-              </label>
+              </div>
 
               <div className="lg:col-span-2">
                 <div className="rounded-xl border border-[#E5E8F0] bg-[#F5F7FB] p-4">
@@ -1010,6 +1069,40 @@ export default function Equipe() {
           ) : null}
 
           <div className="space-y-5 py-2">
+            {/* Permissão Especial: Envio de Caixas no Mesmo Dia */}
+            <div className="rounded-xl border border-[#E5E8F0] p-4 bg-[#F8FAFC]">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+                    <span>Permitir envio de caixa do mesmo dia</span>
+                    {configCanSendSameDayBox ? (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        Liberado
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                        Restrito a dias anteriores
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    Quando desativado, o colaborador só poderá enviar caixas com datas referentes aos dias anteriores à data atual.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    aria-label="Permitir envio de caixa do mesmo dia"
+                    checked={configCanSendSameDayBox}
+                    onChange={(e) => setConfigCanSendSameDayBox(e.target.checked)}
+                    disabled={configSalvando}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#3558C8]"></div>
+                </label>
+              </div>
+            </div>
+
             <div>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-3">
                 <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">

@@ -297,10 +297,10 @@ export default function FinanceiroListagem() {
           <p className="text-sm text-gray-500 mt-1">Listagem de despesas do Controle de Despesas</p>
         </div>
         <Link
-          to="/app/financeiro/entrada"
+          to="/app/financeiro/despesas"
           className="px-4 py-2 rounded-lg bg-white border border-[#E5E8F0] text-sm font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
         >
-          Nova entrada
+          Nova despesa
         </Link>
       </div>
 

@@ -82,16 +82,16 @@ describe('Cotacao', () => {
     listarConfiguracoesEstoqueMock.mockResolvedValue({
       configuracao: {
         grupos: [
-          { id: 'g1', nome: 'Luvas', descricao: 'Luvas estéreis', estoqueMinimo: 10, unidade: 'cx' },
-          { id: 'g2', nome: 'Seringas', descricao: 'Seringas 10ml', estoqueMinimo: 8, unidade: 'un' },
+          { id: 'g1', nome: 'Luvas', descricao: 'Luvas estéreis', classificacao: 'EPI e Segurança', estoqueMinimo: 10, unidade: 'cx' },
+          { id: 'g2', nome: 'Seringas', descricao: 'Seringas 10ml', classificacao: 'Coleta e Laboratório', estoqueMinimo: 8, unidade: 'un' },
         ],
       },
     });
     fetchSupabaseJsonMock.mockResolvedValue({
       data: {
         produtos: [
-          { id: 'p1', codigo: '1', nome: 'Luva A', grupoId: 'g1', qtdDisponivel: 2 },
-          { id: 'p2', codigo: '2', nome: 'Seringa B', grupoId: 'g2', qtdDisponivel: 12 },
+          { id: 'p1', codigo: '1', nome: 'Luva A', grupoId: 'g1', qtdDisponivel: 2, classificacao: 'EPI e Segurança' },
+          { id: 'p2', codigo: '2', nome: 'Seringa B', grupoId: 'g2', qtdDisponivel: 12, classificacao: 'Coleta e Laboratório' },
         ],
       },
     });
@@ -103,7 +103,7 @@ describe('Cotacao', () => {
     expect(await screen.findByText('Luvas')).toBeInTheDocument();
     expect(screen.getByText('Seringas')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText('Digite o nome ou a descrição do grupo'), {
+    fireEvent.change(screen.getByPlaceholderText(/Digite o nome/i), {
       target: { value: 'luvas' },
     });
 
@@ -112,6 +112,34 @@ describe('Cotacao', () => {
 
     fireEvent.click(screen.getByText('Cadastrar fornecedores'));
     expect(navigateMock).toHaveBeenCalledWith('/cotacao/fornecedores');
+  });
+
+  it('filtra grupos por categoria usando o select e os chips de categoria', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+    expect(screen.getByText('Seringas')).toBeInTheDocument();
+
+    // Filtra pela categoria "EPI e Segurança" pelo select
+    const selectCategoria = screen.getByRole('combobox', { name: /Filtrar por Categoria/i });
+    fireEvent.change(selectCategoria, { target: { value: 'EPI e Segurança' } });
+
+    expect(screen.getByText('Luvas')).toBeInTheDocument();
+    expect(screen.queryByText('Seringas')).not.toBeInTheDocument();
+
+    // Clica no botão Limpar Filtros
+    const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
+    fireEvent.click(btnLimpar);
+
+    expect(screen.getByText('Luvas')).toBeInTheDocument();
+    expect(screen.getByText('Seringas')).toBeInTheDocument();
+
+    // Filtra pela categoria "Coleta e Laboratório" clicando no chip rápido
+    const chipColeta = screen.getByRole('button', { name: /^Coleta e Laboratório/i });
+    fireEvent.click(chipColeta);
+
+    expect(screen.queryByText('Luvas')).not.toBeInTheDocument();
+    expect(screen.getByText('Seringas')).toBeInTheDocument();
   });
 
   it('abre o modal, valida nome obrigatório e envia a seleção para a pré-visualização', async () => {
