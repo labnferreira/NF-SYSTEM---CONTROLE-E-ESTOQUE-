@@ -593,13 +593,31 @@ const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
   );
 };
 
+const fetchCaixasDoSupabaseRest = async (): Promise<{ items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] }> => {
+  const headers = buildAuthHeaders();
+  const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
+  const prefix = `tenant:${matrizSlug}:financeiro:caixa_diario:`;
+  const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=ilike.${encodeURIComponent(prefix)}*&select=value&limit=10000`;
+
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${publicAnonKey}`,
+      apikey: publicAnonKey,
+    },
+  });
+  if (!res.ok) throw new Error(`Supabase REST error ${res.status}`);
+  const data = (await res.json()) as Array<{ value: CaixaDiarioItem }>;
+  const items = Array.isArray(data) ? data.map((d) => d.value).filter(Boolean) : [];
+  return { items, excluidos: [] };
+};
+
 export const financeiroListarCaixasDiarios = async () => {
   try {
     const res = await requestJson<{ items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] }>(
       'GET',
       '/caixas-diarios',
-    );
-    if (res && Array.isArray(res.items)) {
+    ).catch(() => fetchCaixasDoSupabaseRest());
+    if (res && Array.isArray(res.items) && res.items.length > 0) {
       const deduplicados = deduplicarCaixas(res.items);
       writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
       writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, res.excluidos || []);
@@ -637,7 +655,23 @@ export const financeiroListarCaixasDiarios = async () => {
 
 export const financeiroSalvarCaixaDiario = async (payload: CaixaDiarioItem) => {
   try {
-    const res = await requestJson<CaixaDiarioItem>('POST', '/caixas-diarios', payload);
+    const res = await requestJson<CaixaDiarioItem>('POST', '/caixas-diarios', payload).catch(async () => {
+      const headers = buildAuthHeaders();
+      const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
+      const key = `tenant:${matrizSlug}:financeiro:caixa_diario:${payload.id}`;
+      const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
+      await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({ key, value: payload }),
+      });
+      return payload;
+    });
     const saved = res || payload;
     let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
     if (!current.length) {
