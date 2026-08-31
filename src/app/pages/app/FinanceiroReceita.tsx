@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import {
   AlertCircle,
   AlertTriangle,
@@ -121,6 +121,54 @@ export const normalizarCaixa = (c: CaixaDiarioItem): CaixaDiarioItem => ({
   valorTotal: calcularTotalCaixa(c),
 });
 
+export const isCaixaValidoVinculo = (
+  c: CaixaDiarioItem,
+  unidadesCadastradas: UnidadeResumo[],
+  usuariosCadastrados: EquipeUsuarioResumo[]
+): boolean => {
+  if (!c) return false;
+  const unidadeNomeNormalizada = String(c.unidadeNome || '').trim().toLowerCase();
+  const isMatriz = !unidadeNomeNormalizada || unidadeNomeNormalizada === 'matriz';
+
+  // Se houver lista de unidades cadastradas carregadas
+  if (unidadesCadastradas && unidadesCadastradas.length > 0) {
+    const unidadeObj = unidadesCadastradas.find(
+      (u) =>
+        u.nome.trim().toLowerCase() === unidadeNomeNormalizada ||
+        (c.unidadeSlug && u.slug.trim().toLowerCase() === c.unidadeSlug.trim().toLowerCase())
+    );
+    if (!isMatriz && !unidadeObj) {
+      return false;
+    }
+
+    // Se houver lista de usuários cadastrados, verifica se o responsável pertence à unidade do caixa
+    if (usuariosCadastrados && usuariosCadastrados.length > 0 && c.responsavel) {
+      const respNome = String(c.responsavel).trim().toLowerCase();
+      const usr = usuariosCadastrados.find(
+        (u) =>
+          (u.nome && u.nome.trim().toLowerCase() === respNome) ||
+          (u.email && u.email.trim().toLowerCase().startsWith(respNome))
+      );
+
+      if (usr) {
+        if (isMatriz) {
+          const isUserMatriz =
+            !usr.unidadeSlug ||
+            usr.unidadeSlug === MATRIZ_UNIDADE_VALUE ||
+            ['admin', 'gestor', 'diretoria', 'recepcao', 'tecnico'].includes(String(usr.role || '').toLowerCase());
+          if (!isUserMatriz) return false;
+        } else if (unidadeObj) {
+          const slugUnidade = unidadeObj.slug.trim().toLowerCase();
+          const userSlug = String(usr.unidadeSlug || '').trim().toLowerCase();
+          if (userSlug !== slugUnidade) return false;
+        }
+      }
+    }
+  }
+
+  return true;
+};
+
 const formatDate = (iso: string) => {
   if (!iso) return '—';
   const parts = iso.split('-');
@@ -166,7 +214,16 @@ const SESSION_RECEITA_DATA_FILTRO = 'financeiro_receita_data_filtro';
 const SESSION_RECEITA_ABA_ATIVA = 'financeiro_receita_aba_ativa';
 
 export default function FinanceiroReceita() {
-  const [abaAtiva, setAbaAtiva] = useState<'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>(() => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const getAbaFromPath = (pathname: string): 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' => {
+    const p = pathname.toLowerCase();
+    if (p.includes('/receita/dashboard') || p.includes('/receita/dashbord')) return 'dashboard';
+    if (p.includes('/receita/diarios') || p.includes('/receita/diários')) return 'caixas_diarios';
+    if (p.includes('/receita/pendentes')) return 'caixas_pendentes';
+    if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) return 'caixas_resolver';
+
     try {
       const saved = sessionStorage.getItem(SESSION_RECEITA_ABA_ATIVA);
       if (saved && ['dashboard', 'caixas_diarios', 'caixas_pendentes', 'caixas_resolver'].includes(saved)) {
@@ -176,9 +233,38 @@ export default function FinanceiroReceita() {
       // fallback
     }
     return 'caixas_diarios';
+  };
+
+  const [abaAtiva, setAbaAtivaState] = useState<'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>(() => {
+    return getAbaFromPath(location.pathname);
   });
 
+  // Mantém a aba ativa em sincronia caso a URL mude externamente
+  useEffect(() => {
+    const aba = getAbaFromPath(location.pathname);
+    setAbaAtivaState(aba);
+  }, [location.pathname]);
+
+  const setAbaAtiva = (novaAba: 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver') => {
+    setAbaAtivaState(novaAba);
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_ABA_ATIVA, novaAba);
+    } catch {
+      // ignore
+    }
+    const rotaMap: Record<string, string> = {
+      dashboard: '/app/financeiro/receita/dashboard',
+      caixas_diarios: '/app/financeiro/receita/diarios',
+      caixas_pendentes: '/app/financeiro/receita/pendentes',
+      caixas_resolver: '/app/financeiro/receita/caixas-a-serem-resolvidos',
+    };
+    if (rotaMap[novaAba] && location.pathname !== rotaMap[novaAba]) {
+      navigate(rotaMap[novaAba]);
+    }
+  };
+
   const [caixas, setCaixas] = useState<CaixaDiarioItem[]>([]);
+  const [todosCaixasLancadosDb, setTodosCaixasLancadosDb] = useState<CaixaDiarioItem[]>([]);
   const [caixasExcluidos, setCaixasExcluidos] = useState<CaixaExcluidoItem[]>([]);
 
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
@@ -320,8 +406,6 @@ const getHojeIso = () => {
     observacoes: '',
     origemPendenteId: undefined as string | undefined,
   });
-
-  // Fecha dropdown ao clicar fora do container
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
@@ -343,16 +427,19 @@ const getHojeIso = () => {
     const end_date = dFim !== undefined ? dFim : dataFimRef.current;
     setCarregandoCaixas(true);
     try {
-      const [unidadesRes, usuariosRes, caixasDbRes] = await Promise.all([
+      const [unidadesRes, usuariosRes, caixasDbRes, caixasTodosDbRes] = await Promise.all([
         listarUnidades().catch(() => [] as UnidadeResumo[]),
         listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
         financeiroListarCaixasDiarios(start_date, end_date).catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
+        financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
       ]);
       if (isMountedRef.current && typeof window !== 'undefined') {
         setUnidades(unidadesRes);
         setUsuariosEquipe(usuariosRes);
         if (caixasDbRes?.items && Array.isArray(caixasDbRes.items)) {
           let lista = caixasDbRes.items.map(normalizarCaixa);
+          // Filtra somente caixas de unidades válidas e com responsáveis vinculados
+          lista = lista.filter((c) => isCaixaValidoVinculo(c, unidadesRes || [], usuariosRes || []));
           if (start_date) {
             lista = lista.filter((c) => !c.dataCaixa || c.dataCaixa >= start_date);
           }
@@ -361,8 +448,15 @@ const getHojeIso = () => {
           }
           setCaixas(lista);
         }
+        if (caixasTodosDbRes?.items && Array.isArray(caixasTodosDbRes.items)) {
+          let listaTodos = caixasTodosDbRes.items.map(normalizarCaixa);
+          listaTodos = listaTodos.filter((c) => isCaixaValidoVinculo(c, unidadesRes || [], usuariosRes || []));
+          setTodosCaixasLancadosDb(listaTodos);
+        }
         if (caixasDbRes?.excluidos && Array.isArray(caixasDbRes.excluidos)) {
           setCaixasExcluidos(caixasDbRes.excluidos);
+        } else if (caixasTodosDbRes?.excluidos && Array.isArray(caixasTodosDbRes.excluidos)) {
+          setCaixasExcluidos(caixasTodosDbRes.excluidos);
         }
       }
     } finally {
@@ -372,19 +466,13 @@ const getHojeIso = () => {
     }
   };
 
-  // Carrega caixas pendentes enviados pelas unidades em /app/amostras
-  const carregarCaixasPendentes = async (dIni?: string, dFim?: string) => {
-    const start_date = dIni !== undefined ? dIni : dataInicioRef.current;
-    const end_date = dFim !== undefined ? dFim : dataFimRef.current;
+  // Carrega caixas pendentes enviados pelas unidades em /app/amostras (sempre carrega todos, independente de filtros de data)
+  const carregarCaixasPendentes = async () => {
     setCarregandoPendentes(true);
     try {
-      const queryEvents: { start_date?: string; end_date?: string } = {};
-      if (start_date) queryEvents.start_date = start_date;
-      if (end_date) queryEvents.end_date = end_date;
-
       const [unidadesAmostras, todosEventosRes, datasEnvioRes] = await Promise.all([
         amostrasListUnits().catch(() => [] as AmostrasUnit[]),
-        amostrasListEvents(Object.keys(queryEvents).length > 0 ? queryEvents : undefined).catch(() => [] as AmostrasSampleEvent[]),
+        amostrasListEvents().catch(() => [] as AmostrasSampleEvent[]),
         amostrasListSendDates().catch(() => [] as AmostrasSendDateCount[]),
       ]);
 
@@ -395,13 +483,8 @@ const getHojeIso = () => {
       const datasConhecidas = new Set(todosEventos.map((e) => String(e.send_date || '').trim()).filter(Boolean));
       const datasExtras = (datasEnvioRes || [])
         .map((d) => d.send_date)
-        .filter((d) => {
-          if (!d || datasConhecidas.has(d)) return false;
-          if (start_date && d < start_date) return false;
-          if (end_date && d > end_date) return false;
-          return true;
-        })
-        .slice(0, 10);
+        .filter((d) => Boolean(d && !datasConhecidas.has(d)))
+        .slice(0, 15);
 
       if (datasExtras.length > 0) {
         const eventosExtrasPorData = await Promise.all(
@@ -650,7 +733,7 @@ const getHojeIso = () => {
         }
       })
       .finally(() => {
-        if (active && isMountedRef.current) {
+        if (active && isMountedRef.current && typeof window !== 'undefined') {
           setCarregandoInicial(false);
         }
       });
@@ -1302,6 +1385,10 @@ const getHojeIso = () => {
 
   const caixasFiltrados = useMemo(() => {
     return caixas.filter((c) => {
+      if (!isCaixaValidoVinculo(c, unidades, usuariosEquipe)) {
+        return false;
+      }
+
       const matchBusca =
         !busca.trim() ||
         c.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
@@ -1314,7 +1401,7 @@ const getHojeIso = () => {
 
       return matchBusca && matchUnidade && matchStatus && matchData;
     });
-  }, [caixas, busca, unidadeFiltro, statusFiltro, dataFiltro]);
+  }, [caixas, unidades, usuariosEquipe, busca, unidadeFiltro, statusFiltro, dataFiltro]);
 
   const todosCaixasAbertos = useMemo(() => {
     const itensResultado: CaixaPendenteEnvio[] = [];
@@ -1351,13 +1438,24 @@ const getHojeIso = () => {
       };
 
       const isItemLancado = (itemId: string, dt: string, idx: number) => {
-        return caixas.some(
-          (c) =>
-            c.origemPendenteId === itemId ||
-            c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
-            (totalEsperado === 1 &&
-              (c.origemPendenteId === p.id ||
-                (matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())))
+        // Verifica contra todos os caixas lançados no sistema (todosCaixasLancadosDb),
+        // e também contra os caixas do estado atual para reatividade imediata
+        const listaParaChecar = todosCaixasLancadosDb.length > 0 ? todosCaixasLancadosDb : caixas;
+        return (
+          listaParaChecar.some(
+            (c) =>
+              c.origemPendenteId === itemId ||
+              c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
+              c.origemPendenteId === p.id ||
+              (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
+          ) ||
+          caixas.some(
+            (c) =>
+              c.origemPendenteId === itemId ||
+              c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
+              c.origemPendenteId === p.id ||
+              (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
+          )
         );
       };
 
@@ -1441,7 +1539,7 @@ const getHojeIso = () => {
     }
 
     return itensUnicos;
-  }, [caixasPendentesAmostras, caixas, caixasExcluidos, statusIndividualPorCaixa]);
+  }, [caixasPendentesAmostras, todosCaixasLancadosDb, caixas, caixasExcluidos, statusIndividualPorCaixa]);
 
   const caixasPendentesVisiveis = useMemo(() => {
     // Na aba "Caixas Pendentes" (Lotes Enviados pelas Unidades), exibe todas as caixas que não foram marcadas como "não recebido"
@@ -1454,50 +1552,30 @@ const getHojeIso = () => {
   }, [todosCaixasAbertos]);
 
   const pendentesFiltrados = useMemo(() => {
-    return caixasPendentesVisiveis
-      .filter((p) => {
-        const matchBusca =
-          !busca.trim() ||
-          p.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
-          p.refDates.some((d) => d.includes(busca.trim()));
+    return [...caixasPendentesVisiveis].sort((a, b) => {
+      const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
+      if (cmpUnidade !== 0) return cmpUnidade;
 
-        const matchUnidade = unidadeFiltro === 'Todas' || p.unidadeNome === unidadeFiltro;
-        return matchBusca && matchUnidade;
-      })
-      .sort((a, b) => {
-        const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
-        if (cmpUnidade !== 0) return cmpUnidade;
+      if (a.numeroCaixa && b.numeroCaixa) {
+        return a.numeroCaixa - b.numeroCaixa;
+      }
 
-        if (a.numeroCaixa && b.numeroCaixa) {
-          return a.numeroCaixa - b.numeroCaixa;
-        }
-
-        return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
-      });
-  }, [caixasPendentesVisiveis, busca, unidadeFiltro]);
+      return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
+    });
+  }, [caixasPendentesVisiveis]);
 
   const resolverFiltrados = useMemo(() => {
-    return caixasResolverVisiveis
-      .filter((p) => {
-        const matchBusca =
-          !busca.trim() ||
-          p.unidadeNome.toLowerCase().includes(busca.toLowerCase()) ||
-          p.refDates.some((d) => d.includes(busca.trim()));
+    return [...caixasResolverVisiveis].sort((a, b) => {
+      const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
+      if (cmpUnidade !== 0) return cmpUnidade;
 
-        const matchUnidade = unidadeFiltro === 'Todas' || p.unidadeNome === unidadeFiltro;
-        return matchBusca && matchUnidade;
-      })
-      .sort((a, b) => {
-        const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
-        if (cmpUnidade !== 0) return cmpUnidade;
+      if (a.numeroCaixa && b.numeroCaixa) {
+        return a.numeroCaixa - b.numeroCaixa;
+      }
 
-        if (a.numeroCaixa && b.numeroCaixa) {
-          return a.numeroCaixa - b.numeroCaixa;
-        }
-
-        return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
-      });
-  }, [caixasResolverVisiveis, busca, unidadeFiltro]);
+      return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
+    });
+  }, [caixasResolverVisiveis]);
 
   const totais = useMemo(() => {
     let totalRecebido = 0;
@@ -1507,7 +1585,7 @@ const getHojeIso = () => {
     let totalCartoes = 0;
     let qtdPendentes = 0;
 
-    for (const c of caixas) {
+    for (const c of caixasFiltrados) {
       const valTotal = calcularTotalCaixa(c);
       if (c.status === 'conferido') {
         totalRecebido += valTotal;
@@ -1533,7 +1611,7 @@ const getHojeIso = () => {
       qtdPendentes,
       totalGeral: totalRecebido + totalPendente,
     };
-  }, [caixas]);
+  }, [caixasFiltrados]);
 
   const opcoesUnidades = useMemo(() => {
     const lista = ['Matriz'];
@@ -1609,11 +1687,12 @@ const getHojeIso = () => {
         </div>
       </div>
 
-      {/* Navegação Superior com Abas: Dashboard | Caixas Diários | Caixas Pendentes | Caixas a serem resolvidos */}
+      {/* Navegação Superior com Abas e Rotas dedicadas: Dashboard | Caixas Diários | Caixas Pendentes | Caixas a serem resolvidos */}
       <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
         <nav className="flex flex-wrap gap-2" aria-label="Navegação de receitas">
-          <button
-            type="button"
+          <Link
+            to="/app/financeiro/receita/dashboard"
+            role="button"
             onClick={() => setAbaAtiva('dashboard')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'dashboard'
@@ -1623,10 +1702,11 @@ const getHojeIso = () => {
           >
             <BarChart3 className="w-4 h-4" />
             <span>Dashboard</span>
-          </button>
+          </Link>
 
-          <button
-            type="button"
+          <Link
+            to="/app/financeiro/receita/diarios"
+            role="button"
             onClick={() => setAbaAtiva('caixas_diarios')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${
               abaAtiva === 'caixas_diarios'
@@ -1635,10 +1715,11 @@ const getHojeIso = () => {
             }`}
           >
             Caixas Diários
-          </button>
+          </Link>
 
-          <button
-            type="button"
+          <Link
+            to="/app/financeiro/receita/pendentes"
+            role="button"
             onClick={() => setAbaAtiva('caixas_pendentes')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'caixas_pendentes'
@@ -1656,10 +1737,11 @@ const getHojeIso = () => {
                 {caixasPendentesVisiveis.length}
               </span>
             ) : null}
-          </button>
+          </Link>
 
-          <button
-            type="button"
+          <Link
+            to="/app/financeiro/receita/caixas-a-serem-resolvidos"
+            role="button"
             onClick={() => setAbaAtiva('caixas_resolver')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'caixas_resolver'
@@ -1677,7 +1759,7 @@ const getHojeIso = () => {
                 {caixasResolverVisiveis.length}
               </span>
             ) : null}
-          </button>
+          </Link>
         </nav>
       </div>
 
@@ -1808,14 +1890,14 @@ const getHojeIso = () => {
         </div>
       ) : null}
 
-      {/* Modal de Carregamento de Caixas e Lotes */}
-      {(carregandoCaixas || carregandoPendentes) && (
+      {/* Modal de Carregamento de Caixas Diários (ao filtrar intervalo de datas) */}
+      {abaAtiva === 'caixas_diarios' && carregandoCaixas && (
         <div
           data-testid="loading-caixas-lotes"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
           role="dialog"
           aria-modal="true"
-          aria-label="Carregando caixas e lotes"
+          aria-label="Carregando caixas diários"
         >
           <div className="bg-white rounded-3xl border border-[#E5E8F0] shadow-2xl p-6 sm:p-8 max-w-md w-full text-center space-y-6 transform scale-100 animate-in zoom-in-95 duration-200">
             {/* Ícone com pulso e anel animado */}
@@ -1830,53 +1912,18 @@ const getHojeIso = () => {
             <div className="space-y-2">
               <div className="flex items-center justify-center gap-2">
                 <h3 className="text-lg font-bold text-gray-900">
-                  Carregando caixas e lotes...
+                  Carregando caixas diários...
                 </h3>
                 <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
               </div>
               <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed">
-                Aguarde um momento enquanto sincronizamos os registros dos caixas diários e lotes de amostras...
+                Aguarde um momento enquanto consultamos os registros dos caixas diários para o período selecionado...
               </p>
             </div>
 
             {/* Barra de progresso contínua animada */}
             <div className="w-full bg-blue-50 rounded-full h-2 overflow-hidden border border-blue-100/80">
               <div className="bg-linear-to-r from-[#2952F3] via-indigo-500 to-[#2952F3] h-full rounded-full animate-pulse w-full"></div>
-            </div>
-
-            {/* Status detalhado das etapas de sincronização */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-left">
-              <div
-                className={`p-3 rounded-2xl border transition-all ${
-                  carregandoPendentes
-                    ? 'bg-amber-50/80 border-amber-200 text-amber-900 animate-pulse'
-                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <Package className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span className="text-xs font-bold">Lotes das Unidades</span>
-                </div>
-                <p className="text-[11px] text-gray-600 font-medium">
-                  {carregandoPendentes ? 'Sincronizando lotes...' : `${caixasPendentesVisiveis.length} lotes encontrados`}
-                </p>
-              </div>
-
-              <div
-                className={`p-3 rounded-2xl border transition-all ${
-                  carregandoCaixas
-                    ? 'bg-blue-50/80 border-blue-200 text-blue-900 animate-pulse'
-                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <Wallet className="w-4 h-4 text-[#2952F3] shrink-0" />
-                  <span className="text-xs font-bold">Caixas Diários</span>
-                </div>
-                <p className="text-[11px] text-gray-600 font-medium">
-                  {carregandoCaixas ? 'Consultando lançamentos...' : `${caixas.length} caixas no banco`}
-                </p>
-              </div>
             </div>
           </div>
         </div>
@@ -1900,7 +1947,7 @@ const getHojeIso = () => {
 
       {/* Cards de Indicadores Rápidos de Caixas Diários */}
       {abaAtiva === 'caixas_diarios' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -1912,21 +1959,6 @@ const getHojeIso = () => {
             </div>
             <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalRecebido)}</p>
             <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
-          </div>
-
-          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Lotes Enviados Pendentes
-              </span>
-              <span className="p-2 rounded-xl bg-amber-50 text-amber-600">
-                <Clock className="w-5 h-5" />
-              </span>
-            </div>
-            <p className="mt-3 text-2xl font-bold text-amber-900">
-              {caixasPendentesVisiveis.length} {caixasPendentesVisiveis.length === 1 ? 'lote' : 'lotes'}
-            </p>
-            <p className="mt-1 text-xs text-amber-700 font-medium">Aguardando conferência da matriz</p>
           </div>
 
           <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">

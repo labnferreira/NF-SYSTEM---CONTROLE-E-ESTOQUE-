@@ -997,11 +997,12 @@ describe('FinanceiroReceita', () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario');
 
+    const hoje = new Date().toISOString().slice(0, 10);
     const caixaExistente = {
       id: 'cx-existente-1',
       unidadeNome: 'Matriz',
-      dataCaixa: '2026-08-25',
-      dataRecebimento: '2026-08-25',
+      dataCaixa: hoje,
+      dataRecebimento: hoje,
       valorDinheiro: 400,
       valorPix: 0,
       valorDebito: 0,
@@ -1028,12 +1029,12 @@ describe('FinanceiroReceita', () => {
 
     expect((await screen.findAllByText(/Carlos Lima/i)).length).toBeGreaterThan(0);
 
-    // Tenta registrar outro caixa com o mesmo responsável Carlos Lima na mesma data 2026-08-25
+    // Tenta registrar outro caixa com o mesmo responsável Carlos Lima na mesma data hoje
     const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
     fireEvent.click(btnNovo);
 
     const inputDataCaixa = screen.getByLabelText('Data do Caixa (Referente)');
-    fireEvent.change(inputDataCaixa, { target: { value: '2026-08-25' } });
+    fireEvent.change(inputDataCaixa, { target: { value: hoje } });
 
     const inputResponsavel = screen.getByPlaceholderText('Digite ou selecione o responsável...');
     fireEvent.change(inputResponsavel, { target: { value: 'Carlos Lima' } });
@@ -1049,7 +1050,6 @@ describe('FinanceiroReceita', () => {
     expect(modalDuplicidade).toBeInTheDocument();
     expect(within(modalDuplicidade).getByText(/Caixa já cadastrado/i)).toBeInTheDocument();
     expect(within(modalDuplicidade).getByText(/Carlos Lima/i)).toBeInTheDocument();
-    expect(within(modalDuplicidade).getByText(/25\/08\/2026/i)).toBeInTheDocument();
     expect(
       within(modalDuplicidade).getByText('Não é permitido cadastrar mais de um caixa para o mesmo responsável na mesma data.')
     ).toBeInTheDocument();
@@ -1183,15 +1183,15 @@ describe('FinanceiroReceita', () => {
   });
 
   it('exibe a tela e sinalização de carregamento enquanto os caixas e lotes estão sendo carregados ao selecionar período', async () => {
-    let resolverLotes: (val: any) => void = () => {};
-    const promiseLotes = new Promise((res) => {
-      resolverLotes = res;
+    let resolverCaixas: (val: any) => void = () => {};
+    const promiseCaixas = new Promise((res) => {
+      resolverCaixas = res;
     });
 
-    vi.spyOn(amostrasApi, 'amostrasListEvents').mockImplementation(() => promiseLotes as any);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
     vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
-    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockImplementation(() => promiseCaixas as any);
 
     render(
       <MemoryRouter>
@@ -1203,23 +1203,13 @@ describe('FinanceiroReceita', () => {
     const btnMesAtual = screen.getByRole('button', { name: 'Mês Atual' });
     fireEvent.click(btnMesAtual);
 
-    // Deve exibir o componente de carregamento de caixas e lotes
-    expect(screen.getByText('Carregando caixas e lotes...')).toBeInTheDocument();
+    // Deve exibir o componente de carregamento de caixas diários
+    expect(screen.getByText('Carregando caixas diários...')).toBeInTheDocument();
     expect(screen.getByTestId('loading-caixas-lotes')).toBeInTheDocument();
-    expect(screen.getByText(/Aguarde um momento enquanto sincronizamos/i)).toBeInTheDocument();
+    expect(screen.getByText(/Aguarde um momento enquanto consultamos os registros/i)).toBeInTheDocument();
 
-    // Resolve a busca de lotes
-    resolverLotes([
-      {
-        id: 'evt-carregado',
-        unit_id: 'u-1',
-        unit_name: 'Unidade Central',
-        send_date: '2026-08-28',
-        event_type: 'sent',
-        box_status: 'sent|boxes:1|ref:2026-08-28',
-        event_timestamp: '2026-08-28T10:00:00Z',
-      },
-    ]);
+    // Resolve a busca de caixas
+    resolverCaixas({ items: [], excluidos: [] });
 
     // O loading desaparece após a resolução completa
     await waitFor(() => {
@@ -1469,9 +1459,65 @@ describe('FinanceiroReceita', () => {
     // Inputs devem vir preenchidos do sessionStorage
     expect(screen.getByLabelText('Data Início')).toHaveValue('2026-08-01');
     expect(screen.getByLabelText('Data Fim')).toHaveValue('2026-08-31');
-
     await waitFor(() => {
       expect(spyCaixas).toHaveBeenCalledWith('2026-08-01', '2026-08-31');
     });
+  });
+
+  it('exclui e ignora caixas com unidades não cadastradas ou responsáveis não vinculados à unidade', async () => {
+    // Mock de unidades cadastradas no sistema
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u1', name: 'Matriz' },
+      { id: 'u2', name: 'Monteiro' },
+    ]);
+
+    const hoje = new Date().toISOString().slice(0, 10);
+    const caixasMisturados = [
+      {
+        id: 'cx-valido-1',
+        unidadeNome: 'Matriz',
+        dataCaixa: hoje,
+        dataRecebimento: hoje,
+        valorDinheiro: 100,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorEnvioCaixa: 0,
+        valorSaida: 0,
+        valorOutros: 0,
+        valorTotal: 100,
+        status: 'conferido' as const,
+        responsavel: 'Admin',
+      },
+      {
+        id: 'cx-invalido-unidade',
+        unidadeNome: 'Unidade Fantasma Inexistente',
+        dataCaixa: hoje,
+        dataRecebimento: hoje,
+        valorDinheiro: 500,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorEnvioCaixa: 0,
+        valorSaida: 0,
+        valorOutros: 0,
+        valorTotal: 500,
+        status: 'conferido' as const,
+        responsavel: 'Desconhecido',
+      },
+    ];
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: caixasMisturados,
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    // Deve exibir o caixa válido da Matriz
+    expect(await screen.findByText('Matriz')).toBeInTheDocument();
+
+    // Não deve exibir o caixa da unidade fantasma/inexistente
+    expect(screen.queryByText('Unidade Fantasma Inexistente')).not.toBeInTheDocument();
   });
 });

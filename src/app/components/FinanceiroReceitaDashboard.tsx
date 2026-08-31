@@ -20,8 +20,10 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { CaixaDiarioItem, calcularTotalCaixa } from '../pages/app/FinanceiroReceita';
+import { CaixaDiarioItem, calcularTotalCaixa, isCaixaValidoVinculo } from '../pages/app/FinanceiroReceita';
 import { financeiroListarCaixasDiarios } from '../utils/financeiroApi';
+import { listarUnidades, UnidadeResumo } from '../utils/unidadesApi';
+import { listarUsuariosEquipe, EquipeUsuarioResumo } from '../utils/equipeApi';
 
 interface FinanceiroReceitaDashboardProps {
   unidadeSelecionada?: string;
@@ -78,7 +80,8 @@ export default function FinanceiroReceitaDashboard({
   });
 
   const [carregando, setCarregando] = useState(false);
-
+  const [unidadesCadastradas, setUnidadesCadastradas] = useState<UnidadeResumo[]>([]);
+  const [usuariosCadastrados, setUsuariosCadastrados] = useState<EquipeUsuarioResumo[]>([]);
   const [caixas, setCaixas] = useState<CaixaDiarioItem[]>(() => {
     try {
       const cached = sessionStorage.getItem(SESSION_DASH_ITEMS_CACHE);
@@ -100,6 +103,11 @@ export default function FinanceiroReceitaDashboard({
   const [pontoHoverIndex, setPontoHoverIndex] = useState<number | null>(null);
 
   useEffect(() => {
+    listarUnidades().then(setUnidadesCadastradas).catch(() => {});
+    listarUsuariosEquipe().then(setUsuariosCadastrados).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     try {
       sessionStorage.setItem(SESSION_DASH_UNIDADE, filtroUnidade);
     } catch {
@@ -119,8 +127,16 @@ export default function FinanceiroReceitaDashboard({
     }
 
     try {
-      const res = await financeiroListarCaixasDiarios(dIni, dFim);
-      const lista = Array.isArray(res?.items) ? res.items : [];
+      const [res, uRes, usrRes] = await Promise.all([
+        financeiroListarCaixasDiarios(dIni, dFim),
+        listarUnidades().catch(() => [] as UnidadeResumo[]),
+        listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
+      ]);
+      if (uRes.length) setUnidadesCadastradas(uRes);
+      if (usrRes.length) setUsuariosCadastrados(usrRes);
+
+      let lista = Array.isArray(res?.items) ? res.items : [];
+      lista = lista.filter((c) => isCaixaValidoVinculo(c, uRes, usrRes));
       setCaixas(lista);
       try {
         sessionStorage.setItem(SESSION_DASH_ITEMS_CACHE, JSON.stringify(lista));

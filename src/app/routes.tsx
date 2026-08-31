@@ -168,6 +168,54 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'financeiro/receita/dashboard',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita/dashbord',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/receita/dashboard" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita/diarios',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita/diários',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/receita/diarios" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita/pendentes',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/receita/caixas-a-serem-resolvidos',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
         path: 'financeiro/receitas',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">

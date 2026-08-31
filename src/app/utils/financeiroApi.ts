@@ -583,9 +583,7 @@ const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
   const vistos = new Map<string, CaixaDiarioItem>();
   for (const item of items) {
     if (!item) continue;
-    const resp = String(item.responsavel || '').toLowerCase().trim();
-    const d = String(item.dataCaixa || '').trim();
-    const chave = resp && d ? `${resp}_${d}` : String(item.id || '').trim();
+    const chave = String(item.id || '').trim();
     if (chave) {
       vistos.set(chave, item);
     }
