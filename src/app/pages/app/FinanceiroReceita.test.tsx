@@ -47,8 +47,8 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByLabelText('Data Fim')).toHaveValue('');
     expect(screen.getByText(/Selecione um Intervalo de Datas para Carregar/i)).toBeInTheDocument();
 
-    // Não deve ter disparado busca de caixas diários ainda
-    expect(spyCaixas).not.toHaveBeenCalled();
+    // Não deve ter disparado busca de caixas diários com filtro de datas ainda
+    expect(spyCaixas).not.toHaveBeenCalledWith(expect.any(String), expect.any(String));
 
     // Clica no botão "Carregar Mês Atual" do estado vazio de Caixas Diários
     const btnCarregarMes = screen.getByRole('button', { name: 'Carregar Mês Atual' });

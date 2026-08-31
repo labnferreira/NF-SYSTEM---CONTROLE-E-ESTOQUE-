@@ -684,7 +684,15 @@ export const financeiroListarCaixasDiarios = async (startDate?: string, endDate?
   };
 
   if (serverResult !== null) {
-    const deduplicados = deduplicarCaixas(serverResult.items);
+    let deduplicados: CaixaDiarioItem[];
+    if (startDate || endDate) {
+      // Quando a busca for filtrada por período, mesclamos com os caixas prévios do cache local
+      // para não apagar do armazenamento global os caixas de outras datas
+      const itensAnteriores = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+      deduplicados = deduplicarCaixas([...itensAnteriores, ...serverResult.items]);
+    } else {
+      deduplicados = deduplicarCaixas(serverResult.items);
+    }
     writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
     writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, serverResult.excluidos || []);
     try {

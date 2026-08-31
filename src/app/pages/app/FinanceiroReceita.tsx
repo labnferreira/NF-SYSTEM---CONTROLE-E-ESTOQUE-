@@ -470,11 +470,19 @@ const getHojeIso = () => {
   const carregarCaixasPendentes = async () => {
     setCarregandoPendentes(true);
     try {
-      const [unidadesAmostras, todosEventosRes, datasEnvioRes] = await Promise.all([
+      const [unidadesAmostras, todosEventosRes, datasEnvioRes, caixasTodosDbRes] = await Promise.all([
         amostrasListUnits().catch(() => [] as AmostrasUnit[]),
         amostrasListEvents().catch(() => [] as AmostrasSampleEvent[]),
         amostrasListSendDates().catch(() => [] as AmostrasSendDateCount[]),
+        financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
       ]);
+
+      if (caixasTodosDbRes?.items && Array.isArray(caixasTodosDbRes.items)) {
+        setTodosCaixasLancadosDb(caixasTodosDbRes.items.map(normalizarCaixa));
+      }
+      if (caixasTodosDbRes?.excluidos && Array.isArray(caixasTodosDbRes.excluidos)) {
+        setCaixasExcluidos(caixasTodosDbRes.excluidos);
+      }
 
       const unitMap = new Map(unidadesAmostras.map((u) => [String(u.id), u.name]));
       const todosEventos = Array.isArray(todosEventosRes) ? [...todosEventosRes] : [];
@@ -1431,15 +1439,14 @@ const getHojeIso = () => {
             e.id === `${itemId}-${dt}` ||
             e.id === `${p.id}-${dt}` ||
             (p.loteId && e.id === `${p.loteId}-${dt}`) ||
-            (matchUnidade(e) &&
-              String(e.dataCaixa || '').trim() === String(dt || '').trim() &&
-              (totalEsperado === 1 || e.id === itemId || e.id.startsWith(itemId) || itemId.startsWith(e.id)))
+            (e.id.startsWith(p.id) || p.id.startsWith(e.id)) ||
+            (matchUnidade(e) && String(e.dataCaixa || '').trim() === String(dt || '').trim())
         );
       };
 
       const isItemLancado = (itemId: string, dt: string, idx: number) => {
         // Verifica contra todos os caixas lançados no sistema (todosCaixasLancadosDb),
-        // e também contra os caixas do estado atual para reatividade imediata
+        // e também contra os caixas do estado atual para reatividade imediata.
         const listaParaChecar = todosCaixasLancadosDb.length > 0 ? todosCaixasLancadosDb : caixas;
         return (
           listaParaChecar.some(
@@ -1447,6 +1454,7 @@ const getHojeIso = () => {
               c.origemPendenteId === itemId ||
               c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
               c.origemPendenteId === p.id ||
+              (p.loteId && c.origemPendenteId === p.loteId) ||
               (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
           ) ||
           caixas.some(
@@ -1454,6 +1462,7 @@ const getHojeIso = () => {
               c.origemPendenteId === itemId ||
               c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
               c.origemPendenteId === p.id ||
+              (p.loteId && c.origemPendenteId === p.loteId) ||
               (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
           )
         );
