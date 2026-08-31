@@ -91,26 +91,39 @@ export default function AppLayout() {
   const email = session?.email;
   const portalTitle = 'Portal Operacional';
 
-  const menu =
-    role === 'unidade'
-      ? [
-          {
-            ...UNIDADE_MENU.inicio,
-            path: session?.unidadeSlug ? `/dashboard-unidade/${session.unidadeSlug}` : '/app',
-          },
-          {
-            ...UNIDADE_MENU.compras,
-            path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/app',
-          },
-          {
-            ...UNIDADE_MENU.estoque,
-            path: session?.unidadeSlug ? `/estoque-unidade/${session.unidadeSlug}` : '/app',
-          },
-        ]
-      : LAB_MENU.filter((item) => {
-          if (item.key === 'inicio') return canAccessAppHome(session);
-          return hasModuleAccess(session, item.key, 'read');
-        });
+  const menu = (() => {
+    if (role === 'unidade') {
+      const unidadeItems = [
+        {
+          ...UNIDADE_MENU.inicio,
+          path: session?.unidadeSlug ? `/dashboard-unidade/${session.unidadeSlug}` : '/app',
+        },
+        {
+          ...UNIDADE_MENU.compras,
+          path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/app',
+        },
+        {
+          ...UNIDADE_MENU.estoque,
+          path: session?.unidadeSlug ? `/estoque-unidade/${session.unidadeSlug}` : '/app',
+        },
+      ];
+
+      // Inclui os módulos do LAB_MENU para os quais o colaborador tem permissão explícita
+      const extraItems = LAB_MENU.filter((item) => {
+        if (item.key === 'inicio') return false;
+        // Evita duplicar se já tem compras/estoque de unidade
+        if (item.key === 'solicitacoes' || item.key === 'estoque') return false;
+        return hasModuleAccess(session, item.key, 'read');
+      });
+
+      return [...unidadeItems, ...extraItems];
+    }
+
+    return LAB_MENU.filter((item) => {
+      if (item.key === 'inicio') return canAccessAppHome(session);
+      return hasModuleAccess(session, item.key, 'read');
+    });
+  })();
 
   const currentItem =
     menu.find((item) => location.pathname === item.path) ||

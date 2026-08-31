@@ -191,7 +191,7 @@ export default function AppHome() {
 
   const atalhosBase = useMemo(() => {
     if (role === 'unidade') {
-      return [
+      const unidadeItems = [
         session?.unidadeSlug
           ? {
               key: 'compras',
@@ -209,6 +209,13 @@ export default function AppHome() {
             }
           : null,
       ].filter(Boolean) as Pick<LabMenuItem, 'key' | 'label' | 'path' | 'iconPath'>[];
+
+      const extraItems = LAB_MENU.filter((item) => {
+        if (item.key === 'inicio' || item.key === 'solicitacoes' || item.key === 'estoque') return false;
+        return hasModuleAccess(session, item.key, 'read');
+      });
+
+      return [...unidadeItems, ...extraItems];
     }
 
     return LAB_MENU.filter((item) => {

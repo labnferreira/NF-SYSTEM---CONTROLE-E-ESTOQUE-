@@ -90,7 +90,7 @@ export const router = createBrowserRouter([
       {
         path: 'pacientes',
         element: (
-          <RequireRole allow={['gestor', 'recepcao']} moduleKey="pacientes">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="pacientes">
             <Pacientes />
           </RequireRole>
         ),
@@ -98,7 +98,7 @@ export const router = createBrowserRouter([
       {
         path: 'agenda',
         element: (
-          <RequireRole allow={['gestor', 'recepcao']} moduleKey="agenda">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="agenda">
             <Agenda />
           </RequireRole>
         ),
@@ -106,7 +106,7 @@ export const router = createBrowserRouter([
       {
         path: 'exames',
         element: (
-          <RequireRole allow={['gestor', 'tecnico']} moduleKey="exames">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="exames">
             <Exames />
           </RequireRole>
         ),
@@ -114,7 +114,7 @@ export const router = createBrowserRouter([
       {
         path: 'laudos',
         element: (
-          <RequireRole allow={['gestor', 'tecnico']} moduleKey="laudos">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="laudos">
             <Laudos />
           </RequireRole>
         ),
@@ -122,7 +122,7 @@ export const router = createBrowserRouter([
       {
         path: 'equipamentos',
         element: (
-          <RequireRole allow={['gestor', 'tecnico']} moduleKey="equipamentos">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="equipamentos">
             <Equipamentos />
           </RequireRole>
         ),
@@ -130,7 +130,7 @@ export const router = createBrowserRouter([
       {
         path: 'equipe',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
             <Navigate to="/app/configuracoes/equipe" replace />
           </RequireRole>
         ),
@@ -138,7 +138,7 @@ export const router = createBrowserRouter([
       {
         path: 'relatorios',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="relatorios">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="relatorios">
             <Relatorios />
           </RequireRole>
         ),
@@ -210,7 +210,7 @@ export const router = createBrowserRouter([
       {
         path: 'configuracoes/equipe',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
             <ConfiguracoesEquipe />
           </RequireRole>
         ),
@@ -218,7 +218,7 @@ export const router = createBrowserRouter([
       {
         path: 'configuracoes/unidades',
         element: (
-          <RequireRole allow={['gestor']} moduleKey="configuracoes">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
             <ConfiguracoesUnidades />
           </RequireRole>
         ),
@@ -226,7 +226,7 @@ export const router = createBrowserRouter([
       {
         path: 'estoque',
         element: (
-          <RequireRole allow={['gestor', 'tecnico', 'recepcao', 'auditoria']} moduleKey="estoque">
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="estoque">
             <Navigate to="/estoque-central" replace />
           </RequireRole>
         ),
@@ -236,7 +236,7 @@ export const router = createBrowserRouter([
   {
     path: '/app/amostras',
     element: (
-      <RequireRole allow={['gestor', 'unidade']} moduleKey="amostras">
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="amostras">
         <Amostras />
       </RequireRole>
     ),
@@ -244,7 +244,7 @@ export const router = createBrowserRouter([
   {
     path: '/app/amostras/historico',
     element: (
-      <RequireRole allow={['gestor', 'unidade']} moduleKey="amostras">
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="amostras">
         <AmostrasHistorico />
       </RequireRole>
     ),
@@ -252,7 +252,7 @@ export const router = createBrowserRouter([
   {
     path: '/app/amostras/unidades',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <Navigate to="/app/configuracoes/unidades" replace />
       </RequireRole>
     ),
@@ -260,7 +260,7 @@ export const router = createBrowserRouter([
   {
     path: '/app/amostras/usuarios',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <Navigate to="/app/configuracoes/equipe" replace />
       </RequireRole>
     ),
@@ -341,7 +341,7 @@ export const router = createBrowserRouter([
   {
     path: '/unidades',
     element: (
-      <RequireRole allow={['gestor']} moduleKey="configuracoes">
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <Navigate to="/app/configuracoes/unidades" replace />
       </RequireRole>
     ),
@@ -349,7 +349,7 @@ export const router = createBrowserRouter([
   {
     path: '/selecionar-unidade',
     element: (
-      <RequireRole allow={['gestor']} moduleKey="configuracoes">
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <Navigate to="/app/configuracoes/unidades" replace />
       </RequireRole>
     ),
@@ -357,7 +357,7 @@ export const router = createBrowserRouter([
   {
     path: '/dashboard-unidade/:slug',
     element: (
-      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+      <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
         <DashboardUnidade />
       </RequireRole>
     ),
@@ -365,7 +365,7 @@ export const router = createBrowserRouter([
   {
     path: '/nova-solicitacao/:slug',
     element: (
-      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+      <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
         <NovaSolicitacao />
       </RequireRole>
     ),
@@ -373,7 +373,7 @@ export const router = createBrowserRouter([
   {
     path: '/estoque-unidade/:slug',
     element: (
-      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+      <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
         <EstoqueUnidade />
       </RequireRole>
     ),
@@ -381,7 +381,7 @@ export const router = createBrowserRouter([
   {
     path: '/receber-materiais/:slug',
     element: (
-      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+      <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
         <ReceberMateriaisUnidade />
       </RequireRole>
     ),
@@ -389,7 +389,7 @@ export const router = createBrowserRouter([
   {
     path: '/historico-unidade/:slug',
     element: (
-      <RequireRole allow={['unidade', 'gestor']} enforceUnidadeSlug>
+      <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
         <HistoricoSolicitacoesUnidade />
       </RequireRole>
     ),
@@ -398,7 +398,7 @@ export const router = createBrowserRouter([
   {
     path: '/dashboard-unidade',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <SelecionarUnidade />
       </RequireRole>
     ),
@@ -406,7 +406,7 @@ export const router = createBrowserRouter([
   {
     path: '/nova-solicitacao',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <SelecionarUnidade />
       </RequireRole>
     ),
@@ -414,7 +414,7 @@ export const router = createBrowserRouter([
   {
     path: '/estoque-unidade',
     element: (
-      <RequireRole allow={['gestor']}>
+      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="configuracoes">
         <SelecionarUnidade />
       </RequireRole>
     ),

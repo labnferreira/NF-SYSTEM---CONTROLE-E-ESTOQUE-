@@ -57,4 +57,25 @@ describe('accessControl', () => {
     expect(hasModuleAccess(session, 'agenda', 'read')).toBe(true);
     expect(hasModuleAccess(session, 'financeiro', 'read')).toBe(false);
   });
+
+  it('permite acesso a módulos para perfil unidade quando configurado com permissões explícitas', () => {
+    const session = makeSession({
+      role: 'unidade',
+      unidadeSlug: 'patos-de-minas',
+      permissions: {
+        rights: {
+          cotacao: { read: true, write: true, delete: true },
+          financeiro: { read: true, write: true, delete: true },
+          pacientes: { read: true, write: false, delete: false },
+          amostras: { read: true, write: false, delete: false },
+        },
+      },
+    });
+
+    expect(hasModuleAccess(session, 'cotacao', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'financeiro', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'pacientes', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'amostras', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'relatorios', 'read')).toBe(false);
+  });
 });

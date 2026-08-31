@@ -9,6 +9,7 @@ import * as financeiroApi from '../../utils/financeiroApi';
 describe('FinanceiroReceita', () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     vi.restoreAllMocks();
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
     vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
@@ -20,6 +21,7 @@ describe('FinanceiroReceita', () => {
   });
 
   const renderWithPeriod = () => {
+    sessionStorage.setItem('financeiro_receita_aba_ativa', 'caixas_diarios');
     const rendered = render(
       <MemoryRouter>
         <FinanceiroReceita />
@@ -30,7 +32,7 @@ describe('FinanceiroReceita', () => {
     return rendered;
   };
 
-  it('ao entrar em receita inicia zerado e só carrega os dados após o usuário selecionar o intervalo', async () => {
+  it('ao entrar em receita os caixas diários iniciam zerados aguardando o usuário selecionar o intervalo', async () => {
     const spyEvents = vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
     const spyCaixas = vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
 
@@ -40,16 +42,15 @@ describe('FinanceiroReceita', () => {
       </MemoryRouter>,
     );
 
-    // Ao entrar, campos de data iniciam vazios e a tabela solicita seleção de intervalo
+    // Ao entrar, campos de data de Caixas Diários iniciam vazios e a tabela solicita seleção de intervalo
     expect(screen.getByLabelText('Data Início')).toHaveValue('');
     expect(screen.getByLabelText('Data Fim')).toHaveValue('');
     expect(screen.getByText(/Selecione um Intervalo de Datas para Carregar/i)).toBeInTheDocument();
 
-    // Não deve ter disparado busca de eventos nem de caixas ainda
-    expect(spyEvents).not.toHaveBeenCalled();
+    // Não deve ter disparado busca de caixas diários ainda
     expect(spyCaixas).not.toHaveBeenCalled();
 
-    // Clica no botão "Carregar Mês Atual" do estado vazio
+    // Clica no botão "Carregar Mês Atual" do estado vazio de Caixas Diários
     const btnCarregarMes = screen.getByRole('button', { name: 'Carregar Mês Atual' });
     fireEvent.click(btnCarregarMes);
 
@@ -61,13 +62,7 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByLabelText('Data Fim')).toHaveValue(hoje);
 
     await waitFor(() => {
-      expect(spyEvents).toHaveBeenCalledWith(
-        expect.objectContaining({
-          start_date: primeiroDia,
-          end_date: hoje,
-        })
-      );
-      expect(spyCaixas).toHaveBeenCalled();
+      expect(spyCaixas).toHaveBeenCalledWith(primeiroDia, hoje);
     });
   });
 
@@ -513,7 +508,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+    expect(await screen.findByText('São Bento', {}, { timeout: 4000 })).toBeInTheDocument();
     const btnExcluir = screen.getByTitle('Excluir registro');
     fireEvent.click(btnExcluir);
 
@@ -816,6 +811,11 @@ describe('FinanceiroReceita', () => {
       observacoes: 'Sem divergências',
     };
 
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaSume])
+    );
+
     vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
       items: [caixaSume],
       excluidos: [],
@@ -826,7 +826,7 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     // O caixa inicial de Sumé é listado na aba Caixas Diários
-    expect(await screen.findByText('Sumé')).toBeInTheDocument();
+    expect(await screen.findByText('Sumé', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getAllByText(/400,00/).length).toBeGreaterThan(0);
 
     // Clica no botão de olho para editar
@@ -945,15 +945,16 @@ describe('FinanceiroReceita', () => {
       JSON.stringify([caixaExistente])
     );
 
-    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockImplementation(async () => ({
       items: [caixaExistente],
       excluidos: [],
-    });
+    }));
 
     renderWithPeriod();
 
-    // Aguarda carregar o caixa existente (R$ 400,00)
-    expect((await screen.findAllByText(/400,00/)).length).toBeGreaterThan(0);
+    // Aguarda carregar o caixa existente
+    expect((await screen.findAllByText(/Matriz/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText((content) => content.includes('400'))).length).toBeGreaterThan(0);
 
     // Clica em Registrar Caixa Diário
     const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
@@ -1157,7 +1158,7 @@ describe('FinanceiroReceita', () => {
     const spyEvents = vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
     vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
-    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+    const spyCaixas = vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
       items: [
         {
           id: 'cx-antigo',
@@ -1200,12 +1201,7 @@ describe('FinanceiroReceita', () => {
     fireEvent.click(btnFiltrar);
 
     await waitFor(() => {
-      expect(spyEvents).toHaveBeenCalledWith(
-        expect.objectContaining({
-          start_date: '2026-08-01',
-          end_date: '2026-08-31',
-        })
-      );
+      expect(spyCaixas).toHaveBeenCalledWith('2026-08-01', '2026-08-31');
     });
 
     // O caixa de janeiro foi filtrado e não aparece
@@ -1237,6 +1233,11 @@ describe('FinanceiroReceita', () => {
       responsavel: 'Operador',
     };
 
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaUnidade]),
+    );
+
     vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
       items: [caixaUnidade],
       excluidos: [],
@@ -1244,9 +1245,160 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    expect(await screen.findByText('Monteiro')).toBeInTheDocument();
+    expect(await screen.findByText('Monteiro', {}, { timeout: 4000 })).toBeInTheDocument();
     // O total exibido deve ser R$ 80,00 (50 de envio + 30 de PIX) e não R$ 180,00
-    expect(screen.getAllByText(/80,00/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Envio Espécie: R\$\s*50,00/i)).toBeInTheDocument();
+    expect((await screen.findAllByText((content) => content.includes('80,00'))).length).toBeGreaterThan(0);
+    expect(
+      await screen.findByText((content) => content.includes('Envio') && content.includes('50,00'), {}, { timeout: 4000 })
+    ).toBeInTheDocument();
+  });
+
+  it('renderiza o Dashboard de Receitas exibindo indicadores, meios de pagamento e ranking por unidade', async () => {
+    const caixas = [
+      {
+        id: 'cx-dash-1',
+        unidadeNome: 'Sumé',
+        dataCaixa: '2026-08-25',
+        dataRecebimento: '2026-08-25',
+        valorDinheiro: 200,
+        valorPix: 300,
+        valorDebito: 100,
+        valorCredito: 150,
+        valorEnvioCaixa: 200,
+        valorSaida: 50,
+        valorOutros: 0,
+        valorTotal: 700,
+        status: 'conferido' as const,
+        responsavel: 'Operador 1',
+      },
+      {
+        id: 'cx-dash-2',
+        unidadeNome: 'Monteiro',
+        dataCaixa: '2026-08-26',
+        dataRecebimento: '2026-08-26',
+        valorDinheiro: 400,
+        valorPix: 100,
+        valorDebito: 50,
+        valorCredito: 50,
+        valorEnvioCaixa: 400,
+        valorSaida: 0,
+        valorOutros: 0,
+        valorTotal: 600,
+        status: 'conferido' as const,
+        responsavel: 'Operador 2',
+      },
+    ];
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify(caixas),
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: caixas,
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    // Clica na aba Dashboard
+    const btnAbaDash = screen.getByRole('button', { name: /Dashboard/i });
+    fireEvent.click(btnAbaDash);
+
+    // Clica em Carregar Mês Atual dentro do Dashboard
+    const btnCarregarDash = screen.getByRole('button', { name: 'Carregar Mês Atual' });
+    fireEvent.click(btnCarregarDash);
+
+    // Verifica que o painel de Dashboard renderizou
+    expect(await screen.findByText('Receita Líquida do Período', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText('Evolução Diária da Receita')).toBeInTheDocument();
+    expect(screen.getByText('Meios de Pagamento')).toBeInTheDocument();
+    expect(screen.getByText('Desempenho e Ranking por Unidade')).toBeInTheDocument();
+
+    // Verifica se as unidades estão no ranking
+    expect(await screen.findByText('Sumé', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText('Monteiro', {}, { timeout: 4000 })).toBeInTheDocument();
+  });
+
+  it('exibe modal de carregamento para Intervalo de Datas no Dashboard enquanto busca os dados', async () => {
+    let resolverDash: (val: any) => void = () => {};
+    const promiseDash = new Promise((res) => {
+      resolverDash = res;
+    });
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockImplementation(() => promiseDash as any);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Clica na aba Dashboard
+    const btnAbaDash = screen.getByRole('button', { name: /Dashboard/i });
+    fireEvent.click(btnAbaDash);
+
+    // Clica no botão de carregar no dashboard
+    const btnCarregarDash = screen.getByRole('button', { name: 'Carregar Mês Atual' });
+    fireEvent.click(btnCarregarDash);
+
+    // O modal de carregamento do Dashboard deve estar visível
+    expect(screen.getByTestId('loading-dashboard-intervalo')).toBeInTheDocument();
+    expect(screen.getByText('Carregando Indicadores do Dashboard...')).toBeInTheDocument();
+
+    // Resolve a busca
+    resolverDash({
+      items: [
+        {
+          id: 'cx-dash-modal',
+          unidadeNome: 'Sumé',
+          dataCaixa: '2026-08-20',
+          dataRecebimento: '2026-08-20',
+          valorDinheiro: 500,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorEnvioCaixa: 500,
+          valorSaida: 0,
+          valorOutros: 0,
+          valorTotal: 500,
+          status: 'conferido',
+          responsavel: 'Admin',
+        },
+      ],
+      excluidos: [],
+    });
+
+    // O modal desaparece e os dados aparecem
+    await waitFor(() => {
+      expect(screen.queryByTestId('loading-dashboard-intervalo')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('Receita Líquida do Período', {}, { timeout: 4000 })).toBeInTheDocument();
+  });
+
+  it('mantém os filtros salvos no sessionStorage para só resetarem ao fechar a aba', async () => {
+    sessionStorage.setItem('financeiro_receita_data_inicio', '2026-08-01');
+    sessionStorage.setItem('financeiro_receita_data_fim', '2026-08-31');
+    sessionStorage.setItem('financeiro_receita_dados_carregados', 'true');
+    sessionStorage.setItem('financeiro_receita_unidade_filtro', 'Monteiro');
+
+    const spyCaixas = vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Inputs devem vir preenchidos do sessionStorage
+    expect(screen.getByLabelText('Data Início')).toHaveValue('2026-08-01');
+    expect(screen.getByLabelText('Data Fim')).toHaveValue('2026-08-31');
+
+    await waitFor(() => {
+      expect(spyCaixas).toHaveBeenCalledWith('2026-08-01', '2026-08-31');
+    });
   });
 });

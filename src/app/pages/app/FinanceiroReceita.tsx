@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Banknote,
+  BarChart3,
   Boxes,
   Building2,
   Calendar,
@@ -24,6 +25,7 @@ import {
   UserCheck,
   Wallet,
 } from 'lucide-react';
+import FinanceiroReceitaDashboard from '../../components/FinanceiroReceitaDashboard';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import {
   EquipeUsuarioResumo,
@@ -153,8 +155,27 @@ const parseStatusCaixa = (status: string | null | undefined) => {
   };
 };
 
+const SESSION_RECEITA_DATA_INICIO = 'financeiro_receita_data_inicio';
+const SESSION_RECEITA_DATA_FIM = 'financeiro_receita_data_fim';
+const SESSION_RECEITA_DADOS_CARREGADOS = 'financeiro_receita_dados_carregados';
+const SESSION_RECEITA_UNIDADE = 'financeiro_receita_unidade_filtro';
+const SESSION_RECEITA_STATUS = 'financeiro_receita_status_filtro';
+const SESSION_RECEITA_BUSCA = 'financeiro_receita_busca';
+const SESSION_RECEITA_DATA_FILTRO = 'financeiro_receita_data_filtro';
+const SESSION_RECEITA_ABA_ATIVA = 'financeiro_receita_aba_ativa';
+
 export default function FinanceiroReceita() {
-  const [abaAtiva, setAbaAtiva] = useState<'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>('caixas_diarios');
+  const [abaAtiva, setAbaAtiva] = useState<'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_RECEITA_ABA_ATIVA);
+      if (saved && ['dashboard', 'caixas_diarios', 'caixas_pendentes', 'caixas_resolver'].includes(saved)) {
+        return saved as any;
+      }
+    } catch {
+      // fallback
+    }
+    return 'caixas_diarios';
+  });
 
   const [caixas, setCaixas] = useState<CaixaDiarioItem[]>([]);
   const [caixasExcluidos, setCaixasExcluidos] = useState<CaixaExcluidoItem[]>([]);
@@ -187,17 +208,69 @@ const getHojeIso = () => {
   const [carregandoCaixas, setCarregandoCaixas] = useState(false);
   const [carregandoPendentes, setCarregandoPendentes] = useState(false);
   const [carregandoInicial, setCarregandoInicial] = useState(true);
-  const [dadosCarregados, setDadosCarregados] = useState(false);
+  const [dadosCarregados, setDadosCarregados] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_DADOS_CARREGADOS) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [fluxoMultiplo, setFluxoMultiplo] = useState<FluxoLancamentoMultiplo | null>(null);
 
-  const [busca, setBusca] = useState('');
-  const [unidadeFiltro, setUnidadeFiltro] = useState('Todas');
-  const [statusFiltro, setStatusFiltro] = useState<'todos' | 'conferido' | 'pendente' | 'divergente'>('todos');
-  const [dataFiltro, setDataFiltro] = useState('');
-  const [dataInicioFiltro, setDataInicioFiltro] = useState('');
-  const [dataFimFiltro, setDataFimFiltro] = useState('');
-  const dataInicioRef = useRef('');
-  const dataFimRef = useRef('');
+  const [busca, setBusca] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_BUSCA) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [unidadeFiltro, setUnidadeFiltro] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_UNIDADE) || 'Todas';
+    } catch {
+      return 'Todas';
+    }
+  });
+
+  const [statusFiltro, setStatusFiltro] = useState<'todos' | 'conferido' | 'pendente' | 'divergente'>(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_RECEITA_STATUS);
+      if (saved && ['todos', 'conferido', 'pendente', 'divergente'].includes(saved)) {
+        return saved as any;
+      }
+    } catch {
+      // fallback
+    }
+    return 'todos';
+  });
+
+  const [dataFiltro, setDataFiltro] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_DATA_FILTRO) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [dataInicioFiltro, setDataInicioFiltro] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_DATA_INICIO) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [dataFimFiltro, setDataFimFiltro] = useState(() => {
+    try {
+      return sessionStorage.getItem(SESSION_RECEITA_DATA_FIM) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const dataInicioRef = useRef(dataInicioFiltro);
+  const dataFimRef = useRef(dataFimFiltro);
   dataInicioRef.current = dataInicioFiltro;
   dataFimRef.current = dataFimFiltro;
 
@@ -268,7 +341,7 @@ const getHojeIso = () => {
       const [unidadesRes, usuariosRes, caixasDbRes] = await Promise.all([
         listarUnidades().catch(() => [] as UnidadeResumo[]),
         listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
-        financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
+        financeiroListarCaixasDiarios(start_date, end_date).catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
       ]);
       if (isMountedRef.current && typeof window !== 'undefined') {
         setUnidades(unidadesRes);
@@ -464,13 +537,9 @@ const getHojeIso = () => {
 
   const recarregarTodosDados = async (dIni?: string, dFim?: string) => {
     setCarregandoCaixas(true);
-    setCarregandoPendentes(true);
     setDadosCarregados(true);
     try {
-      await Promise.all([
-        carregarCaixasDiariosDb(dIni, dFim),
-        carregarCaixasPendentes(dIni, dFim),
-      ]);
+      await carregarCaixasDiariosDb(dIni, dFim);
     } finally {
       if (isMountedRef.current && typeof window !== 'undefined') {
         setCarregandoInicial(false);
@@ -478,11 +547,58 @@ const getHojeIso = () => {
     }
   };
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_ABA_ATIVA, abaAtiva);
+    } catch {
+      // ignore
+    }
+  }, [abaAtiva]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_UNIDADE, unidadeFiltro);
+    } catch {
+      // ignore
+    }
+  }, [unidadeFiltro]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_STATUS, statusFiltro);
+    } catch {
+      // ignore
+    }
+  }, [statusFiltro]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_BUSCA, busca);
+    } catch {
+      // ignore
+    }
+  }, [busca]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_DATA_FILTRO, dataFiltro);
+    } catch {
+      // ignore
+    }
+  }, [dataFiltro]);
+
   const carregarDadosPeriodo = async (dIni: string, dFim: string) => {
     setDataInicioFiltro(dIni);
     setDataFimFiltro(dFim);
     dataInicioRef.current = dIni;
     dataFimRef.current = dFim;
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_DATA_INICIO, dIni || '');
+      sessionStorage.setItem(SESSION_RECEITA_DATA_FIM, dFim || '');
+      sessionStorage.setItem(SESSION_RECEITA_DADOS_CARREGADOS, 'true');
+    } catch {
+      // ignore
+    }
     await recarregarTodosDados(dIni, dFim);
   };
 
@@ -493,21 +609,39 @@ const getHojeIso = () => {
     dataFimRef.current = '';
     setDadosCarregados(false);
     setCaixas([]);
-    setCaixasPendentesAmostras([]);
+    try {
+      sessionStorage.removeItem(SESSION_RECEITA_DATA_INICIO);
+      sessionStorage.removeItem(SESSION_RECEITA_DATA_FIM);
+      sessionStorage.removeItem(SESSION_RECEITA_DADOS_CARREGADOS);
+    } catch {
+      // ignore
+    }
   };
 
-  // Ao entrar em receita, carrega apenas metadados (unidades e equipe). As tabelas iniciam zeradas até o usuário definir o intervalo de datas.
+  // Ao entrar em receita, carrega metadados (unidades e equipe) e os caixas pendentes de amostras.
+  // Se havia intervalo carregado na sessão atual da aba, restaura os caixas diários correspondentes.
   useEffect(() => {
     let active = true;
 
-    Promise.all([
+    const promises: Promise<any>[] = [
       listarUnidades().catch(() => [] as UnidadeResumo[]),
       listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
-    ])
+      carregarCaixasPendentes().catch(() => {}),
+    ];
+
+    const salvoCarregado = sessionStorage.getItem(SESSION_RECEITA_DADOS_CARREGADOS) === 'true';
+    const dIniSalva = sessionStorage.getItem(SESSION_RECEITA_DATA_INICIO);
+    const dFimSalva = sessionStorage.getItem(SESSION_RECEITA_DATA_FIM);
+
+    if (salvoCarregado && dIniSalva && dFimSalva) {
+      promises.push(carregarCaixasDiariosDb(dIniSalva, dFimSalva).catch(() => {}));
+    }
+
+    Promise.all(promises)
       .then(([unidadesRes, usuariosRes]) => {
         if (active && isMountedRef.current && typeof window !== 'undefined') {
-          setUnidades(unidadesRes);
-          setUsuariosEquipe(usuariosRes);
+          if (unidadesRes) setUnidades(unidadesRes);
+          if (usuariosRes) setUsuariosEquipe(usuariosRes);
         }
       })
       .finally(() => {
@@ -1450,9 +1584,22 @@ const getHojeIso = () => {
         </div>
       </div>
 
-      {/* Navegação Superior com Abas: Caixas Diários | Caixas Pendentes */}
+      {/* Navegação Superior com Abas: Dashboard | Caixas Diários | Caixas Pendentes | Caixas a serem resolvidos */}
       <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
         <nav className="flex flex-wrap gap-2" aria-label="Navegação de receitas">
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('dashboard')}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
+              abaAtiva === 'dashboard'
+                ? 'bg-[#2952F3] text-white shadow-sm'
+                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>Dashboard</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setAbaAtiva('caixas_diarios')}
@@ -1509,122 +1656,132 @@ const getHojeIso = () => {
         </nav>
       </div>
 
-      {/* Barra de Filtro de Intervalo de Datas (Data Início e Data Fim) */}
-      <div className="rounded-2xl border border-[#E5E8F0] bg-white p-4 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-gray-700">
-              <Calendar className="w-4 h-4 text-[#2952F3]" />
-              <span>Intervalo de Datas:</span>
-            </div>
+      {/* ABA 0: Dashboard de Receitas (com seu próprio filtro dedicado e autônomo) */}
+      {abaAtiva === 'dashboard' ? (
+        <FinanceiroReceitaDashboard
+          unidadeSelecionada={unidadeFiltro}
+          unidadesDisponiveis={opcoesUnidades}
+        />
+      ) : null}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
-                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Início:</span>
-                <input
-                  type="date"
-                  aria-label="Data Início"
-                  value={dataInicioFiltro}
-                  onChange={(e) => {
-                    setDataInicioFiltro(e.target.value);
-                    dataInicioRef.current = e.target.value;
-                  }}
-                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
-                />
+      {/* Barra de Filtro de Intervalo de Datas para Caixas Diários */}
+      {abaAtiva === 'caixas_diarios' ? (
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-4 shadow-xs">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                <Calendar className="w-4 h-4 text-[#2952F3]" />
+                <span>Intervalo de Datas (Caixas Diários):</span>
               </div>
 
-              <span className="text-gray-400 text-xs font-medium">até</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
+                  <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Início:</span>
+                  <input
+                    type="date"
+                    aria-label="Data Início"
+                    value={dataInicioFiltro}
+                    onChange={(e) => {
+                      setDataInicioFiltro(e.target.value);
+                      dataInicioRef.current = e.target.value;
+                    }}
+                    className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
+                  />
+                </div>
 
-              <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
-                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Fim:</span>
-                <input
-                  type="date"
-                  aria-label="Data Fim"
-                  value={dataFimFiltro}
-                  onChange={(e) => {
-                    setDataFimFiltro(e.target.value);
-                    dataFimRef.current = e.target.value;
-                  }}
-                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
-                />
-              </div>
+                <span className="text-gray-400 text-xs font-medium">até</span>
 
-              <button
-                type="button"
-                onClick={() => void carregarDadosPeriodo(dataInicioRef.current, dataFimRef.current)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
-              >
-                <Filter className="w-3.5 h-3.5" />
-                Filtrar Intervalo
-              </button>
+                <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
+                  <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Fim:</span>
+                  <input
+                    type="date"
+                    aria-label="Data Fim"
+                    value={dataFimFiltro}
+                    onChange={(e) => {
+                      setDataFimFiltro(e.target.value);
+                      dataFimRef.current = e.target.value;
+                    }}
+                    className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
+                  />
+                </div>
 
-              {(dataInicioFiltro || dataFimFiltro || dadosCarregados) ? (
                 <button
                   type="button"
-                  onClick={limparIntervalo}
-                  className="px-2.5 py-1.5 text-xs text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
-                  title="Limpar filtro de data"
+                  onClick={() => void carregarDadosPeriodo(dataInicioRef.current, dataFimRef.current)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
                 >
-                  Limpar intervalo
+                  <Filter className="w-3.5 h-3.5" />
+                  Filtrar Intervalo
                 </button>
-              ) : null}
+
+                {(dataInicioFiltro || dataFimFiltro || dadosCarregados) ? (
+                  <button
+                    type="button"
+                    onClick={limparIntervalo}
+                    className="px-2.5 py-1.5 text-xs text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
+                    title="Limpar filtro de data"
+                  >
+                    Limpar intervalo
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Atalhos Rápidos */}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-gray-400 text-[11px] font-medium mr-1">Atalhos:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const hoje = new Date().toISOString().slice(0, 10);
+                  void carregarDadosPeriodo(hoje, hoje);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const d = new Date();
+                  d.setDate(d.getDate() - 7);
+                  const ini = d.toISOString().slice(0, 10);
+                  const fim = new Date().toISOString().slice(0, 10);
+                  void carregarDadosPeriodo(ini, fim);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+              >
+                Últimos 7 dias
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const d = new Date();
+                  d.setDate(d.getDate() - 30);
+                  const ini = d.toISOString().slice(0, 10);
+                  const fim = new Date().toISOString().slice(0, 10);
+                  void carregarDadosPeriodo(ini, fim);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+              >
+                Últimos 30 dias
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const agora = new Date();
+                  const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+                  const hoje = agora.toISOString().slice(0, 10);
+                  void carregarDadosPeriodo(primeiroDia, hoje);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+              >
+                Mês Atual
+              </button>
             </div>
           </div>
-
-          {/* Atalhos Rápidos */}
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-gray-400 text-[11px] font-medium mr-1">Atalhos:</span>
-            <button
-              type="button"
-              onClick={() => {
-                const hoje = new Date().toISOString().slice(0, 10);
-                void carregarDadosPeriodo(hoje, hoje);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
-            >
-              Hoje
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const d = new Date();
-                d.setDate(d.getDate() - 7);
-                const ini = d.toISOString().slice(0, 10);
-                const fim = new Date().toISOString().slice(0, 10);
-                void carregarDadosPeriodo(ini, fim);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
-            >
-              Últimos 7 dias
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const d = new Date();
-                d.setDate(d.getDate() - 30);
-                const ini = d.toISOString().slice(0, 10);
-                const fim = new Date().toISOString().slice(0, 10);
-                void carregarDadosPeriodo(ini, fim);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
-            >
-              Últimos 30 dias
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const agora = new Date();
-                const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
-                const hoje = agora.toISOString().slice(0, 10);
-                void carregarDadosPeriodo(primeiroDia, hoje);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
-            >
-              Mês Atual
-            </button>
-          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Modal de Carregamento de Caixas e Lotes */}
       {(carregandoCaixas || carregandoPendentes) && (
@@ -1716,62 +1873,64 @@ const getHojeIso = () => {
         </div>
       ) : null}
 
-      {/* Cards de Indicadores de Caixas Diários */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-              Total Conferido (Recebido)
-            </span>
-            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="w-5 h-5" />
-            </span>
+      {/* Cards de Indicadores Rápidos de Caixas Diários */}
+      {abaAtiva === 'caixas_diarios' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                Total Conferido (Recebido)
+              </span>
+              <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                <CheckCircle2 className="w-5 h-5" />
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalRecebido)}</p>
+            <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
           </div>
-          <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalRecebido)}</p>
-          <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
-        </div>
 
-        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-              Lotes Enviados Pendentes
-            </span>
-            <span className="p-2 rounded-xl bg-amber-50 text-amber-600">
-              <Clock className="w-5 h-5" />
-            </span>
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                Lotes Enviados Pendentes
+              </span>
+              <span className="p-2 rounded-xl bg-amber-50 text-amber-600">
+                <Clock className="w-5 h-5" />
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold text-amber-900">
+              {caixasPendentesVisiveis.length} {caixasPendentesVisiveis.length === 1 ? 'lote' : 'lotes'}
+            </p>
+            <p className="mt-1 text-xs text-amber-700 font-medium">Aguardando conferência da matriz</p>
           </div>
-          <p className="mt-3 text-2xl font-bold text-amber-900">
-            {caixasPendentesVisiveis.length} {caixasPendentesVisiveis.length === 1 ? 'lote' : 'lotes'}
-          </p>
-          <p className="mt-1 text-xs text-amber-700 font-medium">Aguardando conferência da matriz</p>
-        </div>
 
-        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">PIX & Dinheiro</span>
-            <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <Banknote className="w-5 h-5" />
-            </span>
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">PIX & Dinheiro</span>
+              <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                <Banknote className="w-5 h-5" />
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold text-gray-900">
+              {formatMoney(totais.totalDinheiro + totais.totalPix)}
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Dinheiro: {formatMoney(totais.totalDinheiro)} • PIX: {formatMoney(totais.totalPix)}
+            </p>
           </div>
-          <p className="mt-3 text-2xl font-bold text-gray-900">
-            {formatMoney(totais.totalDinheiro + totais.totalPix)}
-          </p>
-          <p className="mt-1 text-xs text-gray-500">
-            Dinheiro: {formatMoney(totais.totalDinheiro)} • PIX: {formatMoney(totais.totalPix)}
-          </p>
-        </div>
 
-        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Cartões & Outros</span>
-            <span className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
-              <CreditCard className="w-5 h-5" />
-            </span>
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Cartões & Outros</span>
+              <span className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+                <CreditCard className="w-5 h-5" />
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalCartoes)}</p>
+            <p className="mt-1 text-xs text-gray-500">Débito, Crédito e Convênios</p>
           </div>
-          <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalCartoes)}</p>
-          <p className="mt-1 text-xs text-gray-500">Débito, Crédito e Convênios</p>
         </div>
-      </div>
+      ) : null}
 
       {/* ABA 1: Caixas Diários (Lançamentos Gerais) */}
       {abaAtiva === 'caixas_diarios' ? (
@@ -2100,50 +2259,7 @@ const getHojeIso = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E8F0]">
-                {!dadosCarregados && pendentesFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
-                      <div className="flex flex-col items-center justify-center space-y-3">
-                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3]">
-                          <Calendar className="w-6 h-6" />
-                        </div>
-                        <p className="font-semibold text-gray-800 text-sm">
-                          Selecione um Intervalo de Datas para Carregar
-                        </p>
-                        <p className="text-xs text-gray-400 max-w-sm">
-                          Para manter o sistema rápido e leve, os lotes enviados pelas unidades são sincronizados após a seleção do período.
-                        </p>
-                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const agora = new Date();
-                              const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
-                              const hoje = agora.toISOString().slice(0, 10);
-                              void carregarDadosPeriodo(primeiroDia, hoje);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] transition cursor-pointer shadow-xs"
-                          >
-                            Carregar Mês Atual
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const d = new Date();
-                              d.setDate(d.getDate() - 7);
-                              const ini = d.toISOString().slice(0, 10);
-                              const fim = new Date().toISOString().slice(0, 10);
-                              void carregarDadosPeriodo(ini, fim);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E8F0] text-gray-700 text-xs font-semibold hover:bg-blue-50 hover:text-[#2952F3] transition cursor-pointer"
-                          >
-                            Últimos 7 dias
-                          </button>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : carregandoPendentes && pendentesFiltrados.length === 0 ? (
+                {carregandoPendentes && pendentesFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
                       <div className="flex flex-col items-center justify-center space-y-3">
@@ -2336,50 +2452,7 @@ const getHojeIso = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E8F0]">
-                {!dadosCarregados && resolverFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
-                      <div className="flex flex-col items-center justify-center space-y-3">
-                        <div className="p-3 rounded-2xl bg-rose-50 text-rose-600">
-                          <Calendar className="w-6 h-6" />
-                        </div>
-                        <p className="font-semibold text-gray-800 text-sm">
-                          Selecione um Intervalo de Datas para Carregar
-                        </p>
-                        <p className="text-xs text-gray-400 max-w-sm">
-                          Para manter o sistema rápido e leve, os caixas a resolver são sincronizados após a seleção do período.
-                        </p>
-                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const agora = new Date();
-                              const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
-                              const hoje = agora.toISOString().slice(0, 10);
-                              void carregarDadosPeriodo(primeiroDia, hoje);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] transition cursor-pointer shadow-xs"
-                          >
-                            Carregar Mês Atual
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const d = new Date();
-                              d.setDate(d.getDate() - 7);
-                              const ini = d.toISOString().slice(0, 10);
-                              const fim = new Date().toISOString().slice(0, 10);
-                              void carregarDadosPeriodo(ini, fim);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E8F0] text-gray-700 text-xs font-semibold hover:bg-blue-50 hover:text-[#2952F3] transition cursor-pointer"
-                          >
-                            Últimos 7 dias
-                          </button>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : carregandoPendentes && resolverFiltrados.length === 0 ? (
+                {carregandoPendentes && resolverFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
                       <div className="flex flex-col items-center justify-center space-y-3">
