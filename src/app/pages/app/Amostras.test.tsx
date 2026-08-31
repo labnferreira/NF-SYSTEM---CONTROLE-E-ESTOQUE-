@@ -466,4 +466,48 @@ describe('Amostras', () => {
     expect(btnAdicionar).not.toBeDisabled();
     expect(btnRegistrar).not.toBeDisabled();
   });
+
+  it('exibe modal de erro quando o usuário seleciona mais caixas do que datas referentes informadas', async () => {
+    resolverCapacidadesAmostrasMock.mockReturnValue({
+      podeSelecionarOutraUnidade: true,
+      podeControlarRecebimento: true,
+      podeExportarDiscrepancias: true,
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[2], { target: { value: 'm1' } }); // Matriz
+    fireEvent.change(selects[3], { target: { value: 'sent' } }); // Caixa enviado
+
+    // Adiciona 1 data referente
+    const btnAdicionar = screen.getByRole('button', { name: /\+ Adicionar/i });
+    fireEvent.click(btnAdicionar);
+
+    // Aumenta a quantidade para 2 caixas (agora temos 2 caixas e apenas 1 data)
+    const btnAumentar = screen.getByLabelText('Aumentar quantidade de caixas');
+    fireEvent.click(btnAumentar);
+    expect(screen.getByText('2 caixas')).toBeInTheDocument();
+
+    // Clica em Registrar Envios para submeter o lote
+    const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
+    fireEvent.click(btnRegistrar);
+
+    // Deve exibir o modal de alerta específico
+    const modalErro = screen.getByTestId('modal-erro-datas-caixas');
+    expect(modalErro).toBeInTheDocument();
+    expect(within(modalErro).getByText(/Datas referentes incompletas/i)).toBeInTheDocument();
+    expect(within(modalErro).getByText(/2 caixas/i)).toBeInTheDocument();
+    expect(within(modalErro).getByText(/1 data\(s\) referente\(s\)/i)).toBeInTheDocument();
+    expect(
+      within(modalErro).getByText(/Selecione uma data diferente para cada caixa antes de confirmar o envio do lote/i)
+    ).toBeInTheDocument();
+
+    // Fecha o modal pelo botão "Entendido"
+    const btnEntendido = within(modalErro).getByRole('button', { name: /Entendido/i });
+    fireEvent.click(btnEntendido);
+    expect(screen.queryByTestId('modal-erro-datas-caixas')).not.toBeInTheDocument();
+  });
 });

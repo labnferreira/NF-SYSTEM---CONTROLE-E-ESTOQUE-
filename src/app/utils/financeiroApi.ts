@@ -583,9 +583,9 @@ const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
   const vistos = new Map<string, CaixaDiarioItem>();
   for (const item of items) {
     if (!item) continue;
-    const u = String(item.unidadeSlug || item.unidadeNome || '').toLowerCase().trim();
+    const resp = String(item.responsavel || '').toLowerCase().trim();
     const d = String(item.dataCaixa || '').trim();
-    const chave = u && d ? `${u}_${d}` : String(item.id || '').trim();
+    const chave = resp && d ? `${resp}_${d}` : String(item.id || '').trim();
     if (chave) {
       vistos.set(chave, item);
     }
@@ -651,13 +651,19 @@ const fetchCaixasDoSupabaseRest = async (): Promise<{ items: CaixaDiarioItem[]; 
   return { items: allItems, excluidos: allExcluidos };
 };
 
-export const financeiroListarCaixasDiarios = async () => {
+export const financeiroListarCaixasDiarios = async (startDate?: string, endDate?: string) => {
   let serverResult: { items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] } | null = null;
+
+  const query: Record<string, string | undefined> = {};
+  if (startDate) query.start_date = startDate;
+  if (endDate) query.end_date = endDate;
 
   try {
     const res = await requestJson<{ items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] }>(
       'GET',
       '/caixas-diarios',
+      undefined,
+      Object.keys(query).length > 0 ? query : undefined,
     ).catch(() => fetchCaixasDoSupabaseRest());
     if (res && Array.isArray(res.items)) {
       serverResult = res;
@@ -668,6 +674,17 @@ export const financeiroListarCaixasDiarios = async () => {
     }
   }
 
+  const filtrarPorData = (itens: CaixaDiarioItem[]) => {
+    let filtrados = itens;
+    if (startDate) {
+      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa >= startDate);
+    }
+    if (endDate) {
+      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa <= endDate);
+    }
+    return filtrados;
+  };
+
   if (serverResult !== null) {
     const deduplicados = deduplicarCaixas(serverResult.items);
     writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
@@ -677,7 +694,7 @@ export const financeiroListarCaixasDiarios = async () => {
       localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(deduplicados));
       localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(serverResult.excluidos || []));
     } catch {}
-    return { items: deduplicados, excluidos: serverResult.excluidos || [] };
+    return { items: filtrarPorData(deduplicados), excluidos: serverResult.excluidos || [] };
   }
 
   let localItems = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
@@ -696,7 +713,7 @@ export const financeiroListarCaixasDiarios = async () => {
       if (raw) localExcluidos = JSON.parse(raw);
     } catch {}
   }
-  return { items: localItems, excluidos: localExcluidos };
+  return { items: filtrarPorData(localItems), excluidos: localExcluidos };
 };
 
 export const financeiroSalvarCaixaDiario = async (payload: CaixaDiarioItem) => {

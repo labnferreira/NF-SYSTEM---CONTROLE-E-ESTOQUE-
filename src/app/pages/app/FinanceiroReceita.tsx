@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Banknote,
   BarChart3,
@@ -276,6 +277,10 @@ const getHojeIso = () => {
 
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState<CaixaDiarioItem | null>(null);
+  const [modalDuplicidadeInfo, setModalDuplicidadeInfo] = useState<{
+    responsavel: string;
+    dataCaixa: string;
+  } | null>(null);
   const [caixaEditandoId, setCaixaEditandoId] = useState<string | null>(null);
   const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
   const timeoutMsgRef = useRef<any>(null);
@@ -733,6 +738,26 @@ const getHojeIso = () => {
     e.preventDefault();
     if (!form.dataCaixa) {
       alert('Por favor, informe a data do caixa.');
+      return;
+    }
+
+    const responsavelNome = form.responsavel.trim() || 'Operador';
+    const responsavelNormalizado = responsavelNome.toLowerCase();
+    const dataCaixaFormatada = form.dataCaixa;
+
+    // Validação: impede que o mesmo Responsável pelo Fechamento cadastre mais de um caixa para a mesma data
+    const caixaExistenteResponsavel = caixas.find(
+      (c) =>
+        c.id !== caixaEditandoId &&
+        String(c.dataCaixa || '').trim() === dataCaixaFormatada &&
+        String(c.responsavel || '').trim().toLowerCase() === responsavelNormalizado
+    );
+
+    if (caixaExistenteResponsavel) {
+      setModalDuplicidadeInfo({
+        responsavel: responsavelNome,
+        dataCaixa: dataCaixaFormatada,
+      });
       return;
     }
 
@@ -1975,23 +2000,6 @@ const getHojeIso = () => {
                 <option value="pendente">Pendentes</option>
                 <option value="divergente">Divergentes</option>
               </select>
-
-              <input
-                type="date"
-                value={dataFiltro}
-                onChange={(e) => setDataFiltro(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 focus:outline-none focus:border-[#2952F3]"
-                title="Filtrar por data do caixa"
-              />
-              {dataFiltro ? (
-                <button
-                  type="button"
-                  onClick={() => setDataFiltro('')}
-                  className="px-2 py-1 text-xs text-gray-500 hover:text-gray-700 cursor-pointer"
-                >
-                  Limpar data
-                </button>
-              ) : null}
             </div>
           </div>
 
@@ -3157,6 +3165,56 @@ const getHojeIso = () => {
                 className="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200 transition cursor-pointer"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal de Bloqueio por Duplicidade de Responsável e Data */}
+      {modalDuplicidadeInfo ? (
+        <div
+          data-testid="modal-duplicidade-responsavel"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Caixa já cadastrado para este responsável"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-[#E5E8F0] animate-in zoom-in-95 duration-200 text-center space-y-5">
+            {/* Ícone de Alerta / Atenção */}
+            <div className="relative mx-auto flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 shadow-xs">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-lg font-bold text-gray-900">
+                Caixa já cadastrado
+              </h3>
+              <p className="text-sm text-gray-600 leading-relaxed">
+                O responsável{' '}
+                <span className="font-bold text-gray-900">
+                  &ldquo;{modalDuplicidadeInfo.responsavel}&rdquo;
+                </span>{' '}
+                já possui um caixa cadastrado para o dia{' '}
+                <span className="font-bold text-gray-900">
+                  {formatDate(modalDuplicidadeInfo.dataCaixa)}
+                </span>
+                .
+              </p>
+              <div className="pt-2">
+                <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 p-3 text-xs text-amber-900 font-medium">
+                  Não é permitido cadastrar mais de um caixa para o mesmo responsável na mesma data.
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setModalDuplicidadeInfo(null)}
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-sm hover:shadow transition cursor-pointer"
+              >
+                Entendido
               </button>
             </div>
           </div>

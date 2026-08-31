@@ -160,11 +160,20 @@ export default function FinanceiroReceitaDashboard({
     }
   };
 
-  // Caixas filtrados por unidade
+  // Caixas filtrados por unidade e por data no Dashboard
   const caixasFiltrados = useMemo(() => {
-    if (!filtroUnidade || filtroUnidade === 'Todas') return caixas;
-    return caixas.filter((c) => (c.unidadeNome || 'Matriz') === filtroUnidade);
-  }, [caixas, filtroUnidade]);
+    let filtrados = caixas;
+    if (dataInicio) {
+      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa >= dataInicio);
+    }
+    if (dataFim) {
+      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa <= dataFim);
+    }
+    if (filtroUnidade && filtroUnidade !== 'Todas') {
+      filtrados = filtrados.filter((c) => (c.unidadeNome || 'Matriz') === filtroUnidade);
+    }
+    return filtrados;
+  }, [caixas, dataInicio, dataFim, filtroUnidade]);
 
   // Consolidação de métricas globais do período
   const metricas = useMemo(() => {
@@ -312,6 +321,9 @@ export default function FinanceiroReceitaDashboard({
     };
   }, [caixasFiltrados]);
 
+  // Estado para alternar tipo de gráfico: 'linha' | 'barras'
+  const [tipoGrafico, setTipoGrafico] = useState<'linha' | 'barras'>('linha');
+
   // Cálculos para o gráfico SVG de evolução diária
   const maxValorDiario = Math.max(
     ...metricas.evolucaoDiaria.map((d) => d.total),
@@ -319,37 +331,62 @@ export default function FinanceiroReceitaDashboard({
   );
   const svgWidth = 800;
   const svgHeight = 220;
-  const paddingX = 40;
+  const paddingX = 45;
   const paddingY = 30;
+  const totalPontos = metricas.evolucaoDiaria.length;
 
-  const pontosGrafico = metricas.evolucaoDiaria.map((item, idx) => {
-    const totalPontos = metricas.evolucaoDiaria.length;
-    const x =
-      totalPontos <= 1
-        ? svgWidth / 2
-        : paddingX + (idx / (totalPontos - 1)) * (svgWidth - paddingX * 2);
-    const y =
-      svgHeight -
-      paddingY -
-      (item.total / maxValorDiario) * (svgHeight - paddingY * 2);
-    return { ...item, x, y };
-  });
+  const pontosGrafico = useMemo(() => {
+    return metricas.evolucaoDiaria.map((item, idx) => {
+      const x =
+        totalPontos <= 1
+          ? svgWidth / 2
+          : paddingX + (idx / (totalPontos - 1)) * (svgWidth - paddingX * 2);
+      const y =
+        svgHeight -
+        paddingY -
+        (item.total / maxValorDiario) * (svgHeight - paddingY * 2);
+      return { ...item, x, y };
+    });
+  }, [metricas.evolucaoDiaria, totalPontos, maxValorDiario]);
 
-  const pathD =
-    pontosGrafico.length > 0
-      ? pontosGrafico.reduce(
-          (acc, p, idx) =>
-            idx === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`,
-          ''
-        )
-      : '';
+  // Curva suave com interpolação Bézier ou linha linear
+  const pathD = useMemo(() => {
+    if (pontosGrafico.length === 0) return '';
+    if (pontosGrafico.length === 1) return `M ${pontosGrafico[0].x} ${pontosGrafico[0].y}`;
+    
+    // Gerar curva suave (spline)
+    let d = `M ${pontosGrafico[0].x} ${pontosGrafico[0].y}`;
+    for (let i = 0; i < pontosGrafico.length - 1; i++) {
+      const p0 = pontosGrafico[i === 0 ? 0 : i - 1];
+      const p1 = pontosGrafico[i];
+      const p2 = pontosGrafico[i + 1];
+      const p3 = pontosGrafico[i + 2] || p2;
 
-  const areaD =
-    pontosGrafico.length > 0
-      ? `${pathD} L ${pontosGrafico[pontosGrafico.length - 1].x} ${
-          svgHeight - paddingY
-        } L ${pontosGrafico[0].x} ${svgHeight - paddingY} Z`
-      : '';
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    }
+    return d;
+  }, [pontosGrafico]);
+
+  const areaD = useMemo(() => {
+    if (pontosGrafico.length === 0 || !pathD) return '';
+    const lastX = pontosGrafico[pontosGrafico.length - 1].x;
+    const firstX = pontosGrafico[0].x;
+    return `${pathD} L ${lastX} ${svgHeight - paddingY} L ${firstX} ${svgHeight - paddingY} Z`;
+  }, [pathD, pontosGrafico]);
+
+  // Passo para exibição de rótulos de data no eixo X para evitar sobreposição
+  const stepLabels = useMemo(() => {
+    if (totalPontos <= 10) return 1;
+    if (totalPontos <= 20) return 2;
+    if (totalPontos <= 45) return 5;
+    if (totalPontos <= 90) return 10;
+    return Math.ceil(totalPontos / 10);
+  }, [totalPontos]);
 
   return (
     <div className="space-y-6">
@@ -397,12 +434,35 @@ export default function FinanceiroReceitaDashboard({
                 {carregando ? 'Carregando...' : 'Filtrar Intervalo'}
               </button>
 
-              {dadosCarregados || dataInicio || dataFim ? (
+              {/* Filtro por Unidade no Dashboard */}
+              {unidadesDisponiveis.length > 0 ? (
+                <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
+                  <Building2 className="w-3.5 h-3.5 text-gray-400" />
+                  <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Unidade:</span>
+                  <select
+                    aria-label="Filtrar Unidade Dashboard"
+                    value={filtroUnidade}
+                    onChange={(e) => setFiltroUnidade(e.target.value)}
+                    className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer pr-1"
+                  >
+                    <option value="Todas">Todas as unidades</option>
+                    {unidadesDisponiveis
+                      .filter((u) => u && u !== 'Todas')
+                      .map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {dadosCarregados || dataInicio || dataFim || (filtroUnidade && filtroUnidade !== 'Todas') ? (
                 <button
                   type="button"
                   onClick={limparFiltro}
                   className="px-2.5 py-1.5 text-xs text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
-                  title="Limpar filtro de data do dashboard"
+                  title="Limpar filtros do dashboard"
                 >
                   Limpar intervalo
                 </button>
@@ -696,9 +756,9 @@ export default function FinanceiroReceitaDashboard({
 
           {/* SEÇÃO 2: Gráfico de Evolução Diária + Distribuição por Meio de Pagamento */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Gráfico de Linha / Área: Evolução do Faturamento Diário */}
+            {/* Gráfico de Linha / Área / Barras: Evolução do Faturamento Diário */}
             <div className="lg:col-span-2 rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
                     <TrendingUp className="w-5 h-5 text-[#2952F3]" />
@@ -708,11 +768,39 @@ export default function FinanceiroReceitaDashboard({
                     Faturamento diário apurado dos caixas no período selecionado
                   </p>
                 </div>
-                <div className="text-right">
-                  <span className="text-xs text-gray-400">Média Diária por Caixa:</span>
-                  <p className="text-sm font-bold text-emerald-600">
-                    {formatMoney(metricas.ticketMedio)}
-                  </p>
+                <div className="flex items-center gap-4">
+                  {/* Seletor de Tipo de Gráfico */}
+                  <div className="flex items-center rounded-xl bg-gray-100 p-0.5 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setTipoGrafico('linha')}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        tipoGrafico === 'linha'
+                          ? 'bg-white text-[#2952F3] shadow-xs'
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      Linha
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTipoGrafico('barras')}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        tipoGrafico === 'barras'
+                          ? 'bg-white text-[#2952F3] shadow-xs'
+                          : 'text-gray-600 hover:text-gray-900'
+                      }`}
+                    >
+                      Barras
+                    </button>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-xs text-gray-400">Média por Caixa:</span>
+                    <p className="text-sm font-bold text-emerald-600">
+                      {formatMoney(metricas.ticketMedio)}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -724,12 +812,20 @@ export default function FinanceiroReceitaDashboard({
                 <div className="relative">
                   <svg
                     viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                    className="w-full h-56 overflow-visible"
+                    className="w-full h-56 overflow-visible select-none"
                   >
                     <defs>
                       <linearGradient id="areaGradientDash" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#2952F3" stopOpacity="0.25" />
-                        <stop offset="100%" stopColor="#2952F3" stopOpacity="0.0" />
+                        <stop offset="0%" stopColor="#2952F3" stopOpacity="0.30" />
+                        <stop offset="100%" stopColor="#2952F3" stopOpacity="0.01" />
+                      </linearGradient>
+                      <linearGradient id="barGradientDash" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#2952F3" stopOpacity="0.95" />
+                        <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.75" />
+                      </linearGradient>
+                      <linearGradient id="barHoverGradientDash" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#1D4ED8" />
+                        <stop offset="100%" stopColor="#2563EB" />
                       </linearGradient>
                     </defs>
 
@@ -745,13 +841,14 @@ export default function FinanceiroReceitaDashboard({
                             y1={y}
                             x2={svgWidth - paddingX}
                             y2={y}
-                            stroke="#F1F3F9"
-                            strokeDasharray="3 3"
+                            stroke="#F1F5F9"
+                            strokeDasharray="4 4"
                           />
                           <text
-                            x={paddingX - 6}
-                            y={y + 3}
-                            fontSize="9"
+                            x={paddingX - 8}
+                            y={y + 3.5}
+                            fontSize="9.5"
+                            fontWeight="500"
                             fill="#94A3B8"
                             textAnchor="end"
                           >
@@ -761,68 +858,167 @@ export default function FinanceiroReceitaDashboard({
                       );
                     })}
 
-                    {/* Área preenchida */}
-                    {areaD ? <path d={areaD} fill="url(#areaGradientDash)" /> : null}
+                    {tipoGrafico === 'linha' ? (
+                      <>
+                        {/* Área preenchida com gradiente suave */}
+                        {areaD ? <path d={areaD} fill="url(#areaGradientDash)" /> : null}
 
-                    {/* Linha principal da curva */}
-                    {pathD ? (
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke="#2952F3"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    ) : null}
+                        {/* Linha principal com curva de spline */}
+                        {pathD ? (
+                          <path
+                            d={pathD}
+                            fill="none"
+                            stroke="#2952F3"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        ) : null}
 
-                    {/* Pontos Interativos */}
-                    {pontosGrafico.map((pt, i) => (
-                      <g key={pt.data}>
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={pontoHoverIndex === i ? '6' : '4'}
-                          fill="#FFFFFF"
-                          stroke="#2952F3"
-                          strokeWidth={pontoHoverIndex === i ? '3' : '2'}
-                          className="transition-all duration-150 cursor-pointer"
-                          onMouseEnter={() => setPontoHoverIndex(i)}
-                          onMouseLeave={() => setPontoHoverIndex(null)}
-                        />
-                        {/* Rótulo de Data no Eixo X */}
-                        <text
-                          x={pt.x}
-                          y={svgHeight - 8}
-                          fontSize="9"
-                          fill="#64748B"
-                          textAnchor="middle"
-                        >
-                          {formatDateShort(pt.data)}
-                        </text>
-                      </g>
-                    ))}
+                        {/* Linha vertical de foco ao passar o mouse */}
+                        {pontoHoverIndex !== null && pontosGrafico[pontoHoverIndex] ? (
+                          <line
+                            x1={pontosGrafico[pontoHoverIndex].x}
+                            y1={paddingY}
+                            x2={pontosGrafico[pontoHoverIndex].x}
+                            y2={svgHeight - paddingY}
+                            stroke="#2952F3"
+                            strokeWidth="1.5"
+                            strokeDasharray="3 3"
+                            opacity="0.6"
+                          />
+                        ) : null}
+
+                        {/* Pontos Interativos no Gráfico de Linha */}
+                        {pontosGrafico.map((pt, i) => {
+                          const isHovered = pontoHoverIndex === i;
+                          const showCircle = totalPontos <= 35 || isHovered;
+                          const showLabel = i % stepLabels === 0 || i === totalPontos - 1;
+
+                          return (
+                            <g key={pt.data}>
+                              {/* Região transparente estendida para facilitar o clique/hover */}
+                              <rect
+                                x={pt.x - Math.max(10, svgWidth / (totalPontos * 2))}
+                                y={paddingY}
+                                width={Math.max(20, svgWidth / totalPontos)}
+                                height={svgHeight - paddingY * 2}
+                                fill="transparent"
+                                className="cursor-pointer"
+                                onMouseEnter={() => setPontoHoverIndex(i)}
+                                onMouseLeave={() => setPontoHoverIndex(null)}
+                              />
+
+                              {showCircle ? (
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isHovered ? '6' : totalPontos > 20 ? '3' : '4.5'}
+                                  fill="#FFFFFF"
+                                  stroke="#2952F3"
+                                  strokeWidth={isHovered ? '3' : '2'}
+                                  className="transition-all duration-150 pointer-events-none"
+                                />
+                              ) : null}
+
+                              {/* Rótulo de Data no Eixo X */}
+                              {showLabel ? (
+                                <text
+                                  x={pt.x}
+                                  y={svgHeight - 8}
+                                  fontSize="9.5"
+                                  fontWeight="500"
+                                  fill={isHovered ? '#1E293B' : '#64748B'}
+                                  textAnchor="middle"
+                                >
+                                  {formatDateShort(pt.data)}
+                                </text>
+                              ) : null}
+                            </g>
+                          );
+                        })}
+                      </>
+                    ) : (
+                      /* Gráfico de Barras Modernas */
+                      <>
+                        {pontosGrafico.map((pt, i) => {
+                          const isHovered = pontoHoverIndex === i;
+                          const barWidth = Math.max(3, Math.min(28, (svgWidth - paddingX * 2) / (totalPontos * 1.5)));
+                          const barHeight = Math.max(2, svgHeight - paddingY - pt.y);
+                          const showLabel = i % stepLabels === 0 || i === totalPontos - 1;
+
+                          return (
+                            <g key={pt.data}>
+                              <rect
+                                x={pt.x - barWidth / 2}
+                                y={pt.y}
+                                width={barWidth}
+                                height={barHeight}
+                                rx={Math.min(4, barWidth / 2)}
+                                fill={isHovered ? 'url(#barHoverGradientDash)' : 'url(#barGradientDash)'}
+                                className="transition-all duration-150 cursor-pointer hover:opacity-100"
+                                onMouseEnter={() => setPontoHoverIndex(i)}
+                                onMouseLeave={() => setPontoHoverIndex(null)}
+                              />
+                              {/* Rótulo de Data no Eixo X */}
+                              {showLabel ? (
+                                <text
+                                  x={pt.x}
+                                  y={svgHeight - 8}
+                                  fontSize="9.5"
+                                  fontWeight="500"
+                                  fill={isHovered ? '#1E293B' : '#64748B'}
+                                  textAnchor="middle"
+                                >
+                                  {formatDateShort(pt.data)}
+                                </text>
+                              ) : null}
+                            </g>
+                          );
+                        })}
+                      </>
+                    )}
                   </svg>
 
-                  {/* Tooltip ao passar o mouse */}
+                  {/* Tooltip moderno ao passar o mouse */}
                   {pontoHoverIndex !== null && pontosGrafico[pontoHoverIndex] ? (
                     <div
-                      className="absolute bg-gray-900 text-white p-2.5 rounded-xl text-xs shadow-xl pointer-events-none transform -translate-x-1/2 -translate-y-full z-10 space-y-1"
+                      className="absolute bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-2xl text-xs shadow-2xl border border-slate-700 pointer-events-none transform -translate-x-1/2 -translate-y-full z-20 space-y-1.5 min-w-36 animate-in fade-in zoom-in-95 duration-150"
                       style={{
                         left: `${(pontosGrafico[pontoHoverIndex].x / svgWidth) * 100}%`,
-                        top: `${(pontosGrafico[pontoHoverIndex].y / svgHeight) * 100}%`,
+                        top: `${Math.max(15, (pontosGrafico[pontoHoverIndex].y / svgHeight) * 100 - 8)}%`,
                       }}
                     >
-                      <p className="font-bold border-b border-gray-700 pb-1">
-                        {formatDateShort(pontosGrafico[pontoHoverIndex].data)}
-                      </p>
-                      <p className="text-emerald-400 font-semibold">
+                      <div className="flex items-center justify-between border-b border-slate-700/80 pb-1.5 gap-2">
+                        <span className="font-bold text-slate-200">
+                          {formatDateShort(pontosGrafico[pontoHoverIndex].data)}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/30 text-blue-200 font-semibold">
+                          {pontosGrafico[pontoHoverIndex].qtd} {pontosGrafico[pontoHoverIndex].qtd === 1 ? 'cx' : 'cxs'}
+                        </span>
+                      </div>
+                      <p className="text-emerald-400 font-extrabold text-sm">
                         Total: {formatMoney(pontosGrafico[pontoHoverIndex].total)}
                       </p>
-                      <div className="text-[10px] text-gray-300 space-y-0.5 pt-0.5">
-                        <p>PIX: {formatMoney(pontosGrafico[pontoHoverIndex].pix)}</p>
-                        <p>Cartão: {formatMoney(pontosGrafico[pontoHoverIndex].cartao)}</p>
-                        <p>Espécie: {formatMoney(pontosGrafico[pontoHoverIndex].dinheiro)}</p>
+                      <div className="text-[10.5px] text-slate-300 space-y-0.5 pt-0.5">
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">PIX:</span>
+                          <span className="font-medium">{formatMoney(pontosGrafico[pontoHoverIndex].pix)}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Cartões:</span>
+                          <span className="font-medium">{formatMoney(pontosGrafico[pontoHoverIndex].cartao)}</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-400">Dinheiro:</span>
+                          <span className="font-medium">{formatMoney(pontosGrafico[pontoHoverIndex].dinheiro)}</span>
+                        </div>
+                        {pontosGrafico[pontoHoverIndex].saida > 0 ? (
+                          <div className="flex justify-between gap-2 text-rose-400 border-t border-slate-700/50 pt-0.5">
+                            <span>Saídas:</span>
+                            <span className="font-medium">-{formatMoney(pontosGrafico[pontoHoverIndex].saida)}</span>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ) : null}

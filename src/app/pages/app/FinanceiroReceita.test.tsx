@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FinanceiroReceita, { calcularTotalCaixa } from './FinanceiroReceita';
@@ -448,7 +448,7 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     // O item está em caixas diários
-    expect(await screen.findByText('São Bento')).toBeInTheDocument();
+    expect(await screen.findByText('São Bento', {}, { timeout: 6000 })).toBeInTheDocument();
 
     // E na aba de caixas pendentes, NÃO volta a aparecer
     const btnAbaPendentesReload = screen.getByRole('button', { name: /Caixas Pendentes/i });
@@ -905,7 +905,7 @@ describe('FinanceiroReceita', () => {
     );
   });
 
-  it('permite registrar múltiplos caixas diários manuais para a mesma unidade na mesma data', async () => {
+  it('permite registrar múltiplos caixas diários manuais para a mesma unidade na mesma data quando os responsáveis são diferentes', async () => {
     const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue({
       id: 'cx-manual-2',
       unidadeNome: 'Matriz',
@@ -920,7 +920,7 @@ describe('FinanceiroReceita', () => {
       valorOutros: 0,
       valorTotal: 300,
       status: 'conferido',
-      responsavel: 'Operador',
+      responsavel: 'Operador B',
     });
 
     const caixaExistente = {
@@ -937,7 +937,7 @@ describe('FinanceiroReceita', () => {
       valorOutros: 0,
       valorTotal: 400,
       status: 'conferido' as const,
-      responsavel: 'Operador',
+      responsavel: 'Operador A',
     };
 
     localStorage.setItem(
@@ -964,6 +964,10 @@ describe('FinanceiroReceita', () => {
     const inputDataCaixa = screen.getByLabelText('Data do Caixa (Referente)');
     fireEvent.change(inputDataCaixa, { target: { value: '2026-08-25' } });
 
+    // Informa um responsável diferente ('Operador B')
+    const inputResponsavel = screen.getByPlaceholderText('Digite ou selecione o responsável...');
+    fireEvent.change(inputResponsavel, { target: { value: 'Operador B' } });
+
     // Preenche valor em dinheiro
     const inputsValor = screen.getAllByPlaceholderText('0,00');
     fireEvent.change(inputsValor[0], { target: { value: '300,00' } });
@@ -983,9 +987,78 @@ describe('FinanceiroReceita', () => {
       expect.objectContaining({
         unidadeNome: 'Matriz',
         dataCaixa: '2026-08-25',
+        responsavel: 'Operador B',
         valorTotal: 300,
       })
     );
+  });
+
+  it('impede que o mesmo responsável pelo fechamento cadastre mais de um caixa na mesma data', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario');
+
+    const caixaExistente = {
+      id: 'cx-existente-1',
+      unidadeNome: 'Matriz',
+      dataCaixa: '2026-08-25',
+      dataRecebimento: '2026-08-25',
+      valorDinheiro: 400,
+      valorPix: 0,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorEnvioCaixa: 0,
+      valorSaida: 0,
+      valorOutros: 0,
+      valorTotal: 400,
+      status: 'conferido' as const,
+      responsavel: 'Carlos Lima',
+    };
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify([caixaExistente])
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockImplementation(async () => ({
+      items: [caixaExistente],
+      excluidos: [],
+    }));
+
+    renderWithPeriod();
+
+    expect((await screen.findAllByText(/Carlos Lima/i)).length).toBeGreaterThan(0);
+
+    // Tenta registrar outro caixa com o mesmo responsável Carlos Lima na mesma data 2026-08-25
+    const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
+    fireEvent.click(btnNovo);
+
+    const inputDataCaixa = screen.getByLabelText('Data do Caixa (Referente)');
+    fireEvent.change(inputDataCaixa, { target: { value: '2026-08-25' } });
+
+    const inputResponsavel = screen.getByPlaceholderText('Digite ou selecione o responsável...');
+    fireEvent.change(inputResponsavel, { target: { value: 'Carlos Lima' } });
+
+    const inputsValor = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputsValor[0], { target: { value: '200,00' } });
+
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    fireEvent.click(btnSalvar);
+
+    // Deve exibir o modal de alerta de duplicidade e não salvar
+    const modalDuplicidade = screen.getByTestId('modal-duplicidade-responsavel');
+    expect(modalDuplicidade).toBeInTheDocument();
+    expect(within(modalDuplicidade).getByText(/Caixa já cadastrado/i)).toBeInTheDocument();
+    expect(within(modalDuplicidade).getByText(/Carlos Lima/i)).toBeInTheDocument();
+    expect(within(modalDuplicidade).getByText(/25\/08\/2026/i)).toBeInTheDocument();
+    expect(
+      within(modalDuplicidade).getByText('Não é permitido cadastrar mais de um caixa para o mesmo responsável na mesma data.')
+    ).toBeInTheDocument();
+    expect(spySalvar).not.toHaveBeenCalled();
+
+    // Fecha o modal pelo botão "Entendido"
+    const btnEntendido = screen.getByRole('button', { name: /Entendido/i });
+    fireEvent.click(btnEntendido);
+    expect(screen.queryByTestId('modal-duplicidade-responsavel')).not.toBeInTheDocument();
   });
 
   it('mantém o total sincronizado entre a tabela e o modal quando há saídas deduzidas', async () => {

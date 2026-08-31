@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Building2, Calendar, FileText, Loader2, Package, Send, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Building2, Calendar, FileText, Loader2, Package, Send, X } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AmostrasSampleBatchCreate,
@@ -105,6 +105,10 @@ export default function Amostras() {
   const [loading, setLoading] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalErroDatasCaixas, setModalErroDatasCaixas] = useState<{
+    qtdCaixas: number;
+    qtdDatas: number;
+  } | null>(null);
 
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
@@ -352,7 +356,11 @@ export default function Amostras() {
     if (boxStatusEnvio === 'sent') {
       const qtd = Math.max(1, boxQuantity || 1);
       if (qtd > 1 && datesFinal.length < qtd) {
-        setError(`Você selecionou ${qtd} caixas, mas informou apenas ${datesFinal.length} datas referentes. Selecione uma data diferente para cada caixa.`);
+        setError(null);
+        setModalErroDatasCaixas({
+          qtdCaixas: qtd,
+          qtdDatas: datesFinal.length,
+        });
         return;
       }
       if (qtd === 1 && datesFinal.length === 0) {
@@ -961,6 +969,56 @@ export default function Amostras() {
               >
                 {registering ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 Confirmar e Registrar Envio
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal de Alerta: Quantidade de Caixas x Datas Informadas */}
+      {modalErroDatasCaixas ? (
+        <div
+          data-testid="modal-erro-datas-caixas"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Atenção: Datas das caixas incompletas"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-zinc-200 animate-in zoom-in-95 duration-200 text-center space-y-5">
+            {/* Ícone de Atenção */}
+            <div className="relative mx-auto flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 shadow-xs">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-lg font-bold text-gray-900">
+                Datas referentes incompletas
+              </h3>
+              <p className="text-sm text-gray-600 leading-relaxed">
+                Você selecionou{' '}
+                <span className="font-bold text-gray-900">
+                  {modalErroDatasCaixas.qtdCaixas} caixas
+                </span>
+                , mas informou apenas{' '}
+                <span className="font-bold text-gray-900">
+                  {modalErroDatasCaixas.qtdDatas} data(s) referente(s)
+                </span>
+                .
+              </p>
+              <div className="pt-2">
+                <div className="rounded-xl bg-amber-50/90 border border-amber-200 p-3 text-xs text-amber-900 font-medium leading-relaxed">
+                  Selecione uma data diferente para cada caixa antes de confirmar o envio do lote.
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setModalErroDatasCaixas(null)}
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 shadow-sm hover:shadow transition cursor-pointer"
+              >
+                Entendido
               </button>
             </div>
           </div>
