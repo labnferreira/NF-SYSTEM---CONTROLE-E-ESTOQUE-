@@ -583,7 +583,9 @@ const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
   const vistos = new Map<string, CaixaDiarioItem>();
   for (const item of items) {
     if (!item) continue;
-    const chave = String(item.id || '').trim();
+    const u = String(item.unidadeSlug || item.unidadeNome || '').toLowerCase().trim();
+    const d = String(item.dataCaixa || '').trim();
+    const chave = u && d ? `${u}_${d}` : String(item.id || '').trim();
     if (chave) {
       vistos.set(chave, item);
     }
@@ -597,41 +599,85 @@ const fetchCaixasDoSupabaseRest = async (): Promise<{ items: CaixaDiarioItem[]; 
   const headers = buildAuthHeaders();
   const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
   const prefix = `tenant:${matrizSlug}:financeiro:caixa_diario:`;
-  const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=ilike.${encodeURIComponent(prefix)}*&select=value&limit=10000`;
+  const prefixExcluido = `tenant:${matrizSlug}:financeiro:caixa_excluido:`;
+  const allItems: CaixaDiarioItem[] = [];
+  const allExcluidos: CaixaExcluidoItem[] = [];
+  const pageSize = 1000;
+  let offset = 0;
+  let hasMore = true;
 
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${publicAnonKey}`,
-      apikey: publicAnonKey,
-    },
-  });
-  if (!res.ok) throw new Error(`Supabase REST error ${res.status}`);
-  const data = (await res.json()) as Array<{ value: CaixaDiarioItem }>;
-  const items = Array.isArray(data) ? data.map((d) => d.value).filter(Boolean) : [];
-  return { items, excluidos: [] };
+  while (hasMore) {
+    const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=ilike.${encodeURIComponent(prefix)}%25&select=value&limit=${pageSize}&offset=${offset}&order=key.asc`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
+    if (!res.ok) throw new Error(`Supabase REST error ${res.status}`);
+    const data = (await res.json()) as Array<{ value: CaixaDiarioItem }>;
+    if (Array.isArray(data) && data.length > 0) {
+      for (const d of data) {
+        if (d?.value) allItems.push(d.value);
+      }
+      if (data.length < pageSize) {
+        hasMore = false;
+      } else {
+        offset += pageSize;
+      }
+    } else {
+      hasMore = false;
+    }
+  }
+
+  try {
+    const urlExcl = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=ilike.${encodeURIComponent(prefixExcluido)}%25&select=value&limit=1000`;
+    const resExcl = await fetch(urlExcl, {
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
+    if (resExcl.ok) {
+      const dataExcl = (await resExcl.json()) as Array<{ value: CaixaExcluidoItem }>;
+      if (Array.isArray(dataExcl)) {
+        for (const d of dataExcl) {
+          if (d?.value) allExcluidos.push(d.value);
+        }
+      }
+    }
+  } catch {}
+
+  return { items: allItems, excluidos: allExcluidos };
 };
 
 export const financeiroListarCaixasDiarios = async () => {
+  let serverResult: { items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] } | null = null;
+
   try {
     const res = await requestJson<{ items: CaixaDiarioItem[]; excluidos: CaixaExcluidoItem[] }>(
       'GET',
       '/caixas-diarios',
     ).catch(() => fetchCaixasDoSupabaseRest());
-    if (res && Array.isArray(res.items) && res.items.length > 0) {
-      const deduplicados = deduplicarCaixas(res.items);
-      writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
-      writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, res.excluidos || []);
-      try {
-        localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(deduplicados));
-        localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(deduplicados));
-        localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(res.excluidos || []));
-      } catch {}
-      return { items: deduplicados, excluidos: res.excluidos || [] };
+    if (res && Array.isArray(res.items)) {
+      serverResult = res;
     }
   } catch (err) {
     if (!isNotFoundError(err)) {
       console.warn('[Financeiro] Falha ao carregar caixas diários do servidor, usando cache local:', err);
     }
+  }
+
+  if (serverResult !== null) {
+    const deduplicados = deduplicarCaixas(serverResult.items);
+    writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
+    writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, serverResult.excluidos || []);
+    try {
+      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(deduplicados));
+      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(deduplicados));
+      localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(serverResult.excluidos || []));
+    } catch {}
+    return { items: deduplicados, excluidos: serverResult.excluidos || [] };
   }
 
   let localItems = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
@@ -654,84 +700,95 @@ export const financeiroListarCaixasDiarios = async () => {
 };
 
 export const financeiroSalvarCaixaDiario = async (payload: CaixaDiarioItem) => {
+  const headers = buildAuthHeaders();
+  const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
+  const key = `tenant:${matrizSlug}:financeiro:caixa_diario:${payload.id}`;
+
+  // 1. Salva diretamente no Supabase REST
   try {
-    const res = await requestJson<CaixaDiarioItem>('POST', '/caixas-diarios', payload).catch(async () => {
-      const headers = buildAuthHeaders();
-      const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
-      const key = `tenant:${matrizSlug}:financeiro:caixa_diario:${payload.id}`;
-      const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
-      await fetch(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates',
-        },
-        body: JSON.stringify({ key, value: payload }),
-      });
-      return payload;
+    const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({ key, value: payload }),
     });
-    const saved = res || payload;
-    let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
-    if (!current.length) {
-      try {
-        const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
-        if (raw) current = JSON.parse(raw);
-      } catch {}
-    }
-    const filtered = current.filter((c) => c.id !== saved.id);
-    const updated = deduplicarCaixas([saved, ...filtered]);
-    writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
-    try {
-      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
-      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
-    } catch {}
-    return saved;
+
+    // Se houver exclusão registrada para esta unidade e data, remove da kv_store
+    const exclKey = `tenant:${matrizSlug}:financeiro:caixa_excluido:${payload.id}`;
+    await fetch(`https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=eq.${encodeURIComponent(exclKey)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    }).catch(() => {});
   } catch (err) {
-    if (!isNotFoundError(err)) {
-      console.warn('[Financeiro] Falha ao salvar caixa diário no servidor, persistindo localmente:', err);
-    }
-    let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
-    if (!current.length) {
-      try {
-        const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
-        if (raw) current = JSON.parse(raw);
-      } catch {}
-    }
-    const filtered = current.filter((c) => c.id !== payload.id);
-    const updated = deduplicarCaixas([payload, ...filtered]);
-    writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
-    try {
-      localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
-      localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
-    } catch {}
-    return payload;
+    console.warn('[Financeiro] Falha ao salvar direto no Supabase REST:', err);
   }
+
+  // 2. Tenta também via Edge Function
+  try {
+    await requestJson<CaixaDiarioItem>('POST', '/caixas-diarios', payload);
+  } catch {
+    // ignore
+  }
+
+  // 3. Atualiza cache local
+  let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+  if (!current.length) {
+    try {
+      const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+  }
+  const filtered = current.filter((c) => c.id !== payload.id);
+  const updated = deduplicarCaixas([payload, ...filtered]);
+  writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, updated);
+
+  // Remove de excluídos local
+  let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
+  excluidos = excluidos.filter(
+    (e) =>
+      !(
+        e.id === payload.id ||
+        (e.unidadeNome.toLowerCase() === payload.unidadeNome.toLowerCase() && e.dataCaixa === payload.dataCaixa)
+      )
+  );
+  writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, excluidos);
+
+  try {
+    localStorage.setItem(FINANCEIRO_LOCAL_CAIXAS_KEY, JSON.stringify(updated));
+    localStorage.setItem('caixas_diarios_financeiro_cache', JSON.stringify(updated));
+    localStorage.setItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, JSON.stringify(excluidos));
+  } catch {}
+  return payload;
 };
 
 export const financeiroExcluirCaixaDiario = async (id: string, unidadeNome?: string, dataCaixa?: string) => {
-  const query: Record<string, string | undefined> = {};
-  if (unidadeNome) query.unidadeNome = unidadeNome;
-  if (dataCaixa) query.dataCaixa = dataCaixa;
+  const headers = buildAuthHeaders();
+  const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
+  const key = `tenant:${matrizSlug}:financeiro:caixa_diario:${id}`;
 
+  // 1. Exclui permanentemente do Supabase REST
   try {
-    await requestJson<{ deleted: boolean; id: string }>('DELETE', `/caixas-diarios/${id}`, undefined, query);
+    const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=eq.${encodeURIComponent(key)}`;
+    await fetch(url, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
   } catch (err) {
-    if (!isNotFoundError(err)) {
-      console.warn('[Financeiro] Falha ao excluir caixa diário no servidor:', err);
-    }
+    console.warn('[Financeiro] Falha ao excluir direto no Supabase:', err);
   }
 
-  // Se foram informados unidadeNome e dataCaixa, garante persistência imediata no endpoint de exclusões
-  if (unidadeNome && dataCaixa) {
-    try {
-      await requestJson('POST', '/caixas-excluidos', { id, unidadeNome, dataCaixa });
-    } catch {
-      // ignore
-    }
-  }
-
+  // 2. Remove do cache local e prepara exclusão
   let current = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
   if (!current.length) {
     try {
@@ -758,6 +815,37 @@ export const financeiroExcluirCaixaDiario = async (id: string, unidadeNome?: str
       excluidos.push(itemExclusao);
       writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, excluidos);
     }
+    try {
+      const exclKey = `tenant:${matrizSlug}:financeiro:caixa_excluido:${id}`;
+      await fetch(`https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({ key: exclKey, value: itemExclusao }),
+      });
+    } catch {}
+  }
+
+  // 3. Tenta via Edge Function caso esteja disponível
+  const query: Record<string, string | undefined> = {};
+  if (uNome) query.unidadeNome = uNome;
+  if (dCaixa) query.dataCaixa = dCaixa;
+  try {
+    await requestJson<{ deleted: boolean; id: string }>('DELETE', `/caixas-diarios/${id}`, undefined, query);
+  } catch {
+    // ignore
+  }
+
+  if (uNome && dCaixa) {
+    try {
+      await requestJson('POST', '/caixas-excluidos', { id, unidadeNome: uNome, dataCaixa: dCaixa });
+    } catch {
+      // ignore
+    }
   }
 
   try {
@@ -772,10 +860,8 @@ export const financeiroRegistrarCaixaExcluido = async (unidadeNome: string, data
   const excluidoId = id || `ex-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   try {
     await requestJson('POST', '/caixas-excluidos', { id: excluidoId, unidadeNome, dataCaixa });
-  } catch (err) {
-    if (!isNotFoundError(err)) {
-      console.warn('[Financeiro] Falha ao registrar exclusão de caixa no servidor:', err);
-    }
+  } catch {
+    // ignore
   }
   let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
   if (!excluidos.length) {
@@ -797,13 +883,41 @@ export const financeiroRegistrarCaixaExcluido = async (unidadeNome: string, data
 
 export const financeiroRegistrarCaixasExcluidosLote = async (itens: CaixaExcluidoItem[]) => {
   if (!itens.length) return true;
+  
+  const headers = buildAuthHeaders();
+  const matrizSlug = headers['x-matriz-slug'] || getSession()?.matrizSlug || 'laboratorio-teste';
+
+  for (const it of itens) {
+    try {
+      const key = `tenant:${matrizSlug}:financeiro:caixa_diario:${it.id}`;
+      const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=eq.${encodeURIComponent(key)}`;
+      await fetch(url, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+      const exclKey = `tenant:${matrizSlug}:financeiro:caixa_excluido:${it.id}`;
+      await fetch(`https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({ key: exclKey, value: it }),
+      });
+    } catch {}
+  }
+
   try {
     await requestJson('POST', '/caixas-excluidos', { items: itens });
-  } catch (err) {
-    if (!isNotFoundError(err)) {
-      console.warn('[Financeiro] Falha ao registrar lote de exclusões no servidor:', err);
-    }
+  } catch {
+    // ignore
   }
+
   let excluidos = readLocalJson<CaixaExcluidoItem[]>(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, []);
   if (!excluidos.length) {
     try {

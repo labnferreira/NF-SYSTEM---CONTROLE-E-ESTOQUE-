@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import FinanceiroReceita from './FinanceiroReceita';
+import FinanceiroReceita, { calcularTotalCaixa } from './FinanceiroReceita';
 import * as amostrasApi from '../../utils/amostrasApi';
 
 import * as financeiroApi from '../../utils/financeiroApi';
@@ -10,6 +10,52 @@ describe('FinanceiroReceita', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
+    vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockImplementation(async (c) => c);
+    vi.spyOn(financeiroApi, 'financeiroExcluirCaixaDiario').mockResolvedValue(true);
+  });
+
+  const renderWithPeriod = () => {
+    const rendered = render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+    const btnMesAtual = screen.getByRole('button', { name: 'Mês Atual' });
+    fireEvent.click(btnMesAtual);
+    return rendered;
+  };
+
+  it('ao entrar em receita carrega automaticamente o relatório do mês atual', async () => {
+    const spyEvents = vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
+    const spyCaixas = vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const agora = new Date();
+    const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+    const hoje = agora.toISOString().slice(0, 10);
+
+    expect(screen.getByLabelText('Data Início')).toHaveValue(primeiroDia);
+    expect(screen.getByLabelText('Data Fim')).toHaveValue(hoje);
+
+    await waitFor(() => {
+      expect(spyEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          start_date: primeiroDia,
+          end_date: hoje,
+        })
+      );
+      expect(spyCaixas).toHaveBeenCalled();
+    });
   });
 
   it('renderiza o painel de caixas diários e permite registrar e conferir um caixa recebido', () => {
@@ -59,7 +105,7 @@ describe('FinanceiroReceita', () => {
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
 
-    expect(screen.getByText(/Lotes Enviados pelas Unidades/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Lotes Enviados pelas Unidades/i })).toBeInTheDocument();
     expect(screen.getByText('Lote do dia')).toBeInTheDocument();
     expect(screen.getByText('Dias Referentes das Caixas')).toBeInTheDocument();
   });
@@ -83,11 +129,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // Alterna para a aba de Caixas Pendentes
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
@@ -148,11 +190,7 @@ describe('FinanceiroReceita', () => {
     ]);
     const spyBatch = vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -235,11 +273,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -261,7 +295,7 @@ describe('FinanceiroReceita', () => {
     // Assegura que Unidade, Data do Caixa (Referente) e Data de Recebimento estão imutáveis (desabilitadas)
     expect(screen.getByDisplayValue('Brejinho')).toBeDisabled();
     expect(screen.getByDisplayValue('2026-08-24')).toBeDisabled();
-    expect(screen.getByDisplayValue(new Date().toISOString().slice(0, 10))).toBeDisabled();
+    expect(screen.getByLabelText('Data de Recebimento na Matriz')).toBeDisabled();
 
     const inputs = screen.getAllByPlaceholderText('0,00');
     fireEvent.change(inputs[0], { target: { value: '300,00' } });
@@ -295,11 +329,7 @@ describe('FinanceiroReceita', () => {
     ]);
     vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -362,11 +392,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    const { unmount } = render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    const { unmount } = renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -411,11 +437,7 @@ describe('FinanceiroReceita', () => {
       excluidos: [],
     });
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // O item está em caixas diários
     expect(await screen.findByText('São Bento')).toBeInTheDocument();
@@ -476,11 +498,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     expect(await screen.findByText('São Bento')).toBeInTheDocument();
     const btnExcluir = screen.getByTitle('Excluir registro');
@@ -539,11 +557,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -579,11 +593,7 @@ describe('FinanceiroReceita', () => {
     ]);
     vi.spyOn(amostrasApi, 'amostrasCreateBatch').mockResolvedValue([]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // O lote já veio como 'not_received', então NÃO deve estar em Caixas Pendentes
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
@@ -641,11 +651,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
     fireEvent.click(btnAbaResolver);
@@ -665,7 +671,7 @@ describe('FinanceiroReceita', () => {
     expect(screen.queryByText('Natal')).not.toBeInTheDocument();
   });
 
-  it('ao receber parcialmente um lote de 2 caixas (1 recebido), exibe todas as caixas individuais em Lotes Enviados pelas Unidades e permite alterar status', async () => {
+  it('ao receber parcialmente um lote de 2 caixas (1 recebido), isola a caixa não recebida na aba Caixas a serem resolvidos e mantém a recebida em Caixas Pendentes', async () => {
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
       { id: 'u-sje', name: 'São José do Egito', code: 'SJE' },
     ]);
@@ -701,62 +707,110 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
 
-    // Em Caixas Pendentes (Lotes Enviados pelas Unidades): todas as 2 caixas devem aparecer separadas (não agrupadas)
+    // Em Caixas Pendentes: apenas a Caixa 1/2 (recebida) deve aparecer
     expect(await screen.findByText('Caixa 1/2')).toBeInTheDocument();
-    expect(screen.getByText('Caixa 2/2')).toBeInTheDocument();
-    expect(screen.getAllByText('27/08/2026').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('26/08/2026').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Caixa 2/2')).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('🔵 Recebido (Matriz)')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('🔴 Não recebido')).toBeInTheDocument();
 
-    // Permite que o usuário altere o status do Caixa 2/2 para Conferido diretamente em Lotes Enviados pelas Unidades
-    const selectCaixa2 = screen.getByLabelText(/Status do lote São José do Egito Caixa 2/i);
-    fireEvent.change(selectCaixa2, { target: { value: 'conferido' } });
-    expect(selectCaixa2).toHaveValue('conferido');
-
-    // Na aba Caixas a serem resolvidos: deve haver apenas os caixas com status 'Não recebido'
+    // Na aba Caixas a serem resolvidos: a Caixa 2/2 (não recebida) deve estar listada
     const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
     fireEvent.click(btnAbaResolver);
+
+    expect(await screen.findByText('Caixa 2/2')).toBeInTheDocument();
+    expect(screen.getByText('Requer resolução')).toBeInTheDocument();
+
+    // Permite que o usuário altere o status do Caixa 2/2 para Conferido na aba Caixas a serem resolvidos
+    const selectCaixa2 = screen.getByLabelText(/Status do lote São José do Egito Caixa 2/i);
+    expect(selectCaixa2).toHaveValue('nao_recebido');
+    fireEvent.change(selectCaixa2, { target: { value: 'conferido' } });
+
+    // Ao mudar para conferido, sai de Caixas a serem resolvidos e vai para Caixas Pendentes
+    expect(screen.getByText(/Nenhum caixa a ser resolvido/i)).toBeInTheDocument();
+
+    fireEvent.click(btnAbaPendentes);
+    expect(await screen.findByText('Caixa 2/2')).toBeInTheDocument();
+  });
+
+  it('permite deletar um caixa individualmente na aba Caixas a serem resolvidos', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-macau', name: 'Macau', code: 'MC' },
+      { id: 'u-natal', name: 'Natal', code: 'NT' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-08-27', count: 2 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-mc-1',
+        unit_id: 'u-macau',
+        unit_name: 'Macau',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|not_received|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T08:00:00Z',
+        barcode: '__BOX__',
+      },
+      {
+        id: 'evt-nt-1',
+        unit_id: 'u-natal',
+        unit_name: 'Natal',
+        send_date: '2026-08-27',
+        event_type: 'sent',
+        box_status: 'sent|not_received|boxes:1|ref:2026-08-27',
+        event_timestamp: '2026-08-27T09:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    renderWithPeriod();
+
+    const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });
+    fireEvent.click(btnAbaResolver);
+
+    expect(await screen.findByText('Macau')).toBeInTheDocument();
+    expect(screen.getByText('Natal')).toBeInTheDocument();
+
+    // Clica no botão de excluir da linha de Macau
+    const btnExcluirMacau = screen.getByRole('button', { name: /Excluir caixa Macau/i });
+    fireEvent.click(btnExcluirMacau);
+
+    // Macau deve ser removido imediatamente e Natal deve continuar
+    expect(await screen.findByText('Caixa da unidade Macau excluído com sucesso.')).toBeInTheDocument();
+    expect(screen.queryByText('Macau')).not.toBeInTheDocument();
+    expect(screen.getByText('Natal')).toBeInTheDocument();
   });
 
   it('ao clicar no ícone de olho em Receitas — Caixas Diários, abre o modal de edição e permite salvar as alterações', async () => {
-    localStorage.setItem(
-      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
-      JSON.stringify([
-        {
-          id: 'cx-edit-1',
-          unidadeNome: 'Sumé',
-          dataCaixa: '2026-08-25',
-          dataRecebimento: '2026-08-26',
-          valorDinheiro: 200,
-          valorPix: 150,
-          valorDebito: 50,
-          valorCredito: 0,
-          valorOutros: 0,
-          valorTotal: 400,
-          status: 'conferido',
-          responsavel: 'Carlos Lima',
-          observacoes: 'Sem divergências',
-        },
-      ])
-    );
+    const caixaSume = {
+      id: 'cx-edit-1',
+      unidadeNome: 'Sumé',
+      dataCaixa: '2026-08-25',
+      dataRecebimento: '2026-08-26',
+      valorDinheiro: 200,
+      valorPix: 150,
+      valorDebito: 50,
+      valorCredito: 0,
+      valorOutros: 0,
+      valorTotal: 400,
+      status: 'conferido' as const,
+      responsavel: 'Carlos Lima',
+      observacoes: 'Sem divergências',
+    };
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [caixaSume],
+      excluidos: [],
+    });
 
     const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue(true);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // O caixa inicial de Sumé é listado na aba Caixas Diários
     expect(await screen.findByText('Sumé')).toBeInTheDocument();
@@ -783,7 +837,9 @@ describe('FinanceiroReceita', () => {
 
     // Deve exibir mensagem de sucesso e atualizar o total para R$ 700,00 (500 + 150 + 50)
     expect(await screen.findByText('Informações do caixa de Sumé atualizadas com sucesso!')).toBeInTheDocument();
-    expect(screen.getAllByText(/700,00/).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText((content) => content.includes('700,00'))).length
+    ).toBeGreaterThan(0);
 
     expect(spySalvar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -812,14 +868,14 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByText('Envio de Dinheiro em Espécie')).toBeInTheDocument();
     expect(screen.getByText('Saída')).toBeInTheDocument();
 
-    // Preenche Dinheiro = 300,00, Envio de Dinheiro em Espécie = 200,00, Saída = 50,00 -> Total = 450,00 (300 + 200 - 50)
+    // Preenche Dinheiro = 300,00, Envio de Dinheiro em Espécie = 200,00, Saída = 50,00 -> Total = 150,00 (200 - 50)
     const inputsValor = screen.getAllByPlaceholderText('0,00');
     // Dinheiro é inputsValor[0], PIX é [1], Debito [2], Credito [3], Envio [4], Saida [5]
     fireEvent.change(inputsValor[0], { target: { value: '300,00' } });
     fireEvent.change(inputsValor[4], { target: { value: '200,00' } });
     fireEvent.change(inputsValor[5], { target: { value: '50,00' } });
 
-    expect(screen.getByText('R$ 450,00')).toBeInTheDocument();
+    expect(screen.getByText('R$ 150,00')).toBeInTheDocument();
 
     const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
     fireEvent.click(btnSalvar);
@@ -831,7 +887,7 @@ describe('FinanceiroReceita', () => {
         valorDinheiro: 300,
         valorEnvioCaixa: 200,
         valorSaida: 50,
-        valorTotal: 450,
+        valorTotal: 150,
       })
     );
   });
@@ -881,11 +937,7 @@ describe('FinanceiroReceita', () => {
       excluidos: [],
     });
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // Aguarda carregar o caixa existente (R$ 400,00)
     expect((await screen.findAllByText(/400,00/)).length).toBeGreaterThan(0);
@@ -895,8 +947,8 @@ describe('FinanceiroReceita', () => {
     fireEvent.click(btnNovo);
 
     // Altera a data do caixa para a data já existente ('2026-08-25') da Matriz
-    const inputsData = screen.getAllByDisplayValue(new Date().toISOString().slice(0, 10));
-    fireEvent.change(inputsData[0], { target: { value: '2026-08-25' } });
+    const inputDataCaixa = screen.getByLabelText('Data do Caixa (Referente)');
+    fireEvent.change(inputDataCaixa, { target: { value: '2026-08-25' } });
 
     // Preenche valor em dinheiro
     const inputsValor = screen.getAllByPlaceholderText('0,00');
@@ -950,11 +1002,7 @@ describe('FinanceiroReceita', () => {
       excluidos: [],
     });
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     // Na tabela, o total deve ser recalculado para R$ 0,00 (0.14 - 1.00 = 0.00 com clamp positivo)
     expect((await screen.findAllByText(/São José do Egito/i)).length).toBeGreaterThan(0);
@@ -1023,11 +1071,7 @@ describe('FinanceiroReceita', () => {
       },
     ]);
 
-    render(
-      <MemoryRouter>
-        <FinanceiroReceita />
-      </MemoryRouter>,
-    );
+    renderWithPeriod();
 
     const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
     fireEvent.click(btnAbaPendentes);
@@ -1049,5 +1093,147 @@ describe('FinanceiroReceita', () => {
     expect(brejinhoIndex).toBeLessThan(macauIndex);
     expect(macauIndex).toBeLessThan(saoBentoIndex);
     expect(saoBentoIndex).toBeLessThan(vistaSerranaIndex);
+  });
+
+  it('exibe a tela e sinalização de carregamento enquanto os caixas e lotes estão sendo carregados ao selecionar período', async () => {
+    let resolverLotes: (val: any) => void = () => {};
+    const promiseLotes = new Promise((res) => {
+      resolverLotes = res;
+    });
+
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockImplementation(() => promiseLotes as any);
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // Clica em 'Mês Atual' para iniciar o carregamento
+    const btnMesAtual = screen.getByRole('button', { name: 'Mês Atual' });
+    fireEvent.click(btnMesAtual);
+
+    // Deve exibir o componente de carregamento de caixas e lotes
+    expect(screen.getByText('Carregando caixas e lotes...')).toBeInTheDocument();
+    expect(screen.getByTestId('loading-caixas-lotes')).toBeInTheDocument();
+    expect(screen.getByText(/Aguarde um momento enquanto sincronizamos/i)).toBeInTheDocument();
+
+    // Resolve a busca de lotes
+    resolverLotes([
+      {
+        id: 'evt-carregado',
+        unit_id: 'u-1',
+        unit_name: 'Unidade Central',
+        send_date: '2026-08-28',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-08-28',
+        event_timestamp: '2026-08-28T10:00:00Z',
+      },
+    ]);
+
+    // O loading desaparece após a resolução completa
+    await waitFor(() => {
+      expect(screen.queryByTestId('loading-caixas-lotes')).not.toBeInTheDocument();
+    });
+  });
+
+  it('filtra e carrega apenas os dados do intervalo de datas especificado em Data Início e Data Fim', async () => {
+    const spyEvents = vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([]);
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-antigo',
+          unidadeNome: 'Matriz',
+          dataCaixa: '2026-01-10',
+          dataRecebimento: '2026-01-10',
+          valorTotal: 200,
+          status: 'conferido',
+          responsavel: 'Admin',
+        },
+        {
+          id: 'cx-recente',
+          unidadeNome: 'Matriz',
+          dataCaixa: '2026-08-20',
+          dataRecebimento: '2026-08-20',
+          valorTotal: 500,
+          status: 'conferido',
+          responsavel: 'Admin',
+        },
+      ],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const inputInicio = screen.getByLabelText('Data Início');
+    const inputFim = screen.getByLabelText('Data Fim');
+    const btnFiltrar = screen.getByRole('button', { name: /Filtrar Intervalo/i });
+
+    expect(inputInicio).toBeInTheDocument();
+    expect(inputFim).toBeInTheDocument();
+
+    // Define intervalo para agosto de 2026
+    fireEvent.change(inputInicio, { target: { value: '2026-08-01' } });
+    fireEvent.change(inputFim, { target: { value: '2026-08-31' } });
+    fireEvent.click(btnFiltrar);
+
+    await waitFor(() => {
+      expect(spyEvents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          start_date: '2026-08-01',
+          end_date: '2026-08-31',
+        })
+      );
+    });
+
+    // O caixa de janeiro foi filtrado e não aparece
+    expect(screen.queryByText('10/01/2026')).not.toBeInTheDocument();
+  });
+
+  it('considera Envio de Dinheiro em Espécie como o valor que entra no total geral (ex: 100 faturado e 50 enviado -> total 50)', async () => {
+    // 1. Testa a função pura calcularTotalCaixa
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50 })).toBe(50);
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorPix: 30 })).toBe(80);
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 0 })).toBe(100);
+    expect(calcularTotalCaixa({ valorDinheiro: 100 })).toBe(100);
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorSaida: 10 })).toBe(40);
+
+    // 2. Testa na renderização do componente
+    const caixaUnidade = {
+      id: 'cx-envio-1',
+      unidadeNome: 'Monteiro',
+      dataCaixa: '2026-08-27',
+      dataRecebimento: '2026-08-27',
+      valorDinheiro: 100,
+      valorEnvioCaixa: 50,
+      valorPix: 30,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorOutros: 0,
+      valorTotal: 80,
+      status: 'conferido' as const,
+      responsavel: 'Operador',
+    };
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [caixaUnidade],
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    expect(await screen.findByText('Monteiro')).toBeInTheDocument();
+    // O total exibido deve ser R$ 80,00 (50 de envio + 30 de PIX) e não R$ 180,00
+    expect(screen.getAllByText(/80,00/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Envio Espécie: R\$\s*50,00/i)).toBeInTheDocument();
   });
 });

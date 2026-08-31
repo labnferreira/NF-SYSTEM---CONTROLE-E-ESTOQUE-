@@ -88,12 +88,19 @@ const formatMoney = (val: number) =>
 
 export const calcularTotalCaixa = (c: Partial<CaixaDiarioItem> | null | undefined): number => {
   if (!c) return 0;
+  // Envio de Dinheiro em Espécie e Dinheiro em Espécie são a mesma natureza:
+  // Se houver Envio de Dinheiro informado (> 0), ele representa quanto foi enviado à matriz
+  // e é o valor considerado no total geral recebido.
+  const dinheiroEfetivo =
+    c.valorEnvioCaixa !== undefined && c.valorEnvioCaixa !== null && Number(c.valorEnvioCaixa) > 0
+      ? Number(c.valorEnvioCaixa)
+      : Number(c.valorDinheiro) || 0;
+
   const entradas =
-    (Number(c.valorDinheiro) || 0) +
+    dinheiroEfetivo +
     (Number(c.valorPix) || 0) +
     (Number(c.valorDebito) || 0) +
     (Number(c.valorCredito) || 0) +
-    (Number(c.valorEnvioCaixa) || 0) +
     (Number(c.valorOutros) || 0);
   const saidas = Number(c.valorSaida) || 0;
   return Math.max(0, entradas - saidas);
@@ -149,32 +156,8 @@ const parseStatusCaixa = (status: string | null | undefined) => {
 export default function FinanceiroReceita() {
   const [abaAtiva, setAbaAtiva] = useState<'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>('caixas_diarios');
 
-  const [caixas, setCaixas] = useState<CaixaDiarioItem[]>(() => {
-    try {
-      const salvas =
-        localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) ||
-        localStorage.getItem('caixas_diarios_financeiro_cache');
-      if (salvas) {
-        const parsed = JSON.parse(salvas);
-        if (Array.isArray(parsed)) {
-          return parsed.map(normalizarCaixa);
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
-
-  const [caixasExcluidos, setCaixasExcluidos] = useState<CaixaExcluidoItem[]>(() => {
-    try {
-      const salvas = localStorage.getItem(FINANCEIRO_LOCAL_EXCLUIDOS_KEY);
-      if (salvas) return JSON.parse(salvas);
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [caixas, setCaixas] = useState<CaixaDiarioItem[]>([]);
+  const [caixasExcluidos, setCaixasExcluidos] = useState<CaixaExcluidoItem[]>([]);
 
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
   const [usuariosEquipe, setUsuariosEquipe] = useState<EquipeUsuarioResumo[]>([]);
@@ -192,13 +175,31 @@ export default function FinanceiroReceita() {
     }
     return {};
   });
-  const [carregandoPendentes, setCarregandoPendentes] = useState(false);
+const getPrimeiroDiaMesAtual = () => {
+  const agora = new Date();
+  return new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+};
+
+const getHojeIso = () => {
+  return new Date().toISOString().slice(0, 10);
+};
+
+  const [carregandoCaixas, setCarregandoCaixas] = useState(true);
+  const [carregandoPendentes, setCarregandoPendentes] = useState(true);
+  const [carregandoInicial, setCarregandoInicial] = useState(true);
+  const [dadosCarregados, setDadosCarregados] = useState(true);
   const [fluxoMultiplo, setFluxoMultiplo] = useState<FluxoLancamentoMultiplo | null>(null);
 
   const [busca, setBusca] = useState('');
   const [unidadeFiltro, setUnidadeFiltro] = useState('Todas');
   const [statusFiltro, setStatusFiltro] = useState<'todos' | 'conferido' | 'pendente' | 'divergente'>('todos');
   const [dataFiltro, setDataFiltro] = useState('');
+  const [dataInicioFiltro, setDataInicioFiltro] = useState(getPrimeiroDiaMesAtual);
+  const [dataFimFiltro, setDataFimFiltro] = useState(getHojeIso);
+  const dataInicioRef = useRef(getPrimeiroDiaMesAtual());
+  const dataFimRef = useRef(getHojeIso());
+  dataInicioRef.current = dataInicioFiltro;
+  dataFimRef.current = dataFimFiltro;
 
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState<CaixaDiarioItem | null>(null);
@@ -259,36 +260,53 @@ export default function FinanceiroReceita() {
   }, []);
 
   // Carrega lista de unidades, usuários da equipe e caixas diários do banco de dados
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      listarUnidades().catch(() => [] as UnidadeResumo[]),
-      listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
-      financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
-    ]).then(([unidadesRes, usuariosRes, caixasDbRes]) => {
-      if (active && isMountedRef.current && typeof window !== 'undefined') {
+  const carregarCaixasDiariosDb = async (dIni?: string, dFim?: string) => {
+    const start_date = dIni !== undefined ? dIni : dataInicioRef.current;
+    const end_date = dFim !== undefined ? dFim : dataFimRef.current;
+    setCarregandoCaixas(true);
+    try {
+      const [unidadesRes, usuariosRes, caixasDbRes] = await Promise.all([
+        listarUnidades().catch(() => [] as UnidadeResumo[]),
+        listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
+        financeiroListarCaixasDiarios().catch(() => ({ items: [] as CaixaDiarioItem[], excluidos: [] as CaixaExcluidoItem[] })),
+      ]);
+      if (isMountedRef.current && typeof window !== 'undefined') {
         setUnidades(unidadesRes);
         setUsuariosEquipe(usuariosRes);
         if (caixasDbRes?.items && Array.isArray(caixasDbRes.items)) {
-          setCaixas(caixasDbRes.items.map(normalizarCaixa));
+          let lista = caixasDbRes.items.map(normalizarCaixa);
+          if (start_date) {
+            lista = lista.filter((c) => !c.dataCaixa || c.dataCaixa >= start_date);
+          }
+          if (end_date) {
+            lista = lista.filter((c) => !c.dataCaixa || c.dataCaixa <= end_date);
+          }
+          setCaixas(lista);
         }
         if (caixasDbRes?.excluidos && Array.isArray(caixasDbRes.excluidos)) {
           setCaixasExcluidos(caixasDbRes.excluidos);
         }
       }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    } finally {
+      if (isMountedRef.current && typeof window !== 'undefined') {
+        setCarregandoCaixas(false);
+      }
+    }
+  };
 
   // Carrega caixas pendentes enviados pelas unidades em /app/amostras
-  const carregarCaixasPendentes = async () => {
+  const carregarCaixasPendentes = async (dIni?: string, dFim?: string) => {
+    const start_date = dIni !== undefined ? dIni : dataInicioRef.current;
+    const end_date = dFim !== undefined ? dFim : dataFimRef.current;
     setCarregandoPendentes(true);
     try {
+      const queryEvents: { start_date?: string; end_date?: string } = {};
+      if (start_date) queryEvents.start_date = start_date;
+      if (end_date) queryEvents.end_date = end_date;
+
       const [unidadesAmostras, todosEventosRes, datasEnvioRes] = await Promise.all([
         amostrasListUnits().catch(() => [] as AmostrasUnit[]),
-        amostrasListEvents().catch(() => [] as AmostrasSampleEvent[]),
+        amostrasListEvents(Object.keys(queryEvents).length > 0 ? queryEvents : undefined).catch(() => [] as AmostrasSampleEvent[]),
         amostrasListSendDates().catch(() => [] as AmostrasSendDateCount[]),
       ]);
 
@@ -299,7 +317,12 @@ export default function FinanceiroReceita() {
       const datasConhecidas = new Set(todosEventos.map((e) => String(e.send_date || '').trim()).filter(Boolean));
       const datasExtras = (datasEnvioRes || [])
         .map((d) => d.send_date)
-        .filter((d) => d && !datasConhecidas.has(d))
+        .filter((d) => {
+          if (!d || datasConhecidas.has(d)) return false;
+          if (start_date && d < start_date) return false;
+          if (end_date && d > end_date) return false;
+          return true;
+        })
         .slice(0, 10);
 
       if (datasExtras.length > 0) {
@@ -433,12 +456,72 @@ export default function FinanceiroReceita() {
     } catch (err) {
       console.error('Erro ao carregar caixas pendentes de amostras:', err);
     } finally {
-      setCarregandoPendentes(false);
+      if (isMountedRef.current && typeof window !== 'undefined') {
+        setCarregandoPendentes(false);
+      }
     }
   };
 
+  const recarregarTodosDados = async (dIni?: string, dFim?: string) => {
+    setCarregandoCaixas(true);
+    setCarregandoPendentes(true);
+    setDadosCarregados(true);
+    try {
+      await Promise.all([
+        carregarCaixasDiariosDb(dIni, dFim),
+        carregarCaixasPendentes(dIni, dFim),
+      ]);
+    } finally {
+      if (isMountedRef.current && typeof window !== 'undefined') {
+        setCarregandoInicial(false);
+      }
+    }
+  };
+
+  const carregarDadosPeriodo = async (dIni: string, dFim: string) => {
+    setDataInicioFiltro(dIni);
+    setDataFimFiltro(dFim);
+    dataInicioRef.current = dIni;
+    dataFimRef.current = dFim;
+    await recarregarTodosDados(dIni, dFim);
+  };
+
+  const limparIntervalo = () => {
+    setDataInicioFiltro('');
+    setDataFimFiltro('');
+    dataInicioRef.current = '';
+    dataFimRef.current = '';
+    setDadosCarregados(false);
+    setCaixas([]);
+    setCaixasPendentesAmostras([]);
+  };
+
+  // Ao entrar em receita, carrega metadados e os dados filtrados do Mês Atual (rápido, leve e focado)
   useEffect(() => {
-    void carregarCaixasPendentes();
+    let active = true;
+    const inicioMes = getPrimeiroDiaMesAtual();
+    const hoje = getHojeIso();
+
+    Promise.all([
+      listarUnidades().catch(() => [] as UnidadeResumo[]),
+      listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
+      carregarCaixasDiariosDb(inicioMes, hoje),
+      carregarCaixasPendentes(inicioMes, hoje),
+    ])
+      .then(([unidadesRes, usuariosRes]) => {
+        if (active && isMountedRef.current && typeof window !== 'undefined') {
+          setUnidades(unidadesRes);
+          setUsuariosEquipe(usuariosRes);
+        }
+      })
+      .finally(() => {
+        if (active && isMountedRef.current) {
+          setCarregandoInicial(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const persistirCaixas = (novos: CaixaDiarioItem[]) => {
@@ -518,11 +601,8 @@ export default function FinanceiroReceita() {
 
   const handleSalvarCaixa = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.dataCaixa || !temAlgumValorPreenchido) return;
-
-    const hoje = new Date().toISOString().slice(0, 10);
-    if (form.dataCaixa > hoje) {
-      alert('A data do caixa não pode ser futura.');
+    if (!form.dataCaixa) {
+      alert('Por favor, informe a data do caixa.');
       return;
     }
 
@@ -549,6 +629,28 @@ export default function FinanceiroReceita() {
         form.origemPendenteId ||
         (caixaEditandoId ? caixas.find((c) => c.id === caixaEditandoId)?.origemPendenteId : undefined),
     };
+
+    // Remove das exclusões se por acaso estava marcado como excluído antes
+    setCaixasExcluidos((prev) =>
+      prev.filter(
+        (e) =>
+          !(
+            e.id === novoItem.id ||
+            (e.unidadeNome.toLowerCase() === novoItem.unidadeNome.toLowerCase() &&
+              e.dataCaixa === novoItem.dataCaixa)
+          )
+      )
+    );
+
+    // Se a data do novo caixa estiver fora do filtro atual, expande o filtro para exibi-lo imediatamente
+    if (dataInicioFiltro && form.dataCaixa < dataInicioFiltro) {
+      setDataInicioFiltro(form.dataCaixa);
+      dataInicioRef.current = form.dataCaixa;
+    }
+    if (dataFimFiltro && form.dataCaixa > dataFimFiltro) {
+      setDataFimFiltro(form.dataCaixa);
+      dataFimRef.current = form.dataCaixa;
+    }
 
     const atualizados = [
       novoItem,
@@ -836,7 +938,7 @@ export default function FinanceiroReceita() {
     persistirCaixas(atualizados);
   };
 
-  const handleExcluirCaixa = (id: string) => {
+  const handleExcluirCaixa = async (id: string) => {
     if (!window.confirm('Tem certeza que deseja excluir permanentemente este registro de caixa diário?')) return;
     const itemAlvo = caixas.find((c) => c.id === id);
     const atualizados = caixas.filter((c) => c.id !== id);
@@ -860,7 +962,8 @@ export default function FinanceiroReceita() {
         ),
         itemExclusao,
       ]);
-      void financeiroExcluirCaixaDiario(id, itemAlvo.unidadeNome, itemAlvo.dataCaixa);
+      await financeiroExcluirCaixaDiario(id, itemAlvo.unidadeNome, itemAlvo.dataCaixa);
+      exibirSucessoMsg(`Registro de caixa da unidade ${itemAlvo.unidadeNome} excluído com sucesso!`, 3000);
     }
   };
 
@@ -880,17 +983,52 @@ export default function FinanceiroReceita() {
         : [item.dataEnvio || new Date().toISOString().slice(0, 10)];
 
     for (const dt of datas) {
-      const itemExclusao: CaixaExcluidoItem = {
+      const itemExclusaoDireto: CaixaExcluidoItem = {
+        id: item.id,
+        unidadeNome: item.unidadeNome,
+        unidadeSlug: item.unitId,
+        dataCaixa: dt,
+        deletedAt: new Date().toISOString(),
+      };
+      novasExclusoes.push(itemExclusaoDireto);
+
+      const itemExclusaoComData: CaixaExcluidoItem = {
         id: `${item.id}-${dt}`,
         unidadeNome: item.unidadeNome,
         unidadeSlug: item.unitId,
         dataCaixa: dt,
         deletedAt: new Date().toISOString(),
       };
-      novasExclusoes.push(itemExclusao);
-      void financeiroRegistrarCaixaExcluido(item.unidadeNome, dt, itemExclusao.id);
-      void financeiroExcluirCaixaDiario(itemExclusao.id, item.unidadeNome, dt);
+      novasExclusoes.push(itemExclusaoComData);
+
+      if (item.loteId && item.loteId !== item.id) {
+        novasExclusoes.push({
+          id: `${item.loteId}-${dt}`,
+          unidadeNome: item.unidadeNome,
+          unidadeSlug: item.unitId,
+          dataCaixa: dt,
+          deletedAt: new Date().toISOString(),
+        });
+      }
+
+      void financeiroRegistrarCaixaExcluido(item.unidadeNome, dt, item.id);
+      void financeiroExcluirCaixaDiario(item.id, item.unidadeNome, dt);
+      void financeiroRegistrarCaixaExcluido(item.unidadeNome, dt, `${item.id}-${dt}`);
+      void financeiroExcluirCaixaDiario(`${item.id}-${dt}`, item.unidadeNome, dt);
     }
+
+    // Limpa do mapa de status individual por caixa
+    setStatusIndividualPorCaixa((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      if (item.loteId) delete next[item.loteId];
+      try {
+        localStorage.setItem('status_caixas_individuais_financeiro', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
 
     setCaixasExcluidos((prev) => {
       const combinados = [...prev, ...novasExclusoes];
@@ -900,7 +1038,7 @@ export default function FinanceiroReceita() {
           !unicos.some(
             (u) =>
               u.id === e.id ||
-              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa)
+              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa && u.id === e.id)
           )
         ) {
           unicos.push(e);
@@ -936,14 +1074,29 @@ export default function FinanceiroReceita() {
           : [item.dataEnvio || new Date().toISOString().slice(0, 10)];
 
       for (const dt of datas) {
-        const itemExclusao: CaixaExcluidoItem = {
+        novasExclusoes.push({
+          id: item.id,
+          unidadeNome: item.unidadeNome,
+          unidadeSlug: item.unitId,
+          dataCaixa: dt,
+          deletedAt: new Date().toISOString(),
+        });
+        novasExclusoes.push({
           id: `${item.id}-${dt}`,
           unidadeNome: item.unidadeNome,
           unidadeSlug: item.unitId,
           dataCaixa: dt,
           deletedAt: new Date().toISOString(),
-        };
-        novasExclusoes.push(itemExclusao);
+        });
+        if (item.loteId && item.loteId !== item.id) {
+          novasExclusoes.push({
+            id: `${item.loteId}-${dt}`,
+            unidadeNome: item.unidadeNome,
+            unidadeSlug: item.unitId,
+            dataCaixa: dt,
+            deletedAt: new Date().toISOString(),
+          });
+        }
       }
     }
 
@@ -951,6 +1104,21 @@ export default function FinanceiroReceita() {
     for (const exc of novasExclusoes) {
       void financeiroExcluirCaixaDiario(exc.id, exc.unidadeNome, exc.dataCaixa);
     }
+
+    // Limpa do mapa de status individual
+    setStatusIndividualPorCaixa((prev) => {
+      const next = { ...prev };
+      for (const item of resolverFiltrados) {
+        delete next[item.id];
+        if (item.loteId) delete next[item.loteId];
+      }
+      try {
+        localStorage.setItem('status_caixas_individuais_financeiro', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
 
     setCaixasExcluidos((prev) => {
       const combinados = [...prev, ...novasExclusoes];
@@ -960,7 +1128,7 @@ export default function FinanceiroReceita() {
           !unicos.some(
             (u) =>
               u.id === e.id ||
-              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa)
+              (u.unidadeNome.toLowerCase() === e.unidadeNome.toLowerCase() && u.dataCaixa === e.dataCaixa && u.id === e.id)
           )
         ) {
           unicos.push(e);
@@ -1018,10 +1186,12 @@ export default function FinanceiroReceita() {
             e.id === itemId ||
             e.id === p.id ||
             e.id === p.loteId ||
+            e.id === `${itemId}-${dt}` ||
             e.id === `${p.id}-${dt}` ||
+            (p.loteId && e.id === `${p.loteId}-${dt}`) ||
             (matchUnidade(e) &&
               String(e.dataCaixa || '').trim() === String(dt || '').trim() &&
-              (totalEsperado === 1 || e.id === itemId))
+              (totalEsperado === 1 || e.id === itemId || e.id.startsWith(itemId) || itemId.startsWith(e.id)))
         );
       };
 
@@ -1119,14 +1289,12 @@ export default function FinanceiroReceita() {
   }, [caixasPendentesAmostras, caixas, caixasExcluidos, statusIndividualPorCaixa]);
 
   const caixasPendentesVisiveis = useMemo(() => {
-    // Na aba "Caixas Pendentes" (Lotes Enviados pelas Unidades), exibe todas as caixas pendentes de lançamento.
-    // Lotes com mais de 1 caixa são sempre mantidos visíveis e individuais para permitir ao usuário ajustar o status de cada um.
-    return todosCaixasAbertos.filter(
-      (item) => item.statusEnvio !== 'nao_recebido' || (item.totalCaixasLote && item.totalCaixasLote > 1)
-    );
+    // Na aba "Caixas Pendentes" (Lotes Enviados pelas Unidades), exibe todas as caixas que não foram marcadas como "não recebido"
+    return todosCaixasAbertos.filter((item) => item.statusEnvio !== 'nao_recebido');
   }, [todosCaixasAbertos]);
 
   const caixasResolverVisiveis = useMemo(() => {
+    // Na aba "Caixas a serem resolvidos", exibe exclusivamente os caixas marcados como "não recebido"
     return todosCaixasAbertos.filter((item) => item.statusEnvio === 'nao_recebido');
   }, [todosCaixasAbertos]);
 
@@ -1192,7 +1360,11 @@ export default function FinanceiroReceita() {
         totalPendente += valTotal;
         qtdPendentes += 1;
       }
-      totalDinheiro += Number(c.valorDinheiro) || 0;
+      const dinheiroEfetivo =
+        c.valorEnvioCaixa !== undefined && c.valorEnvioCaixa !== null && Number(c.valorEnvioCaixa) > 0
+          ? Number(c.valorEnvioCaixa)
+          : Number(c.valorDinheiro) || 0;
+      totalDinheiro += dinheiroEfetivo;
       totalPix += Number(c.valorPix) || 0;
       totalCartoes += (Number(c.valorDebito) || 0) + (Number(c.valorCredito) || 0) + (Number(c.valorOutros) || 0);
     }
@@ -1259,14 +1431,27 @@ export default function FinanceiroReceita() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleAbrirNovoCaixa}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Registrar Caixa Diário
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void recarregarTodosDados()}
+            disabled={carregandoCaixas || carregandoPendentes}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-gray-700 text-sm font-semibold hover:bg-[#F5F7FB] hover:text-[#2952F3] shadow-xs transition cursor-pointer disabled:opacity-60"
+            title="Sincronizar caixas diários e lotes de amostras"
+          >
+            <RefreshCw className={`w-4 h-4 text-[#2952F3] ${carregandoCaixas || carregandoPendentes ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Atualizar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAbrirNovoCaixa}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Registrar Caixa Diário
+          </button>
+        </div>
       </div>
 
       {/* Navegação Superior com Abas: Caixas Diários | Caixas Pendentes */}
@@ -1327,6 +1512,197 @@ export default function FinanceiroReceita() {
           </button>
         </nav>
       </div>
+
+      {/* Barra de Filtro de Intervalo de Datas (Data Início e Data Fim) */}
+      <div className="rounded-2xl border border-[#E5E8F0] bg-white p-4 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+              <Calendar className="w-4 h-4 text-[#2952F3]" />
+              <span>Intervalo de Datas:</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
+                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Início:</span>
+                <input
+                  type="date"
+                  aria-label="Data Início"
+                  value={dataInicioFiltro}
+                  onChange={(e) => {
+                    setDataInicioFiltro(e.target.value);
+                    dataInicioRef.current = e.target.value;
+                  }}
+                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
+                />
+              </div>
+
+              <span className="text-gray-400 text-xs font-medium">até</span>
+
+              <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
+                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Data Fim:</span>
+                <input
+                  type="date"
+                  aria-label="Data Fim"
+                  value={dataFimFiltro}
+                  onChange={(e) => {
+                    setDataFimFiltro(e.target.value);
+                    dataFimRef.current = e.target.value;
+                  }}
+                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void carregarDadosPeriodo(dataInicioRef.current, dataFimRef.current)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
+              >
+                <Filter className="w-3.5 h-3.5" />
+                Filtrar Intervalo
+              </button>
+
+              {(dataInicioFiltro || dataFimFiltro || dadosCarregados) ? (
+                <button
+                  type="button"
+                  onClick={limparIntervalo}
+                  className="px-2.5 py-1.5 text-xs text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
+                  title="Limpar filtro de data"
+                >
+                  Limpar intervalo
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Atalhos Rápidos */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-gray-400 text-[11px] font-medium mr-1">Atalhos:</span>
+            <button
+              type="button"
+              onClick={() => {
+                const hoje = new Date().toISOString().slice(0, 10);
+                void carregarDadosPeriodo(hoje, hoje);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+            >
+              Hoje
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() - 7);
+                const ini = d.toISOString().slice(0, 10);
+                const fim = new Date().toISOString().slice(0, 10);
+                void carregarDadosPeriodo(ini, fim);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+            >
+              Últimos 7 dias
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() - 30);
+                const ini = d.toISOString().slice(0, 10);
+                const fim = new Date().toISOString().slice(0, 10);
+                void carregarDadosPeriodo(ini, fim);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+            >
+              Últimos 30 dias
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const agora = new Date();
+                const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+                const hoje = agora.toISOString().slice(0, 10);
+                void carregarDadosPeriodo(primeiroDia, hoje);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#F5F7FB] text-gray-700 hover:bg-blue-50 hover:text-[#2952F3] border border-[#E5E8F0] font-medium transition cursor-pointer"
+            >
+              Mês Atual
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal de Carregamento de Caixas e Lotes */}
+      {(carregandoCaixas || carregandoPendentes) && (
+        <div
+          data-testid="loading-caixas-lotes"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Carregando caixas e lotes"
+        >
+          <div className="bg-white rounded-3xl border border-[#E5E8F0] shadow-2xl p-6 sm:p-8 max-w-md w-full text-center space-y-6 transform scale-100 animate-in zoom-in-95 duration-200">
+            {/* Ícone com pulso e anel animado */}
+            <div className="relative mx-auto flex items-center justify-center w-20 h-20 rounded-3xl bg-linear-to-tr from-[#2952F3] to-[#4F73FF] text-white shadow-xl shadow-blue-500/25">
+              <Boxes className="w-10 h-10 animate-pulse" />
+              <div className="absolute -top-1.5 -right-1.5 flex h-5 w-5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-5 w-5 bg-emerald-500 border-2 border-white items-center justify-center text-[9px] font-bold text-white">✓</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-center gap-2">
+                <h3 className="text-lg font-bold text-gray-900">
+                  Carregando caixas e lotes...
+                </h3>
+                <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
+              </div>
+              <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed">
+                Aguarde um momento enquanto sincronizamos os registros dos caixas diários e lotes de amostras...
+              </p>
+            </div>
+
+            {/* Barra de progresso contínua animada */}
+            <div className="w-full bg-blue-50 rounded-full h-2 overflow-hidden border border-blue-100/80">
+              <div className="bg-linear-to-r from-[#2952F3] via-indigo-500 to-[#2952F3] h-full rounded-full animate-pulse w-full"></div>
+            </div>
+
+            {/* Status detalhado das etapas de sincronização */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-left">
+              <div
+                className={`p-3 rounded-2xl border transition-all ${
+                  carregandoPendentes
+                    ? 'bg-amber-50/80 border-amber-200 text-amber-900 animate-pulse'
+                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <Package className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="text-xs font-bold">Lotes das Unidades</span>
+                </div>
+                <p className="text-[11px] text-gray-600 font-medium">
+                  {carregandoPendentes ? 'Sincronizando lotes...' : `${caixasPendentesVisiveis.length} lotes encontrados`}
+                </p>
+              </div>
+
+              <div
+                className={`p-3 rounded-2xl border transition-all ${
+                  carregandoCaixas
+                    ? 'bg-blue-50/80 border-blue-200 text-blue-900 animate-pulse'
+                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <Wallet className="w-4 h-4 text-[#2952F3] shrink-0" />
+                  <span className="text-xs font-bold">Caixas Diários</span>
+                </div>
+                <p className="text-[11px] text-gray-600 font-medium">
+                  {carregandoCaixas ? 'Consultando lançamentos...' : `${caixas.length} caixas no banco`}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {sucessoMsg ? (
         <div className="rounded-2xl border border-green-200 bg-green-50 p-4 text-sm text-green-800 flex items-center justify-between shadow-sm animate-in fade-in">
@@ -1480,7 +1856,67 @@ export default function FinanceiroReceita() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E8F0]">
-                {caixasFiltrados.length === 0 ? (
+                {!dadosCarregados && caixas.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3]">
+                          <Calendar className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-800 text-sm">
+                          Selecione um Intervalo de Datas para Carregar
+                        </p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Para manter o sistema rápido e leve, os caixas são carregados apenas após a seleção das datas. Escolha a Data Início e Data Fim acima ou use os atalhos.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const agora = new Date();
+                              const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+                              const hoje = agora.toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(primeiroDia, hoje);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] transition cursor-pointer shadow-xs"
+                          >
+                            Carregar Mês Atual
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() - 7);
+                              const ini = d.toISOString().slice(0, 10);
+                              const fim = new Date().toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(ini, fim);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E8F0] text-gray-700 text-xs font-semibold hover:bg-blue-50 hover:text-[#2952F3] transition cursor-pointer"
+                          >
+                            Últimos 7 dias
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ) : carregandoCaixas && caixas.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3] animate-pulse">
+                          <Wallet className="w-6 h-6 animate-bounce" />
+                        </div>
+                        <div className="flex items-center justify-center gap-2 font-semibold text-gray-800">
+                          <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
+                          <span>Carregando lançamentos de caixas diários...</span>
+                        </div>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Buscando registros e fechamentos de caixas salvos no sistema.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : caixasFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-12 text-center text-gray-500 text-sm">
                       <div className="flex flex-col items-center justify-center space-y-2">
@@ -1524,7 +1960,17 @@ export default function FinanceiroReceita() {
                       </td>
                       <td className="py-3.5 px-4 text-xs text-gray-600">
                         <div className="flex flex-wrap gap-1.5">
-                          {item.valorDinheiro > 0 ? (
+                          {(item.valorEnvioCaixa || 0) > 0 ? (
+                            <span
+                              className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-medium"
+                              title={`Enviado à Matriz: ${formatMoney(item.valorEnvioCaixa || 0)}${item.valorDinheiro > 0 ? ` (Faturado: ${formatMoney(item.valorDinheiro)})` : ''}`}
+                            >
+                              Envio Espécie: {formatMoney(item.valorEnvioCaixa || 0)}
+                              {item.valorDinheiro > 0 && item.valorDinheiro !== item.valorEnvioCaixa ? (
+                                <span className="text-[10px] text-gray-500 ml-1 font-normal">(Fat: {formatMoney(item.valorDinheiro)})</span>
+                              ) : null}
+                            </span>
+                          ) : item.valorDinheiro > 0 ? (
                             <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
                               Espécie: {formatMoney(item.valorDinheiro)}
                             </span>
@@ -1537,11 +1983,6 @@ export default function FinanceiroReceita() {
                           {item.valorDebito + item.valorCredito > 0 ? (
                             <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">
                               Cartões: {formatMoney(item.valorDebito + item.valorCredito)}
-                            </span>
-                          ) : null}
-                          {(item.valorEnvioCaixa || 0) > 0 ? (
-                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
-                              Envio: {formatMoney(item.valorEnvioCaixa || 0)}
                             </span>
                           ) : null}
                           {(item.valorSaida || 0) > 0 ? (
@@ -1663,7 +2104,67 @@ export default function FinanceiroReceita() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E8F0]">
-                {pendentesFiltrados.length === 0 ? (
+                {!dadosCarregados && pendentesFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3]">
+                          <Calendar className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-800 text-sm">
+                          Selecione um Intervalo de Datas para Carregar
+                        </p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Para manter o sistema rápido e leve, os lotes enviados pelas unidades são sincronizados após a seleção do período.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const agora = new Date();
+                              const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+                              const hoje = agora.toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(primeiroDia, hoje);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] transition cursor-pointer shadow-xs"
+                          >
+                            Carregar Mês Atual
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() - 7);
+                              const ini = d.toISOString().slice(0, 10);
+                              const fim = new Date().toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(ini, fim);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E8F0] text-gray-700 text-xs font-semibold hover:bg-blue-50 hover:text-[#2952F3] transition cursor-pointer"
+                          >
+                            Últimos 7 dias
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ) : carregandoPendentes && pendentesFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3] animate-pulse">
+                          <Boxes className="w-6 h-6 animate-bounce" />
+                        </div>
+                        <div className="flex items-center justify-center gap-2 font-semibold text-gray-800">
+                          <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
+                          <span>Buscando remessas e lotes pendentes...</span>
+                        </div>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Buscando envios, status de recebimento e caixas pendentes de lançamento.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : pendentesFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
                       <div className="flex flex-col items-center justify-center space-y-2">
@@ -1839,7 +2340,67 @@ export default function FinanceiroReceita() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E8F0]">
-                {resolverFiltrados.length === 0 ? (
+                {!dadosCarregados && resolverFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-rose-50 text-rose-600">
+                          <Calendar className="w-6 h-6" />
+                        </div>
+                        <p className="font-semibold text-gray-800 text-sm">
+                          Selecione um Intervalo de Datas para Carregar
+                        </p>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Para manter o sistema rápido e leve, os caixas a resolver são sincronizados após a seleção do período.
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const agora = new Date();
+                              const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+                              const hoje = agora.toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(primeiroDia, hoje);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] transition cursor-pointer shadow-xs"
+                          >
+                            Carregar Mês Atual
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setDate(d.getDate() - 7);
+                              const ini = d.toISOString().slice(0, 10);
+                              const fim = new Date().toISOString().slice(0, 10);
+                              void carregarDadosPeriodo(ini, fim);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E8F0] text-gray-700 text-xs font-semibold hover:bg-blue-50 hover:text-[#2952F3] transition cursor-pointer"
+                          >
+                            Últimos 7 dias
+                          </button>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ) : carregandoPendentes && resolverFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                      <div className="flex flex-col items-center justify-center space-y-3">
+                        <div className="p-3 rounded-2xl bg-rose-50 text-rose-600 animate-pulse">
+                          <AlertCircle className="w-6 h-6 animate-bounce" />
+                        </div>
+                        <div className="flex items-center justify-center gap-2 font-semibold text-gray-800">
+                          <RefreshCw className="w-4 h-4 text-rose-600 animate-spin" />
+                          <span>Carregando caixas pendentes de resolução...</span>
+                        </div>
+                        <p className="text-xs text-gray-400 max-w-sm">
+                          Sincronizando lotes com status não recebido.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : resolverFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
                       <div className="flex flex-col items-center justify-center space-y-2">
@@ -2165,7 +2726,7 @@ export default function FinanceiroReceita() {
                   <input
                     type="date"
                     required
-                    max={new Date().toISOString().slice(0, 10)}
+                    aria-label="Data do Caixa (Referente)"
                     value={form.dataCaixa}
                     disabled={!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo)}
                     onChange={(e) => setForm({ ...form, dataCaixa: e.target.value })}
@@ -2185,7 +2746,7 @@ export default function FinanceiroReceita() {
                   <input
                     type="date"
                     required
-                    max={new Date().toISOString().slice(0, 10)}
+                    aria-label="Data de Recebimento na Matriz"
                     value={form.dataRecebimento}
                     disabled={!caixaEditandoId && Boolean(form.origemPendenteId || fluxoMultiplo)}
                     onChange={(e) => setForm({ ...form, dataRecebimento: e.target.value })}
@@ -2281,8 +2842,9 @@ export default function FinanceiroReceita() {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-gray-600 mb-1 font-semibold">
-                      Envio de Dinheiro em Espécie
+                    <label className="block text-xs text-gray-600 mb-1 font-semibold flex items-center justify-between">
+                      <span>Envio de Dinheiro em Espécie</span>
+                      <span className="text-[10px] text-amber-700 font-normal">Enviado à matriz</span>
                     </label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
@@ -2297,6 +2859,9 @@ export default function FinanceiroReceita() {
                         className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
                       />
                     </div>
+                    <p className="text-[10px] text-gray-400 mt-0.5">
+                      Se preenchido, substitui o dinheiro no total geral recebido pela Matriz.
+                    </p>
                   </div>
 
                   <div>
@@ -2401,7 +2966,7 @@ export default function FinanceiroReceita() {
                   </button>
                   <button
                     type="submit"
-                    disabled={!temAlgumValorPreenchido}
+                    disabled={!form.dataCaixa}
                     className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {caixaEditandoId
@@ -2446,11 +3011,19 @@ export default function FinanceiroReceita() {
 
             <div className="rounded-2xl bg-[#F8FAFC] border border-[#E5E8F0] p-4 space-y-2.5 text-sm">
               <div className="flex justify-between text-gray-600">
-                <span>Dinheiro em Espécie:</span>
+                <span>Dinheiro em Espécie (Faturado):</span>
                 <span className="font-semibold text-gray-900">
                   {formatMoney(modalDetalhesAberto.valorDinheiro)}
                 </span>
               </div>
+              {(modalDetalhesAberto.valorEnvioCaixa || 0) > 0 ? (
+                <div className="flex justify-between text-amber-800 bg-amber-50/70 px-2.5 py-1 rounded-lg">
+                  <span className="font-semibold">Envio de Dinheiro (Entra no Total):</span>
+                  <span className="font-bold text-amber-900">
+                    {formatMoney(modalDetalhesAberto.valorEnvioCaixa || 0)}
+                  </span>
+                </div>
+              ) : null}
               <div className="flex justify-between text-gray-600">
                 <span>PIX / Transferência:</span>
                 <span className="font-semibold text-gray-900">
@@ -2469,14 +3042,6 @@ export default function FinanceiroReceita() {
                   {formatMoney(modalDetalhesAberto.valorCredito)}
                 </span>
               </div>
-              {(modalDetalhesAberto.valorEnvioCaixa || 0) > 0 ? (
-                <div className="flex justify-between text-gray-600">
-                  <span>Envio de Dinheiro em Espécie:</span>
-                  <span className="font-semibold text-gray-900">
-                    {formatMoney(modalDetalhesAberto.valorEnvioCaixa || 0)}
-                  </span>
-                </div>
-              ) : null}
               {(modalDetalhesAberto.valorSaida || 0) > 0 ? (
                 <div className="flex justify-between text-gray-600">
                   <span>Saída:</span>
