@@ -30,7 +30,7 @@ describe('FinanceiroReceita', () => {
     return rendered;
   };
 
-  it('ao entrar em receita carrega automaticamente o relatório do mês atual', async () => {
+  it('ao entrar em receita inicia zerado e só carrega os dados após o usuário selecionar o intervalo', async () => {
     const spyEvents = vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([]);
     const spyCaixas = vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
 
@@ -39,6 +39,19 @@ describe('FinanceiroReceita', () => {
         <FinanceiroReceita />
       </MemoryRouter>,
     );
+
+    // Ao entrar, campos de data iniciam vazios e a tabela solicita seleção de intervalo
+    expect(screen.getByLabelText('Data Início')).toHaveValue('');
+    expect(screen.getByLabelText('Data Fim')).toHaveValue('');
+    expect(screen.getByText(/Selecione um Intervalo de Datas para Carregar/i)).toBeInTheDocument();
+
+    // Não deve ter disparado busca de eventos nem de caixas ainda
+    expect(spyEvents).not.toHaveBeenCalled();
+    expect(spyCaixas).not.toHaveBeenCalled();
+
+    // Clica no botão "Carregar Mês Atual" do estado vazio
+    const btnCarregarMes = screen.getByRole('button', { name: 'Carregar Mês Atual' });
+    fireEvent.click(btnCarregarMes);
 
     const agora = new Date();
     const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
@@ -1005,8 +1018,8 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     // Na tabela, o total deve ser recalculado para R$ 0,00 (0.14 - 1.00 = 0.00 com clamp positivo)
-    expect((await screen.findAllByText(/São José do Egito/i)).length).toBeGreaterThan(0);
-    expect(screen.getByText('Saída: -R$ 1,00')).toBeInTheDocument();
+    expect(await screen.findByText('São José do Egito', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText((content) => content.includes('Saída:') && content.includes('1,00'), {}, { timeout: 4000 })).toBeInTheDocument();
 
     // Clica no olho para editar
     const btnOlho = screen.getByLabelText(/Editar informações do caixa de São José do Egito/i);

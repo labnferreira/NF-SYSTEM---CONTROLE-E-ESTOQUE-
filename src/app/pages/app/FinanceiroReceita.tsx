@@ -184,20 +184,20 @@ const getHojeIso = () => {
   return new Date().toISOString().slice(0, 10);
 };
 
-  const [carregandoCaixas, setCarregandoCaixas] = useState(true);
-  const [carregandoPendentes, setCarregandoPendentes] = useState(true);
+  const [carregandoCaixas, setCarregandoCaixas] = useState(false);
+  const [carregandoPendentes, setCarregandoPendentes] = useState(false);
   const [carregandoInicial, setCarregandoInicial] = useState(true);
-  const [dadosCarregados, setDadosCarregados] = useState(true);
+  const [dadosCarregados, setDadosCarregados] = useState(false);
   const [fluxoMultiplo, setFluxoMultiplo] = useState<FluxoLancamentoMultiplo | null>(null);
 
   const [busca, setBusca] = useState('');
   const [unidadeFiltro, setUnidadeFiltro] = useState('Todas');
   const [statusFiltro, setStatusFiltro] = useState<'todos' | 'conferido' | 'pendente' | 'divergente'>('todos');
   const [dataFiltro, setDataFiltro] = useState('');
-  const [dataInicioFiltro, setDataInicioFiltro] = useState(getPrimeiroDiaMesAtual);
-  const [dataFimFiltro, setDataFimFiltro] = useState(getHojeIso);
-  const dataInicioRef = useRef(getPrimeiroDiaMesAtual());
-  const dataFimRef = useRef(getHojeIso());
+  const [dataInicioFiltro, setDataInicioFiltro] = useState('');
+  const [dataFimFiltro, setDataFimFiltro] = useState('');
+  const dataInicioRef = useRef('');
+  const dataFimRef = useRef('');
   dataInicioRef.current = dataInicioFiltro;
   dataFimRef.current = dataFimFiltro;
 
@@ -496,17 +496,13 @@ const getHojeIso = () => {
     setCaixasPendentesAmostras([]);
   };
 
-  // Ao entrar em receita, carrega metadados e os dados filtrados do Mês Atual (rápido, leve e focado)
+  // Ao entrar em receita, carrega apenas metadados (unidades e equipe). As tabelas iniciam zeradas até o usuário definir o intervalo de datas.
   useEffect(() => {
     let active = true;
-    const inicioMes = getPrimeiroDiaMesAtual();
-    const hoje = getHojeIso();
 
     Promise.all([
       listarUnidades().catch(() => [] as UnidadeResumo[]),
       listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
-      carregarCaixasDiariosDb(inicioMes, hoje),
-      carregarCaixasPendentes(inicioMes, hoje),
     ])
       .then(([unidadesRes, usuariosRes]) => {
         if (active && isMountedRef.current && typeof window !== 'undefined') {
