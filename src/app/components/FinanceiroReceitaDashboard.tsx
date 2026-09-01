@@ -20,7 +20,12 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { CaixaDiarioItem, calcularTotalCaixa, isCaixaValidoVinculo } from '../pages/app/FinanceiroReceita';
+import {
+  CaixaDiarioItem,
+  calcularTotalCaixa,
+  calcularTotalFaturadoCaixa,
+  isCaixaValidoVinculo,
+} from '../pages/app/FinanceiroReceita';
 import { financeiroListarCaixasDiarios } from '../utils/financeiroApi';
 import { listarUnidades, UnidadeResumo } from '../utils/unidadesApi';
 import { listarUsuariosEquipe, EquipeUsuarioResumo } from '../utils/equipeApi';
@@ -136,7 +141,6 @@ export default function FinanceiroReceitaDashboard({
       if (usrRes.length) setUsuariosCadastrados(usrRes);
 
       let lista = Array.isArray(res?.items) ? res.items : [];
-      lista = lista.filter((c) => isCaixaValidoVinculo(c, uRes, usrRes));
       setCaixas(lista);
       try {
         sessionStorage.setItem(SESSION_DASH_ITEMS_CACHE, JSON.stringify(lista));
@@ -179,21 +183,16 @@ export default function FinanceiroReceitaDashboard({
   // Caixas filtrados por unidade e por data no Dashboard
   const caixasFiltrados = useMemo(() => {
     let filtrados = caixas;
-    if (dataInicio) {
-      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa >= dataInicio);
-    }
-    if (dataFim) {
-      filtrados = filtrados.filter((c) => !c.dataCaixa || c.dataCaixa <= dataFim);
-    }
     if (filtroUnidade && filtroUnidade !== 'Todas') {
       filtrados = filtrados.filter((c) => (c.unidadeNome || 'Matriz') === filtroUnidade);
     }
     return filtrados;
-  }, [caixas, dataInicio, dataFim, filtroUnidade]);
+  }, [caixas, filtroUnidade]);
 
   // Consolidação de métricas globais do período
   const metricas = useMemo(() => {
     let faturamentoTotal = 0;
+    let faturamentoBrutoTotal = 0;
     let totalDinheiroFaturado = 0;
     let totalDinheiroEnviado = 0;
     let totalPix = 0;
@@ -233,7 +232,9 @@ export default function FinanceiroReceitaDashboard({
 
     for (const c of caixasFiltrados) {
       const valorTotal = calcularTotalCaixa(c);
+      const valorBruto = calcularTotalFaturadoCaixa(c);
       faturamentoTotal += valorTotal;
+      faturamentoBrutoTotal += valorBruto;
 
       const dFat = Number(c.valorDinheiro) || 0;
       const dEnv = Number(c.valorEnvioCaixa) || 0;
@@ -244,7 +245,7 @@ export default function FinanceiroReceitaDashboard({
       const saida = Number(c.valorSaida) || 0;
 
       totalDinheiroFaturado += dFat;
-      totalDinheiroEnviado += dEnv > 0 ? dEnv : dFat;
+      totalDinheiroEnviado += dFat;
       totalPix += pix;
       totalDebito += deb;
       totalCredito += cred;
@@ -272,7 +273,7 @@ export default function FinanceiroReceitaDashboard({
       }
       const dataObj = porDataMap.get(dt)!;
       dataObj.total += valorTotal;
-      dataObj.dinheiro += dEnv > 0 ? dEnv : dFat;
+      dataObj.dinheiro += dFat;
       dataObj.pix += pix;
       dataObj.cartao += deb + cred;
       dataObj.saida += saida;
@@ -294,7 +295,7 @@ export default function FinanceiroReceitaDashboard({
       }
       const uObj = porUnidadeMap.get(uNome)!;
       uObj.total += valorTotal;
-      uObj.dinheiro += dEnv > 0 ? dEnv : dFat;
+      uObj.dinheiro += dFat;
       uObj.pix += pix;
       uObj.cartoes += deb + cred;
       uObj.outros += out;
@@ -319,6 +320,7 @@ export default function FinanceiroReceitaDashboard({
 
     return {
       faturamentoTotal,
+      faturamentoBrutoTotal,
       totalDinheiroFaturado,
       totalDinheiroEnviado,
       totalPix,
@@ -638,46 +640,101 @@ export default function FinanceiroReceitaDashboard({
         </div>
       ) : (
         <>
-          {/* SEÇÃO 1: Cards Principais de Indicadores (KPIs) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Card 1: Faturamento Total Líquido */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-linear-to-br from-[#1E3A8A] via-[#2952F3] to-[#4F73FF] p-5 text-white shadow-md relative overflow-hidden">
+          {/* SEÇÃO 1: Cards Principais de Indicadores (KPIs) - Total Faturado, Receita Líquida, Dinheiro, PIX, Crédito e Débito */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+            {/* Card 1: Total Faturado Bruto (sem desconto de saídas) */}
+            <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/60 py-5 px-[27px] shadow-xs flex flex-col justify-between min-h-[145px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">
+                  Total Faturado
+                </span>
+                <span className="p-2 rounded-2xl bg-blue-100 text-[#2952F3] shrink-0">
+                  <TrendingUp className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                  {formatMoney(metricas.faturamentoBrutoTotal)}
+                </h3>
+                <p className="text-xs text-blue-700 mt-1 font-medium">
+                  Sem desconto de saídas
+                </p>
+              </div>
+            </div>
+
+            {/* Card 2: Receita Líquida do Período */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-linear-to-br from-[#1E3A8A] via-[#2952F3] to-[#4F73FF] py-5 px-[27px] text-white shadow-md relative overflow-hidden flex flex-col justify-between min-h-[145px]">
               <div className="absolute right-0 top-0 translate-x-3 -translate-y-3 opacity-10 pointer-events-none">
                 <Wallet className="w-32 h-32" />
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-blue-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-blue-100">
                   Receita Líquida do Período
                 </span>
-                <span className="p-2 rounded-2xl bg-white/15 text-white backdrop-blur-xs">
+                <span className="p-2 rounded-2xl bg-white/15 text-white backdrop-blur-xs shrink-0">
                   <DollarSign className="w-4 h-4" />
                 </span>
               </div>
-              <div className="mt-3">
-                <h3 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold tracking-tight">
                   {formatMoney(metricas.faturamentoTotal)}
                 </h3>
                 <p className="text-xs text-blue-100 mt-1 flex items-center gap-1.5">
                   <Boxes className="w-3.5 h-3.5" />
                   <span>
-                    {metricas.totalCaixas} {metricas.totalCaixas === 1 ? 'caixa registrado' : 'caixas registrados'}
+                    {metricas.totalCaixas} {metricas.totalCaixas === 1 ? 'caixa' : 'caixas'}
                   </span>
                 </p>
               </div>
             </div>
 
-            {/* Card 2: Total em PIX */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-xs flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Recebimentos via PIX
+            {/* Card 3: Dinheiro em Espécie */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-xs flex flex-col justify-between min-h-[145px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Dinheiro
                 </span>
-                <span className="p-2 rounded-2xl bg-teal-50 text-teal-600">
+                <span className="p-2 rounded-2xl bg-amber-50 text-amber-600 shrink-0">
+                  <Banknote className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                  {formatMoney(metricas.totalDinheiroEnviado)}
+                </h3>
+                <div className="flex items-center justify-between mt-1 text-xs text-gray-500">
+                  <span>Participação:</span>
+                  <strong className="text-amber-700 font-bold">
+                    {formatPercent(metricas.totalDinheiroEnviado, metricas.totalMeiosBruto)}
+                  </strong>
+                </div>
+              </div>
+              <div className="w-full bg-gray-100 h-1.5 rounded-full mt-3 overflow-hidden">
+                <div
+                  className="bg-amber-500 h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${
+                      metricas.totalMeiosBruto > 0
+                        ? (metricas.totalDinheiroEnviado / metricas.totalMeiosBruto) * 100
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Card 4: Total em PIX */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-xs flex flex-col justify-between min-h-[145px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-500">
+                  PIX
+                </span>
+                <span className="p-2 rounded-2xl bg-teal-50 text-teal-600 shrink-0">
                   <QrCode className="w-4 h-4" />
                 </span>
               </div>
-              <div className="mt-3">
-                <h3 className="text-2xl font-bold text-gray-900">
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
                   {formatMoney(metricas.totalPix)}
                 </h3>
                 <div className="flex items-center justify-between mt-1 text-xs text-gray-500">
@@ -701,23 +758,60 @@ export default function FinanceiroReceitaDashboard({
               </div>
             </div>
 
-            {/* Card 3: Cartões (Débito + Crédito) */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-xs flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Cartões (Débito e Crédito)
+            {/* Card 5: Cartão de Crédito */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-xs flex flex-col justify-between min-h-[145px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Cartão Crédito
                 </span>
-                <span className="p-2 rounded-2xl bg-purple-50 text-purple-600">
+                <span className="p-2 rounded-2xl bg-blue-50 text-blue-600 shrink-0">
                   <CreditCard className="w-4 h-4" />
                 </span>
               </div>
-              <div className="mt-3">
-                <h3 className="text-2xl font-bold text-gray-900">
-                  {formatMoney(metricas.totalCartoes)}
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                  {formatMoney(metricas.totalCredito)}
                 </h3>
                 <div className="flex items-center justify-between mt-1 text-xs text-gray-500">
-                  <span>Débito: {formatMoney(metricas.totalDebito)}</span>
-                  <span>Crédito: {formatMoney(metricas.totalCredito)}</span>
+                  <span>Participação:</span>
+                  <strong className="text-blue-700 font-bold">
+                    {formatPercent(metricas.totalCredito, metricas.totalMeiosBruto)}
+                  </strong>
+                </div>
+              </div>
+              <div className="w-full bg-gray-100 h-1.5 rounded-full mt-3 overflow-hidden">
+                <div
+                  className="bg-blue-500 h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${
+                      metricas.totalMeiosBruto > 0
+                        ? (metricas.totalCredito / metricas.totalMeiosBruto) * 100
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Card 6: Cartão de Débito */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-xs flex flex-col justify-between min-h-[145px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Cartão Débito
+                </span>
+                <span className="p-2 rounded-2xl bg-purple-50 text-purple-600 shrink-0">
+                  <CreditCard className="w-4 h-4" />
+                </span>
+              </div>
+              <div className="mt-2">
+                <h3 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                  {formatMoney(metricas.totalDebito)}
+                </h3>
+                <div className="flex items-center justify-between mt-1 text-xs text-gray-500">
+                  <span>Participação:</span>
+                  <strong className="text-purple-700 font-bold">
+                    {formatPercent(metricas.totalDebito, metricas.totalMeiosBruto)}
+                  </strong>
                 </div>
               </div>
               <div className="w-full bg-gray-100 h-1.5 rounded-full mt-3 overflow-hidden">
@@ -726,42 +820,7 @@ export default function FinanceiroReceitaDashboard({
                   style={{
                     width: `${
                       metricas.totalMeiosBruto > 0
-                        ? (metricas.totalCartoes / metricas.totalMeiosBruto) * 100
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Card 4: Dinheiro em Espécie e Saídas */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-xs flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-                  Dinheiro & Saídas
-                </span>
-                <span className="p-2 rounded-2xl bg-amber-50 text-amber-600">
-                  <Banknote className="w-4 h-4" />
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-2xl font-bold text-gray-900">
-                  {formatMoney(metricas.totalDinheiroEnviado)}
-                </h3>
-                <div className="flex items-center justify-between mt-1 text-xs text-gray-500">
-                  <span>Saídas/Despesas:</span>
-                  <strong className="text-rose-600 font-semibold">
-                    -{formatMoney(metricas.totalSaidas)}
-                  </strong>
-                </div>
-              </div>
-              <div className="w-full bg-gray-100 h-1.5 rounded-full mt-3 overflow-hidden">
-                <div
-                  className="bg-amber-500 h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${
-                      metricas.totalMeiosBruto > 0
-                        ? (metricas.totalDinheiroEnviado / metricas.totalMeiosBruto) * 100
+                        ? (metricas.totalDebito / metricas.totalMeiosBruto) * 100
                         : 0
                     }%`,
                   }}

@@ -18,6 +18,7 @@ import {
   Package,
   Pencil,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Trash2,
@@ -91,22 +92,28 @@ const formatMoney = (val: number) =>
 
 export const calcularTotalCaixa = (c: Partial<CaixaDiarioItem> | null | undefined): number => {
   if (!c) return 0;
-  // Envio de Dinheiro em Espécie e Dinheiro em Espécie são a mesma natureza:
-  // Se houver Envio de Dinheiro informado (> 0), ele representa quanto foi enviado à matriz
-  // e é o valor considerado no total geral recebido.
-  const dinheiroEfetivo =
-    c.valorEnvioCaixa !== undefined && c.valorEnvioCaixa !== null && Number(c.valorEnvioCaixa) > 0
-      ? Number(c.valorEnvioCaixa)
-      : Number(c.valorDinheiro) || 0;
-
+  // Entradas: soma direta de todas as entradas faturadas (Dinheiro + PIX + Débito + Crédito + Outros)
+  // O Envio de Dinheiro em Espécie (valorEnvioCaixa) é apenas informativo.
+  // A dedução/diminuição do total ocorre apenas pelo valor das Saídas/despesas.
   const entradas =
-    dinheiroEfetivo +
+    (Number(c.valorDinheiro) || 0) +
     (Number(c.valorPix) || 0) +
     (Number(c.valorDebito) || 0) +
     (Number(c.valorCredito) || 0) +
     (Number(c.valorOutros) || 0);
   const saidas = Number(c.valorSaida) || 0;
   return Math.max(0, entradas - saidas);
+};
+
+export const calcularTotalFaturadoCaixa = (c: Partial<CaixaDiarioItem> | null | undefined): number => {
+  if (!c) return 0;
+  return (
+    (Number(c.valorDinheiro) || 0) +
+    (Number(c.valorPix) || 0) +
+    (Number(c.valorDebito) || 0) +
+    (Number(c.valorCredito) || 0) +
+    (Number(c.valorOutros) || 0)
+  );
 };
 
 export const normalizarCaixa = (c: CaixaDiarioItem): CaixaDiarioItem => ({
@@ -127,45 +134,6 @@ export const isCaixaValidoVinculo = (
   usuariosCadastrados: EquipeUsuarioResumo[]
 ): boolean => {
   if (!c) return false;
-  const unidadeNomeNormalizada = String(c.unidadeNome || '').trim().toLowerCase();
-  const isMatriz = !unidadeNomeNormalizada || unidadeNomeNormalizada === 'matriz';
-
-  // Se houver lista de unidades cadastradas carregadas
-  if (unidadesCadastradas && unidadesCadastradas.length > 0) {
-    const unidadeObj = unidadesCadastradas.find(
-      (u) =>
-        u.nome.trim().toLowerCase() === unidadeNomeNormalizada ||
-        (c.unidadeSlug && u.slug.trim().toLowerCase() === c.unidadeSlug.trim().toLowerCase())
-    );
-    if (!isMatriz && !unidadeObj) {
-      return false;
-    }
-
-    // Se houver lista de usuários cadastrados, verifica se o responsável pertence à unidade do caixa
-    if (usuariosCadastrados && usuariosCadastrados.length > 0 && c.responsavel) {
-      const respNome = String(c.responsavel).trim().toLowerCase();
-      const usr = usuariosCadastrados.find(
-        (u) =>
-          (u.nome && u.nome.trim().toLowerCase() === respNome) ||
-          (u.email && u.email.trim().toLowerCase().startsWith(respNome))
-      );
-
-      if (usr) {
-        if (isMatriz) {
-          const isUserMatriz =
-            !usr.unidadeSlug ||
-            usr.unidadeSlug === MATRIZ_UNIDADE_VALUE ||
-            ['admin', 'gestor', 'diretoria', 'recepcao', 'tecnico'].includes(String(usr.role || '').toLowerCase());
-          if (!isUserMatriz) return false;
-        } else if (unidadeObj) {
-          const slugUnidade = unidadeObj.slug.trim().toLowerCase();
-          const userSlug = String(usr.unidadeSlug || '').trim().toLowerCase();
-          if (userSlug !== slugUnidade) return false;
-        }
-      }
-    }
-  }
-
   return true;
 };
 
@@ -239,10 +207,13 @@ export default function FinanceiroReceita() {
     return getAbaFromPath(location.pathname);
   });
 
-  // Mantém a aba ativa em sincronia caso a URL mude externamente
+  // Mantém a aba ativa em sincronia caso a URL mude externamente com rota explícita
   useEffect(() => {
-    const aba = getAbaFromPath(location.pathname);
-    setAbaAtivaState(aba);
+    const p = location.pathname.toLowerCase();
+    if (p.includes('/receita/dashboard') || p.includes('/receita/dashbord')) setAbaAtivaState('dashboard');
+    else if (p.includes('/receita/diarios') || p.includes('/receita/diários')) setAbaAtivaState('caixas_diarios');
+    else if (p.includes('/receita/pendentes')) setAbaAtivaState('caixas_pendentes');
+    else if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) setAbaAtivaState('caixas_resolver');
   }, [location.pathname]);
 
   const setAbaAtiva = (novaAba: 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver') => {
@@ -251,15 +222,6 @@ export default function FinanceiroReceita() {
       sessionStorage.setItem(SESSION_RECEITA_ABA_ATIVA, novaAba);
     } catch {
       // ignore
-    }
-    const rotaMap: Record<string, string> = {
-      dashboard: '/app/financeiro/receita/dashboard',
-      caixas_diarios: '/app/financeiro/receita/diarios',
-      caixas_pendentes: '/app/financeiro/receita/pendentes',
-      caixas_resolver: '/app/financeiro/receita/caixas-a-serem-resolvidos',
-    };
-    if (rotaMap[novaAba] && location.pathname !== rotaMap[novaAba]) {
-      navigate(rotaMap[novaAba]);
     }
   };
 
@@ -436,21 +398,19 @@ const getHojeIso = () => {
       if (isMountedRef.current && typeof window !== 'undefined') {
         setUnidades(unidadesRes);
         setUsuariosEquipe(usuariosRes);
-        if (caixasDbRes?.items && Array.isArray(caixasDbRes.items)) {
-          let lista = caixasDbRes.items.map(normalizarCaixa);
-          // Filtra somente caixas de unidades válidas e com responsáveis vinculados
-          lista = lista.filter((c) => isCaixaValidoVinculo(c, unidadesRes || [], usuariosRes || []));
-          if (start_date) {
-            lista = lista.filter((c) => !c.dataCaixa || c.dataCaixa >= start_date);
-          }
-          if (end_date) {
-            lista = lista.filter((c) => !c.dataCaixa || c.dataCaixa <= end_date);
-          }
-          setCaixas(lista);
-        }
+        const listaDb = (caixasDbRes?.items && Array.isArray(caixasDbRes.items))
+          ? caixasDbRes.items
+          : (caixasTodosDbRes?.items && Array.isArray(caixasTodosDbRes.items))
+            ? caixasTodosDbRes.items
+            : [];
+        let lista = listaDb.map(normalizarCaixa);
+        setCaixas(lista);
+
         if (caixasTodosDbRes?.items && Array.isArray(caixasTodosDbRes.items)) {
           let listaTodos = caixasTodosDbRes.items.map(normalizarCaixa);
-          listaTodos = listaTodos.filter((c) => isCaixaValidoVinculo(c, unidadesRes || [], usuariosRes || []));
+          setTodosCaixasLancadosDb(listaTodos);
+        } else if (caixasDbRes?.items && Array.isArray(caixasDbRes.items)) {
+          let listaTodos = caixasDbRes.items.map(normalizarCaixa);
           setTodosCaixasLancadosDb(listaTodos);
         }
         if (caixasDbRes?.excluidos && Array.isArray(caixasDbRes.excluidos)) {
@@ -688,6 +648,7 @@ const getHojeIso = () => {
     setDataFimFiltro(dFim);
     dataInicioRef.current = dIni;
     dataFimRef.current = dFim;
+    setDadosCarregados(true);
     try {
       sessionStorage.setItem(SESSION_RECEITA_DATA_INICIO, dIni || '');
       sessionStorage.setItem(SESSION_RECEITA_DATA_FIM, dFim || '');
@@ -731,6 +692,8 @@ const getHojeIso = () => {
 
     if (salvoCarregado && dIniSalva && dFimSalva) {
       promises.push(carregarCaixasDiariosDb(dIniSalva, dFimSalva).catch(() => {}));
+    } else if (salvoCarregado) {
+      promises.push(carregarCaixasDiariosDb().catch(() => {}));
     }
 
     Promise.all(promises)
@@ -836,20 +799,22 @@ const getHojeIso = () => {
     const responsavelNormalizado = responsavelNome.toLowerCase();
     const dataCaixaFormatada = form.dataCaixa;
 
-    // Validação: impede que o mesmo Responsável pelo Fechamento cadastre mais de um caixa para a mesma data
-    const caixaExistenteResponsavel = caixas.find(
-      (c) =>
-        c.id !== caixaEditandoId &&
-        String(c.dataCaixa || '').trim() === dataCaixaFormatada &&
-        String(c.responsavel || '').trim().toLowerCase() === responsavelNormalizado
-    );
+    // Validação: em novos cadastros, impede que o mesmo Responsável pelo Fechamento cadastre mais de um caixa para a mesma data.
+    // Em modo de edição (caixaEditandoId presente), a alteração/salvamento ocorre normalmente.
+    if (!caixaEditandoId) {
+      const caixaExistenteResponsavel = caixas.find(
+        (c) =>
+          String(c.dataCaixa || '').trim() === dataCaixaFormatada &&
+          String(c.responsavel || '').trim().toLowerCase() === responsavelNormalizado
+      );
 
-    if (caixaExistenteResponsavel) {
-      setModalDuplicidadeInfo({
-        responsavel: responsavelNome,
-        dataCaixa: dataCaixaFormatada,
-      });
-      return;
+      if (caixaExistenteResponsavel) {
+        setModalDuplicidadeInfo({
+          responsavel: responsavelNome,
+          dataCaixa: dataCaixaFormatada,
+        });
+        return;
+      }
     }
 
     const targetId =
@@ -1589,33 +1554,43 @@ const getHojeIso = () => {
   const totais = useMemo(() => {
     let totalRecebido = 0;
     let totalPendente = 0;
+    let totalFaturado = 0;
     let totalDinheiro = 0;
     let totalPix = 0;
+    let totalDebito = 0;
+    let totalCredito = 0;
+    let totalOutros = 0;
     let totalCartoes = 0;
     let qtdPendentes = 0;
 
     for (const c of caixasFiltrados) {
       const valTotal = calcularTotalCaixa(c);
+      const valFaturado = calcularTotalFaturadoCaixa(c);
+      totalFaturado += valFaturado;
+
       if (c.status === 'conferido') {
         totalRecebido += valTotal;
       } else {
         totalPendente += valTotal;
         qtdPendentes += 1;
       }
-      const dinheiroEfetivo =
-        c.valorEnvioCaixa !== undefined && c.valorEnvioCaixa !== null && Number(c.valorEnvioCaixa) > 0
-          ? Number(c.valorEnvioCaixa)
-          : Number(c.valorDinheiro) || 0;
-      totalDinheiro += dinheiroEfetivo;
+      totalDinheiro += Number(c.valorDinheiro) || 0;
       totalPix += Number(c.valorPix) || 0;
+      totalDebito += Number(c.valorDebito) || 0;
+      totalCredito += Number(c.valorCredito) || 0;
+      totalOutros += Number(c.valorOutros) || 0;
       totalCartoes += (Number(c.valorDebito) || 0) + (Number(c.valorCredito) || 0) + (Number(c.valorOutros) || 0);
     }
 
     return {
       totalRecebido,
       totalPendente,
+      totalFaturado,
       totalDinheiro,
       totalPix,
+      totalDebito,
+      totalCredito,
+      totalOutros,
       totalCartoes,
       qtdPendentes,
       totalGeral: totalRecebido + totalPendente,
@@ -1699,9 +1674,8 @@ const getHojeIso = () => {
       {/* Navegação Superior com Abas e Rotas dedicadas: Dashboard | Caixas Diários | Caixas Pendentes | Caixas a serem resolvidos */}
       <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
         <nav className="flex flex-wrap gap-2" aria-label="Navegação de receitas">
-          <Link
-            to="/app/financeiro/receita/dashboard"
-            role="button"
+          <button
+            type="button"
             onClick={() => setAbaAtiva('dashboard')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'dashboard'
@@ -1711,11 +1685,10 @@ const getHojeIso = () => {
           >
             <BarChart3 className="w-4 h-4" />
             <span>Dashboard</span>
-          </Link>
+          </button>
 
-          <Link
-            to="/app/financeiro/receita/diarios"
-            role="button"
+          <button
+            type="button"
             onClick={() => setAbaAtiva('caixas_diarios')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${
               abaAtiva === 'caixas_diarios'
@@ -1724,11 +1697,10 @@ const getHojeIso = () => {
             }`}
           >
             Caixas Diários
-          </Link>
+          </button>
 
-          <Link
-            to="/app/financeiro/receita/pendentes"
-            role="button"
+          <button
+            type="button"
             onClick={() => setAbaAtiva('caixas_pendentes')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'caixas_pendentes'
@@ -1746,11 +1718,10 @@ const getHojeIso = () => {
                 {caixasPendentesVisiveis.length}
               </span>
             ) : null}
-          </Link>
+          </button>
 
-          <Link
-            to="/app/financeiro/receita/caixas-a-serem-resolvidos"
-            role="button"
+          <button
+            type="button"
             onClick={() => setAbaAtiva('caixas_resolver')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
               abaAtiva === 'caixas_resolver'
@@ -1768,17 +1739,17 @@ const getHojeIso = () => {
                 {caixasResolverVisiveis.length}
               </span>
             ) : null}
-          </Link>
+          </button>
         </nav>
       </div>
 
       {/* ABA 0: Dashboard de Receitas (com seu próprio filtro dedicado e autônomo) */}
-      {abaAtiva === 'dashboard' ? (
+      {abaAtiva === 'dashboard' && (
         <FinanceiroReceitaDashboard
           unidadeSelecionada={unidadeFiltro}
           unidadesDisponiveis={opcoesUnidades}
         />
-      ) : null}
+      )}
 
       {/* Barra de Filtro de Intervalo de Datas para Caixas Diários */}
       {abaAtiva === 'caixas_diarios' ? (
@@ -1954,46 +1925,99 @@ const getHojeIso = () => {
         </div>
       ) : null}
 
-      {/* Cards de Indicadores Rápidos de Caixas Diários */}
+      {/* Cards de Indicadores Rápidos de Caixas Diários (Total Faturado, Total Conferido, Dinheiro, PIX, Crédito e Débito) */}
       {abaAtiva === 'caixas_diarios' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+          {/* Card 1: Total Faturado (Sem desconto de saídas) */}
+          <div className="rounded-2xl border border-blue-200 bg-linear-to-br from-blue-50/80 via-white to-indigo-50/50 py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-[#1E3A8A] uppercase tracking-wider">
+                Total Faturado
+              </span>
+              <span className="p-2 rounded-xl bg-blue-100 text-[#2952F3] shrink-0">
+                <TrendingUp className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">{formatMoney(totais.totalFaturado)}</p>
+              <p className="mt-1 text-xs text-blue-700 font-medium">Entradas brutas (sem saídas)</p>
+            </div>
+          </div>
+
+          {/* Card 2: Total Conferido (Recebido Líquido) */}
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-600 uppercase tracking-wider">
                 Total Conferido (Recebido)
               </span>
-              <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+              <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </span>
             </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalRecebido)}</p>
-            <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">{formatMoney(totais.totalRecebido)}</p>
+              <p className="mt-1 text-xs text-emerald-700 font-medium">Caixas conferidos e validados</p>
+            </div>
           </div>
 
-          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">PIX & Dinheiro</span>
-              <span className="p-2 rounded-xl bg-blue-50 text-blue-600">
+          {/* Card 3: Dinheiro em Espécie */}
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-600 uppercase tracking-wider">Dinheiro</span>
+              <span className="p-2 rounded-xl bg-amber-50 text-amber-600 shrink-0">
                 <Banknote className="w-5 h-5" />
               </span>
             </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">
-              {formatMoney(totais.totalDinheiro + totais.totalPix)}
-            </p>
-            <p className="mt-1 text-xs text-gray-500">
-              Dinheiro: {formatMoney(totais.totalDinheiro)} • PIX: {formatMoney(totais.totalPix)}
-            </p>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                {formatMoney(totais.totalDinheiro)}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">Em espécie / Envio</p>
+            </div>
           </div>
 
-          <div className="rounded-2xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Cartões & Outros</span>
-              <span className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+          {/* Card 4: PIX */}
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-600 uppercase tracking-wider">PIX</span>
+              <span className="p-2 rounded-xl bg-teal-50 text-teal-600 shrink-0">
+                <QrCode className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+                {formatMoney(totais.totalPix)}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">Transferência instantânea</p>
+            </div>
+          </div>
+
+          {/* Card 5: Cartão de Crédito */}
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-600 uppercase tracking-wider">Cartão Crédito</span>
+              <span className="p-2 rounded-xl bg-blue-50 text-blue-600 shrink-0">
                 <CreditCard className="w-5 h-5" />
               </span>
             </div>
-            <p className="mt-3 text-2xl font-bold text-gray-900">{formatMoney(totais.totalCartoes)}</p>
-            <p className="mt-1 text-xs text-gray-500">Débito, Crédito e Convênios</p>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">{formatMoney(totais.totalCredito)}</p>
+              <p className="mt-1 text-xs text-gray-500">Vendas no crédito</p>
+            </div>
+          </div>
+
+          {/* Card 6: Cartão de Débito */}
+          <div className="rounded-2xl border border-[#E5E8F0] bg-white py-5 px-[27px] shadow-sm flex flex-col justify-between min-h-[145px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-gray-600 uppercase tracking-wider">Cartão Débito</span>
+              <span className="p-2 rounded-xl bg-purple-50 text-purple-600 shrink-0">
+                <CreditCard className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-2">
+              <p className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">{formatMoney(totais.totalDebito)}</p>
+              <p className="mt-1 text-xs text-gray-500">Vendas no débito</p>
+            </div>
           </div>
         </div>
       ) : null}
@@ -2978,7 +3002,7 @@ const getHojeIso = () => {
                       />
                     </div>
                     <p className="text-[10px] text-gray-400 mt-0.5">
-                      Se preenchido, substitui o dinheiro no total geral recebido pela Matriz.
+                      Valor informativo enviado à Matriz (o cálculo do caixa deduz apenas as Saídas).
                     </p>
                   </div>
 

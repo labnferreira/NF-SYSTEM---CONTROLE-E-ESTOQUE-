@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import FinanceiroReceita, { calcularTotalCaixa } from './FinanceiroReceita';
+import FinanceiroReceita, {
+  calcularTotalCaixa,
+  calcularTotalFaturadoCaixa,
+} from './FinanceiroReceita';
 import * as amostrasApi from '../../utils/amostrasApi';
 
 import * as financeiroApi from '../../utils/financeiroApi';
@@ -22,13 +25,17 @@ describe('FinanceiroReceita', () => {
 
   const renderWithPeriod = () => {
     sessionStorage.setItem('financeiro_receita_aba_ativa', 'caixas_diarios');
+    const agora = new Date();
+    const primeiroDia = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+    const hoje = agora.toISOString().slice(0, 10);
+    sessionStorage.setItem('financeiro_receita_data_inicio', primeiroDia);
+    sessionStorage.setItem('financeiro_receita_data_fim', hoje);
+    sessionStorage.setItem('financeiro_receita_dados_carregados', 'true');
     const rendered = render(
       <MemoryRouter>
         <FinanceiroReceita />
       </MemoryRouter>,
     );
-    const btnMesAtual = screen.getByRole('button', { name: 'Mês Atual' });
-    fireEvent.click(btnMesAtual);
     return rendered;
   };
 
@@ -848,7 +855,7 @@ describe('FinanceiroReceita', () => {
     const btnSalvar = screen.getByRole('button', { name: /Salvar Alterações/i });
     fireEvent.click(btnSalvar);
 
-    // Deve exibir mensagem de sucesso e atualizar o total para R$ 700,00 (500 + 150 + 50)
+    // Deve salvar normalmente mesmo que o responsável Carlos Lima já tenha o caixa cadastrado na data
     expect(await screen.findByText('Informações do caixa de Sumé atualizadas com sucesso!')).toBeInTheDocument();
     expect(
       (await screen.findAllByText((content) => content.includes('700,00'))).length
@@ -858,6 +865,7 @@ describe('FinanceiroReceita', () => {
       expect.objectContaining({
         id: 'cx-edit-1',
         unidadeNome: 'Sumé',
+        responsavel: 'Carlos Lima',
         valorDinheiro: 500,
         valorTotal: 700,
       })
@@ -881,14 +889,14 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByText('Envio de Dinheiro em Espécie')).toBeInTheDocument();
     expect(screen.getByText('Saída')).toBeInTheDocument();
 
-    // Preenche Dinheiro = 300,00, Envio de Dinheiro em Espécie = 200,00, Saída = 50,00 -> Total = 150,00 (200 - 50)
+    // Preenche Dinheiro = 300,00, Envio de Dinheiro em Espécie = 200,00, Saída = 50,00 -> Total = 250,00 (300 - 50)
     const inputsValor = screen.getAllByPlaceholderText('0,00');
     // Dinheiro é inputsValor[0], PIX é [1], Debito [2], Credito [3], Envio [4], Saida [5]
     fireEvent.change(inputsValor[0], { target: { value: '300,00' } });
     fireEvent.change(inputsValor[4], { target: { value: '200,00' } });
     fireEvent.change(inputsValor[5], { target: { value: '50,00' } });
 
-    expect(screen.getByText('R$ 150,00')).toBeInTheDocument();
+    expect(screen.getByText('R$ 250,00')).toBeInTheDocument();
 
     const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
     fireEvent.click(btnSalvar);
@@ -900,7 +908,7 @@ describe('FinanceiroReceita', () => {
         valorDinheiro: 300,
         valorEnvioCaixa: 200,
         valorSaida: 50,
-        valorTotal: 150,
+        valorTotal: 250,
       })
     );
   });
@@ -1271,13 +1279,65 @@ describe('FinanceiroReceita', () => {
     expect(screen.queryByText('10/01/2026')).not.toBeInTheDocument();
   });
 
-  it('considera Envio de Dinheiro em Espécie como o valor que entra no total geral (ex: 100 faturado e 50 enviado -> total 50)', async () => {
+  it('calcula o Total Faturado como a soma de todas as entradas sem o desconto de saídas', async () => {
+    // 1. Testa a função pura calcularTotalFaturadoCaixa
+    expect(calcularTotalFaturadoCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorPix: 30, valorSaida: 20 })).toBe(130);
+    expect(calcularTotalFaturadoCaixa({ valorDinheiro: 100, valorDebito: 50, valorCredito: 50, valorSaida: 30 })).toBe(200);
+    expect(calcularTotalFaturadoCaixa({ valorDinheiro: 200, valorSaida: 50 })).toBe(200);
+
+    // 2. Renderiza caixas diários e verifica exibição do Total Faturado
+    const caixas = [
+      {
+        id: 'cx-fat-1',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-08-20',
+        dataRecebimento: '2026-08-20',
+        valorDinheiro: 300,
+        valorEnvioCaixa: 300,
+        valorPix: 200,
+        valorDebito: 100,
+        valorCredito: 100,
+        valorSaida: 150,
+        valorOutros: 0,
+        valorTotal: 550, // 700 faturado - 150 saída = 550 líquido
+        status: 'conferido' as const,
+        responsavel: 'Igor',
+      },
+    ];
+
+    localStorage.setItem(
+      financeiroApi.FINANCEIRO_LOCAL_CAIXAS_KEY,
+      JSON.stringify(caixas),
+    );
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: caixas,
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    expect(await screen.findByText('Total Faturado', {}, { timeout: 4000 })).toBeInTheDocument();
+    // 700,00 faturado bruto sem o desconto de 150,00 de saídas
+    expect((await screen.findAllByText((content) => content.includes('700,00'))).length).toBeGreaterThan(0);
+  });
+
+  it('faz a diminuição do caixa apenas pela saída e mantém envio de dinheiro como apenas informativo (ex: 310 dinheiro + 24 pix + 569 débito - 300 saída = 603 total)', async () => {
     // 1. Testa a função pura calcularTotalCaixa
-    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50 })).toBe(50);
-    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorPix: 30 })).toBe(80);
-    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 0 })).toBe(100);
-    expect(calcularTotalCaixa({ valorDinheiro: 100 })).toBe(100);
-    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorSaida: 10 })).toBe(40);
+    // Exemplo do usuário: 310 em dinheiro, 24 pix, 569 em débito, envio 10, saída 300 -> Total = 603
+    expect(
+      calcularTotalCaixa({
+        valorDinheiro: 310,
+        valorPix: 24,
+        valorDebito: 569,
+        valorEnvioCaixa: 10,
+        valorSaida: 300,
+      })
+    ).toBe(603);
+
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50 })).toBe(100);
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorPix: 30 })).toBe(130);
+    expect(calcularTotalCaixa({ valorDinheiro: 100, valorEnvioCaixa: 50, valorSaida: 10 })).toBe(90);
 
     // 2. Testa na renderização do componente
     const caixaUnidade = {
@@ -1285,13 +1345,14 @@ describe('FinanceiroReceita', () => {
       unidadeNome: 'Monteiro',
       dataCaixa: '2026-08-27',
       dataRecebimento: '2026-08-27',
-      valorDinheiro: 100,
-      valorEnvioCaixa: 50,
-      valorPix: 30,
-      valorDebito: 0,
+      valorDinheiro: 310,
+      valorEnvioCaixa: 10,
+      valorPix: 24,
+      valorDebito: 569,
       valorCredito: 0,
       valorOutros: 0,
-      valorTotal: 80,
+      valorSaida: 300,
+      valorTotal: 603,
       status: 'conferido' as const,
       responsavel: 'Operador',
     };
@@ -1309,10 +1370,10 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     expect(await screen.findByText('Monteiro', {}, { timeout: 4000 })).toBeInTheDocument();
-    // O total exibido deve ser R$ 80,00 (50 de envio + 30 de PIX) e não R$ 180,00
-    expect((await screen.findAllByText((content) => content.includes('80,00'))).length).toBeGreaterThan(0);
+    // O total exibido deve ser R$ 603,00 (310 dinheiro + 24 pix + 569 debito - 300 saida)
+    expect((await screen.findAllByText((content) => content.includes('603,00'))).length).toBeGreaterThan(0);
     expect(
-      await screen.findByText((content) => content.includes('Envio') && content.includes('50,00'), {}, { timeout: 4000 })
+      await screen.findByText((content) => content.includes('Envio') && content.includes('10,00'), {}, { timeout: 4000 })
     ).toBeInTheDocument();
   });
 

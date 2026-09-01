@@ -1,7 +1,7 @@
 import openpyxl
 from datetime import datetime, date
-import re
 import unicodedata
+import re
 import urllib.request
 import json
 import time
@@ -9,42 +9,33 @@ import time
 ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNxZWVwbGhhd2N1Y3Z0eWpyZGV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE3ODc5MTIsImV4cCI6MjA5NzM2MzkxMn0.09TZdXm34ov0X-U9dex37nJ6VoqKChFzX7MKkiXA5Ro"
 REST_URL = "https://sqeeplhawcucvtyjrdew.supabase.co/rest/v1/kv_store_6f68749b"
 TENANT_PREFIX = "tenant:laboratorio-teste"
-FILE_PATH = r"C:\Users\Usuário\Downloads\caixas nfsystem\CONTROLE CAIXAS ALAN.xlsm"
+FILE_PATH = r"C:\Users\Usuário\Downloads\caixas nfsystem\Pasta1.xlsx"
 
-UNIT_NORMALIZATION = {
-    'jatoba': 'Jatobá',
-    'jatob': 'Jatobá',
-    'sj-egito': 'SJ Egito',
-    'sj-espinharas': 'SJ Espinharas',
-    'sj-sabugi': 'SJ Sabugi',
-    'vista-serrana': 'Vista Serrana',
-    'conceiao': 'Conceição',
-    'conceicao': 'Conceição',
-    'sta-gertrudes': 'Sta Gertrudes',
-    'sta-terezinha': 'Sta Terezinha',
-    'serra-negra': 'Serra Negra',
-    'cacimba-de-areia': 'Cacimba de Areia',
-    'catingueira': 'Catingueira',
-    'condado': 'Condado',
-    'detran': 'DETRAN',
-    'desterro': 'Desterro',
-    'brejinho': 'Brejinho',
-    'matriz': 'Matriz',
-    'teixeira': 'Teixeira',
+UNIT_MAP = {
+    'cacimba-de-areia': ('Cacimba de Areia', 'cacimba-de-areia-2'),
+    'sj-egito': ('São José do Egito', 'sao-jose-do-egito'),
+    'sj-espinharas': ('S. José de Espinharas', 's-jose-de-espinharas'),
+    'sj-sabugi': ('S. José do Sabugi', 's-jose-do-sabugi'),
+    'serra-negra': ('Serra Negra', 'serra-negra'),
+    'sta-terezinha': ('Santa Terezinha', 'santa-terezinha'),
+    'jatoba': ('Jatobá', 'jatoba'),
+    'vista-serrana': ('Vista Serrana', 'vista-serrana'),
+    'brejinho': ('Brejinho', 'brejinho'),
+    'condado': ('Condado', 'condado'),
+    'detran': ('DETRAN', 'detran'),
+    'teixeira': ('Teixeira', 'teixeira'),
+    'matriz': ('Matriz', 'matriz'),
+    'catingueira': ('Catingueira', 'catingueira'),
+    'conceicao': ('Conceição', 'conceicao'),
+    'tuparetama': ('Tuparetama', 'tuparetama'),
+    'rodoshoping': ('Rodoshoping', 'rodoshoping'),
 }
 
 def slugify(text):
     if not text:
         return ""
     text = unicodedata.normalize('NFD', str(text)).encode('ascii', 'ignore').decode('utf-8')
-    text = re.sub(r'[^a-zA-Z0-9]+', '-', text).strip('-').lower()
-    return text
-
-def normalize_unit_name(raw_name):
-    slug = slugify(raw_name)
-    if slug in UNIT_NORMALIZATION:
-        return UNIT_NORMALIZATION[slug]
-    return str(raw_name).strip()
+    return re.sub(r'[^a-zA-Z0-9]+', '-', text).strip('-').lower()
 
 def parse_float(val):
     if val is None:
@@ -63,105 +54,7 @@ def parse_float(val):
     except:
         return 0.0
 
-def parse_date(val):
-    if val is None:
-        return None
-    if isinstance(val, (datetime, date)):
-        if val.year < 2020:
-            return None
-        return val.strftime('%Y-%m-%d')
-    s = str(val).strip()
-    if not s or s in ('Data', 'Somatório', 'None'):
-        return None
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%Y-%m-%d %H:%M:%S', '%d-%m-%Y'):
-        try:
-            d = datetime.strptime(s, fmt)
-            if d.year < 2020:
-                return None
-            return d.strftime('%Y-%m-%d')
-        except:
-            pass
-    return None
-
 def main():
-    print(f"1. Limpando chaves antigas de caixas para evitar duplicidades...")
-    del_url = f"{REST_URL}?key=ilike.{TENANT_PREFIX}:financeiro:caixa_diario:*"
-    req_del = urllib.request.Request(del_url, headers={"Authorization": f"Bearer {ANON_KEY}", "apikey": ANON_KEY}, method="DELETE")
-    with urllib.request.urlopen(req_del) as resp:
-        print("Status da limpeza prévia:", resp.status)
-
-    print(f"\n2. Lendo planilha {FILE_PATH}...")
-    wb = openpyxl.load_workbook(FILE_PATH, data_only=True, read_only=True)
-    sheet = wb["Caixas"]
-
-    unique_items = {}
-    units_set = set()
-    stats_by_year = {}
-
-    for r_idx, row in enumerate(sheet.iter_rows(values_only=True), start=1):
-        if r_idx < 25 or not row or row[0] is None or row[1] is None:
-            continue
-            
-        raw_date = row[0]
-        raw_unidade = row[1]
-        
-        unidade_raw = str(raw_unidade or '').strip()
-        if not unidade_raw or unidade_raw in ('Unidade', 'Somatório', 'Total', 'None'):
-            continue
-            
-        dt_str = parse_date(raw_date)
-        if not dt_str:
-            continue
-            
-        unidade_nome = normalize_unit_name(unidade_raw)
-        unidade_slug = slugify(unidade_nome)
-        units_set.add(unidade_nome)
-        
-        dinheiro = parse_float(row[2] if len(row) > 2 else 0)
-        pix = parse_float(row[3] if len(row) > 3 else 0)
-        credito = parse_float(row[4] if len(row) > 4 else 0)
-        debito = parse_float(row[5] if len(row) > 5 else 0)
-        nao_inf = parse_float(row[6] if len(row) > 6 else 0)
-        boleto = parse_float(row[7] if len(row) > 7 else 0)
-        transf = parse_float(row[8] if len(row) > 8 else 0)
-        cheque = parse_float(row[9] if len(row) > 9 else 0)
-        envio = parse_float(row[10] if len(row) > 10 else 0)
-        saidas = parse_float(row[11] if len(row) > 11 else 0)
-        diferenca = parse_float(row[12] if len(row) > 12 else 0)
-        tot_rec = parse_float(row[13] if len(row) > 13 else 0)
-        tot_fat = parse_float(row[14] if len(row) > 14 else 0)
-        
-        outros = round(nao_inf + boleto + transf + cheque, 2)
-        entradas = dinheiro + pix + debito + credito + outros
-        total_calc = round(max(0.0, entradas - saidas), 2)
-        total_final = tot_rec if tot_rec > 0 else total_calc
-        
-        year = dt_str[:4]
-        record_id = f"cx-{unidade_slug}-{dt_str}"
-        
-        item = {
-            "id": record_id,
-            "unidadeNome": unidade_nome,
-            "unidadeSlug": unidade_slug,
-            "dataCaixa": dt_str,
-            "dataRecebimento": dt_str,
-            "valorDinheiro": round(dinheiro, 2),
-            "valorPix": round(pix, 2),
-            "valorDebito": round(debito, 2),
-            "valorCredito": round(credito, 2),
-            "valorEnvioCaixa": round(envio, 2),
-            "valorSaida": round(saidas, 2),
-            "valorOutros": outros,
-            "valorTotal": round(total_final, 2),
-            "status": "conferido",
-            "responsavel": "Igor",
-            "observacoes": f"Planilha Alan {year}" + (f" | Diferenca: R$ {diferenca:.2f}" if diferenca != 0 else ""),
-            "created_at": f"{dt_str}T12:00:00.000Z",
-            "updated_at": f"{datetime.now().strftime('%Y-%m-%d')}T12:00:00.000Z"
-        }
-        
-        unique_items[record_id] = item
-
     wb.close()
 
     all_kv_entries = []
