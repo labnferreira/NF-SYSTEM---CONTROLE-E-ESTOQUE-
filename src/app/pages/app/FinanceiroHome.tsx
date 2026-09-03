@@ -6,6 +6,7 @@ import {
   Clock,
   CreditCard,
   FileText,
+  FolderArchive,
   Landmark,
   Receipt,
   Sparkles,
@@ -72,7 +73,7 @@ export default function FinanceiroHome() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 w-full max-w-3xl">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 w-full max-w-4xl">
                 {/* Contas a pagar -> /app/financeiro/contas-a-pagar */}
                 <Link
                   to="/app/financeiro/contas-a-pagar"
@@ -83,8 +84,25 @@ export default function FinanceiroHome() {
                     <Wallet className="w-6 h-6" />
                   </div>
                   <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wider text-white">
+                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
                       Contas a pagar
+                    </span>
+                  </div>
+                  <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
+                </Link>
+
+                {/* Arquivos Digitais Pagos -> /app/financeiro/arquivos-digitais-pagos */}
+                <Link
+                  to="/app/financeiro/arquivos-digitais-pagos"
+                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-emerald-500 via-teal-600 to-emerald-700 text-white flex items-center px-6 sm:px-8 shadow-lg shadow-emerald-500/25 hover:shadow-xl hover:shadow-emerald-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-emerald-300/40 ring-2 ring-emerald-400/20"
+                >
+                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
+                    <FolderArchive className="w-6 h-6" />
+                  </div>
+                  <div className="flex-1 text-center px-2">
+                    <span className="text-base sm:text-lg font-extrabold tracking-wider text-white">
+                      Arquivos Digitais Pagos
                     </span>
                   </div>
                   <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
@@ -100,7 +118,7 @@ export default function FinanceiroHome() {
                     <Receipt className="w-6 h-6" />
                   </div>
                   <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wider text-white">
+                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
                       DESPESAS
                     </span>
                   </div>
@@ -117,7 +135,7 @@ export default function FinanceiroHome() {
                     <TrendingUp className="w-6 h-6" />
                   </div>
                   <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wider text-white">
+                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
                       RECEITA
                     </span>
                   </div>
@@ -128,14 +146,14 @@ export default function FinanceiroHome() {
                 <button
                   type="button"
                   onClick={() => setVisao('faturamento')}
-                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
+                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 sm:col-span-2 lg:col-span-2"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
                     <FileText className="w-6 h-6" />
                   </div>
                   <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wider text-white">
+                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
                       FATURAMENTO
                     </span>
                   </div>

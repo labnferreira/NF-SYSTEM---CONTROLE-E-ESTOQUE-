@@ -1025,14 +1025,11 @@ export default function FinanceiroContasPagar() {
 
             <button
               type="button"
-              onClick={() => setAbaAtiva('arquivos_digitais')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                abaAtiva === 'arquivos_digitais'
-                  ? 'bg-white text-emerald-700 shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
+              onClick={() => navigate('/app/financeiro/arquivos-digitais-pagos')}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer text-gray-600 hover:text-emerald-700 hover:bg-white/60"
+              title="Acessar acervo independente de Arquivos Digitais Pagos"
             >
-              <FolderArchive className="w-4 h-4" />
+              <FolderArchive className="w-4 h-4 text-emerald-600" />
               <span>Arquivos Digitais Pagos</span>
               <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold">
                 {kpis.qtdPagas}

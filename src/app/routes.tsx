@@ -27,6 +27,7 @@ import FinanceiroReceita from './pages/app/FinanceiroReceita';
 import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnidades';
 import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
 import FinanceiroContasPagar from './pages/app/FinanceiroContasPagar';
+import FinanceiroArquivosDigitaisPagos from './pages/app/FinanceiroArquivosDigitaisPagos';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
 import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
@@ -263,6 +264,22 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroContasPagar />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/arquivos-digitais-pagos',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroArquivosDigitaisPagos />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/arquivos-digitais',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/arquivos-digitais-pagos" replace />
           </RequireRole>
         ),
       },
