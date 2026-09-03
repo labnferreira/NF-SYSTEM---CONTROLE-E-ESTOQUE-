@@ -719,6 +719,17 @@ export default function FinanceiroContasPagar() {
 
           <button
             type="button"
+            onClick={handleSincronizarNuvem}
+            disabled={sincronizandoNuvem}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-blue-200 bg-blue-50/90 hover:bg-blue-100 text-xs font-bold text-[#2952F3] transition shadow-2xs cursor-pointer disabled:opacity-60"
+            title="Recarregar e sincronizar todas as contas da nuvem Supabase"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoNuvem ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">{sincronizandoNuvem ? 'Sincronizando...' : 'Sincronizar'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleBaixarBackup}
             className="flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 transition shadow-2xs cursor-pointer"
             title="Fazer download imediato de segurança dos registros"
