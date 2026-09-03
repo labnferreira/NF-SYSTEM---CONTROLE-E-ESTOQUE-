@@ -377,7 +377,11 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
       }
 
       if (consultaSucesso && todasContas.length > 0) {
-        salvarContasPagar(todasContas);
+        try {
+          salvarContasPagar(todasContas);
+        } catch {
+          // falha de cache local nunca impede o retorno dos dados da nuvem
+        }
         return todasContas;
       }
     } catch (err) {

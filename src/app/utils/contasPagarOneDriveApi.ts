@@ -107,7 +107,30 @@ export const listarContasPagar = (): ContaPagarItem[] => {
 };
 
 export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
-  localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS), JSON.stringify(contas));
+  try {
+    localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS), JSON.stringify(contas));
+  } catch {
+    // Se estourar a cota de 5MB do localStorage por causa de arquivos PDF embutidos,
+    // armazena apenas os metadados no cache local sem travar a aplicação
+    try {
+      const leves = contas.map((c) => ({
+        ...c,
+        arquivoConta: {
+          ...c.arquivoConta,
+          url: c.arquivoConta?.url?.length > 1000 ? '#' : c.arquivoConta?.url,
+        },
+        arquivoComprovante: c.arquivoComprovante
+          ? {
+              ...c.arquivoComprovante,
+              url: c.arquivoComprovante?.url?.length > 1000 ? '#' : c.arquivoComprovante?.url,
+            }
+          : null,
+      }));
+      localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS), JSON.stringify(leves));
+    } catch {
+      // ignora se ainda assim não couber
+    }
+  }
 };
 
 export const obterOneDriveConfigMatriz = (): MatrizOneDriveConfig => {
