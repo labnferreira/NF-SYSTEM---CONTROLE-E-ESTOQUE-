@@ -185,14 +185,21 @@ describe('FinanceiroContasPagar', () => {
     });
   });
 
-  it('exibe mensagem orientando a selecionar filtro inicialmente e só lista contas após selecionar um filtro', async () => {
+  it('exibe contas da competência atual e mostra orientação ao limpar todos os filtros', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
 
-    // Inicialmente não tem filtro ativo, então mostra orientação
+    // Inicialmente inicia com mês e ano atuais ativos, então as contas são exibidas
+    expect(await screen.findByText(/Filtro ativo: exibindo/i)).toBeInTheDocument();
+
+    // Clica em Limpar Filtros para deixar nenhum filtro selecionado
+    const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
+    fireEvent.click(btnLimpar);
+
+    // Agora deve exigir a seleção de filtros
     expect(await screen.findByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).toBeInTheDocument();
 
     // Ativa filtro pela busca rápida
@@ -203,13 +210,6 @@ describe('FinanceiroContasPagar', () => {
     await waitFor(() => {
       expect(screen.queryByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).not.toBeInTheDocument();
     });
-
-    // Clica em Limpar Filtros
-    const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
-    fireEvent.click(btnLimpar);
-
-    // Deve voltar a exigir a seleção de filtros
-    expect(screen.getByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).toBeInTheDocument();
   });
 
   it('permite abrir o modal de edição de uma conta existente e salvar as alterações', async () => {

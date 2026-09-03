@@ -322,60 +322,72 @@ export const sincronizarTodasContasPagasComDespesas = async (): Promise<{ totalP
  * Consulta o Supabase e sincroniza todos os registros da matriz com o banco em nuvem
  */
 export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]> => {
-  const tenant = obterEscopoMatrizTenant();
-  const prefix = `tenant:${tenant}:financeiro:contas_pagar:`;
+  const session = getSession();
+  const escoposParaConsultar = Array.from(
+    new Set(
+      [
+        session?.matrizSlug,
+        session?.matrizCodigo,
+        'laboratorio-teste',
+        '8188',
+        'matriz-padrao',
+      ].filter(Boolean) as string[]
+    )
+  );
 
-  try {
-    const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
-    
-    // Busca paginada em blocos de 1000 para carregar todo o acervo (ex: +10.000 registros)
-    const todasContas: ContaPagarItem[] = [];
-    const pageSize = 1000;
-    let offset = 0;
-    let continuar = true;
+  for (const tenant of escoposParaConsultar) {
+    const prefix = `tenant:${tenant}:financeiro:contas_pagar:`;
 
-    let consultaSucesso = false;
+    try {
+      const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
+      
+      const todasContas: ContaPagarItem[] = [];
+      const pageSize = 1000;
+      let offset = 0;
+      let continuar = true;
+      let consultaSucesso = false;
 
-    while (continuar) {
-      const res = await fetch(url, {
-        headers: {
-          apikey: publicAnonKey,
-          Authorization: `Bearer ${publicAnonKey}`,
-          'Range-Unit': 'items',
-          Range: `${offset}-${offset + pageSize - 1}`,
-        },
-      });
+      while (continuar) {
+        const res = await fetch(url, {
+          headers: {
+            apikey: publicAnonKey,
+            Authorization: `Bearer ${publicAnonKey}`,
+            'Range-Unit': 'items',
+            Range: `${offset}-${offset + pageSize - 1}`,
+          },
+        });
 
-      if (!res.ok) {
-        break;
-      }
-
-      consultaSucesso = true;
-      const data = (await res.json()) as Array<{ value: ContaPagarItem }>;
-      if (Array.isArray(data) && data.length > 0) {
-        const itens = data.map((d) => d.value).filter(Boolean);
-        todasContas.push(...itens);
-        if (data.length < pageSize) {
-          continuar = false;
-        } else {
-          offset += pageSize;
+        if (!res.ok) {
+          break;
         }
-      } else {
-        continuar = false;
-      }
-    }
 
-    if (consultaSucesso) {
-      // Se a nuvem respondeu com sucesso, a nuvem é a fonte autoritativa:
-      // se estiver vazia (0 contas), limpa o cache local e reflete 0 contas!
-      salvarContasPagar(todasContas);
-      return todasContas;
+        consultaSucesso = true;
+        const data = (await res.json()) as Array<{ value: ContaPagarItem }>;
+        if (Array.isArray(data) && data.length > 0) {
+          const itens = data.map((d) => d.value).filter(Boolean);
+          todasContas.push(...itens);
+          if (data.length < pageSize) {
+            continuar = false;
+          } else {
+            offset += pageSize;
+          }
+        } else {
+          continuar = false;
+        }
+      }
+
+      if (consultaSucesso && todasContas.length > 0) {
+        salvarContasPagar(todasContas);
+        return todasContas;
+      }
+    } catch (err) {
+      console.warn(`Erro ao consultar contas do tenant ${tenant}:`, err);
     }
-  } catch (err) {
-    console.warn('Erro ao sincronizar com Supabase remoto, utilizando dados locais:', err);
   }
 
-  return listarContasPagar();
+  // Se a nuvem não retornou contas para nenhum escopo, limpa cache local
+  salvarContasPagar([]);
+  return [];
 };
 
 /**

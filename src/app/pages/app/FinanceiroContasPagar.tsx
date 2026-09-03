@@ -77,8 +77,11 @@ export default function FinanceiroContasPagar() {
 
   // Filtros
   const hoje = new Date();
-  const [filtroAno, setFiltroAno] = useState<string>('todos');
-  const [filtroMes, setFiltroMes] = useState<string>('todos');
+  const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
+  const anoAtualStr = String(hoje.getFullYear());
+
+  const [filtroAno, setFiltroAno] = useState<string>(anoAtualStr);
+  const [filtroMes, setFiltroMes] = useState<string>(mesAtualStr);
   const [filtroUnidade, setFiltroUnidade] = useState<string>('todas');
   const [filtroTipoConta, setFiltroTipoConta] = useState<string>('todos');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
