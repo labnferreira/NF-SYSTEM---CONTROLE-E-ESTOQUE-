@@ -185,12 +185,43 @@ describe('FinanceiroContasPagar', () => {
     });
   });
 
+  it('exibe mensagem orientando a selecionar filtro inicialmente e só lista contas após selecionar um filtro', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Inicialmente não tem filtro ativo, então mostra orientação
+    expect(await screen.findByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).toBeInTheDocument();
+
+    // Ativa filtro pela busca rápida
+    const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
+    fireEvent.change(inputBusca, { target: { value: 'Energia' } });
+
+    // A mensagem de orientação deve sumir e exibir os registros
+    await waitFor(() => {
+      expect(screen.queryByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).not.toBeInTheDocument();
+    });
+
+    // Clica em Limpar Filtros
+    const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
+    fireEvent.click(btnLimpar);
+
+    // Deve voltar a exigir a seleção de filtros
+    expect(screen.getByText(/Selecione algum dos filtros para exibir as contas a pagar/i)).toBeInTheDocument();
+  });
+
   it('permite abrir o modal de edição de uma conta existente e salvar as alterações', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
+
+    // Ativa filtro para listar contas
+    const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
+    fireEvent.change(inputBusca, { target: { value: 'Patos' } });
 
     // Localiza o botão de editar de uma conta existente
     const btnEditar = (await screen.findAllByTitle(/Editar Dados da Conta/i))[0];
@@ -221,6 +252,10 @@ describe('FinanceiroContasPagar', () => {
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
+
+    // Ativa filtro para listar contas
+    const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
+    fireEvent.change(inputBusca, { target: { value: 'Patos' } });
 
     const btnExcluir = (await screen.findAllByTitle(/Remover Conta/i))[0];
     expect(btnExcluir).toBeInTheDocument();

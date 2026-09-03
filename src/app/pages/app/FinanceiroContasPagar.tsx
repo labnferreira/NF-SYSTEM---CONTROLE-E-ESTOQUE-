@@ -77,11 +77,8 @@ export default function FinanceiroContasPagar() {
 
   // Filtros
   const hoje = new Date();
-  const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
-  const anoAtualStr = String(hoje.getFullYear());
-
-  const [filtroAno, setFiltroAno] = useState<string>(anoAtualStr);
-  const [filtroMes, setFiltroMes] = useState<string>(mesAtualStr);
+  const [filtroAno, setFiltroAno] = useState<string>('todos');
+  const [filtroMes, setFiltroMes] = useState<string>('todos');
   const [filtroUnidade, setFiltroUnidade] = useState<string>('todas');
   const [filtroTipoConta, setFiltroTipoConta] = useState<string>('todos');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
@@ -198,8 +195,25 @@ export default function FinanceiroContasPagar() {
     return Array.from(setU);
   }, [unidades, contas]);
 
-  // Lista filtrada para a aba "Depósito para Pagamento"
+  // Verifica se o usuário selecionou algum dos filtros
+  const temFiltroAtivo = useMemo(() => {
+    return (
+      filtroAno !== 'todos' ||
+      filtroMes !== 'todos' ||
+      filtroUnidade !== 'todas' ||
+      filtroTipoConta !== 'todos' ||
+      filtroStatus !== 'todos' ||
+      termoBusca.trim().length > 0
+    );
+  }, [filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca]);
+
+  // Lista filtrada para a aba "Depósito para Pagamento" e "Arquivos Digitais Pagos"
+  // Regra: as contas e comprovantes só aparecem se o usuário selecionar algum filtro
   const contasDepositoFiltradas = useMemo(() => {
+    if (!temFiltroAtivo) {
+      return [];
+    }
+
     return contas.filter((c) => {
       // Na aba Depósito, listamos contas com status PENDENTE ou VENCIDO (ou todas se selecionado)
       if (abaAtiva === 'deposito' && c.status === 'PAGO') return false;
@@ -221,7 +235,7 @@ export default function FinanceiroContasPagar() {
 
       return true;
     });
-  }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca]);
+  }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca, temFiltroAtivo]);
 
   // KPIs
   const kpis = useMemo(() => {
@@ -234,7 +248,7 @@ export default function FinanceiroContasPagar() {
       .reduce((acc, c) => acc + (c.valorPago || c.valor), 0);
 
     const totalGeralMes = contas
-      .filter((c) => c.mesCompetencia === filtroMes && c.anoCompetencia === filtroAno)
+      .filter((c) => (filtroMes === 'todos' || c.mesCompetencia === filtroMes) && (filtroAno === 'todos' || c.anoCompetencia === filtroAno))
       .reduce((acc, c) => acc + c.valor, 0);
 
     const qtdPendentes = contas.filter((c) => c.status === 'PENDENTE').length;
@@ -786,7 +800,9 @@ export default function FinanceiroContasPagar() {
         <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-              Total do Mês Selecionado ({MESES_NOMES[filtroMes] || filtroMes})
+              {filtroMes !== 'todos'
+                ? `Total do Mês (${MESES_NOMES[filtroMes] || filtroMes})`
+                : 'Total do Período (Todos os Meses)'}
             </span>
             <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
               <Receipt className="w-5 h-5" />
@@ -797,7 +813,9 @@ export default function FinanceiroContasPagar() {
               {formatMoney(kpis.totalGeralMes)}
             </h3>
             <p className="text-xs text-blue-700 font-semibold mt-1">
-              Competência {filtroMes}/{filtroAno}
+              {filtroMes !== 'todos'
+                ? `Competência ${filtroMes}/${filtroAno !== 'todos' ? filtroAno : 'Todos'}`
+                : `Lançamentos cadastrados: ${contas.length} no total`}
             </p>
           </div>
         </div>
@@ -951,6 +969,31 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
+        {/* INDICADOR DE FILTROS ATIVOS */}
+        {temFiltroAtivo && (
+          <div className="flex items-center justify-between p-2.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs">
+            <span className="text-blue-900 font-semibold flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+              Filtro ativo: exibindo {contasDepositoFiltradas.length} registro(s) encontrados
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setFiltroAno('todos');
+                setFiltroMes('todos');
+                setFiltroUnidade('todas');
+                setFiltroTipoConta('todos');
+                setFiltroStatus('todos');
+                setTermoBusca('');
+              }}
+              className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Limpar Filtros</span>
+            </button>
+          </div>
+        )}
+
         {/* TABELA DE CONTAS */}
         <div className="rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
@@ -974,7 +1017,23 @@ export default function FinanceiroContasPagar() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
-                {contasDepositoFiltradas.length === 0 ? (
+                {!temFiltroAtivo ? (
+                  <tr>
+                    <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-14 px-4">
+                      <div className="flex flex-col items-center justify-center max-w-md mx-auto space-y-2.5">
+                        <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-[#2952F3] flex items-center justify-center shadow-2xs">
+                          <Filter className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-sm font-bold text-gray-900">
+                          Selecione algum dos filtros para exibir {abaAtiva === 'deposito' ? 'as contas a pagar' : 'os comprovantes'}
+                        </h4>
+                        <p className="text-xs text-gray-500 leading-relaxed">
+                          Escolha um <strong>Ano</strong>, <strong>Mês</strong>, <strong>Unidade</strong>, <strong>Tipo de Conta</strong> ou utilize a <strong>Busca Rápida</strong> para carregar os registros.
+                        </p>
+                      </div>
+                    </td>
+                  </tr>
+                ) : contasDepositoFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-10 text-gray-400">
                       Nenhum lançamento encontrado para os filtros selecionados.
