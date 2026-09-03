@@ -290,4 +290,27 @@ describe('FinanceiroContasPagar', () => {
       { timeout: 3500 }
     );
   });
+
+  it('permite abrir o modal de seleção de filtros pelo botão e abrir o modal de carregamento ao aplicar filtros', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Clica no botão Selecionar Filtros
+    const btnSelecionarFiltros = screen.getByRole('button', { name: /Selecionar Filtros/i });
+    fireEvent.click(btnSelecionarFiltros);
+
+    // Verifica que o modal de seleção abriu
+    expect(await screen.findByText(/Filtrar Contas a Pagar & Arquivos/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Aplicar Filtros e Carregar/i })).toBeInTheDocument();
+
+    // Clica em Aplicar Filtros e Carregar
+    const btnAplicarModal = screen.getByRole('button', { name: /Aplicar Filtros e Carregar/i });
+    fireEvent.click(btnAplicarModal);
+
+    // O modal de carregamento deve abrir exibindo o título
+    expect(await screen.findByText(/Carregando Contas a Pagar/i)).toBeInTheDocument();
+  });
 });

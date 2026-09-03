@@ -75,7 +75,15 @@ export default function FinanceiroContasPagar() {
   const [novoTipoNome, setNovoTipoNome] = useState('');
   const [erroNovoTipo, setErroNovoTipo] = useState<string | null>(null);
 
-  // Filtros
+  // Modal de Filtros
+  const [modalFiltrosAberto, setModalFiltrosAberto] = useState(false);
+
+  // Modal de Carregamento & Sincronização
+  const [modalCarregandoAberto, setModalCarregandoAberto] = useState(false);
+  const [textoCarregamento, setTextoCarregamento] = useState('Carregando lançamentos...');
+  const [subtextoCarregamento, setSubtextoCarregamento] = useState<string | null>(null);
+
+  // Filtros Ativos
   const hoje = new Date();
   const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
   const anoAtualStr = String(hoje.getFullYear());
@@ -86,6 +94,14 @@ export default function FinanceiroContasPagar() {
   const [filtroTipoConta, setFiltroTipoConta] = useState<string>('todos');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
   const [termoBusca, setTermoBusca] = useState<string>('');
+
+  // Filtros Pendentes para o Modal de Seleção
+  const [tempFiltroAno, setTempFiltroAno] = useState<string>(anoAtualStr);
+  const [tempFiltroMes, setTempFiltroMes] = useState<string>(mesAtualStr);
+  const [tempFiltroUnidade, setTempFiltroUnidade] = useState<string>('todas');
+  const [tempFiltroTipoConta, setTempFiltroTipoConta] = useState<string>('todos');
+  const [tempFiltroStatus, setTempFiltroStatus] = useState<string>('todos');
+  const [tempTermoBusca, setTempTermoBusca] = useState<string>('');
 
   // Modais de Operação
   const [modalNovaContaAberto, setModalNovaContaAberto] = useState(false);
@@ -537,17 +553,94 @@ export default function FinanceiroContasPagar() {
     }
   };
 
+  // Abrir Modal de Seleção de Filtros
+  const handleAbrirModalFiltros = () => {
+    setTempFiltroAno(filtroAno);
+    setTempFiltroMes(filtroMes);
+    setTempFiltroUnidade(filtroUnidade);
+    setTempFiltroTipoConta(filtroTipoConta);
+    setTempFiltroStatus(filtroStatus);
+    setTempTermoBusca(termoBusca);
+    setModalFiltrosAberto(true);
+  };
+
+  // Aplicar Filtros com Abertura do Modal de Carregamento
+  const handleAplicarFiltrosComCarregamento = async (opcoes?: {
+    ano?: string;
+    mes?: string;
+    unidade?: string;
+    tipoConta?: string;
+    status?: string;
+    busca?: string;
+  }) => {
+    const fAno = opcoes?.ano ?? tempFiltroAno;
+    const fMes = opcoes?.mes ?? tempFiltroMes;
+    const fUnidade = opcoes?.unidade ?? tempFiltroUnidade;
+    const fTipo = opcoes?.tipoConta ?? tempFiltroTipoConta;
+    const fStatus = opcoes?.status ?? tempFiltroStatus;
+    const fBusca = opcoes?.busca ?? tempTermoBusca;
+
+    // Fecha o modal de filtros se estiver aberto
+    setModalFiltrosAberto(false);
+
+    // Prepara e abre o modal de carregamento
+    const mesNome = fMes !== 'todos' ? (MESES_NOMES[fMes] || `Mês ${fMes}`) : 'Todos os Meses';
+    const anoNome = fAno !== 'todos' ? fAno : 'Todos os Anos';
+    setTextoCarregamento(`Filtrando lançamentos por ${mesNome} / ${anoNome}`);
+    setSubtextoCarregamento(
+      fUnidade !== 'todas'
+        ? `Unidade: ${fUnidade} • Nuvem Supabase`
+        : 'Consultando base de dados segura...'
+    );
+    setModalCarregandoAberto(true);
+
+    try {
+      // Sincroniza do Supabase para garantir acervo atual
+      const listaAtualizada = await carregarContasPagarDoSupabase();
+      setContas(listaAtualizada);
+
+      // Aplica os filtros ativos
+      setFiltroAno(fAno);
+      setFiltroMes(fMes);
+      setFiltroUnidade(fUnidade);
+      setFiltroTipoConta(fTipo);
+      setFiltroStatus(fStatus);
+      setTermoBusca(fBusca);
+
+      // Sincroniza também os estados temporários
+      setTempFiltroAno(fAno);
+      setTempFiltroMes(fMes);
+      setTempFiltroUnidade(fUnidade);
+      setTempFiltroTipoConta(fTipo);
+      setTempFiltroStatus(fStatus);
+      setTempTermoBusca(fBusca);
+
+      // Intervalo suave de conforto visual
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao carregar e filtrar contas.');
+    } finally {
+      setModalCarregandoAberto(false);
+    }
+  };
+
   // Sincronizar com Supabase
   const handleSincronizarNuvem = async () => {
     try {
       setSincronizandoNuvem(true);
+      setTextoCarregamento('Sincronizando com a Nuvem Supabase');
+      setSubtextoCarregamento('Atualizando contas e arquivos digitais...');
+      setModalCarregandoAberto(true);
       const lista = await carregarContasPagarDoSupabase();
       setContas(lista);
       setFeedback(`Sincronização concluída! ${lista.length} registros atualizados da nuvem Supabase.`);
+      setTimeout(() => setFeedback(null), 2500);
+      await new Promise((resolve) => setTimeout(resolve, 600));
     } catch (err: any) {
       setErro(err?.message || 'Falha ao sincronizar com a nuvem.');
     } finally {
       setSincronizandoNuvem(false);
+      setModalCarregandoAberto(false);
     }
   };
 
@@ -740,6 +833,16 @@ export default function FinanceiroContasPagar() {
 
           <button
             type="button"
+            onClick={handleAbrirModalFiltros}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-blue-200 bg-white hover:bg-blue-50/80 text-xs font-bold text-[#2952F3] transition shadow-2xs cursor-pointer"
+            title="Selecionar filtros de competência, unidade e tipo de conta"
+          >
+            <Filter className="w-4 h-4" />
+            <span>Filtrar Contas</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setModalNovaContaAberto(true)}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
           >
@@ -881,104 +984,145 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
-        {/* BARRA DE FILTROS REATIVOS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
-            <select
-              value={filtroAno}
-              onChange={(e) => setFiltroAno(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-            >
-              <option value="todos">Todos os Anos</option>
-              <option value="2026">2026</option>
-              <option value="2025">2025</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Mês</label>
-            <select
-              value={filtroMes}
-              onChange={(e) => setFiltroMes(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-            >
-              <option value="todos">Todos os Meses</option>
-              {Object.entries(MESES_NOMES).map(([cod, nome]) => (
-                <option key={cod} value={cod}>{nome}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Unidade</label>
-            <select
-              value={filtroUnidade}
-              onChange={(e) => setFiltroUnidade(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-            >
-              <option value="todas">Todas as Unidades</option>
-              {unidadesNomes.map((u) => (
-                <option key={u} value={u}>{u}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">Tipo de Conta</label>
+        {/* BARRA DE FILTROS COM BOTÃO DE AÇÃO E MODAL */}
+        <div className="space-y-3">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-3">
+            {/* BOTÃO PRINCIPAL DE ABERTURA DO MODAL DE FILTROS */}
+            <div className="shrink-0">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Painel Completo</label>
               <button
                 type="button"
-                onClick={() => {
-                  setErroNovoTipo(null);
-                  setNovoTipoNome('');
-                  setModalNovoTipoAberto(true);
-                }}
-                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2952F3] hover:text-blue-800 hover:underline cursor-pointer"
-                title="Cadastrar novo Tipo de Conta"
+                onClick={handleAbrirModalFiltros}
+                className="w-full lg:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-white text-xs font-bold shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
               >
-                <Plus className="w-3 h-3" />
-                <span>Novo</span>
+                <Filter className="w-4 h-4" />
+                <span>Selecionar Filtros</span>
               </button>
             </div>
-            <div className="flex gap-1.5">
-              <select
-                value={filtroTipoConta}
-                onChange={(e) => setFiltroTipoConta(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-              >
-                <option value="todos">Todos os Tipos</option>
-                {tiposConta.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </select>
+
+            {/* SELETORES RÁPIDOS NA BARRA */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 flex-1">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
+                <select
+                  value={tempFiltroAno}
+                  onChange={(e) => setTempFiltroAno(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todos">Todos os Anos</option>
+                  <option value="2026">2026</option>
+                  <option value="2025">2025</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Mês</label>
+                <select
+                  value={tempFiltroMes}
+                  onChange={(e) => setTempFiltroMes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todos">Todos os Meses</option>
+                  {Object.entries(MESES_NOMES).map(([cod, nome]) => (
+                    <option key={cod} value={cod}>{nome}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Unidade</label>
+                <select
+                  value={tempFiltroUnidade}
+                  onChange={(e) => setTempFiltroUnidade(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todas">Todas as Unidades</option>
+                  {unidadesNomes.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">Tipo de Conta</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErroNovoTipo(null);
+                      setNovoTipoNome('');
+                      setModalNovoTipoAberto(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2952F3] hover:text-blue-800 hover:underline cursor-pointer"
+                    title="Cadastrar novo Tipo de Conta"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Novo</span>
+                  </button>
+                </div>
+                <div className="flex gap-1">
+                  <select
+                    value={tempFiltroTipoConta}
+                    onChange={(e) => setTempFiltroTipoConta(e.target.value)}
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  >
+                    <option value="todos">Todos os Tipos</option>
+                    {tiposConta.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErroNovoTipo(null);
+                      setNovoTipoNome('');
+                      setModalNovoTipoAberto(true);
+                    }}
+                    className="px-2 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer shrink-0"
+                    title="Cadastrar Tipo de Conta"
+                    aria-label="Cadastrar novo Tipo de Conta"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Busca Rápida</label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={tempTermoBusca}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setTempTermoBusca(v);
+                      setTermoBusca(v);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAplicarFiltrosComCarregamento();
+                      }
+                    }}
+                    placeholder="Buscar por unidade, tipo..."
+                    className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* BOTÃO DE AÇÃO APLICAR FILTROS QUE ABRE O MODAL DE CARREGAMENTO */}
+            <div className="shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setErroNovoTipo(null);
-                  setNovoTipoNome('');
-                  setModalNovoTipoAberto(true);
-                }}
-                className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
-                title="Cadastrar Tipo de Conta"
-                aria-label="Cadastrar novo Tipo de Conta"
+                onClick={() => handleAplicarFiltrosComCarregamento()}
+                className="w-full lg:w-auto flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                title="Aplicar filtros selecionados e carregar registros"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Aplicar Filtros</span>
               </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Busca Rápida</label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                value={termoBusca}
-                onChange={(e) => setTermoBusca(e.target.value)}
-                placeholder="Buscar por unidade, tipo..."
-                className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
-              />
             </div>
           </div>
         </div>
@@ -999,6 +1143,12 @@ export default function FinanceiroContasPagar() {
                 setFiltroTipoConta('todos');
                 setFiltroStatus('todos');
                 setTermoBusca('');
+                setTempFiltroAno('todos');
+                setTempFiltroMes('todos');
+                setTempFiltroUnidade('todas');
+                setTempFiltroTipoConta('todos');
+                setTempFiltroStatus('todos');
+                setTempTermoBusca('');
               }}
               className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer"
             >
@@ -2028,6 +2178,231 @@ export default function FinanceiroContasPagar() {
             >
               Fechar
             </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE CARREGAMENTO & PROCESSAMENTO DE FILTROS */}
+      <Dialog open={modalCarregandoAberto} onOpenChange={() => {}}>
+        <DialogContent
+          aria-describedby="dialog-carregamento-desc"
+          className="max-w-sm w-full p-6 sm:p-8 rounded-3xl border border-blue-100 bg-white/95 backdrop-blur-xl shadow-2xl text-center flex flex-col items-center justify-center space-y-4 [&>button]:hidden"
+        >
+          <div className="relative flex items-center justify-center w-20 h-20">
+            <div className="absolute inset-0 rounded-full bg-blue-100/70 animate-ping opacity-60" />
+            <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-[#2952F3] to-blue-400 opacity-20 blur-md" />
+            <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#2952F3] to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/25">
+              <RefreshCw className="w-8 h-8 text-white animate-spin" />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 w-full">
+            <DialogTitle className="text-base sm:text-lg font-extrabold text-gray-900 tracking-tight">
+              Carregando Contas a Pagar
+            </DialogTitle>
+            <DialogDescription id="dialog-carregamento-desc" className="text-xs font-semibold text-[#2952F3]">
+              {textoCarregamento}
+            </DialogDescription>
+            {subtextoCarregamento && (
+              <p className="text-[11px] text-gray-500 pt-0.5">
+                {subtextoCarregamento}
+              </p>
+            )}
+          </div>
+
+          <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden relative">
+            <div className="h-full bg-gradient-to-r from-[#2952F3] via-blue-500 to-indigo-600 rounded-full animate-pulse w-full" />
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10px] text-gray-400 font-medium">
+            <Cloud className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Nuvem Supabase • Multi-Matriz Ativo</span>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE SELEÇÃO DE FILTROS */}
+      <Dialog open={modalFiltrosAberto} onOpenChange={setModalFiltrosAberto}>
+        <DialogContent className="max-w-lg w-full p-6 rounded-3xl border border-gray-100 bg-white shadow-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
+                <Filter className="w-5 h-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-lg font-bold text-gray-900">
+                  Filtrar Contas a Pagar & Arquivos
+                </DialogTitle>
+                <DialogDescription className="text-xs text-gray-500">
+                  Selecione os critérios desejados e clique no botão para carregar os registros.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 py-3">
+            {/* ANO */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5">
+                Ano de Competência
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {['todos', '2026', '2025'].map((anoOp) => (
+                  <button
+                    key={anoOp}
+                    type="button"
+                    onClick={() => setTempFiltroAno(anoOp)}
+                    className={`py-2 px-3 rounded-xl text-xs font-bold transition border cursor-pointer ${
+                      tempFiltroAno === anoOp
+                        ? 'bg-[#2952F3] text-white border-[#2952F3] shadow-xs'
+                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    {anoOp === 'todos' ? 'Todos os Anos' : anoOp}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* MÊS DE COMPETÊNCIA */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                  Mês de Competência
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setTempFiltroMes('todos')}
+                  className="text-[10px] font-bold text-[#2952F3] hover:underline cursor-pointer"
+                >
+                  Selecionar Todos
+                </button>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                {Object.entries(MESES_NOMES).map(([cod, nome]) => {
+                  const isAtivo = tempFiltroMes === cod;
+                  return (
+                    <button
+                      key={cod}
+                      type="button"
+                      onClick={() => setTempFiltroMes(cod)}
+                      className={`py-1.5 px-2 rounded-xl text-[11px] font-bold transition border truncate cursor-pointer ${
+                        isAtivo
+                          ? 'bg-[#2952F3] text-white border-[#2952F3] shadow-xs'
+                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                      }`}
+                      title={nome}
+                    >
+                      {nome.split(' - ')[1] || nome}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* UNIDADE & TIPO DE CONTA */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                  Unidade
+                </label>
+                <select
+                  value={tempFiltroUnidade}
+                  onChange={(e) => setTempFiltroUnidade(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todas">Todas as Unidades</option>
+                  {unidadesNomes.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                  Tipo de Conta
+                </label>
+                <select
+                  value={tempFiltroTipoConta}
+                  onChange={(e) => setTempFiltroTipoConta(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todos">Todos os Tipos</option>
+                  {tiposConta.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* STATUS & BUSCA */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                  Status
+                </label>
+                <select
+                  value={tempFiltroStatus}
+                  onChange={(e) => setTempFiltroStatus(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todos">Todos os Status</option>
+                  <option value="PENDENTE">Pendentes (Depósito)</option>
+                  <option value="PAGO">Pagas (Quitado)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
+                  Busca Rápida
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={tempTermoBusca}
+                    onChange={(e) => setTempTermoBusca(e.target.value)}
+                    placeholder="Nome do arquivo, tipo..."
+                    className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="pt-3 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTempFiltroAno('todos');
+                setTempFiltroMes('todos');
+                setTempFiltroUnidade('todas');
+                setTempFiltroTipoConta('todos');
+                setTempFiltroStatus('todos');
+                setTempTermoBusca('');
+              }}
+              className="w-full sm:w-auto px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 transition cursor-pointer"
+            >
+              Limpar Campos
+            </button>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setModalFiltrosAberto(false)}
+                className="w-full sm:w-auto px-3.5 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAplicarFiltrosComCarregamento()}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Aplicar Filtros e Carregar</span>
+              </button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
