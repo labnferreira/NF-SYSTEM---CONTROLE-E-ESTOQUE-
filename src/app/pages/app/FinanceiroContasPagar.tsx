@@ -43,6 +43,7 @@ import {
 } from '../../utils/contasPagarOneDriveApi';
 import {
   carregarContasPagarDoSupabase,
+  obterContaPagarDoSupabase,
   salvarContaPagarNoSupabase,
   liquidarContaPagarNoSupabase,
   excluirContaPagarDoSupabase,
@@ -573,7 +574,7 @@ export default function FinanceiroContasPagar() {
     setModalFiltrosAberto(true);
   };
 
-  // Aplicar Filtros com Abertura do Modal de Carregamento
+  // Aplicar Filtros com Abertura do Modal de Carregamento Ultra Rápido
   const handleAplicarFiltrosComCarregamento = async (opcoes?: {
     ano?: string;
     mes?: string;
@@ -595,18 +596,20 @@ export default function FinanceiroContasPagar() {
     // Prepara e abre o modal de carregamento
     const mesNome = fMes !== 'todos' ? (MESES_NOMES[fMes] || `Mês ${fMes}`) : 'Todos os Meses';
     const anoNome = fAno !== 'todos' ? fAno : 'Todos os Anos';
-    setTextoCarregamento(`Filtrando lançamentos por ${mesNome} / ${anoNome}`);
+    setTextoCarregamento(`Filtrando por ${mesNome} / ${anoNome}`);
     setSubtextoCarregamento(
       fUnidade !== 'todas'
-        ? `Unidade: ${fUnidade} • Nuvem Supabase`
-        : 'Consultando base de dados segura...'
+        ? `Unidade: ${fUnidade}`
+        : 'Aplicando filtros selecionados...'
     );
     setModalCarregandoAberto(true);
 
     try {
-      // Sincroniza do Supabase para garantir acervo atual
-      const listaAtualizada = await carregarContasPagarDoSupabase();
-      setContas(listaAtualizada);
+      // Se não houver contas na memória, carrega da nuvem
+      if (contas.length === 0) {
+        const listaAtualizada = await carregarContasPagarDoSupabase();
+        setContas(listaAtualizada);
+      }
 
       // Aplica os filtros ativos
       setFiltroAno(fAno);
@@ -624,8 +627,8 @@ export default function FinanceiroContasPagar() {
       setTempFiltroStatus(fStatus);
       setTempTermoBusca(fBusca);
 
-      // Intervalo suave de conforto visual
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      // Animação visual ultra rápida e fluida de apenas 180ms
+      await new Promise((resolve) => setTimeout(resolve, 180));
     } catch (err: any) {
       setErro(err?.message || 'Erro ao carregar e filtrar contas.');
     } finally {
@@ -675,10 +678,63 @@ export default function FinanceiroContasPagar() {
     }
   };
 
-  // Visualizar Arquivo
-  const handleVisualizarArquivo = (titulo: string, nome: string, pathOneDrive?: string, url?: string, webUrl?: string) => {
-    setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl });
+  // Visualizar Arquivo com busca sob demanda do Supabase caso a URL não esteja local
+  const [carregandoPdfVisualizacao, setCarregandoPdfVisualizacao] = useState(false);
+
+  const handleVisualizarArquivo = async (
+    titulo: string,
+    nome: string,
+    pathOneDrive?: string,
+    url?: string,
+    webUrl?: string,
+    contaId?: string,
+    ehComprovante?: boolean
+  ) => {
+    // Se a URL já for válida com o arquivo completo
+    if (url && url !== '#' && url.length > 50) {
+      setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl });
+      setModalVisualizarArquivoAberto(true);
+      return;
+    }
+
+    // Se a URL for '#' ou vazia, abre o modal e busca na nuvem Supabase
+    setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl });
     setModalVisualizarArquivoAberto(true);
+    setCarregandoPdfVisualizacao(true);
+
+    try {
+      if (contaId) {
+        const contaCompleta = await obterContaPagarDoSupabase(contaId);
+        const urlEncontrada = ehComprovante
+          ? contaCompleta?.arquivoComprovante?.url
+          : contaCompleta?.arquivoConta?.url;
+
+        if (urlEncontrada && urlEncontrada !== '#' && urlEncontrada.length > 50) {
+          setArquivoVisualizando((prev) => (prev ? { ...prev, url: urlEncontrada } : null));
+
+          // Atualiza em memória para os próximos cliques serem instantâneos
+          setContas((prevList) =>
+            prevList.map((c) => {
+              if (c.id !== contaId) return c;
+              if (ehComprovante && c.arquivoComprovante) {
+                return {
+                  ...c,
+                  arquivoComprovante: { ...c.arquivoComprovante, url: urlEncontrada },
+                };
+              }
+              return {
+                ...c,
+                arquivoConta: { ...c.arquivoConta, url: urlEncontrada },
+              };
+            })
+          );
+        }
+      }
+    } catch (e) {
+      console.warn('Erro ao carregar PDF do Supabase:', e);
+    } finally {
+      setCarregandoPdfVisualizacao(false);
+    }
   };
 
   // Abrir documento em nova aba com compatibilidade total para Chromium/Brave/Firefox (evita tela cinza de dataURL)
@@ -1263,7 +1319,7 @@ export default function FinanceiroContasPagar() {
                           <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-blue-100 bg-blue-50/50 hover:bg-blue-100/60 transition group">
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl)}
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false)}
                               className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-900 truncate hover:underline text-left flex-1 cursor-pointer"
                               title={`Visualizar ${conta.arquivoConta.nome}`}
                             >
@@ -1272,7 +1328,7 @@ export default function FinanceiroContasPagar() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl)}
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false)}
                               className="p-1 rounded-lg text-blue-600 hover:bg-blue-200/60 transition shrink-0 cursor-pointer"
                               title="Visualizar Arquivo"
                             >
@@ -1285,7 +1341,7 @@ export default function FinanceiroContasPagar() {
                             <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition group">
                               <button
                                 type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl)}
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true)}
                                 className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-900 truncate hover:underline text-left flex-1 cursor-pointer"
                                 title={`Visualizar ${conta.arquivoComprovante.nome}`}
                               >
@@ -1294,7 +1350,7 @@ export default function FinanceiroContasPagar() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl)}
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true)}
                                 className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-200/60 transition shrink-0 cursor-pointer"
                                 title="Visualizar Comprovante"
                               >
@@ -2038,7 +2094,13 @@ export default function FinanceiroContasPagar() {
               </div>
 
               {/* PRÉVIA VISUAL AMPLIADA DO DOCUMENTO (BOLETO / FATURA / COMPROVANTE) */}
-              {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+              {carregandoPdfVisualizacao ? (
+                <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-8 flex flex-col items-center justify-center flex-1 min-h-[380px] sm:min-h-[480px] space-y-3">
+                  <RefreshCw className="w-8 h-8 text-[#2952F3] animate-spin" />
+                  <p className="text-sm font-bold text-gray-900">Carregando arquivo da Nuvem Supabase...</p>
+                  <p className="text-xs text-gray-500">Recuperando documento em alta resolução...</p>
+                </div>
+              ) : arquivoVisualizando.url && arquivoVisualizando.url !== '#' ? (
                 <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[380px] sm:min-h-[480px]">
                   {arquivoVisualizando.url.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome) ? (
                     <img
@@ -2053,6 +2115,23 @@ export default function FinanceiroContasPagar() {
                       className="w-full h-[58vh] min-h-[380px] rounded-xl border border-gray-200 bg-white"
                     />
                   )}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-8 flex flex-col items-center justify-center flex-1 min-h-[300px] text-center space-y-3">
+                  <FileText className="w-10 h-10 text-amber-600" />
+                  <p className="text-sm font-bold text-gray-900">Documento em Processamento na Nuvem</p>
+                  <p className="text-xs text-gray-600 max-w-md">
+                    O arquivo <strong>{arquivoVisualizando.nome}</strong> está registrado na nuvem da matriz.
+                    Você pode clicar em Sincronizar para recarregar ou abrir o backup.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSincronizarNuvem()}
+                    className="px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold shadow-xs hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Sincronizar Nuvem Agora</span>
+                  </button>
                 </div>
               )}
 

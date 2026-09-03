@@ -418,6 +418,47 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
 };
 
 /**
+ * Busca uma conta específica do Supabase com todos os seus dados e arquivo completo sob demanda
+ */
+export const obterContaPagarDoSupabase = async (contaId: string): Promise<ContaPagarItem | null> => {
+  const session = getSession();
+  const escoposParaConsultar = Array.from(
+    new Set(
+      [
+        session?.matrizSlug,
+        session?.matrizCodigo,
+        'laboratorio-teste',
+        '8188',
+        'matriz-padrao',
+      ].filter(Boolean) as string[]
+    )
+  );
+
+  for (const tenant of escoposParaConsultar) {
+    const key = `tenant:${tenant}:financeiro:contas_pagar:${contaId}`;
+    try {
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(key)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          apikey: publicAnonKey,
+          Authorization: `Bearer ${publicAnonKey}`,
+        },
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          return data[0].value as ContaPagarItem;
+        }
+      }
+    } catch {
+      // continua tentando nos outros escopos
+    }
+  }
+  return null;
+};
+
+/**
  * Gera e realiza o download de um arquivo JSON estruturado contendo o backup de todas as contas
  */
 export const baixarBackupLocalContas = (contas: ContaPagarItem[]): void => {

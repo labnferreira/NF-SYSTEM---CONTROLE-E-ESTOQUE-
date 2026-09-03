@@ -87,12 +87,35 @@ export const obterPathOneDriveArquivosDigitais = (params: {
 
 // ==================== OPERAÇÕES DE DADOS ====================
 
+// Cache em memória que retém os dados completos dos arquivos PDF durante a sessão
+const cacheUrlsPdfEmMemoria = new Map<string, { arquivoUrl?: string; comprovanteUrl?: string }>();
+
 export const listarContasPagar = (): ContaPagarItem[] => {
   try {
     const raw = localStorage.getItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      if (Array.isArray(parsed)) {
+        // Restaura as URLs reais dos arquivos a partir do cache em memória
+        return parsed.map((item: ContaPagarItem) => {
+          const cache = cacheUrlsPdfEmMemoria.get(item.id);
+          if (!cache) return item;
+          return {
+            ...item,
+            arquivoConta: {
+              ...item.arquivoConta,
+              url: (cache.arquivoUrl && cache.arquivoUrl !== '#') ? cache.arquivoUrl : item.arquivoConta?.url,
+            },
+            arquivoComprovante: item.arquivoComprovante
+              ? {
+                  ...item.arquivoComprovante,
+                  url: (cache.comprovanteUrl && cache.comprovanteUrl !== '#') ? cache.comprovanteUrl : item.arquivoComprovante?.url,
+                }
+              : null,
+          };
+        });
+      }
+      return [];
     }
     // Dados iniciais de demonstração apenas para matriz genérica de teste local
     const session = getSession();
@@ -107,11 +130,24 @@ export const listarContasPagar = (): ContaPagarItem[] => {
 };
 
 export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
+  // Salva no cache em memória todas as URLs válidas dos arquivos
+  contas.forEach((c) => {
+    const prev = cacheUrlsPdfEmMemoria.get(c.id) || {};
+    if (c.arquivoConta?.url && c.arquivoConta.url !== '#' && c.arquivoConta.url.length > 50) {
+      prev.arquivoUrl = c.arquivoConta.url;
+    }
+    if (c.arquivoComprovante?.url && c.arquivoComprovante.url !== '#' && c.arquivoComprovante.url.length > 50) {
+      prev.comprovanteUrl = c.arquivoComprovante.url;
+    }
+    cacheUrlsPdfEmMemoria.set(c.id, prev);
+  });
+
   try {
     localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS), JSON.stringify(contas));
   } catch {
     // Se estourar a cota de 5MB do localStorage por causa de arquivos PDF embutidos,
-    // armazena apenas os metadados no cache local sem travar a aplicação
+    // armazena apenas os metadados no cache local sem travar a aplicação,
+    // preservando os PDFs completos no cache em memória
     try {
       const leves = contas.map((c) => ({
         ...c,
