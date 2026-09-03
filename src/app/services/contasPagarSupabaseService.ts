@@ -327,20 +327,49 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
 
   try {
     const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
-    const res = await fetch(url, {
-      headers: {
-        apikey: publicAnonKey,
-        Authorization: `Bearer ${publicAnonKey}`,
-      },
-    });
+    
+    // Busca paginada em blocos de 1000 para carregar todo o acervo (ex: +10.000 registros)
+    const todasContas: ContaPagarItem[] = [];
+    const pageSize = 1000;
+    let offset = 0;
+    let continuar = true;
 
-    if (res.ok) {
+    let consultaSucesso = false;
+
+    while (continuar) {
+      const res = await fetch(url, {
+        headers: {
+          apikey: publicAnonKey,
+          Authorization: `Bearer ${publicAnonKey}`,
+          'Range-Unit': 'items',
+          Range: `${offset}-${offset + pageSize - 1}`,
+        },
+      });
+
+      if (!res.ok) {
+        break;
+      }
+
+      consultaSucesso = true;
       const data = (await res.json()) as Array<{ value: ContaPagarItem }>;
       if (Array.isArray(data) && data.length > 0) {
-        const contasRemotas = data.map((d) => d.value).filter(Boolean);
-        salvarContasPagar(contasRemotas);
-        return contasRemotas;
+        const itens = data.map((d) => d.value).filter(Boolean);
+        todasContas.push(...itens);
+        if (data.length < pageSize) {
+          continuar = false;
+        } else {
+          offset += pageSize;
+        }
+      } else {
+        continuar = false;
       }
+    }
+
+    if (consultaSucesso) {
+      // Se a nuvem respondeu com sucesso, a nuvem é a fonte autoritativa:
+      // se estiver vazia (0 contas), limpa o cache local e reflete 0 contas!
+      salvarContasPagar(todasContas);
+      return todasContas;
     }
   } catch (err) {
     console.warn('Erro ao sincronizar com Supabase remoto, utilizando dados locais:', err);

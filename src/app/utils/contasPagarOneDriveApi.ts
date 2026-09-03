@@ -90,12 +90,17 @@ export const obterPathOneDriveArquivosDigitais = (params: {
 export const listarContasPagar = (): ContaPagarItem[] => {
   try {
     const raw = localStorage.getItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS));
-    if (!raw) {
-      // Dados iniciais de demonstração caso a matriz ainda não tenha dados
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+    // Dados iniciais de demonstração apenas para matriz genérica de teste local
+    const session = getSession();
+    const matrizCodigo = session?.matrizCodigo || session?.matrizSlug;
+    if (!matrizCodigo || matrizCodigo === 'matriz-padrao') {
       return gerarDadosExemploContas();
     }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return [];
   } catch {
     return [];
   }
