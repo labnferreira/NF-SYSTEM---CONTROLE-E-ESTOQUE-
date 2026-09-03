@@ -233,27 +233,36 @@ export default function FinanceiroContasPagar() {
       return [];
     }
 
-    return contas.filter((c) => {
-      // Na aba Depósito, listamos contas com status PENDENTE ou VENCIDO (ou todas se selecionado)
-      if (abaAtiva === 'deposito' && c.status === 'PAGO') return false;
-      if (abaAtiva === 'arquivos_digitais' && c.status !== 'PAGO') return false;
+    return contas
+      .filter((c) => {
+        // Na aba Depósito, listamos contas com status PENDENTE ou VENCIDO (ou todas se selecionado)
+        if (abaAtiva === 'deposito' && c.status === 'PAGO') return false;
+        if (abaAtiva === 'arquivos_digitais' && c.status !== 'PAGO') return false;
 
-      if (filtroAno !== 'todos' && c.anoCompetencia !== filtroAno) return false;
-      if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
-      if (filtroUnidade !== 'todas' && c.unidadeNome !== filtroUnidade) return false;
-      if (filtroTipoConta !== 'todos' && c.tipoConta !== filtroTipoConta) return false;
-      if (filtroStatus !== 'todos' && c.status !== filtroStatus) return false;
+        if (filtroAno !== 'todos' && c.anoCompetencia !== filtroAno) return false;
+        if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
+        if (filtroUnidade !== 'todas' && c.unidadeNome !== filtroUnidade) return false;
+        if (filtroTipoConta !== 'todos' && c.tipoConta !== filtroTipoConta) return false;
+        if (filtroStatus !== 'todos' && c.status !== filtroStatus) return false;
 
-      if (termoBusca.trim()) {
-        const t = termoBusca.toLowerCase();
-        const matchUnidade = c.unidadeNome.toLowerCase().includes(t);
-        const matchTipo = c.tipoConta.toLowerCase().includes(t);
-        const matchArquivo = c.arquivoConta.nome.toLowerCase().includes(t);
-        if (!matchUnidade && !matchTipo && !matchArquivo) return false;
-      }
+        if (termoBusca.trim()) {
+          const t = termoBusca.toLowerCase();
+          const matchUnidade = c.unidadeNome.toLowerCase().includes(t);
+          const matchTipo = c.tipoConta.toLowerCase().includes(t);
+          const matchArquivo = c.arquivoConta.nome.toLowerCase().includes(t);
+          if (!matchUnidade && !matchTipo && !matchArquivo) return false;
+        }
 
-      return true;
-    });
+        return true;
+      })
+      .sort((a, b) => {
+        // Organização rigorosa da menor data para a maior data
+        const dataA = (abaAtiva === 'arquivos_digitais' && a.dataPagamento) ? a.dataPagamento : a.dataVencimento;
+        const dataB = (abaAtiva === 'arquivos_digitais' && b.dataPagamento) ? b.dataPagamento : b.dataVencimento;
+        const comp = dataA.localeCompare(dataB);
+        if (comp !== 0) return comp;
+        return a.valor - b.valor;
+      });
   }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca, temFiltroAtivo]);
 
   // KPIs

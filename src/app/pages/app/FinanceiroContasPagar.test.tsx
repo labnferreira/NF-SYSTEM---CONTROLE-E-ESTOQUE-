@@ -313,4 +313,39 @@ describe('FinanceiroContasPagar', () => {
     // O modal de carregamento deve abrir exibindo o título
     expect(await screen.findByText(/Carregando Contas a Pagar/i)).toBeInTheDocument();
   });
+
+  it('organiza as contas da menor data de vencimento para a maior data', async () => {
+    const c1 = {
+      ...contaMock,
+      id: 'cp-1',
+      dataVencimento: `${anoCompetencia}-${mesCompetencia}-25`,
+      valor: 200,
+    };
+    const c2 = {
+      ...contaMock,
+      id: 'cp-2',
+      dataVencimento: `${anoCompetencia}-${mesCompetencia}-05`,
+      valor: 100,
+    };
+    const c3 = {
+      ...contaMock,
+      id: 'cp-3',
+      dataVencimento: `${anoCompetencia}-${mesCompetencia}-12`,
+      valor: 150,
+    };
+    vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([c1, c2, c3]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // As datas exibidas devem estar em ordem cronológica crescente: 05, 12, 25
+    const datas = await screen.findAllByText(new RegExp(`\\d{2}\\/${mesCompetencia}\\/${anoCompetencia}`));
+    expect(datas.length).toBe(3);
+    expect(datas[0].textContent).toContain(`05/${mesCompetencia}/${anoCompetencia}`);
+    expect(datas[1].textContent).toContain(`12/${mesCompetencia}/${anoCompetencia}`);
+    expect(datas[2].textContent).toContain(`25/${mesCompetencia}/${anoCompetencia}`);
+  });
 });
