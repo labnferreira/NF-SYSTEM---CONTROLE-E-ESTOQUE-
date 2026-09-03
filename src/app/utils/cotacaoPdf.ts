@@ -157,7 +157,8 @@ export const gerarPdfCotacaoSubgrupo = (
         pdf.setFont('helvetica', 'normal');
         pdf.setTextColor(...textoAzul);
         pdf.text(numero, numColX, linhaY + rowH * 0.65);
-        const descricao       = String(item.nome || '').trim() || 'Descrição do serviço ou item.';
+        const qtdPrefixo      = item.quantidadeSolicitada ? `${item.quantidadeSolicitada} ${item.unidade || 'UN'} - ` : '';
+        const descricao       = `${qtdPrefixo}${String(item.nome || '').trim() || 'Descrição do serviço ou item.'}`;
         const maxDescChars    = Math.floor((cardW - innerPad * 2 - numColW - 8) / 2.1);
         const descricaoCortada = descricao.length > maxDescChars ? `${descricao.slice(0, maxDescChars)}...` : descricao;
         pdf.text(descricaoCortada, descColX, linhaY + rowH * 0.65);

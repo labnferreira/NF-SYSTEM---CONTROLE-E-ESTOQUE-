@@ -87,10 +87,13 @@ export default function CotacaoConfiguracoes() {
 
   const linhasPreview = useMemo(() => {
     const grupos = subgrupoPreview?.grupos || [];
-    const linhas = grupos.slice(0, COTACAO_PDF_ITENS_POR_PAGINA).map((grupo, index) => ({
-      numero: String(index + 1).padStart(2, '0'),
-      descricao: String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.',
-    }));
+    const linhas = grupos.slice(0, COTACAO_PDF_ITENS_POR_PAGINA).map((grupo, index) => {
+      const qtdPrefixo = grupo.quantidadeSolicitada ? `${grupo.quantidadeSolicitada} ${grupo.unidade || 'UN'} - ` : '';
+      return {
+        numero: String(index + 1).padStart(2, '0'),
+        descricao: `${qtdPrefixo}${String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.'}`,
+      };
+    });
 
     return linhas;
   }, [subgrupoPreview]);
@@ -102,10 +105,13 @@ export default function CotacaoConfiguracoes() {
     const paginas: typeof linhasPreview[] = [];
     for (let i = 0; i < grupos.length; i += COTACAO_PDF_ITENS_POR_PAGINA) {
       const slice = grupos.slice(i, i + COTACAO_PDF_ITENS_POR_PAGINA);
-      const linhasPagina = slice.map((grupo, index) => ({
-        numero: String(i + index + 1).padStart(2, '0'),
-        descricao: String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.',
-      }));
+      const linhasPagina = slice.map((grupo, index) => {
+        const qtdPrefixo = grupo.quantidadeSolicitada ? `${grupo.quantidadeSolicitada} ${grupo.unidade || 'UN'} - ` : '';
+        return {
+          numero: String(i + index + 1).padStart(2, '0'),
+          descricao: `${qtdPrefixo}${String(grupo.nome || 'Descrição do serviço ou item.').trim() || 'Descrição do serviço ou item.'}`,
+        };
+      });
 
       paginas.push(linhasPagina);
     }

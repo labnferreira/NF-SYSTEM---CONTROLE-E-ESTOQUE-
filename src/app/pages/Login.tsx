@@ -6,6 +6,7 @@ import { setSession } from '../utils/session';
 import { loginUsuarioRegistrado } from '../utils/usuarioCadastro';
 import { solicitarLinkResetSenhaAcesso } from '../utils/adminMatrizesApi';
 import { normalizarEmail, validarEmail } from '../utils/usuarioCadastro';
+import { isUnidadeAtiva } from '../utils/unidadesApi';
 
 const DEMO_MATRIZ_SESSION = {
   matrizId: 'demo-matriz',
@@ -82,6 +83,11 @@ export default function Login() {
                   : user.role === 'recepcao'
                     ? 'recepcao'
                     : 'gestor';
+
+        if (role === 'unidade' && user.unidadeSlug && !isUnidadeAtiva(user.unidadeSlug)) {
+          setError('O acesso desta unidade foi temporariamente desativado pela matriz. Contate a administração.');
+          return;
+        }
 
         setSession({
           role,

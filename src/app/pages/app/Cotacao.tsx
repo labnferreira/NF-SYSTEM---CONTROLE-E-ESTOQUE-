@@ -71,6 +71,8 @@ export default function Cotacao() {
   const [gruposSelecionadosIds, setGruposSelecionadosIds] = useState<string[]>([]);
   const [termoPesquisa, setTermoPesquisa] = useState('');
   const [filtroCategoria, setFiltroCategoria] = useState<string>('Todas');
+  const [modalQuantidadesAberto, setModalQuantidadesAberto] = useState(false);
+  const [quantidadesPorGrupoId, setQuantidadesPorGrupoId] = useState<Record<string, number>>({});
   const [modalNovaCotacaoAberto, setModalNovaCotacaoAberto] = useState(false);
   const [nomeNovaCotacao, setNomeNovaCotacao] = useState('');
   const [erroNovaCotacao, setErroNovaCotacao] = useState<string | null>(null);
@@ -264,8 +266,24 @@ export default function Cotacao() {
     document.getElementById('cotacao-alertas')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const abrirModalNovaCotacao = () => {
+  const abrirModalQuantidades = () => {
     if (gruposSelecionados.length === 0) return;
+    // Inicializa quantidades para itens selecionados caso ainda não tenham sido definidos
+    setQuantidadesPorGrupoId((prev) => {
+      const novo: Record<string, number> = { ...prev };
+      for (const g of gruposSelecionados) {
+        if (novo[g.id] === undefined) {
+          const falta = Math.max(0, g.estoqueMinimo - g.totalAtual);
+          novo[g.id] = g.quantidadeSolicitada ?? (falta > 0 ? falta : 1);
+        }
+      }
+      return novo;
+    });
+    setModalQuantidadesAberto(true);
+  };
+
+  const avancarParaNomeCotacao = () => {
+    setModalQuantidadesAberto(false);
     setErroNovaCotacao(null);
     setNomeNovaCotacao('');
     setModalNovaCotacaoAberto(true);
@@ -280,14 +298,19 @@ export default function Cotacao() {
       return;
     }
 
+    const gruposComQuantidade = gruposSelecionados.map((g) => ({
+      ...g,
+      quantidadeSolicitada: quantidadesPorGrupoId[g.id] !== undefined ? Number(quantidadesPorGrupoId[g.id]) : (g.quantidadeSolicitada ?? 1),
+    }));
+
     const subgrupoDireto: CotacaoSubgrupo = {
       id: criarCotacaoSelecaoDiretaId(),
       nome: nomeCotacao,
-      grupos: gruposSelecionados,
+      grupos: gruposComQuantidade,
     };
 
     sessionStorage.setItem(COTACAO_SUBGRUPOS_STORAGE_KEY, JSON.stringify([subgrupoDireto]));
-    sessionStorage.setItem(COTACAO_GRUPOS_STORAGE_KEY, JSON.stringify(gruposSelecionados));
+    sessionStorage.setItem(COTACAO_GRUPOS_STORAGE_KEY, JSON.stringify(gruposComQuantidade));
     setModalNovaCotacaoAberto(false);
     navigate('/cotacao/pdfs', {
       state: {
@@ -384,7 +407,7 @@ export default function Cotacao() {
               </p>
               <button
                 type="button"
-                onClick={abrirModalNovaCotacao}
+                onClick={abrirModalQuantidades}
                 disabled={gruposSelecionados.length === 0}
                 className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition disabled:cursor-not-allowed disabled:bg-[#B9C4D6]"
               >
@@ -663,7 +686,7 @@ export default function Cotacao() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={abrirModalNovaCotacao}
+                  onClick={abrirModalQuantidades}
                   className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition"
                 >
                   Cadastrar nova cotação
@@ -681,6 +704,125 @@ export default function Cotacao() {
         ) : null}
       </div>
 
+      {/* MODAL 1: DEFINIR QUANTIDADES DE CADA ITEM ANTES DA COTAÇÃO */}
+      <Dialog open={modalQuantidadesAberto} onOpenChange={setModalQuantidadesAberto}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="p-6 pb-4 border-b border-[#E5E8F0]">
+            <DialogTitle className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-[#2952F3] text-xs font-bold">
+                1/2
+              </span>
+              Definir quantidade dos itens
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-gray-500">
+              Ajuste a quantidade solicitada de cada item selecionado antes de avançar para a pré-visualização.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-6 space-y-3">
+            <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3 text-xs text-blue-800 flex items-center justify-between">
+              <span>{gruposSelecionados.length} item(ns) selecionado(s) para esta cotação.</span>
+              <span className="font-semibold text-blue-900">
+                Total de unidades: {Object.values(quantidadesPorGrupoId).reduce((a, b) => a + (Number(b) || 0), 0)}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {gruposSelecionados.map((grupo, idx) => {
+                const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
+                return (
+                  <div
+                    key={grupo.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
+                          {idx + 1}
+                        </span>
+                        <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
+                        {grupo.categoria && (
+                          <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
+                            {grupo.categoria}
+                          </span>
+                        )}
+                        <span>Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade}</strong></span>
+                        <span>•</span>
+                        <span>Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade}</strong></span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <label className="text-xs font-semibold text-gray-600">Qtd:</label>
+                      <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuantidadesPorGrupoId((prev) => ({
+                              ...prev,
+                              [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
+                            }))
+                          }
+                          className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          value={qtdAtual}
+                          onChange={(e) => {
+                            const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                            setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
+                          }}
+                          className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuantidadesPorGrupoId((prev) => ({
+                              ...prev,
+                              [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
+                            }))
+                          }
+                          className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <DialogFooter className="p-4 sm:p-6 border-t border-[#E5E8F0] bg-gray-50 flex flex-row items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setModalQuantidadesAberto(false)}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
+            >
+              Voltar
+            </button>
+            <button
+              type="button"
+              onClick={avancarParaNomeCotacao}
+              className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm"
+            >
+              <span>Avançar para cotação</span>
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+              </svg>
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2: CADASTRAR NOVA COTAÇÃO (NOME DA COTAÇÃO) */}
       <Dialog open={modalNovaCotacaoAberto} onOpenChange={setModalNovaCotacaoAberto}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

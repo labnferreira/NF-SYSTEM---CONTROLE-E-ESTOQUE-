@@ -1,0 +1,1289 @@
+import { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router';
+import {
+  ArrowLeft,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  Landmark,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  TrendingUp,
+  AlertCircle,
+  X,
+  Edit2,
+  Trash2,
+  DollarSign,
+  ChevronDown,
+  ArrowUpDown,
+  CreditCard,
+  Building,
+} from 'lucide-react';
+import {
+  FaturamentoPrefeituraItem,
+  listarFaturamentosPrefeituras,
+  criarFaturamentoPrefeitura,
+  atualizarFaturamentoPrefeitura,
+  excluirFaturamentoPrefeitura,
+  obterPrefeiturasCadastradas,
+  adicionarPrefeitura,
+} from '../../utils/prefeiturasFaturamentoApi';
+import { formatarErro } from '../../utils/formatarErro';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
+
+const formatMoney = (val: number | undefined | null) => {
+  const num = Number(val) || 0;
+  return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+};
+
+const formatDate = (val: string | undefined | null) => {
+  if (!val) return '-';
+  const clean = val.split('T')[0];
+  const parts = clean.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return val;
+};
+
+const FORMAS_PAGAMENTO_PADRAO = ['TRANSFERÊNCIA', 'PIX', 'DINHEIRO', 'BOLETO', 'CHEQUE'];
+const FONTES_FINANCEIRAS_PADRAO = ['SICREDI', 'INTER', 'SANTANDER', 'BRADESCO', 'BANCO DO BRASIL', 'CAIXA'];
+
+export default function FinanceiroFaturamentoPrefeituras() {
+  const [faturamentos, setFaturamentos] = useState<FaturamentoPrefeituraItem[]>([]);
+  const [prefeiturasList, setPrefeiturasList] = useState<string[]>([]);
+  const [carregando, setCarregando] = useState<boolean>(true);
+  const [salvando, setSalvando] = useState<boolean>(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  // Filtros em tempo real
+  const [termoBusca, setTermoBusca] = useState<string>('');
+  const [filtroPrefeitura, setFiltroPrefeitura] = useState<string>('todas');
+  const [filtroStatus, setFiltroStatus] = useState<string>('todos');
+  const [filtroAno, setFiltroAno] = useState<string>('todos');
+  const [filtroMes, setFiltroMes] = useState<string>('todos');
+  const [filtroFonte, setFiltroFonte] = useState<string>('todas');
+
+  // Verifica se o usuário selecionou qualquer filtro ou busca
+  const temFiltroAtivo = useMemo(() => {
+    return (
+      Boolean(termoBusca.trim()) ||
+      filtroPrefeitura !== 'todas' ||
+      filtroStatus !== 'todos' ||
+      filtroAno !== 'todos' ||
+      filtroFonte !== 'todas'
+    );
+  }, [termoBusca, filtroPrefeitura, filtroStatus, filtroAno, filtroFonte]);
+
+  const [ordenacao, setOrdenacao] = useState<{ campo: string; dir: 'asc' | 'desc' }>({
+    campo: 'dataEmissao',
+    dir: 'desc',
+  });
+
+  // Modal de Lançamento / Edição
+  const [modalItemAberto, setModalItemAberto] = useState<boolean>(false);
+  const [itemEditando, setItemEditando] = useState<FaturamentoPrefeituraItem | null>(null);
+  const [formItem, setFormItem] = useState<{
+    prefeitura: string;
+    periodoInicial: string;
+    periodoFinal: string;
+    numeroNotaFiscal: string;
+    dataEmissao: string;
+    valorFaturamento: string;
+    acrescimosOuParcelas: string;
+    valorTotal: string;
+    valorPago: string;
+    valorPendente: string;
+    vencimento: string;
+    dataPagamento: string;
+    status: string;
+    formaPagamento: string;
+    fonteFinanceira: string;
+    observacoes: string;
+  }>({
+    prefeitura: '',
+    periodoInicial: '',
+    periodoFinal: '',
+    numeroNotaFiscal: '',
+    dataEmissao: '',
+    valorFaturamento: '',
+    acrescimosOuParcelas: '0',
+    valorTotal: '',
+    valorPago: '',
+    valorPendente: '',
+    vencimento: '',
+    dataPagamento: '',
+    status: 'PENDENTE',
+    formaPagamento: 'TRANSFERÊNCIA',
+    fonteFinanceira: 'SICREDI',
+    observacoes: '',
+  });
+
+  // Modal de Cadastro de Prefeitura
+  const [modalCadastrarPrefeitura, setModalCadastrarPrefeitura] = useState<boolean>(false);
+  const [novoNomePrefeitura, setNovoNomePrefeitura] = useState<string>('');
+
+  // Modal de Confirmação de Exclusão
+  const [itemParaExcluir, setItemParaExcluir] = useState<FaturamentoPrefeituraItem | null>(null);
+
+  const carregarDados = async () => {
+    setCarregando(true);
+    try {
+      const [itens, prefs] = await Promise.all([
+        listarFaturamentosPrefeituras(),
+        Promise.resolve(obterPrefeiturasCadastradas()),
+      ]);
+      setFaturamentos(itens);
+      setPrefeiturasList(prefs);
+    } catch (e) {
+      setErro(formatarErro(e));
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    carregarDados();
+  }, []);
+
+  // Lista de anos disponíveis para filtro
+  const anosDisponiveis = useMemo(() => {
+    const setAnos = new Set<string>();
+    faturamentos.forEach((item) => {
+      if (item.dataEmissao) {
+        const ano = item.dataEmissao.split('-')[0];
+        if (ano && ano.length === 4) setAnos.add(ano);
+      }
+      if (item.periodoInicial) {
+        const ano = item.periodoInicial.split('-')[0];
+        if (ano && ano.length === 4) setAnos.add(ano);
+      }
+    });
+    return Array.from(setAnos).sort((a, b) => b.localeCompare(a));
+  }, [faturamentos]);
+
+  // Itens filtrados e ordenados em tempo real
+  const itensFiltrados = useMemo(() => {
+    return faturamentos
+      .filter((item) => {
+        // Busca textual
+        if (termoBusca.trim()) {
+          const t = termoBusca.toLowerCase();
+          const matchPref = item.prefeitura.toLowerCase().includes(t);
+          const matchNF = item.numeroNotaFiscal.toLowerCase().includes(t);
+          const matchFonte = (item.fonteFinanceira || '').toLowerCase().includes(t);
+          const matchForma = (item.formaPagamento || '').toLowerCase().includes(t);
+          if (!matchPref && !matchNF && !matchFonte && !matchForma) return false;
+        }
+
+        // Filtro Prefeitura
+        if (filtroPrefeitura !== 'todas' && item.prefeitura !== filtroPrefeitura) {
+          return false;
+        }
+
+        // Filtro Status
+        if (filtroStatus !== 'todos') {
+          const st = (item.status || '').toUpperCase();
+          if (filtroStatus === 'PAGO' && st !== 'PAGO') return false;
+          if (filtroStatus === 'PENDENTE' && st !== 'PENDENTE') return false;
+          if (filtroStatus === 'VENCIDO' && st !== 'VENCIDO') return false;
+        }
+
+        // Filtro Ano
+        if (filtroAno !== 'todos') {
+          const anoRef = (item.dataEmissao || item.periodoInicial || '').split('-')[0];
+          if (anoRef !== filtroAno) return false;
+        }
+
+        // Filtro Mês
+        if (filtroMes !== 'todos') {
+          const mesRef = (item.dataEmissao || item.periodoInicial || '').split('-')[1];
+          if (mesRef !== filtroMes) return false;
+        }
+
+        // Filtro Fonte
+        if (filtroFonte !== 'todas' && (item.fonteFinanceira || '').toUpperCase() !== filtroFonte.toUpperCase()) {
+          return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        const { campo, dir } = ordenacao;
+        let vA: any = (a as any)[campo] || '';
+        let vB: any = (b as any)[campo] || '';
+
+        if (campo === 'valorTotal' || campo === 'valorPago' || campo === 'valorPendente' || campo === 'valorFaturamento') {
+          vA = Number(vA) || 0;
+          vB = Number(vB) || 0;
+        }
+
+        if (vA < vB) return dir === 'asc' ? -1 : 1;
+        if (vA > vB) return dir === 'asc' ? 1 : -1;
+        return 0;
+      });
+  }, [faturamentos, termoBusca, filtroPrefeitura, filtroStatus, filtroAno, filtroMes, filtroFonte, ordenacao]);
+
+  // Cálculos do Somatório Geral (Totais Esquemáticos da Planilha)
+  const somatorioGeral = useMemo(() => {
+    const hojeStr = new Date().toISOString().split('T')[0];
+
+    const totalFaturamento = itensFiltrados.reduce((acc, item) => acc + (Number(item.valorTotal) || Number(item.valorFaturamento) || 0), 0);
+    const totalPago = itensFiltrados.reduce((acc, item) => acc + (Number(item.valorPago) || 0), 0);
+    const totalPendente = itensFiltrados.reduce((acc, item) => acc + (Number(item.valorPendente) || 0), 0);
+
+    // Débitos vencidos: pendentes onde vencimento < hoje ou status === 'VENCIDO'
+    const totalDebitosVencidos = itensFiltrados
+      .filter((item) => {
+        const pendente = Number(item.valorPendente) || 0;
+        if (pendente <= 0) return false;
+        const st = (item.status || '').toUpperCase();
+        if (st === 'VENCIDO') return true;
+        if (item.vencimento && item.vencimento < hojeStr) return true;
+        return false;
+      })
+      .reduce((acc, item) => acc + (Number(item.valorPendente) || 0), 0);
+
+    // Valores a vencer: pendentes no prazo
+    const totalAVencer = Math.max(0, totalPendente - totalDebitosVencidos);
+
+    const qtdNotas = itensFiltrados.length;
+    const qtdPagas = itensFiltrados.filter((x) => (x.status || '').toUpperCase() === 'PAGO' || (x.valorPago > 0 && x.valorPendente === 0)).length;
+    const qtdPendentes = itensFiltrados.filter((x) => Number(x.valorPendente) > 0).length;
+
+    return {
+      totalFaturamento,
+      totalPago,
+      totalPendente,
+      totalDebitosVencidos,
+      totalAVencer,
+      qtdNotas,
+      qtdPagas,
+      qtdPendentes,
+      taxaLiquidacao: totalFaturamento > 0 ? (totalPago / totalFaturamento) * 100 : 0,
+    };
+  }, [itensFiltrados]);
+
+  // Abre modal para novo lançamento
+  const handleNovoLancamento = () => {
+    setItemEditando(null);
+    const hojeStr = new Date().toISOString().split('T')[0];
+    setFormItem({
+      prefeitura: prefeiturasList[0] || 'PM Patos',
+      periodoInicial: hojeStr,
+      periodoFinal: hojeStr,
+      numeroNotaFiscal: '',
+      dataEmissao: hojeStr,
+      valorFaturamento: '',
+      acrescimosOuParcelas: '0',
+      valorTotal: '',
+      valorPago: '',
+      valorPendente: '',
+      vencimento: '',
+      dataPagamento: '',
+      status: 'PENDENTE',
+      formaPagamento: 'TRANSFERÊNCIA',
+      fonteFinanceira: 'SICREDI',
+      observacoes: '',
+    });
+    setModalItemAberto(true);
+  };
+
+  // Abre modal para editar lançamento
+  const handleEditarLancamento = (item: FaturamentoPrefeituraItem) => {
+    setItemEditando(item);
+    setFormItem({
+      prefeitura: item.prefeitura,
+      periodoInicial: item.periodoInicial || '',
+      periodoFinal: item.periodoFinal || '',
+      numeroNotaFiscal: item.numeroNotaFiscal || '',
+      dataEmissao: item.dataEmissao || '',
+      valorFaturamento: item.valorFaturamento ? String(item.valorFaturamento) : '',
+      acrescimosOuParcelas: item.acrescimosOuParcelas ? String(item.acrescimosOuParcelas) : '0',
+      valorTotal: item.valorTotal ? String(item.valorTotal) : '',
+      valorPago: item.valorPago ? String(item.valorPago) : '',
+      valorPendente: item.valorPendente ? String(item.valorPendente) : '',
+      vencimento: item.vencimento || '',
+      dataPagamento: item.dataPagamento || '',
+      status: item.status || 'PENDENTE',
+      formaPagamento: item.formaPagamento || 'TRANSFERÊNCIA',
+      fonteFinanceira: item.fonteFinanceira || 'SICREDI',
+      observacoes: item.observacoes || '',
+    });
+    setModalItemAberto(true);
+  };
+
+  // Salvar lançamento (criar ou editar)
+  const handleSalvarItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formItem.prefeitura.trim()) {
+      setErro('Selecione ou informe a prefeitura.');
+      return;
+    }
+
+    const valFat = Number(formItem.valorFaturamento.replace(',', '.')) || 0;
+    const acresc = Number(formItem.acrescimosOuParcelas.replace(',', '.')) || 0;
+    const valTotal = Math.round((valFat + acresc) * 100) / 100;
+    const valPago = Number(formItem.valorPago.replace(',', '.')) || 0;
+    const valPendente = Math.max(0, Math.round((valTotal - valPago) * 100) / 100);
+
+    let status = formItem.status;
+    if (valPago >= valTotal && valTotal > 0) {
+      status = 'PAGO';
+    } else if (formItem.vencimento) {
+      const hoje = new Date().toISOString().split('T')[0];
+      if (formItem.vencimento < hoje && valPendente > 0) {
+        status = 'VENCIDO';
+      }
+    }
+
+    try {
+      setSalvando(true);
+      setErro(null);
+      if (itemEditando) {
+        await atualizarFaturamentoPrefeitura(itemEditando.id, {
+          prefeitura: formItem.prefeitura.trim(),
+          periodoInicial: formItem.periodoInicial,
+          periodoFinal: formItem.periodoFinal,
+          numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
+          dataEmissao: formItem.dataEmissao,
+          valorFaturamento: valFat,
+          acrescimosOuParcelas: acresc,
+          valorTotal: valTotal,
+          valorPago: valPago,
+          valorPendente: valPendente,
+          vencimento: formItem.vencimento,
+          dataPagamento: formItem.dataPagamento,
+          status,
+          formaPagamento: formItem.formaPagamento.trim(),
+          fonteFinanceira: formItem.fonteFinanceira.trim(),
+          observacoes: formItem.observacoes.trim(),
+        });
+        setFeedback('Faturamento da prefeitura atualizado com sucesso.');
+      } else {
+        await criarFaturamentoPrefeitura({
+          prefeitura: formItem.prefeitura.trim(),
+          periodoInicial: formItem.periodoInicial,
+          periodoFinal: formItem.periodoFinal,
+          numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
+          dataEmissao: formItem.dataEmissao,
+          valorFaturamento: valFat,
+          acrescimosOuParcelas: acresc,
+          valorTotal: valTotal,
+          valorPago: valPago,
+          valorPendente: valPendente,
+          vencimento: formItem.vencimento,
+          dataPagamento: formItem.dataPagamento,
+          status,
+          formaPagamento: formItem.formaPagamento.trim(),
+          fonteFinanceira: formItem.fonteFinanceira.trim(),
+          observacoes: formItem.observacoes.trim(),
+        });
+        setFeedback('Novo faturamento de prefeitura cadastrado com sucesso.');
+      }
+      setModalItemAberto(false);
+      await carregarDados();
+    } catch (err) {
+      setErro(formatarErro(err));
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  // Excluir lançamento
+  const handleConfirmarExclusao = async () => {
+    if (!itemParaExcluir) return;
+    try {
+      setSalvando(true);
+      await excluirFaturamentoPrefeitura(itemParaExcluir.id);
+      setFeedback('Lançamento excluído com sucesso.');
+      setItemParaExcluir(null);
+      await carregarDados();
+    } catch (err) {
+      setErro(formatarErro(err));
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  // Cadastrar nova prefeitura
+  const handleSalvarNovaPrefeitura = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nome = novoNomePrefeitura.trim();
+    if (!nome) return;
+    const listaAtualizada = adicionarPrefeitura(nome);
+    setPrefeiturasList(listaAtualizada);
+    setFormItem((prev) => ({ ...prev, prefeitura: nome }));
+    setNovoNomePrefeitura('');
+    setModalCadastrarPrefeitura(false);
+    setFeedback(`Prefeitura "${nome}" adicionada à lista.`);
+  };
+
+  // Exportar para CSV/Excel simples
+  const handleExportarCsv = () => {
+    const headers = [
+      'Prefeitura',
+      'Periodo Inicial',
+      'Periodo Final',
+      'Numero NF',
+      'Data Emissao',
+      'Valor Faturamento',
+      'Acrescimos/Parcelas',
+      'Valor Total',
+      'Valores Pagos',
+      'Valores Pendentes',
+      'Vencimento',
+      'Data Pagamento',
+      'Status',
+      'Forma Pagamento',
+      'Fonte Financeira',
+    ];
+
+    const rows = itensFiltrados.map((i) => [
+      `"${i.prefeitura}"`,
+      i.periodoInicial || '',
+      i.periodoFinal || '',
+      `"${i.numeroNotaFiscal || ''}"`,
+      i.dataEmissao || '',
+      i.valorFaturamento.toFixed(2),
+      i.acrescimosOuParcelas.toFixed(2),
+      i.valorTotal.toFixed(2),
+      i.valorPago.toFixed(2),
+      i.valorPendente.toFixed(2),
+      i.vencimento || '',
+      i.dataPagamento || '',
+      `"${i.status || ''}"`,
+      `"${i.formaPagamento || ''}"`,
+      `"${i.fonteFinanceira || ''}"`,
+    ]);
+
+    const csvContent = 'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `faturamento_prefeituras_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const alternarOrdenacao = (campo: string) => {
+    setOrdenacao((prev) => ({
+      campo,
+      dir: prev.campo === campo && prev.dir === 'desc' ? 'asc' : 'desc',
+    }));
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* CABEÇALHO COM BOTÃO VOLTAR E AÇÕES */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-[#E5E8F0] shadow-xs">
+        <div className="flex items-center gap-4">
+          <Link
+            to="/app/financeiro"
+            className="p-2.5 rounded-2xl bg-gray-50 border border-gray-200 text-gray-600 hover:bg-[#2952F3] hover:text-white hover:border-[#2952F3] transition shadow-xs cursor-pointer group"
+            title="Voltar ao Painel Financeiro"
+          >
+            <ArrowLeft className="w-5 h-5 transition-transform group-hover:-translate-x-0.5" />
+          </Link>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2952F3] border border-blue-200 text-[11px] font-bold uppercase tracking-wider">
+                Setor Público & Contratos
+              </span>
+              <span className="text-xs text-gray-400">•</span>
+              <span className="text-xs font-semibold text-gray-500">
+                Esquemática Oficial de Prefeituras
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1 flex items-center gap-2.5">
+              <Landmark className="w-7 h-7 text-[#2952F3]" />
+              Faturamento das Prefeituras
+            </h1>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setModalCadastrarPrefeitura(true)}
+            className="px-3.5 py-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
+          >
+            <Building className="w-4 h-4 text-blue-600" />
+            <span>Cadastrar Prefeitura</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportarCsv}
+            className="px-3.5 py-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
+            title="Exportar dados filtrados para CSV"
+          >
+            <Download className="w-4 h-4 text-emerald-600" />
+            <span className="hidden sm:inline">Exportar Planilha</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleNovoLancamento}
+            className="px-4 py-2.5 rounded-2xl bg-[#2952F3] hover:bg-[#1E40AF] text-white text-xs font-bold transition shadow-md shadow-blue-500/25 cursor-pointer flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo Lançamento</span>
+          </button>
+        </div>
+      </div>
+
+      {/* FEEDBACK & ERRO ALERTS */}
+      {feedback && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{feedback}</span>
+          </div>
+          <button type="button" onClick={() => setFeedback(null)} className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {erro && (
+        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{erro}</span>
+          </div>
+          <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* SOMATÓRIO GERAL - CARDS ESQUEMÁTICOS DE INDICADORES (SINCRONIZADO EM TEMPO REAL) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Valores Pagos */}
+        <div className="rounded-3xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 p-6 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+              Valores Pagos
+            </span>
+            <span className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-extrabold text-emerald-950 tracking-tight">
+              {formatMoney(somatorioGeral.totalPago)}
+            </h3>
+            <div className="flex items-center justify-between text-xs text-emerald-700 font-semibold mt-2">
+              <span>{somatorioGeral.qtdPagas} notas liquidadas</span>
+              <span>{somatorioGeral.taxaLiquidacao.toFixed(1)}% liquidado</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: Valores Pendentes */}
+        <div className="rounded-3xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 p-6 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+              Valores Pendentes
+            </span>
+            <span className="p-2.5 rounded-2xl bg-amber-100 text-amber-700">
+              <Clock className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-extrabold text-amber-950 tracking-tight">
+              {formatMoney(somatorioGeral.totalPendente)}
+            </h3>
+            <div className="flex items-center justify-between text-xs text-amber-800 font-semibold mt-2">
+              <span>{somatorioGeral.qtdPendentes} notas em aberto</span>
+              <span>Total a receber</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Valores a Vencer */}
+        <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-6 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+              Valores a Vencer
+            </span>
+            <span className="p-2.5 rounded-2xl bg-blue-100 text-blue-700">
+              <Calendar className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-extrabold text-blue-950 tracking-tight">
+              {formatMoney(somatorioGeral.totalAVencer)}
+            </h3>
+            <div className="flex items-center justify-between text-xs text-blue-800 font-semibold mt-2">
+              <span>Dentro do prazo</span>
+              <span>Aguardando repasse</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 4: Débitos Vencidos */}
+        <div className="rounded-3xl border border-rose-200 bg-linear-to-br from-rose-50/90 via-white to-red-50/40 p-6 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-rose-900">
+              Débitos Vencidos
+            </span>
+            <span className="p-2.5 rounded-2xl bg-rose-100 text-rose-700">
+              <AlertCircle className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-4">
+            <h3 className="text-2xl sm:text-3xl font-extrabold text-rose-950 tracking-tight">
+              {formatMoney(somatorioGeral.totalDebitosVencidos)}
+            </h3>
+            <div className="flex items-center justify-between text-xs text-rose-800 font-semibold mt-2">
+              <span>Atraso de repasse</span>
+              <span className="font-bold text-rose-700">Atenção</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* BARRA DE FILTROS DINÂMICOS E INTERATIVOS */}
+      <div className="bg-white p-5 rounded-3xl border border-[#E5E8F0] shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+          {/* Campo de Busca Rápida */}
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={termoBusca}
+              onChange={(e) => setTermoBusca(e.target.value)}
+              placeholder="Buscar por prefeitura, nº da nota fiscal, banco ou forma de pagamento..."
+              className="w-full pl-10 pr-9 py-2.5 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+            />
+            {termoBusca && (
+              <button
+                type="button"
+                onClick={() => setTermoBusca('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Seletores de Filtro */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Prefeitura */}
+            <select
+              value={filtroPrefeitura}
+              onChange={(e) => setFiltroPrefeitura(e.target.value)}
+              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+            >
+              <option value="todas">Todas as Prefeituras ({prefeiturasList.length})</option>
+              {prefeiturasList.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+
+            {/* Status */}
+            <select
+              value={filtroStatus}
+              onChange={(e) => setFiltroStatus(e.target.value)}
+              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+            >
+              <option value="todos">Todos os Status</option>
+              <option value="PAGO">Pago</option>
+              <option value="PENDENTE">Pendente</option>
+              <option value="VENCIDO">Vencido</option>
+            </select>
+
+            {/* Ano */}
+            <select
+              value={filtroAno}
+              onChange={(e) => setFiltroAno(e.target.value)}
+              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+            >
+              <option value="todos">Todos os Anos</option>
+              {anosDisponiveis.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+
+            {/* Banco / Fonte */}
+            <select
+              value={filtroFonte}
+              onChange={(e) => setFiltroFonte(e.target.value)}
+              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+            >
+              <option value="todas">Todas as Fontes</option>
+              {FONTES_FINANCEIRAS_PADRAO.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+
+            {(termoBusca || filtroPrefeitura !== 'todas' || filtroStatus !== 'todos' || filtroAno !== 'todos' || filtroFonte !== 'todas') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTermoBusca('');
+                  setFiltroPrefeitura('todas');
+                  setFiltroStatus('todos');
+                  setFiltroAno('todos');
+                  setFiltroMes('todos');
+                  setFiltroFonte('todas');
+                }}
+                className="px-3 py-2 rounded-2xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold transition cursor-pointer"
+              >
+                Limpar Filtros
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Resumo da Contagem Filtrada (exibido quando filtrado) */}
+        {temFiltroAtivo && (
+          <div className="flex items-center justify-between text-xs text-gray-500 pt-2 border-t border-gray-100">
+            <div>
+              Exibindo <span className="font-bold text-gray-900">{itensFiltrados.length}</span> de <span className="font-bold text-gray-900">{faturamentos.length}</span> lançamentos
+            </div>
+            <div className="font-semibold text-gray-700">
+              Total Faturado no Filtro: <span className="font-bold text-blue-700">{formatMoney(somatorioGeral.totalFaturamento)}</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* TABELA ESQUEMÁTICA COMPLETA DE FATURAMENTO DAS PREFEITURAS (SOMENTE APÓS FILTRO ATIVO) */}
+      {!temFiltroAtivo ? (
+        <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
+            <Filter className="w-7 h-7" />
+          </div>
+          <h3 className="text-base font-extrabold text-gray-900">
+            Selecione uma prefeitura ou filtro para visualizar a listagem
+          </h3>
+          <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+            Escolha uma prefeitura, status, período ou digite uma busca nos filtros acima para carregar automaticamente a listagem detalhada.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-sm">
+          <div className="overflow-x-auto xl:overflow-x-visible">
+            <table className="w-full text-left text-[11px] leading-tight">
+            <thead className="bg-[#F8FAFC] text-gray-700 font-bold border-b border-[#E5E8F0] select-none text-[11px]">
+              <tr>
+                <th
+                  onClick={() => alternarOrdenacao('prefeitura')}
+                  className="py-3 px-3 cursor-pointer hover:bg-gray-100 transition min-w-[130px]"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Prefeitura</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-gray-400" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('periodoInicial')}
+                  className="py-3 px-2 cursor-pointer hover:bg-gray-100 transition min-w-[135px]"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Período Ini / Fim</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-gray-400" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('numeroNotaFiscal')}
+                  className="py-3 px-2 cursor-pointer hover:bg-gray-100 transition min-w-[65px]"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Nº NF</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-gray-400" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('dataEmissao')}
+                  className="py-3 px-2 cursor-pointer hover:bg-gray-100 transition min-w-[75px]"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Emissão</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-gray-400" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('valorTotal')}
+                  className="py-3 px-2 text-right cursor-pointer hover:bg-gray-100 transition font-extrabold text-gray-900 min-w-[85px]"
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    <span>Valor Total</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-gray-400" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('valorPago')}
+                  className="py-3 px-2 text-right text-emerald-700 cursor-pointer hover:bg-gray-100 transition min-w-[85px]"
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    <span>Valores Pagos</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-emerald-600" />
+                  </div>
+                </th>
+                <th
+                  onClick={() => alternarOrdenacao('valorPendente')}
+                  className="py-3 px-2 text-right text-amber-700 cursor-pointer hover:bg-gray-100 transition min-w-[85px]"
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    <span>Pendentes</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 text-amber-600" />
+                  </div>
+                </th>
+                <th className="py-3 px-2 text-center min-w-[80px]">Vencimento</th>
+                <th className="py-3 px-2 text-center min-w-[80px]">Data Pgto</th>
+                <th className="py-3 px-2 text-center min-w-[75px]">Status</th>
+                <th className="py-3 px-2 min-w-[80px]">Forma</th>
+                <th className="py-3 px-2 min-w-[70px]">Banco</th>
+                <th className="py-3 px-2 text-center min-w-[50px]">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E5E8F0]">
+              {carregando ? (
+                <tr>
+                  <td colSpan={13} className="py-10 text-center text-gray-400">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <RefreshCw className="w-5 h-5 animate-spin text-[#2952F3]" />
+                      <span>Carregando dados das prefeituras...</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : itensFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={13} className="py-10 text-center text-gray-400">
+                    <p className="font-semibold text-gray-600">Nenhum faturamento encontrado</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">Tente ajustar os termos de busca ou filtros aplicados.</p>
+                  </td>
+                </tr>
+              ) : (
+                itensFiltrados.map((item) => {
+                  const statusUp = (item.status || '').toUpperCase();
+                  const isPago = statusUp === 'PAGO' || (item.valorPago > 0 && item.valorPendente === 0);
+                  const isVencido = statusUp === 'VENCIDO';
+
+                  return (
+                    <tr key={item.id} className="hover:bg-[#F9FBFF] transition group">
+                      {/* Prefeitura */}
+                      <td className="py-2.5 px-3 font-bold text-gray-900 truncate max-w-[150px]" title={item.prefeitura}>
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Landmark className="w-3.5 h-3.5 text-[#2952F3] shrink-0" />
+                          <span className="truncate">{item.prefeitura}</span>
+                        </div>
+                      </td>
+
+                      {/* Período Inicial / Período Final */}
+                      <td className="py-2.5 px-2 text-gray-700 whitespace-nowrap">
+                        <span>{formatDate(item.periodoInicial)}</span>
+                        <span className="text-gray-300 mx-1 font-normal">|</span>
+                        <span>{formatDate(item.periodoFinal)}</span>
+                      </td>
+
+                      {/* NF & Emissão */}
+                      <td className="py-2.5 px-2 font-semibold text-gray-900 whitespace-nowrap">{item.numeroNotaFiscal || '-'}</td>
+                      <td className="py-2.5 px-2 text-gray-600 whitespace-nowrap">{formatDate(item.dataEmissao)}</td>
+
+                      {/* Valores */}
+                      <td className="py-2.5 px-2 text-right font-bold text-gray-900 whitespace-nowrap">{formatMoney(item.valorTotal)}</td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-emerald-700 bg-emerald-50/20 whitespace-nowrap">
+                        {item.valorPago ? formatMoney(item.valorPago) : '-'}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-amber-800 bg-amber-50/20 whitespace-nowrap">
+                        {item.valorPendente ? formatMoney(item.valorPendente) : '-'}
+                      </td>
+
+                      {/* Datas & Status */}
+                      <td className="py-2.5 px-2 text-center text-gray-600 whitespace-nowrap">{formatDate(item.vencimento)}</td>
+                      <td className="py-2.5 px-2 text-center text-emerald-800 whitespace-nowrap">{formatDate(item.dataPagamento)}</td>
+
+                      {/* Status Badge */}
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wide uppercase ${
+                            isPago
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isVencido
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {isPago ? 'PAGO' : isVencido ? 'VENCIDO' : 'PENDENTE'}
+                        </span>
+                      </td>
+
+                      {/* Forma & Fonte */}
+                      <td className="py-2.5 px-2 text-gray-600 truncate max-w-[90px]" title={item.formaPagamento}>{item.formaPagamento || '-'}</td>
+                      <td className="py-2.5 px-2 text-gray-700 font-bold truncate max-w-[80px]" title={item.fonteFinanceira}>{item.fonteFinanceira || '-'}</td>
+
+                      {/* Ações */}
+                      <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditarLancamento(item)}
+                            className="p-1 rounded-md text-gray-500 hover:text-[#2952F3] hover:bg-blue-50 transition cursor-pointer"
+                            title="Editar lançamento"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setItemParaExcluir(item)}
+                            className="p-1 rounded-md text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            title="Excluir lançamento"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+            {itensFiltrados.length > 0 && (
+              <tfoot>
+                <tr className="bg-gray-100/95 font-extrabold text-[11px] text-gray-900 border-t-2 border-gray-300">
+                  <td className="py-3 px-3 uppercase tracking-wider">TOTAL DO FILTRO</td>
+                  <td colSpan={3} className="py-3 px-2 text-gray-500">
+                    {itensFiltrados.length} registros contabilizados
+                  </td>
+                  <td className="py-3 px-2 text-right text-gray-900 font-extrabold whitespace-nowrap">
+                    {formatMoney(somatorioGeral.totalFaturamento)}
+                  </td>
+                  <td className="py-3 px-2 text-right text-emerald-800 whitespace-nowrap">
+                    {formatMoney(somatorioGeral.totalPago)}
+                  </td>
+                  <td className="py-3 px-2 text-right text-amber-900 whitespace-nowrap">
+                    {formatMoney(somatorioGeral.totalPendente)}
+                  </td>
+                  <td colSpan={6} className="py-3 px-2"></td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </div>
+      )}
+
+      {/* MODAL DE CRIAÇÃO / EDIÇÃO DE FATURAMENTO */}
+      <Dialog open={modalItemAberto} onOpenChange={setModalItemAberto}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <Landmark className="w-5 h-5 text-[#2952F3]" />
+              {itemEditando ? 'Editar Faturamento de Prefeitura' : 'Novo Faturamento de Prefeitura'}
+            </DialogTitle>
+            <DialogDescription>
+              Preencha os dados do faturamento conforme a nota fiscal, valores e status de pagamento.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarItem} className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Prefeitura */}
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-gray-700 mb-1">Prefeitura / Órgão Público *</label>
+                <div className="flex gap-2">
+                  <select
+                    value={formItem.prefeitura}
+                    onChange={(e) => setFormItem((prev) => ({ ...prev, prefeitura: e.target.value }))}
+                    className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                    required
+                  >
+                    <option value="">Selecione a prefeitura</option>
+                    {prefeiturasList.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setModalCadastrarPrefeitura(true)}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-blue-600 transition"
+                  >
+                    + Nova
+                  </button>
+                </div>
+              </div>
+
+              {/* Período Inicial */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Período Inicial</label>
+                <input
+                  type="date"
+                  value={formItem.periodoInicial}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, periodoInicial: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Período Final */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Período Final</label>
+                <input
+                  type="date"
+                  value={formItem.periodoFinal}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, periodoFinal: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Número NF */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Nº Nota Fiscal</label>
+                <input
+                  type="text"
+                  value={formItem.numeroNotaFiscal}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, numeroNotaFiscal: e.target.value }))}
+                  placeholder="Ex.: 1066"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Data Emissão */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Emissão da NF</label>
+                <input
+                  type="date"
+                  value={formItem.dataEmissao}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, dataEmissao: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Valor do Faturamento */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Valor do Faturamento (R$) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formItem.valorFaturamento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, valorFaturamento: e.target.value }))}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              {/* Acréscimos ou Parcelas */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Acréscimos ou Parcelas (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formItem.acrescimosOuParcelas}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, acrescimosOuParcelas: e.target.value }))}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Valores Pagos */}
+              <div>
+                <label className="block text-xs font-bold text-emerald-800 mb-1">Valores Pagos (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formItem.valorPago}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, valorPago: e.target.value }))}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs font-bold text-emerald-900 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {/* Vencimento */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento</label>
+                <input
+                  type="date"
+                  value={formItem.vencimento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, vencimento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Data Pagamento */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Pagamento</label>
+                <input
+                  type="date"
+                  value={formItem.dataPagamento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, dataPagamento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Status */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Status de Pagamento</label>
+                <select
+                  value={formItem.status}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, status: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="PENDENTE">PENDENTE</option>
+                  <option value="PAGO">PAGO</option>
+                  <option value="VENCIDO">VENCIDO</option>
+                </select>
+              </div>
+
+              {/* Forma de Pagamento */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Forma de Pagamento</label>
+                <select
+                  value={formItem.formaPagamento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, formaPagamento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  {FORMAS_PAGAMENTO_PADRAO.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Fonte Financeira */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Fonte Financeira (Banco)</label>
+                <select
+                  value={formItem.fonteFinanceira}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, fonteFinanceira: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  {FONTES_FINANCEIRAS_PADRAO.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <DialogFooter className="pt-4 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setModalItemAberto(false)}
+                className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={salvando}
+                className="px-5 py-2.5 rounded-xl bg-[#2952F3] hover:bg-[#1E40AF] text-white text-xs font-bold transition shadow-md shadow-blue-500/25 cursor-pointer disabled:opacity-50"
+              >
+                {salvando ? 'Salvando...' : itemEditando ? 'Salvar Alterações' : 'Cadastrar Faturamento'}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE CADASTRO DE NOVA PREFEITURA */}
+      <Dialog open={modalCadastrarPrefeitura} onOpenChange={setModalCadastrarPrefeitura}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <Building className="w-5 h-5 text-[#2952F3]" />
+              Cadastrar Nova Prefeitura
+            </DialogTitle>
+            <DialogDescription>
+              Informe o nome do órgão municipal para adicioná-lo à listagem de prefeituras atendidas.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarNovaPrefeitura} className="space-y-4 py-2">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Nome da Prefeitura (Ex.: PM Patos) *</label>
+              <input
+                type="text"
+                value={novoNomePrefeitura}
+                onChange={(e) => setNovoNomePrefeitura(e.target.value)}
+                placeholder="Ex.: PM Patos"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                required
+                autoFocus
+              />
+            </div>
+
+            <DialogFooter className="pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setModalCadastrarPrefeitura(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#2952F3] hover:bg-[#1E40AF] text-white text-xs font-bold transition shadow-md shadow-blue-500/25 cursor-pointer"
+              >
+                Adicionar Prefeitura
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
+      <Dialog open={Boolean(itemParaExcluir)} onOpenChange={(open) => !open && setItemParaExcluir(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700 font-bold">
+              <Trash2 className="w-5 h-5" />
+              Excluir Lançamento
+            </DialogTitle>
+            <DialogDescription>
+              Tem certeza que deseja excluir o faturamento da prefeitura <span className="font-bold text-gray-900">{itemParaExcluir?.prefeitura}</span> (NF: {itemParaExcluir?.numeroNotaFiscal || 'S/N'}, Valor: {formatMoney(itemParaExcluir?.valorTotal)})? Esta ação não pode ser desfeita.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="pt-4 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => setItemParaExcluir(null)}
+              className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={handleConfirmarExclusao}
+              className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-md shadow-rose-500/25 cursor-pointer disabled:opacity-50"
+            >
+              {salvando ? 'Excluindo...' : 'Confirmar Exclusão'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

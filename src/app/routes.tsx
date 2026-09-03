@@ -24,6 +24,8 @@ import AmostrasHistorico from './pages/app/AmostrasHistorico';
 import FinanceiroHome from './pages/app/FinanceiroHome';
 import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
 import FinanceiroReceita from './pages/app/FinanceiroReceita';
+import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnidades';
+import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
 import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
@@ -220,6 +222,38 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <Navigate to="/app/financeiro/receita" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento/unidades',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoUnidades />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento-unidades',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/faturamento/unidades" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento/prefeituras',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoPrefeituras />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento-prefeituras',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoPrefeituras />
           </RequireRole>
         ),
       },

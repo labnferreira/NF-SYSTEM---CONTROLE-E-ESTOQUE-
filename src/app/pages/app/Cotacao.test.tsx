@@ -142,7 +142,7 @@ describe('Cotacao', () => {
     expect(screen.getByText('Seringas')).toBeInTheDocument();
   });
 
-  it('abre o modal, valida nome obrigatório e envia a seleção para a pré-visualização', async () => {
+  it('abre o modal de quantidades, avança para o modal de nome da cotação e envia a seleção com quantidade para a pré-visualização', async () => {
     renderPage();
 
     expect(await screen.findByText('Luvas')).toBeInTheDocument();
@@ -150,7 +150,13 @@ describe('Cotacao', () => {
     fireEvent.click(screen.getByRole('button', { name: /luvas/i }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' })[0]);
 
-    expect(screen.getByPlaceholderText('Ex.: Cotação mensal de reposição')).toBeInTheDocument();
+    // Modal 1: Definir quantidade dos itens
+    expect(await screen.findByText('Definir quantidade dos itens')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Avançar para cotação/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Avançar para cotação/i }));
+
+    // Modal 2: Nome da cotação
+    expect(await screen.findByPlaceholderText('Ex.: Cotação mensal de reposição')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' }).at(-1) as HTMLElement);
     await waitFor(() => {
       expect(screen.getByText('Informe um nome para a nova cotação.')).toBeInTheDocument();
@@ -170,6 +176,7 @@ describe('Cotacao', () => {
             expect.objectContaining({
               id: 'g1',
               nome: 'Luvas',
+              quantidadeSolicitada: expect.any(Number),
             }),
           ],
         },

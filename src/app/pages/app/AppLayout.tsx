@@ -5,6 +5,7 @@ import { LAB_INFO } from '../../data/labInfo';
 import { setSession, getSession, UserRole } from '../../utils/session';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
 import { registerNavigationVisit } from '../../utils/appNavigationStats';
+import { isUnidadeAtiva } from '../../utils/unidadesApi';
 import {
   buscarMinhaMatrizConfiguracao,
   buscarContextoMinhaMatriz,
@@ -93,6 +94,11 @@ export default function AppLayout() {
 
   const menu = (() => {
     if (role === 'unidade') {
+      const unidadeAtiva = session?.unidadeSlug ? isUnidadeAtiva(session.unidadeSlug) : true;
+      if (!unidadeAtiva) {
+        return [];
+      }
+
       const unidadeItems = [
         {
           ...UNIDADE_MENU.inicio,

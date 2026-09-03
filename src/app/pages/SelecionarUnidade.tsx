@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
+  alternarStatusUnidade,
   atualizarUnidade,
   criarUnidade,
   excluirUnidade,
+  isUnidadeAtiva,
   listarUnidades,
   UnidadeCadastro,
   UnidadeResumo,
@@ -61,6 +63,7 @@ export default function SelecionarUnidade({ embedded = false }: { embedded?: boo
   const [excluindoSlug, setExcluindoSlug] = useState('');
   const [etapaExclusao, setEtapaExclusao] = useState<EtapaExclusao>(0);
   const [confirmacaoExclusao, setConfirmacaoExclusao] = useState('');
+  const [alternandoStatusSlug, setAlternandoStatusSlug] = useState<string | null>(null);
 
   const handleVoltar = () => {
     if (window.history.length > 1) {
@@ -208,6 +211,27 @@ export default function SelecionarUnidade({ embedded = false }: { embedded?: boo
     }
   };
 
+  const onAlternarStatus = async (unidade: UnidadeResumo) => {
+    const statusAtual = isUnidadeAtiva(unidade);
+    const novoStatus = !statusAtual;
+    try {
+      setAlternandoStatusSlug(unidade.slug);
+      setErro(null);
+      setFeedback(null);
+      await alternarStatusUnidade(unidade, novoStatus);
+      setFeedback(
+        novoStatus
+          ? `Unidade "${unidade.nome}" reativada com sucesso. Os usuários desta unidade agora têm acesso.`
+          : `Unidade "${unidade.nome}" desativada com sucesso. Os usuários vinculados foram bloqueados temporariamente.`,
+      );
+      await carregar();
+    } catch (e) {
+      setErro(formatarErro(e));
+    } finally {
+      setAlternandoStatusSlug(null);
+    }
+  };
+
   const slugConfirmado =
     confirmacaoExclusao.trim().toLowerCase() === String(unidadeEditando?.slug || '').trim().toLowerCase();
 
@@ -222,25 +246,28 @@ export default function SelecionarUnidade({ embedded = false }: { embedded?: boo
       <div className={embedded ? '' : 'min-h-screen bg-[#F5F7FB]'}>
         {!embedded ? (
           <header className="bg-white border-b border-[#E5E8F0]">
-            <div className="px-6 py-4 flex items-center gap-4">
-              <button
-                onClick={handleVoltar}
-                className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-600 transition"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                </svg>
-                Voltar
-              </button>
-              <div className="h-5 w-px bg-[#E5E8F0]" />
-              <div className="w-9 h-9 bg-[#4169E1] rounded-lg flex items-center justify-center">
-                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                </svg>
-              </div>
-              <div>
-                <h1 className="text-gray-900">Unidades</h1>
-                <p className="text-xs text-gray-400">{unidades.length} unidades cadastradas</p>
+            <div className="px-6 py-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={handleVoltar}
+                  className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-600 transition"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                  </svg>
+                  Voltar
+                </button>
+                <div className="h-5 w-px bg-[#E5E8F0]" />
+                <div className="w-9 h-9 bg-[#4169E1] rounded-lg flex items-center justify-center">
+                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                  </svg>
+                </div>
+                <div>
+                  <h1 className="text-gray-900 font-semibold">Unidades</h1>
+                  <p className="text-xs text-gray-400">{unidades.length} {unidades.length === 1 ? 'unidade cadastrada' : 'unidades cadastradas'}</p>
+                </div>
               </div>
             </div>
           </header>
@@ -281,50 +308,110 @@ export default function SelecionarUnidade({ embedded = false }: { embedded?: boo
                 {loading ? (
                   <div className="col-span-full py-14 text-center text-gray-400">Carregando unidades...</div>
                 ) : (
-                  unidadesFiltradas.map((unidade) => (
-                    <div
-                      key={unidade.slug}
-                      className="bg-white border border-[#E5E8F0] rounded-xl p-5 hover:border-[#4169E1]/30 hover:shadow-sm transition"
-                    >
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="w-10 h-10 bg-[#EEF2FF] rounded-lg flex items-center justify-center shrink-0">
-                          <svg className="w-5 h-5 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                          </svg>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-sm text-gray-900 leading-tight truncate">{unidade.nome}</p>
-                          <p className="text-xs text-gray-400 mt-0.5 truncate">
-                            {unidade.estado ? `${unidade.cidade} - ${unidade.estado}` : unidade.cidade}
-                          </p>
-                          <p className="text-[11px] text-[#4169E1] mt-1 truncate">{unidade.slug}</p>
-                        </div>
-                      </div>
+                  unidadesFiltradas.map((unidade) => {
+                    const ativa = isUnidadeAtiva(unidade);
+                    const alternando = alternandoStatusSlug === unidade.slug;
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          onClick={() => navigate(`/dashboard-unidade/${unidade.slug}`)}
-                          className="flex items-center justify-center gap-1.5 px-3 py-2 border border-[#E5E8F0] hover:border-[#4169E1]/30 hover:bg-[#F5F7FB] text-gray-700 rounded-lg text-xs font-medium transition"
-                        >
-                          Dashboard
-                        </button>
-                        <button
-                          onClick={() => navigate(`/estoque-unidade/${unidade.slug}`)}
-                          className="flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-xs font-medium transition"
-                        >
-                          Abrir estoque
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => abrirModalEdicao(unidade)}
-                        className="mt-2 w-full px-3 py-2 border border-[#D9E2FF] text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium transition"
+                    return (
+                      <div
+                        key={unidade.slug}
+                        className={`bg-white border rounded-xl p-5 transition flex flex-col justify-between ${
+                          ativa
+                            ? 'border-[#E5E8F0] hover:border-[#4169E1]/30 hover:shadow-sm'
+                            : 'border-zinc-300 bg-zinc-50/70 opacity-90'
+                        }`}
                       >
-                        Editar unidade
-                      </button>
-                    </div>
-                  ))
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                                  ativa ? 'bg-[#EEF2FF] text-[#4169E1]' : 'bg-zinc-200 text-zinc-500'
+                                }`}
+                              >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth={2}
+                                    d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-2 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
+                                  />
+                                </svg>
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-sm text-gray-900 leading-tight truncate">{unidade.nome}</p>
+                                <p className="text-xs text-gray-400 mt-0.5 truncate">
+                                  {unidade.estado ? `${unidade.cidade} - ${unidade.estado}` : unidade.cidade}
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Badge de Status Ativa/Desativada */}
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                                ativa
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${ativa ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                              />
+                              {ativa ? 'Ativa' : 'Desativada'}
+                            </span>
+                          </div>
+
+                          <p className="text-[11px] text-[#4169E1] font-mono truncate mb-4">slug: {unidade.slug}</p>
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              onClick={() => navigate(`/dashboard-unidade/${unidade.slug}`)}
+                              className="flex items-center justify-center gap-1.5 px-3 py-2 border border-[#E5E8F0] hover:border-[#4169E1]/30 hover:bg-[#F5F7FB] text-gray-700 rounded-lg text-xs font-medium transition"
+                            >
+                              Dashboard
+                            </button>
+                            <button
+                              onClick={() => navigate(`/estoque-unidade/${unidade.slug}`)}
+                              className="flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-xs font-medium transition"
+                            >
+                              Abrir estoque
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => abrirModalEdicao(unidade)}
+                              className="px-2.5 py-1.5 border border-[#D9E2FF] text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg text-xs font-medium transition text-center truncate"
+                            >
+                              Editar
+                            </button>
+
+                            {/* Botão de Ativar / Desativar Unidade */}
+                            <button
+                              type="button"
+                              disabled={alternando}
+                              onClick={() => onAlternarStatus(unidade)}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition text-center truncate border disabled:opacity-50 ${
+                                ativa
+                                  ? 'border-rose-200 text-rose-700 bg-rose-50/50 hover:bg-rose-100/70'
+                                  : 'border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-100/70'
+                              }`}
+                              title={
+                                ativa
+                                  ? 'Desativar unidade e suspender acessos dos usuários vinculados'
+                                  : 'Reativar unidade e liberar acessos'
+                              }
+                            >
+                              {alternando ? 'Atualizando...' : ativa ? 'Desativar' : 'Reativar'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
 
                 {!loading && unidadesFiltradas.length === 0 && (

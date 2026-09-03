@@ -80,6 +80,7 @@ export type EstoqueGrupoResumo = {
   unidade: string;
   itensRelacionados: number;
   status: 'ok' | 'proximo' | 'baixo' | 'zerado';
+  quantidadeSolicitada?: number;
 };
 
 export const calcularResumoGrupos = (
