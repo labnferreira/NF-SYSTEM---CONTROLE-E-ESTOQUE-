@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { Loader2, Upload } from 'lucide-react';
+import { CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   FinanceiroCatalogos,
@@ -16,6 +16,7 @@ import {
 } from '../../utils/financeiroApi';
 import { formatarErro } from '../../utils/formatarErro';
 import { listarUnidades } from '../../utils/unidadesApi';
+import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
 
 const initialForm: FinanceiroDespesaPayload = {
   data_transacao: '',
@@ -102,10 +103,24 @@ export default function FinanceiroEntrada() {
   const [regraPendenteCriacao, setRegraPendenteCriacao] = useState<FinanceiroRegraImportacaoPayload | null>(null);
   const [criandoRegra, setCriandoRegra] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
+  const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
+
+  const handleSincronizarComprovantes = async () => {
+    try {
+      setSincronizandoComprovantes(true);
+      setError(null);
+      const res = await sincronizarTodasContasPagasComDespesas();
+      setSuccess(`Sincronização concluída! ${res.sincronizadas} comprovante(s) de Contas a Pagar integrados em Despesas.`);
+    } catch (err: any) {
+      setError(err?.message || 'Falha ao sincronizar comprovantes de contas a pagar.');
+    } finally {
+      setSincronizandoComprovantes(false);
+    }
+  };
 
   useEffect(() => {
     if (!success) return;
-    const timeoutId = window.setTimeout(() => setSuccess(null), 1500);
+    const timeoutId = window.setTimeout(() => setSuccess(null), 2500);
     return () => window.clearTimeout(timeoutId);
   }, [success]);
 
@@ -352,6 +367,43 @@ export default function FinanceiroEntrada() {
       </div>
 
       <FinanceiroTabsNav value="despesas" />
+
+      {/* BANNER DE INTEGRAÇÃO COM CONTAS A PAGAR */}
+      <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 to-teal-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <h4 className="text-xs sm:text-sm font-bold text-emerald-950">
+              Integração com Contas a Pagar & Arquivos Digitais
+            </h4>
+            <p className="text-[11px] text-emerald-800 mt-0.5">
+              Cada comprovante anexado em Contas a Pagar (Arquivos Digitais Pagos) é lançado automaticamente aqui no módulo de despesas.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            to="/app/financeiro/contas-a-pagar"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 text-xs font-bold transition shadow-2xs"
+          >
+            <Wallet className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Contas a Pagar</span>
+          </Link>
+          <button
+            type="button"
+            onClick={handleSincronizarComprovantes}
+            disabled={sincronizandoComprovantes}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs disabled:opacity-60 cursor-pointer"
+            title="Sincronizar comprovantes de contas a pagar já liquidadas"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoComprovantes ? 'animate-spin' : ''}`} />
+            <span>{sincronizandoComprovantes ? 'Sincronizando...' : 'Sincronizar Comprovantes'}</span>
+          </button>
+        </div>
+      </div>
 
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}

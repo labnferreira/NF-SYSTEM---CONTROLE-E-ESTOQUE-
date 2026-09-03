@@ -26,6 +26,7 @@ import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
 import FinanceiroReceita from './pages/app/FinanceiroReceita';
 import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnidades';
 import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
+import FinanceiroContasPagar from './pages/app/FinanceiroContasPagar';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
 import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
@@ -254,6 +255,30 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroFaturamentoPrefeituras />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/contas-a-pagar',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroContasPagar />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/contas-pagar',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/contas-a-pagar" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/contas',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/contas-a-pagar" replace />
           </RequireRole>
         ),
       },

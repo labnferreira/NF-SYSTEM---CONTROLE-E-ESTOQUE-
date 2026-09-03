@@ -21,16 +21,13 @@ describe('FinanceiroHome', () => {
     expect(screen.getByText('FATURAMENTO')).toBeInTheDocument();
 
     // Links operacionais
+    const contasPagarLink = screen.getByRole('link', { name: /Contas a pagar/i });
+    expect(contasPagarLink).toHaveAttribute('href', '/app/financeiro/contas-a-pagar');
+
     const despesasLink = screen.getByRole('link', { name: /DESPESAS/i });
     expect(despesasLink).toHaveAttribute('href', '/app/financeiro/despesas');
 
     const receitaLink = screen.getByRole('link', { name: /RECEITA/i });
     expect(receitaLink).toHaveAttribute('href', '/app/financeiro/receita');
-
-    // Ao clicar em um módulo em desenvolvimento, exibe mensagem informativa
-    const contasPagarBtn = screen.getByRole('button', { name: /Contas a pagar/i });
-    fireEvent.click(contasPagarBtn);
-
-    expect(screen.getByText('Módulo em desenvolvimento')).toBeInTheDocument();
   });
 });

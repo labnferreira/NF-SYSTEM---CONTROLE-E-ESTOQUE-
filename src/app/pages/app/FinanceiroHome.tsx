@@ -73,10 +73,9 @@ export default function FinanceiroHome() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 w-full max-w-3xl">
-                {/* Contas a pagar */}
-                <button
-                  type="button"
-                  onClick={() => handleModuloClick('contas_pagar')}
+                {/* Contas a pagar -> /app/financeiro/contas-a-pagar */}
+                <Link
+                  to="/app/financeiro/contas-a-pagar"
                   className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -89,7 +88,7 @@ export default function FinanceiroHome() {
                     </span>
                   </div>
                   <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
-                </button>
+                </Link>
 
                 {/* DESPESAS -> /app/financeiro/despesas */}
                 <Link

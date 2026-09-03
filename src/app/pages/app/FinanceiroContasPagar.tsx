@@ -1,0 +1,1963 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  Download,
+  Eye,
+  FileCheck,
+  FileText,
+  Filter,
+  FolderArchive,
+  FolderOpen,
+  Pencil,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
+import {
+  ContaPagarItem,
+  MESES_NOMES,
+  TIPOS_CONTA_PADRAO,
+} from '../../types/contasPagar';
+import {
+  cadastrarNovoTipoConta,
+  excluirTipoConta,
+  listarContasPagar,
+  listarTiposConta,
+} from '../../utils/contasPagarOneDriveApi';
+import {
+  carregarContasPagarDoSupabase,
+  salvarContaPagarNoSupabase,
+  liquidarContaPagarNoSupabase,
+  excluirContaPagarDoSupabase,
+  baixarBackupLocalContas,
+  obterEscopoMatrizTenant,
+  uploadArquivoParaSupabaseNuvem,
+  sincronizarComprovanteComDespesas,
+  sincronizarTodasContasPagasComDespesas,
+} from '../../services/contasPagarSupabaseService';
+import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
+
+export default function FinanceiroContasPagar() {
+  const navigate = useNavigate();
+
+  // Estados principais
+  const [abaAtiva, setAbaAtiva] = useState<'deposito' | 'arquivos_digitais'>('deposito');
+  const [contas, setContas] = useState<ContaPagarItem[]>([]);
+  const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
+  const [tiposConta, setTiposConta] = useState<string[]>(listarTiposConta());
+  const [loading, setLoading] = useState<boolean>(true);
+  const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  // Modal de Backup e Segurança da Nuvem
+  const [modalBackupAberto, setModalBackupAberto] = useState(false);
+
+  // Modal Novo Tipo de Conta
+  const [modalNovoTipoAberto, setModalNovoTipoAberto] = useState(false);
+  const [novoTipoNome, setNovoTipoNome] = useState('');
+  const [erroNovoTipo, setErroNovoTipo] = useState<string | null>(null);
+
+  // Filtros
+  const hoje = new Date();
+  const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
+  const anoAtualStr = String(hoje.getFullYear());
+
+  const [filtroAno, setFiltroAno] = useState<string>(anoAtualStr);
+  const [filtroMes, setFiltroMes] = useState<string>(mesAtualStr);
+  const [filtroUnidade, setFiltroUnidade] = useState<string>('todas');
+  const [filtroTipoConta, setFiltroTipoConta] = useState<string>('todos');
+  const [filtroStatus, setFiltroStatus] = useState<string>('todos');
+  const [termoBusca, setTermoBusca] = useState<string>('');
+
+  // Modais de Operação
+  const [modalNovaContaAberto, setModalNovaContaAberto] = useState(false);
+  const [modalBaixaAberto, setModalBaixaAberto] = useState(false);
+  const [modalVisualizarArquivoAberto, setModalVisualizarArquivoAberto] = useState(false);
+  const [arquivoVisualizando, setArquivoVisualizando] = useState<{
+    titulo: string;
+    nome: string;
+    pathOneDrive?: string;
+    url?: string;
+    webUrl?: string;
+  } | null>(null);
+
+  const [contaSelecionadaBaixa, setContaSelecionadaBaixa] = useState<ContaPagarItem | null>(null);
+
+  // Estados de Upload Real
+  const [arquivoContaFile, setArquivoContaFile] = useState<File | null>(null);
+  const [arquivoComprovanteFile, setArquivoComprovanteFile] = useState<File | null>(null);
+  const [salvandoConta, setSalvandoConta] = useState(false);
+  const [salvandoBaixa, setSalvandoBaixa] = useState(false);
+
+  // Formulário Nova Conta
+  const [formNovaConta, setFormNovaConta] = useState({
+    unidadeNome: 'UNIDADE PATOS',
+    tipoConta: TIPOS_CONTA_PADRAO[0],
+    dataVencimento: hoje.toISOString().split('T')[0],
+    dataEmissao: hoje.toISOString().split('T')[0],
+    valor: '',
+    observacoes: '',
+    arquivoNome: '',
+  });
+
+  // Formulário Baixa / Comprovante
+  const [formBaixa, setFormBaixa] = useState({
+    dataPagamento: hoje.toISOString().split('T')[0],
+    valorPago: '',
+    formaPagamento: 'PIX',
+    comprovanteNome: '',
+    observacoes: '',
+  });
+
+  // Modal de Edição de Conta
+  const [modalEditarContaAberto, setModalEditarContaAberto] = useState(false);
+  const [contaEmEdicao, setContaEmEdicao] = useState<ContaPagarItem | null>(null);
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
+  const [formEdicao, setFormEdicao] = useState({
+    unidadeNome: '',
+    tipoConta: '',
+    dataVencimento: '',
+    dataEmissao: '',
+    valor: '',
+    observacoes: '',
+    dataPagamento: '',
+    valorPago: '',
+    formaPagamento: 'PIX',
+  });
+  const [arquivoEdicaoContaFile, setArquivoEdicaoContaFile] = useState<File | null>(null);
+  const [arquivoEdicaoComprovanteFile, setArquivoEdicaoComprovanteFile] = useState<File | null>(null);
+
+  // Carregar e sincronizar dados com o Supabase
+  useEffect(() => {
+    const carregar = async () => {
+      try {
+        setLoading(true);
+        const listaContas = await carregarContasPagarDoSupabase();
+        setContas(listaContas);
+
+        try {
+          const listaUnidades = await listarUnidades();
+          setUnidades(listaUnidades);
+          if (listaUnidades.length > 0 && !formNovaConta.unidadeNome) {
+            setFormNovaConta((prev) => ({ ...prev, unidadeNome: listaUnidades[0].nome }));
+          }
+        } catch {
+          // fallback se API de unidades falhar
+        }
+      } catch (e: any) {
+        setErro(e?.message || 'Erro ao carregar contas a pagar.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    carregar();
+  }, []);
+
+  // Limpar automaticamente mensagens de feedback rápidas após 1,5 segundos (exclusão, backup, novo tipo de conta)
+  useEffect(() => {
+    if (
+      feedback === 'Lançamento removido com sucesso da nuvem e do dispositivo.' ||
+      feedback?.startsWith('Backup gerado com sucesso!') ||
+      feedback?.startsWith('Novo tipo de conta "') ||
+      feedback?.startsWith('Tipo de conta "')
+    ) {
+      const timer = setTimeout(() => {
+        setFeedback(null);
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [feedback]);
+
+  const unidadesNomes = useMemo(() => {
+    if (unidades.length > 0) return unidades.map((u) => u.nome);
+    // fallback caso a lista de unidades esteja vazia
+    const setU = new Set<string>();
+    contas.forEach((c) => setU.add(c.unidadeNome));
+    setU.add('UNIDADE MATRIZ');
+    setU.add('UNIDADE PATOS');
+    setU.add('UNIDADE CATOLÉ');
+    return Array.from(setU);
+  }, [unidades, contas]);
+
+  // Lista filtrada para a aba "Depósito para Pagamento"
+  const contasDepositoFiltradas = useMemo(() => {
+    return contas.filter((c) => {
+      // Na aba Depósito, listamos contas com status PENDENTE ou VENCIDO (ou todas se selecionado)
+      if (abaAtiva === 'deposito' && c.status === 'PAGO') return false;
+      if (abaAtiva === 'arquivos_digitais' && c.status !== 'PAGO') return false;
+
+      if (filtroAno !== 'todos' && c.anoCompetencia !== filtroAno) return false;
+      if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
+      if (filtroUnidade !== 'todas' && c.unidadeNome !== filtroUnidade) return false;
+      if (filtroTipoConta !== 'todos' && c.tipoConta !== filtroTipoConta) return false;
+      if (filtroStatus !== 'todos' && c.status !== filtroStatus) return false;
+
+      if (termoBusca.trim()) {
+        const t = termoBusca.toLowerCase();
+        const matchUnidade = c.unidadeNome.toLowerCase().includes(t);
+        const matchTipo = c.tipoConta.toLowerCase().includes(t);
+        const matchArquivo = c.arquivoConta.nome.toLowerCase().includes(t);
+        if (!matchUnidade && !matchTipo && !matchArquivo) return false;
+      }
+
+      return true;
+    });
+  }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca]);
+
+  // KPIs
+  const kpis = useMemo(() => {
+    const totalPendente = contas
+      .filter((c) => c.status === 'PENDENTE')
+      .reduce((acc, c) => acc + c.valor, 0);
+
+    const totalPago = contas
+      .filter((c) => c.status === 'PAGO')
+      .reduce((acc, c) => acc + (c.valorPago || c.valor), 0);
+
+    const totalGeralMes = contas
+      .filter((c) => c.mesCompetencia === filtroMes && c.anoCompetencia === filtroAno)
+      .reduce((acc, c) => acc + c.valor, 0);
+
+    const qtdPendentes = contas.filter((c) => c.status === 'PENDENTE').length;
+    const qtdPagas = contas.filter((c) => c.status === 'PAGO').length;
+
+    return { totalPendente, totalPago, totalGeralMes, qtdPendentes, qtdPagas };
+  }, [contas, filtroMes, filtroAno]);
+
+  // Formatar Moeda
+  const formatMoney = (val?: number) => {
+    return (val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  };
+
+  // Cadastrar nova conta
+  const handleCadastrarConta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (!formNovaConta.unidadeNome) {
+        setErro('Selecione a unidade da conta.');
+        return;
+      }
+      const valorNum = parseFloat(formNovaConta.valor.replace(',', '.'));
+      if (isNaN(valorNum) || valorNum <= 0) {
+        setErro('Informe um valor válido para a conta.');
+        return;
+      }
+
+      const nomeArq = arquivoContaFile?.name || formNovaConta.arquivoNome.trim() || 'fatura_documento.pdf';
+      setSalvandoConta(true);
+
+      const nova = await salvarContaPagarNoSupabase(
+        {
+          id: `cp-${crypto.randomUUID()}`,
+          matrizId: obterEscopoMatrizTenant(),
+          unidadeId: `u-${formNovaConta.unidadeNome.toLowerCase().replace(/\s+/g, '-')}`,
+          unidadeNome: formNovaConta.unidadeNome,
+          tipoConta: formNovaConta.tipoConta,
+          mesCompetencia: formNovaConta.dataVencimento.split('-')[1] || '01',
+          anoCompetencia: formNovaConta.dataVencimento.split('-')[0] || '2026',
+          dataVencimento: formNovaConta.dataVencimento,
+          dataEmissao: formNovaConta.dataEmissao,
+          valor: valorNum,
+          status: 'PENDENTE',
+          arquivoConta: {
+            nome: nomeArq,
+            url: '#',
+            pathOneDrive: `Depósito para pagamento/${MESES_NOMES[formNovaConta.dataVencimento.split('-')[1] || '01'] || '01'}/${nomeArq}`,
+            tamanhoBytes: arquivoContaFile?.size || 154200,
+          },
+          observacoes: formNovaConta.observacoes,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        arquivoContaFile || undefined
+      );
+
+      setContas(listarContasPagar());
+      setFeedback(`Conta de ${nova.tipoConta} (${nova.unidadeNome}) salva na nuvem Supabase com segurança!`);
+      setModalNovaContaAberto(false);
+      setArquivoContaFile(null);
+      setFormNovaConta({
+        unidadeNome: unidadesNomes[0] || '',
+        tipoConta: TIPOS_CONTA_PADRAO[0],
+        dataVencimento: hoje.toISOString().split('T')[0],
+        dataEmissao: hoje.toISOString().split('T')[0],
+        valor: '',
+        observacoes: '',
+        arquivoNome: '',
+      });
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao cadastrar conta.');
+    } finally {
+      setSalvandoConta(false);
+    }
+  };
+
+  // Cadastrar Novo Tipo de Conta
+  const handleCadastrarNovoTipoConta = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErroNovoTipo(null);
+    const nomeLimpo = novoTipoNome.trim();
+    if (!nomeLimpo) {
+      setErroNovoTipo('Informe o nome do novo tipo de conta.');
+      return;
+    }
+
+    const listaAtualizada = cadastrarNovoTipoConta(nomeLimpo);
+    setTiposConta(listaAtualizada);
+    setFiltroTipoConta(nomeLimpo);
+    setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
+    setNovoTipoNome('');
+    setModalNovoTipoAberto(false);
+  };
+
+  // Excluir Tipo de Conta
+  const handleExcluirTipoConta = (tipo: string) => {
+    const ok = window.confirm(`Deseja realmente excluir o tipo de conta "${tipo}"?`);
+    if (!ok) return;
+
+    const listaAtualizada = excluirTipoConta(tipo);
+    setTiposConta(listaAtualizada);
+    if (filtroTipoConta.toLowerCase() === tipo.toLowerCase()) {
+      setFiltroTipoConta('TODOS');
+    }
+    if (formNovaConta.tipoConta.toLowerCase() === tipo.toLowerCase()) {
+      setFormNovaConta((prev) => ({ ...prev, tipoConta: listaAtualizada[0] || '' }));
+    }
+    setFeedback(`Tipo de conta "${tipo}" removido com sucesso!`);
+  };
+
+  // Abrir Modal de Baixa
+  const handleAbrirBaixa = (conta: ContaPagarItem) => {
+    setContaSelecionadaBaixa(conta);
+    setArquivoComprovanteFile(null);
+    setFormBaixa({
+      dataPagamento: hoje.toISOString().split('T')[0],
+      valorPago: String(conta.valor),
+      formaPagamento: 'PIX',
+      comprovanteNome: `comprovante_${conta.tipoConta.toLowerCase()}.pdf`,
+      observacoes: '',
+    });
+    setModalBaixaAberto(true);
+  };
+
+  // Confirmar Liquidação / Enviar para Arquivos Digitais
+  const handleConfirmarBaixa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contaSelecionadaBaixa) return;
+
+    try {
+      const valorPagoNum = parseFloat(formBaixa.valorPago.replace(',', '.'));
+      if (isNaN(valorPagoNum) || valorPagoNum <= 0) {
+        setErro('Informe um valor pago válido.');
+        return;
+      }
+
+      setSalvandoBaixa(true);
+      const nomeComprovante = arquivoComprovanteFile?.name || formBaixa.comprovanteNome || 'comprovante_pagamento.pdf';
+
+      await liquidarContaPagarNoSupabase(
+        {
+          contaId: contaSelecionadaBaixa.id,
+          dataPagamento: formBaixa.dataPagamento,
+          valorPago: valorPagoNum,
+          formaPagamento: formBaixa.formaPagamento,
+          comprovanteNome: nomeComprovante,
+          observacoes: formBaixa.observacoes,
+        },
+        arquivoComprovanteFile || undefined
+      );
+
+      setContas(listarContasPagar());
+      setFeedback(`Conta liquidada! Comprovante arquivado na nuvem e despesa registrada automaticamente em Despesas.`);
+      setModalBaixaAberto(false);
+      setContaSelecionadaBaixa(null);
+      setArquivoComprovanteFile(null);
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao liquidar conta.');
+    } finally {
+      setSalvandoBaixa(false);
+    }
+  };
+
+  // Abrir Modal de Edição
+  const handleAbrirEdicao = (conta: ContaPagarItem) => {
+    setContaEmEdicao(conta);
+    setArquivoEdicaoContaFile(null);
+    setArquivoEdicaoComprovanteFile(null);
+    setFormEdicao({
+      unidadeNome: conta.unidadeNome,
+      tipoConta: conta.tipoConta,
+      dataVencimento: conta.dataVencimento,
+      dataEmissao: conta.dataEmissao || conta.dataVencimento,
+      valor: String(conta.valor),
+      observacoes: conta.observacoes || '',
+      dataPagamento: conta.dataPagamento || hoje.toISOString().split('T')[0],
+      valorPago: conta.valorPago ? String(conta.valorPago) : String(conta.valor),
+      formaPagamento: conta.formaPagamento || 'PIX',
+    });
+    setModalEditarContaAberto(true);
+  };
+
+  // Salvar Edição da Conta
+  const handleSalvarEdicao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contaEmEdicao) return;
+
+    try {
+      if (!formEdicao.unidadeNome) {
+        setErro('Selecione a unidade da conta.');
+        return;
+      }
+      const valorNum = parseFloat(formEdicao.valor.replace(',', '.'));
+      if (isNaN(valorNum) || valorNum <= 0) {
+        setErro('Informe um valor válido para a conta.');
+        return;
+      }
+
+      setSalvandoEdicao(true);
+
+      const mesComp = formEdicao.dataVencimento.split('-')[1] || contaEmEdicao.mesCompetencia;
+      const anoComp = formEdicao.dataVencimento.split('-')[0] || contaEmEdicao.anoCompetencia;
+
+      const contaAtualizada: ContaPagarItem = {
+        ...contaEmEdicao,
+        unidadeId: `u-${formEdicao.unidadeNome.toLowerCase().replace(/\s+/g, '-')}`,
+        unidadeNome: formEdicao.unidadeNome,
+        tipoConta: formEdicao.tipoConta,
+        mesCompetencia: mesComp,
+        anoCompetencia: anoComp,
+        dataVencimento: formEdicao.dataVencimento,
+        dataEmissao: formEdicao.dataEmissao,
+        valor: valorNum,
+        observacoes: formEdicao.observacoes,
+        updatedAt: new Date().toISOString(),
+      };
+
+      // Se houver substituição do arquivo de boleto
+      if (arquivoEdicaoContaFile) {
+        const nomeArq = arquivoEdicaoContaFile.name;
+        const uploadRes = await uploadArquivoParaSupabaseNuvem(
+          `contas_pagar/deposito/${mesComp}/${nomeArq}`,
+          arquivoEdicaoContaFile
+        );
+        contaAtualizada.arquivoConta = {
+          nome: nomeArq,
+          url: uploadRes.url,
+          pathOneDrive: `Depósito para pagamento/${MESES_NOMES[mesComp] || mesComp}/${nomeArq}`,
+          tamanhoBytes: uploadRes.tamanhoBytes,
+        };
+      }
+
+      // Se a conta já estiver paga e usuário alterou quitação
+      if (contaAtualizada.status === 'PAGO') {
+        const valorPagoNum = parseFloat(formEdicao.valorPago.replace(',', '.'));
+        if (!isNaN(valorPagoNum) && valorPagoNum > 0) {
+          contaAtualizada.valorPago = valorPagoNum;
+        }
+        if (formEdicao.dataPagamento) {
+          contaAtualizada.dataPagamento = formEdicao.dataPagamento;
+        }
+        if (formEdicao.formaPagamento) {
+          contaAtualizada.formaPagamento = formEdicao.formaPagamento;
+        }
+
+        // Se substituiu o comprovante
+        if (arquivoEdicaoComprovanteFile) {
+          const nomeComp = arquivoEdicaoComprovanteFile.name;
+          const uploadComp = await uploadArquivoParaSupabaseNuvem(
+            `contas_pagar/arquivos_digitais/${anoComp}/${mesComp}/${nomeComp}`,
+            arquivoEdicaoComprovanteFile
+          );
+          contaAtualizada.arquivoComprovante = {
+            nome: nomeComp,
+            url: uploadComp.url,
+            pathOneDrive: `Arquivos Digitais ${anoComp}/${MESES_NOMES[mesComp] || mesComp}/${contaAtualizada.unidadeNome}/${contaAtualizada.tipoConta}/${nomeComp}`,
+            tamanhoBytes: uploadComp.tamanhoBytes,
+          };
+        }
+      }
+
+      await salvarContaPagarNoSupabase(contaAtualizada);
+
+      // Sincronizar com /app/financeiro/despesas se for conta paga
+      if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante) {
+        try {
+          await sincronizarComprovanteComDespesas(contaAtualizada);
+        } catch (despErr) {
+          console.warn('Falha ao sincronizar despesa na edição:', despErr);
+        }
+      }
+
+      setContas(listarContasPagar());
+      setFeedback(`Conta de ${contaAtualizada.tipoConta} (${contaAtualizada.unidadeNome}) atualizada com sucesso na nuvem!`);
+      setModalEditarContaAberto(false);
+      setContaEmEdicao(null);
+      setArquivoEdicaoContaFile(null);
+      setArquivoEdicaoComprovanteFile(null);
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao atualizar conta.');
+    } finally {
+      setSalvandoEdicao(false);
+    }
+  };
+
+  // Sincronizar com Supabase
+  const handleSincronizarNuvem = async () => {
+    try {
+      setSincronizandoNuvem(true);
+      const lista = await carregarContasPagarDoSupabase();
+      setContas(lista);
+      setFeedback(`Sincronização concluída! ${lista.length} registros atualizados da nuvem Supabase.`);
+    } catch (err: any) {
+      setErro(err?.message || 'Falha ao sincronizar com a nuvem.');
+    } finally {
+      setSincronizandoNuvem(false);
+    }
+  };
+
+  // Baixar Backup Local Completo
+  const handleBaixarBackup = () => {
+    baixarBackupLocalContas(contas);
+    const msg = `Backup gerado com sucesso! Cópia de segurança com ${contas.length} contas exportada para o seu computador.`;
+    setFeedback(msg);
+    setTimeout(() => {
+      setFeedback((prev) => (prev === msg ? null : prev));
+    }, 1500);
+  };
+
+  // Excluir Conta
+  const handleExcluir = async (contaId: string) => {
+    if (confirm('Deseja realmente remover este lançamento de conta a pagar?')) {
+      await excluirContaPagarDoSupabase(contaId);
+      setContas(listarContasPagar());
+      setFeedback('Lançamento removido com sucesso da nuvem e do dispositivo.');
+      setTimeout(() => {
+        setFeedback((prev) => (prev === 'Lançamento removido com sucesso da nuvem e do dispositivo.' ? null : prev));
+      }, 1500);
+    }
+  };
+
+  // Visualizar Arquivo
+  const handleVisualizarArquivo = (titulo: string, nome: string, pathOneDrive?: string, url?: string, webUrl?: string) => {
+    setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl });
+    setModalVisualizarArquivoAberto(true);
+  };
+
+  // Abrir documento em nova aba com compatibilidade total para Chromium/Brave/Firefox (evita tela cinza de dataURL)
+  const handleAbrirEmNovaAba = (url?: string, nomeArquivo?: string) => {
+    if (!url || url === '#') return;
+
+    try {
+      if (url.startsWith('data:')) {
+        const partes = url.split(',');
+        const mimeMatch = partes[0].match(/:(.*?);/);
+        const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+        const bstr = atob(partes[1]);
+        let n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        while (n--) {
+          u8arr[n] = bstr.charCodeAt(n);
+        }
+        const blob = new Blob([u8arr], { type: mime });
+        const blobUrl = URL.createObjectURL(blob);
+
+        const novaAba = window.open('', '_blank');
+        if (novaAba) {
+          novaAba.document.write(`
+            <!DOCTYPE html>
+            <html lang="pt-BR">
+              <head>
+                <meta charset="utf-8">
+                <title>${nomeArquivo || 'Visualização do Documento'}</title>
+                <style>
+                  * { margin: 0; padding: 0; box-sizing: border-box; }
+                  html, body { width: 100%; height: 100%; background: #323639; overflow: hidden; }
+                  iframe { width: 100%; height: 100%; border: none; display: block; }
+                </style>
+              </head>
+              <body>
+                <iframe src="${blobUrl}" title="${nomeArquivo || 'Documento'}"></iframe>
+              </body>
+            </html>
+          `);
+          novaAba.document.close();
+          return;
+        }
+
+        // Fallback caso pop-up direto seja barrado
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        return;
+      }
+
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      console.error('Erro ao abrir documento em nova aba:', err);
+      window.open(url, '_blank');
+    }
+  };
+
+  // Baixar documento em arquivo real
+  const handleBaixarArquivoVisualizando = (url?: string, nomeArquivo?: string) => {
+    if (!url || url === '#') return;
+
+    try {
+      if (url.startsWith('data:')) {
+        const partes = url.split(',');
+        const mimeMatch = partes[0].match(/:(.*?);/);
+        const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+        const bstr = atob(partes[1]);
+        let n = bstr.length;
+        const u8arr = new Uint8Array(n);
+        while (n--) {
+          u8arr[n] = bstr.charCodeAt(n);
+        }
+        const blob = new Blob([u8arr], { type: mime });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = nomeArquivo || 'documento.pdf';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+        return;
+      }
+
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nomeArquivo || 'documento.pdf';
+      a.target = '_blank';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      console.error('Erro ao baixar documento:', err);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* CABEÇALHO */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/app/financeiro')}
+            className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer shadow-2xs"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
+                Contas a Pagar & Arquivos Digitais
+              </h1>
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-[#2952F3]">
+                Multi-Matriz
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+              Gestão automatizada de boletos, depósitos de pagamentos e arquivamento seguro na nuvem Supabase.
+            </p>
+          </div>
+        </div>
+
+        {/* STATUS DA NUVEM & BACKUP */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setModalBackupAberto(true)}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
+            title="Ver status da nuvem Supabase e gerenciar backups"
+          >
+            <Cloud className="w-4 h-4 text-emerald-600" />
+            <span>Nuvem Supabase Ativa</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBaixarBackup}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 transition shadow-2xs cursor-pointer"
+            title="Fazer download imediato de segurança dos registros"
+          >
+            <Download className="w-4 h-4 text-[#2952F3]" />
+            <span className="hidden sm:inline">Backup dos Arquivos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModalNovaContaAberto(true)}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Nova Conta a Pagar
+          </button>
+        </div>
+      </div>
+
+      {/* FEEDBACK / ALERTA */}
+      {feedback && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4 text-xs font-bold text-emerald-900 flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{feedback}</span>
+          </div>
+          <button type="button" onClick={() => setFeedback(null)} className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {erro && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-900 flex items-center justify-between shadow-xs">
+          <span>{erro}</span>
+          <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* CARDS DE KPIS */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-3xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+              Depósito para Pagamento (Pendentes)
+            </span>
+            <span className="p-2.5 rounded-2xl bg-amber-100 text-amber-700">
+              <Clock className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-extrabold text-amber-950">
+              {formatMoney(kpis.totalPendente)}
+            </h3>
+            <p className="text-xs text-amber-700 font-semibold mt-1">
+              {kpis.qtdPendentes} conta(s) aguardando quitação
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-3xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+              Arquivos Digitais (Pagas & Quitado)
+            </span>
+            <span className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-extrabold text-emerald-950">
+              {formatMoney(kpis.totalPago)}
+            </h3>
+            <p className="text-xs text-emerald-700 font-semibold mt-1">
+              {kpis.qtdPagas} conta(s) com comprovante arquivado
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+              Total do Mês Selecionado ({MESES_NOMES[filtroMes] || filtroMes})
+            </span>
+            <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
+              <Receipt className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <h3 className="text-2xl font-extrabold text-blue-950">
+              {formatMoney(kpis.totalGeralMes)}
+            </h3>
+            <p className="text-xs text-blue-700 font-semibold mt-1">
+              Competência {filtroMes}/{filtroAno}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ABAS: DEPÓSITO PARA PAGAMENTO vs ARQUIVOS DIGITAIS */}
+      <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
+          <div className="flex items-center gap-2 p-1 rounded-2xl bg-gray-100/80 border border-gray-200 max-w-fit">
+            <button
+              type="button"
+              onClick={() => setAbaAtiva('deposito')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                abaAtiva === 'deposito'
+                  ? 'bg-white text-[#2952F3] shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>Depósito para Pagamento</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold">
+                {kpis.qtdPendentes}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAbaAtiva('arquivos_digitais')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                abaAtiva === 'arquivos_digitais'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <FolderArchive className="w-4 h-4" />
+              <span>Arquivos Digitais Pagos</span>
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold">
+                {kpis.qtdPagas}
+              </span>
+            </button>
+          </div>
+
+          <div className="text-xs text-gray-500 font-medium">
+            {abaAtiva === 'deposito' ? (
+              <span>Pastas na Nuvem: <strong className="text-gray-800">Depósito para pagamento / [Mês]</strong></span>
+            ) : (
+              <span>Pastas na Nuvem: <strong className="text-gray-800">Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</strong></span>
+            )}
+          </div>
+        </div>
+
+        {/* BARRA DE FILTROS REATIVOS */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
+            <select
+              value={filtroAno}
+              onChange={(e) => setFiltroAno(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+            >
+              <option value="todos">Todos os Anos</option>
+              <option value="2026">2026</option>
+              <option value="2025">2025</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Mês</label>
+            <select
+              value={filtroMes}
+              onChange={(e) => setFiltroMes(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+            >
+              <option value="todos">Todos os Meses</option>
+              {Object.entries(MESES_NOMES).map(([cod, nome]) => (
+                <option key={cod} value={cod}>{nome}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Unidade</label>
+            <select
+              value={filtroUnidade}
+              onChange={(e) => setFiltroUnidade(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+            >
+              <option value="todas">Todas as Unidades</option>
+              {unidadesNomes.map((u) => (
+                <option key={u} value={u}>{u}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">Tipo de Conta</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setErroNovoTipo(null);
+                  setNovoTipoNome('');
+                  setModalNovoTipoAberto(true);
+                }}
+                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2952F3] hover:text-blue-800 hover:underline cursor-pointer"
+                title="Cadastrar novo Tipo de Conta"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Novo</span>
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <select
+                value={filtroTipoConta}
+                onChange={(e) => setFiltroTipoConta(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+              >
+                <option value="todos">Todos os Tipos</option>
+                {tiposConta.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setErroNovoTipo(null);
+                  setNovoTipoNome('');
+                  setModalNovoTipoAberto(true);
+                }}
+                className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
+                title="Cadastrar Tipo de Conta"
+                aria-label="Cadastrar novo Tipo de Conta"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Busca Rápida</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                type="text"
+                value={termoBusca}
+                onChange={(e) => setTermoBusca(e.target.value)}
+                placeholder="Buscar por unidade, tipo..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* TABELA DE CONTAS */}
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs leading-tight">
+              <thead className="bg-[#F8FAFC] text-gray-700 font-bold border-b border-[#E5E8F0]">
+                <tr>
+                  <th className="py-3 px-3">Competência</th>
+                  <th className="py-3 px-3">Unidade</th>
+                  <th className="py-3 px-3">Tipo da Conta</th>
+                  <th className="py-3 px-3">Vencimento</th>
+                  <th className="py-3 px-3 text-right">Valor</th>
+                  {abaAtiva === 'arquivos_digitais' && (
+                    <>
+                      <th className="py-3 px-3">Data Pagamento</th>
+                      <th className="py-3 px-3 text-right">Valor Pago</th>
+                    </>
+                  )}
+                  <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3">Arquivos</th>
+                  <th className="py-3 px-3 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
+                {contasDepositoFiltradas.length === 0 ? (
+                  <tr>
+                    <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-10 text-gray-400">
+                      Nenhum lançamento encontrado para os filtros selecionados.
+                    </td>
+                  </tr>
+                ) : (
+                  contasDepositoFiltradas.map((conta) => (
+                    <tr key={conta.id} className="hover:bg-blue-50/30 transition">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="font-semibold text-gray-900">{MESES_NOMES[conta.mesCompetencia] || conta.mesCompetencia}</span>
+                        <span className="text-[10px] text-gray-500 block">{conta.anoCompetencia}</span>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-bold text-gray-900">
+                        {conta.unidadeNome}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 font-semibold text-[11px]">
+                          {conta.tipoConta}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {conta.dataVencimento.split('-').reverse().join('/')}
+                      </td>
+                      <td className="py-3 px-3 text-right font-extrabold text-gray-900 whitespace-nowrap">
+                        {formatMoney(conta.valor)}
+                      </td>
+
+                      {abaAtiva === 'arquivos_digitais' && (
+                        <>
+                          <td className="py-3 px-3 whitespace-nowrap text-emerald-800 font-semibold">
+                            {conta.dataPagamento ? conta.dataPagamento.split('-').reverse().join('/') : '-'}
+                          </td>
+                          <td className="py-3 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
+                            {formatMoney(conta.valorPago || conta.valor)}
+                          </td>
+                        </>
+                      )}
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {conta.status === 'PAGO' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            PAGO
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                            PENDENTE
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 min-w-[200px] max-w-[260px]">
+                        <div className="flex flex-col gap-1.5">
+                          {/* Boleto / Conta */}
+                          <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-blue-100 bg-blue-50/50 hover:bg-blue-100/60 transition group">
+                            <button
+                              type="button"
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl)}
+                              className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-900 truncate hover:underline text-left flex-1 cursor-pointer"
+                              title={`Visualizar ${conta.arquivoConta.nome}`}
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                              <span className="truncate">{conta.arquivoConta.nome}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl)}
+                              className="p-1 rounded-lg text-blue-600 hover:bg-blue-200/60 transition shrink-0 cursor-pointer"
+                              title="Visualizar Arquivo"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Comprovante */}
+                          {conta.arquivoComprovante ? (
+                            <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition group">
+                              <button
+                                type="button"
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl)}
+                                className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-900 truncate hover:underline text-left flex-1 cursor-pointer"
+                                title={`Visualizar ${conta.arquivoComprovante.nome}`}
+                              >
+                                <FileCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                <span className="truncate">{conta.arquivoComprovante.nome}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl)}
+                                className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-200/60 transition shrink-0 cursor-pointer"
+                                title="Visualizar Comprovante"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            abaAtiva === 'arquivos_digitais' && (
+                              <span className="text-[10px] text-gray-400 italic px-1">Sem comprovante anexado</span>
+                            )
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {conta.status === 'PENDENTE' && (
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirBaixa(conta)}
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer"
+                              title="Dar Baixa e Anexar Comprovante"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Pagar</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleAbrirEdicao(conta)}
+                            className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition cursor-pointer"
+                            title="Editar Dados da Conta"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleExcluir(conta.id)}
+                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition cursor-pointer"
+                            title="Remover Conta"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* MODAL 1: CADASTRAR NOVA CONTA (DEPÓSITO PARA PAGAMENTO) */}
+      <Dialog open={modalNovaContaAberto} onOpenChange={setModalNovaContaAberto}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <Receipt className="w-5 h-5 text-[#2952F3]" />
+              Nova Conta a Pagar
+            </DialogTitle>
+            <DialogDescription>
+              Lance o boleto/fatura. O arquivo é protegido e arquivado com segurança na nuvem Supabase em 'Depósito para pagamento'.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCadastrarConta} className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
+                <select
+                  value={formNovaConta.unidadeNome}
+                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, unidadeNome: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                >
+                  <option value="">Selecione a Unidade</option>
+                  {unidadesNomes.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-gray-700">Tipo de Conta *</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErroNovoTipo(null);
+                      setNovoTipoNome('');
+                      setModalNovoTipoAberto(true);
+                    }}
+                    className="text-[10px] font-bold text-[#2952F3] hover:underline"
+                  >
+                    + Novo tipo
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <select
+                    value={formNovaConta.tipoConta}
+                    onChange={(e) => setFormNovaConta((prev) => ({ ...prev, tipoConta: e.target.value }))}
+                    className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                    required
+                  >
+                    {tiposConta.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErroNovoTipo(null);
+                      setNovoTipoNome('');
+                      setModalNovoTipoAberto(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
+                    title="Adicionar Novo Tipo"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento *</label>
+                <input
+                  type="date"
+                  value={formNovaConta.dataVencimento}
+                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, dataVencimento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Valor da Conta (R$) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="0,00"
+                  value={formNovaConta.valor}
+                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, valor: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-bold text-gray-700">
+                  Arquivo da Conta / Boleto (PDF ou Imagem)
+                </label>
+
+                {arquivoContaFile ? (
+                  <div className="p-3 rounded-2xl border border-blue-200 bg-blue-50/60 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 overflow-hidden">
+                      <FileText className="w-5 h-5 text-[#2952F3] shrink-0" />
+                      <div className="truncate">
+                        <p className="text-xs font-bold text-blue-950 truncate">{arquivoContaFile.name}</p>
+                        <p className="text-[10px] text-blue-700">
+                          {(arquivoContaFile.size / 1024).toFixed(1)} KB • Pronto para upload no OneDrive
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setArquivoContaFile(null)}
+                      className="text-gray-400 hover:text-red-600 p-1 rounded-lg hover:bg-white/80 transition"
+                      title="Remover arquivo"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-200 rounded-2xl bg-gray-50/60 hover:bg-blue-50/40 hover:border-[#2952F3]/40 cursor-pointer transition">
+                    <Cloud className="w-6 h-6 text-[#2952F3] mb-1.5" />
+                    <span className="text-xs font-bold text-gray-800">Clique para selecionar o arquivo real</span>
+                    <span className="text-[10px] text-gray-500">PDF, PNG, JPG (Será enviado ao OneDrive da Matriz)</span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setArquivoContaFile(file);
+                          setFormNovaConta((prev) => ({ ...prev, arquivoNome: file.name }));
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+
+                <p className="text-[10px] text-gray-500 mt-1">
+                  O sistema renomeará automaticamente para: <strong>{formNovaConta.dataVencimento.split('-')[1] || 'MM'}.{formNovaConta.dataVencimento.split('-')[2] || 'DD'} - {formNovaConta.tipoConta.toUpperCase()} - {formNovaConta.unidadeNome.toUpperCase() || 'UNIDADE'} - R$ {formNovaConta.valor || '0,00'}.pdf</strong>
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-gray-700 mb-1">Observações</label>
+                <textarea
+                  rows={2}
+                  value={formNovaConta.observacoes}
+                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, observacoes: e.target.value }))}
+                  placeholder="Observações complementares..."
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setModalNovaContaAberto(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={salvandoConta}
+                className="px-5 py-2 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 shadow-sm disabled:opacity-70 flex items-center gap-1.5"
+              >
+                {salvandoConta ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando na nuvem Supabase...</span>
+                  </>
+                ) : (
+                  <span>Cadastrar e Salvar na Nuvem</span>
+                )}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: EDITAR CONTA A PAGAR */}
+      <Dialog open={modalEditarContaAberto} onOpenChange={setModalEditarContaAberto}>
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <Pencil className="w-5 h-5 text-[#2952F3]" />
+              Editar Conta a Pagar
+            </DialogTitle>
+            <DialogDescription>
+              Altere os dados da conta. As atualizações serão salvas de forma imediata e segura na nuvem Supabase.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSalvarEdicao} className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
+                <select
+                  value={formEdicao.unidadeNome}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, unidadeNome: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                >
+                  <option value="">Selecione a Unidade</option>
+                  {unidadesNomes.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Tipo de Conta *</label>
+                <select
+                  value={formEdicao.tipoConta}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, tipoConta: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                >
+                  {tiposConta.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento *</label>
+                <input
+                  type="date"
+                  value={formEdicao.dataVencimento}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, dataVencimento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Emissão</label>
+                <input
+                  type="date"
+                  value={formEdicao.dataEmissao}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, dataEmissao: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-gray-700 mb-1">Valor da Conta (R$) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="0,00"
+                  value={formEdicao.valor}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, valor: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              {/* ARQUIVO DO BOLETO ATUAL E SUBSTITUIÇÃO */}
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-bold text-gray-700">
+                  Arquivo do Boleto / Fatura
+                </label>
+
+                {contaEmEdicao?.arquivoConta && (
+                  <div className="p-2.5 rounded-xl border border-blue-100 bg-blue-50/70 text-xs text-blue-900 flex items-center justify-between">
+                    <div className="flex items-center gap-2 truncate">
+                      <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span className="truncate font-medium">{contaEmEdicao.arquivoConta.nome}</span>
+                    </div>
+                    <span className="text-[10px] text-blue-600 uppercase font-bold shrink-0">Atual na Nuvem</span>
+                  </div>
+                )}
+
+                {arquivoEdicaoContaFile ? (
+                  <div className="flex items-center justify-between p-2.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs">
+                    <div className="flex items-center gap-2 truncate">
+                      <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="truncate font-semibold text-emerald-950">{arquivoEdicaoContaFile.name}</span>
+                      <span className="text-[10px] text-emerald-600">
+                        ({(arquivoEdicaoContaFile.size / 1024).toFixed(1)} KB)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setArquivoEdicaoContaFile(null)}
+                      className="p-1 rounded-lg text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      title="Desfazer substituição"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 hover:border-[#2952F3] rounded-xl p-3 bg-gray-50/50 hover:bg-blue-50/20 cursor-pointer transition">
+                    <Upload className="w-5 h-5 text-gray-400 mb-1" />
+                    <span className="text-[11px] font-bold text-gray-700">Substituir arquivo do boleto (opcional)</span>
+                    <span className="text-[10px] text-gray-400">PDF, JPG ou PNG até 25MB</span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) setArquivoEdicaoContaFile(file);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {/* DADOS DE QUITAÇÃO (SE A CONTA ESTIVER PAGA) */}
+              {contaEmEdicao?.status === 'PAGO' && (
+                <div className="sm:col-span-2 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-950 font-bold text-xs">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Informações de Quitação / Pagamento Realizado</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] font-bold text-emerald-900 mb-1">Data Pagamento</label>
+                      <input
+                        type="date"
+                        value={formEdicao.dataPagamento}
+                        onChange={(e) => setFormEdicao((prev) => ({ ...prev, dataPagamento: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs text-gray-900 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-emerald-900 mb-1">Valor Pago (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={formEdicao.valorPago}
+                        onChange={(e) => setFormEdicao((prev) => ({ ...prev, valorPago: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs font-bold text-gray-900 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-emerald-900 mb-1">Forma</label>
+                      <select
+                        value={formEdicao.formaPagamento}
+                        onChange={(e) => setFormEdicao((prev) => ({ ...prev, formaPagamento: e.target.value }))}
+                        className="w-full px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs text-gray-900 focus:outline-none"
+                      >
+                        <option value="PIX">PIX</option>
+                        <option value="BOLETO">Boleto Bancário</option>
+                        <option value="TED">Transferência TED</option>
+                        <option value="CARTAO_DEBITO">Cartão de Débito</option>
+                        <option value="CARTAO_CREDITO">Cartão de Crédito</option>
+                        <option value="DINHEIRO">Dinheiro</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* COMPROVANTE ATUAL E SUBSTITUIÇÃO */}
+                  <div className="space-y-1.5 pt-1 border-t border-emerald-200/60">
+                    <label className="block text-[11px] font-bold text-emerald-900">
+                      Comprovante de Pagamento
+                    </label>
+
+                    {contaEmEdicao?.arquivoComprovante && (
+                      <div className="p-2 rounded-xl border border-emerald-200 bg-white text-xs text-emerald-950 flex items-center justify-between">
+                        <div className="flex items-center gap-2 truncate">
+                          <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="truncate text-[11px] font-medium">{contaEmEdicao.arquivoComprovante.nome}</span>
+                        </div>
+                        <span className="text-[10px] text-emerald-700 font-bold shrink-0">Salvo na Nuvem</span>
+                      </div>
+                    )}
+
+                    {arquivoEdicaoComprovanteFile ? (
+                      <div className="flex items-center justify-between p-2 rounded-xl border border-emerald-300 bg-emerald-100 text-xs">
+                        <span className="truncate font-semibold text-emerald-950">{arquivoEdicaoComprovanteFile.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setArquivoEdicaoComprovanteFile(null)}
+                          className="p-1 text-emerald-800 hover:bg-emerald-200 rounded cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="flex items-center justify-center gap-2 border border-dashed border-emerald-300 hover:border-emerald-500 rounded-xl p-2 bg-white/60 hover:bg-white cursor-pointer transition text-[11px] text-emerald-800 font-bold">
+                        <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Substituir Comprovante</span>
+                        <input
+                          type="file"
+                          accept=".pdf,image/*"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) setArquivoEdicaoComprovanteFile(file);
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-gray-700 mb-1">Observações</label>
+                <textarea
+                  rows={2}
+                  value={formEdicao.observacoes}
+                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, observacoes: e.target.value }))}
+                  placeholder="Observações complementares..."
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setModalEditarContaAberto(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={salvandoEdicao}
+                className="px-5 py-2 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 shadow-sm disabled:opacity-70 flex items-center gap-1.5 cursor-pointer"
+              >
+                {salvandoEdicao ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando Alterações...</span>
+                  </>
+                ) : (
+                  <span>Salvar Alterações</span>
+                )}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: CADASTRAR NOVO TIPO DE CONTA */}
+      <Dialog open={modalNovoTipoAberto} onOpenChange={setModalNovoTipoAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <Plus className="w-5 h-5 text-[#2952F3]" />
+              Novo Tipo de Conta
+            </DialogTitle>
+            <DialogDescription>
+              Cadastre uma nova categoria/tipo de conta para a sua matriz (ex.: Dedetização, Assessoria Jurídica, Descartáveis, etc.).
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCadastrarNovoTipoConta} className="space-y-4 py-2">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Nome do Tipo de Conta *</label>
+              <input
+                type="text"
+                value={novoTipoNome}
+                onChange={(e) => {
+                  setNovoTipoNome(e.target.value);
+                  if (erroNovoTipo) setErroNovoTipo(null);
+                }}
+                placeholder="Ex.: Segurança Patrimonial"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                autoFocus
+                required
+              />
+            </div>
+
+            {erroNovoTipo && (
+              <p className="text-xs text-red-600 font-semibold">{erroNovoTipo}</p>
+            )}
+
+            <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-[11px] text-blue-900">
+              <div className="flex items-center justify-between mb-2">
+                <p className="font-bold text-blue-950">Tipos existentes ({tiposConta.length}):</p>
+                <span className="text-[10px] text-blue-600 font-medium">Clique no X para excluir</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-1">
+                {tiposConta.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-white border border-blue-200 text-blue-900 text-[11px] font-semibold shadow-2xs hover:border-red-300 transition-colors"
+                  >
+                    <span>{t}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleExcluirTipoConta(t)}
+                      title={`Excluir tipo "${t}"`}
+                      className="flex h-4 w-4 items-center justify-center rounded-md text-gray-400 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setModalNovoTipoAberto(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+              >
+                Salvar Tipo de Conta
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2: DAR BAIXA / ANEXAR COMPROVANTE */}
+      <Dialog open={modalBaixaAberto} onOpenChange={setModalBaixaAberto}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-emerald-800 font-bold">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+              Dar Baixa & Arquivar Comprovante
+            </DialogTitle>
+            <DialogDescription>
+              Confirme o pagamento. O boleto e o comprovante serão movidos para a pasta 'Arquivos Digitais' no OneDrive.
+            </DialogDescription>
+          </DialogHeader>
+
+          {contaSelecionadaBaixa && (
+            <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 text-xs space-y-1">
+              <p><strong>Unidade:</strong> {contaSelecionadaBaixa.unidadeNome}</p>
+              <p><strong>Conta:</strong> {contaSelecionadaBaixa.tipoConta}</p>
+              <p><strong>Valor Original:</strong> {formatMoney(contaSelecionadaBaixa.valor)}</p>
+            </div>
+          )}
+
+          <form onSubmit={handleConfirmarBaixa} className="space-y-4 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Data do Pagamento *</label>
+                <input
+                  type="date"
+                  value={formBaixa.dataPagamento}
+                  onChange={(e) => setFormBaixa((prev) => ({ ...prev, dataPagamento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Valor Pago (R$) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={formBaixa.valorPago}
+                  onChange={(e) => setFormBaixa((prev) => ({ ...prev, valorPago: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  required
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-gray-700 mb-1">Forma de Pagamento</label>
+                <select
+                  value={formBaixa.formaPagamento}
+                  onChange={(e) => setFormBaixa((prev) => ({ ...prev, formaPagamento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="PIX">PIX</option>
+                  <option value="TRANSFERÊNCIA">Transferência Bancária</option>
+                  <option value="BOLETO">Boleto Pago</option>
+                  <option value="CARTÃO">Cartão Corporativo</option>
+                  <option value="DÉBITO AUTOMÁTICO">Débito Automático</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-bold text-gray-700">
+                  Arquivo do Comprovante de Pagamento *
+                </label>
+
+                {arquivoComprovanteFile ? (
+                  <div className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5 overflow-hidden">
+                      <FileCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                      <div className="truncate">
+                        <p className="text-xs font-bold text-emerald-950 truncate">{arquivoComprovanteFile.name}</p>
+                        <p className="text-[10px] text-emerald-700">
+                          {(arquivoComprovanteFile.size / 1024).toFixed(1)} KB • Pronto para upload no OneDrive
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setArquivoComprovanteFile(null)}
+                      className="text-gray-400 hover:text-red-600 p-1 rounded-lg hover:bg-white/80 transition"
+                      title="Remover arquivo"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-200 rounded-2xl bg-gray-50/60 hover:bg-emerald-50/40 hover:border-emerald-500/40 cursor-pointer transition">
+                    <Cloud className="w-6 h-6 text-emerald-600 mb-1.5" />
+                    <span className="text-xs font-bold text-gray-800">Clique para selecionar o comprovante real</span>
+                    <span className="text-[10px] text-gray-500">PDF, Imagem ou Recibo de Pagamento (PIX, TED, Boleto)</span>
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setArquivoComprovanteFile(file);
+                          setFormBaixa((prev) => ({ ...prev, comprovanteNome: file.name }));
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setModalBaixaAberto(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={salvandoBaixa}
+                className="px-5 py-2 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700 shadow-sm disabled:opacity-70 flex items-center gap-1.5"
+              >
+                {salvandoBaixa ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Arquivando na nuvem Supabase...</span>
+                  </>
+                ) : (
+                  <span>Confirmar Pagamento & Arquivar</span>
+                )}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 3: VISUALIZAR ARQUIVO & CAMINHO NA NUVEM */}
+      <Dialog open={modalVisualizarArquivoAberto} onOpenChange={setModalVisualizarArquivoAberto}>
+        <DialogContent className="max-w-4xl sm:max-w-5xl w-[96vw] max-h-[92vh] flex flex-col p-4 sm:p-6 overflow-hidden">
+          <DialogHeader className="shrink-0 pb-1">
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold text-base sm:text-lg">
+              <Eye className="w-5 h-5 text-[#2952F3]" />
+              {arquivoVisualizando?.titulo || 'Visualização do Arquivo'}
+            </DialogTitle>
+            <DialogDescription>
+              Visualização ampliada do documento, detalhes e caminho de arquivamento na nuvem da matriz.
+            </DialogDescription>
+          </DialogHeader>
+
+          {arquivoVisualizando && (
+            <div className="flex-1 flex flex-col gap-3 overflow-y-auto py-1 pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs shrink-0">
+                <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-0.5">
+                  <p className="font-bold text-blue-950 text-[11px]">Nome do Arquivo:</p>
+                  <p className="text-blue-900 font-mono text-[11px] truncate" title={arquivoVisualizando.nome}>{arquivoVisualizando.nome}</p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                  <p className="font-bold text-gray-900 text-[11px]">Estrutura de Pastas na Nuvem:</p>
+                  <p className="text-gray-700 font-mono text-[11px] truncate" title={arquivoVisualizando.pathOneDrive}>{arquivoVisualizando.pathOneDrive || 'Raiz do Sistema'}</p>
+                </div>
+              </div>
+
+              {/* PRÉVIA VISUAL AMPLIADA DO DOCUMENTO (BOLETO / FATURA / COMPROVANTE) */}
+              {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[380px] sm:min-h-[480px]">
+                  {arquivoVisualizando.url.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome) ? (
+                    <img
+                      src={arquivoVisualizando.url}
+                      alt={arquivoVisualizando.nome}
+                      className="max-h-[60vh] w-auto rounded-xl object-contain shadow-xs"
+                    />
+                  ) : (
+                    <iframe
+                      src={arquivoVisualizando.url}
+                      title={arquivoVisualizando.nome}
+                      className="w-full h-[58vh] min-h-[380px] rounded-xl border border-gray-200 bg-white"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* AÇÕES DE VISUALIZAÇÃO E DOWNLOAD */}
+              <div className="flex items-center gap-2 pt-1 shrink-0">
+                {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                  <button
+                    type="button"
+                    onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Baixar Documento</span>
+                  </button>
+                )}
+
+                {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-sm cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4" />
+                    <span>Abrir em Nova Aba ↗</span>
+                  </button>
+                )}
+
+                {arquivoVisualizando.webUrl && (
+                  <a
+                    href={arquivoVisualizando.webUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 transition shadow-sm cursor-pointer"
+                  >
+                    <Cloud className="w-4 h-4" />
+                    <span>Abrir na Nuvem ↗</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setModalVisualizarArquivoAberto(false)}
+              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition"
+            >
+              Fechar
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 4: ARMAZENAMENTO EM NUVEM E BACKUPS SEGUROS (SUPABASE) */}
+      <Dialog open={modalBackupAberto} onOpenChange={setModalBackupAberto}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-emerald-950 font-bold">
+              <Cloud className="w-5 h-5 text-emerald-600" />
+              Nuvem Supabase & Backups Garantidos
+            </DialogTitle>
+            <DialogDescription>
+              Seus boletos, faturas e comprovantes são salvos de forma protegida e redundante na nuvem da matriz.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* CARD STATUS SEGURO */}
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="font-bold text-emerald-950 text-sm">Armazenamento em Nuvem Ativo</p>
+                  <p className="text-emerald-850 font-medium">Infraestrutura Segura Supabase (AWS S3 + PostgreSQL)</p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-900 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                  Protegido
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-emerald-200/70 text-emerald-950">
+                <div className="p-2 rounded-xl bg-white/70 border border-emerald-100">
+                  <p className="text-[10px] text-gray-500 uppercase font-semibold">Contas Registradas</p>
+                  <p className="text-base font-bold text-gray-900">{contas.length} contas</p>
+                </div>
+                <div className="p-2 rounded-xl bg-white/70 border border-emerald-100">
+                  <p className="text-[10px] text-gray-500 uppercase font-semibold">Garantia de Backup</p>
+                  <p className="text-base font-bold text-emerald-700">100% Retido</p>
+                </div>
+              </div>
+            </div>
+
+            {/* ORGANIZAÇÃO DE PASTAS */}
+            <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2 text-gray-700">
+              <p className="font-bold text-gray-900 text-xs">Estrutura Automática de Organização:</p>
+              <p>📂 <strong>Entrada de Boletos:</strong> <code>Depósito para pagamento / [Mês]</code></p>
+              <p>📂 <strong>Após o Pagamento:</strong> <code>Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</code></p>
+              <p className="text-[11px] text-gray-500">
+                Ao dar baixa em uma conta e anexar o comprovante, o sistema move o boleto automaticamente para a pasta final de arquivos digitais.
+              </p>
+            </div>
+
+            {/* AÇÕES DE BACKUP E SINCRONIZAÇÃO */}
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={handleBaixarBackup}
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold text-xs shadow-md hover:scale-[1.01] active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Baixar Cópia de Segurança Completa (Backup JSON)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSincronizarNuvem}
+                disabled={sincronizandoNuvem}
+                className="w-full py-2 px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoNuvem ? 'animate-spin' : ''}`} />
+                <span>{sincronizandoNuvem ? 'Sincronizando com a Nuvem...' : 'Sincronizar Agora com o Banco em Nuvem'}</span>
+              </button>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setModalBackupAberto(false)}
+              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition"
+            >
+              Fechar
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

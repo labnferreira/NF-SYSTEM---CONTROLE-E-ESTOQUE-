@@ -463,7 +463,16 @@ export default function FinanceiroListagem() {
                 itemsFiltrados.map((item) => (
                   <tr key={item.id} className="hover:bg-zinc-50 transition-colors">
                     <td className="px-4 py-3 text-sm text-zinc-600">{item.data_transacao || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-zinc-900 font-medium">{item.descricao || '—'}</td>
+                    <td className="px-4 py-3 text-sm text-zinc-900 font-medium">
+                      <div>{item.descricao || '—'}</div>
+                      {(item.descricao?.includes('[Comprovante:') || item.descricao?.includes('Ref. Contas a Pagar')) && (
+                        <div className="mt-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                            📄 Comprovante Pago
+                          </span>
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{item.unidade || '—'}</td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{item.tipo || '—'}</td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{formatMoney(item.valor)}</td>
