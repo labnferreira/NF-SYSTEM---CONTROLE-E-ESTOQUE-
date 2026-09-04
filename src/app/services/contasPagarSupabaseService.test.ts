@@ -24,12 +24,6 @@ describe('contasPagarSupabaseService', () => {
   });
 
   it('salva uma nova conta a pagar e persiste localmente e na nuvem', async () => {
-    // Mock do fetch para o Supabase REST
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ status: 'success' }),
-    });
-
     const novaConta: ContaPagarItem = {
       id: 'cp-teste-1',
       matrizId: 'matriz-teste',
@@ -51,6 +45,20 @@ describe('contasPagarSupabaseService', () => {
       createdAt: '2026-09-03T10:00:00Z',
       updatedAt: '2026-09-03T10:00:00Z',
     };
+
+    // Mock do fetch para o Supabase REST (POST salva, GET retorna o registro)
+    global.fetch = vi.fn().mockImplementation(async (_url: any, opts?: any) => {
+      if (opts?.method === 'POST') {
+        return {
+          ok: true,
+          json: async () => ({ status: 'success' }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => [{ value: novaConta }],
+      };
+    });
 
     const salva = await salvarContaPagarNoSupabase(novaConta);
     expect(salva.id).toBe('cp-teste-1');

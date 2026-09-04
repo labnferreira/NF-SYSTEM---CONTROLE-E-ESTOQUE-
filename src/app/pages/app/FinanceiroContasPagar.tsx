@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Clock,
   Cloud,
+  Columns,
+  Copy,
   Download,
   Eye,
   FileCheck,
@@ -18,6 +20,8 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -30,6 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
+import { useSidebar } from '../../components/ui/sidebar';
 import {
   ContaPagarItem,
   MESES_NOMES,
@@ -55,8 +60,26 @@ import {
 } from '../../services/contasPagarSupabaseService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 
+// Hook com fallback seguro caso o componente seja montado fora de um SidebarProvider (ex: testes)
+function useSafeSidebar() {
+  try {
+    return useSidebar();
+  } catch {
+    return {
+      open: true,
+      setOpen: () => {},
+      toggleSidebar: () => {},
+      state: 'expanded' as const,
+      isMobile: false,
+      openMobile: false,
+      setOpenMobile: () => {},
+    };
+  }
+}
+
 export default function FinanceiroContasPagar() {
   const navigate = useNavigate();
+  const sidebar = useSafeSidebar();
 
   // Estados principais
   const [abaAtiva, setAbaAtiva] = useState<'deposito' | 'arquivos_digitais'>('deposito');
@@ -104,23 +127,36 @@ export default function FinanceiroContasPagar() {
   const [tempFiltroStatus, setTempFiltroStatus] = useState<string>('todos');
   const [tempTermoBusca, setTempTermoBusca] = useState<string>('');
 
+  // Modo Tela Dividida (Otimizado para Meia-Tela ao lado do WhatsApp Web)
+  const [modoTelaDividida, setModoTelaDividida] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('modo_tela_dividida_contas_pagar') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
   // Modais de Operação
   const [modalNovaContaAberto, setModalNovaContaAberto] = useState(false);
   const [modalBaixaAberto, setModalBaixaAberto] = useState(false);
   const [modalVisualizarArquivoAberto, setModalVisualizarArquivoAberto] = useState(false);
+  const [modoDivididoBoletoBaixa, setModoDivididoBoletoBaixa] = useState(false);
   const [arquivoVisualizando, setArquivoVisualizando] = useState<{
     titulo: string;
     nome: string;
     pathOneDrive?: string;
     url?: string;
     webUrl?: string;
+    conta?: ContaPagarItem;
   } | null>(null);
 
   const [contaSelecionadaBaixa, setContaSelecionadaBaixa] = useState<ContaPagarItem | null>(null);
 
-  // Estados de Upload Real
+  // Estados de Upload Real e Drag & Drop
   const [arquivoContaFile, setArquivoContaFile] = useState<File | null>(null);
   const [arquivoComprovanteFile, setArquivoComprovanteFile] = useState<File | null>(null);
+  const [previewComprovanteUrl, setPreviewComprovanteUrl] = useState<string | null>(null);
+  const [isDraggingComprovante, setIsDraggingComprovante] = useState(false);
   const [salvandoConta, setSalvandoConta] = useState(false);
   const [salvandoBaixa, setSalvandoBaixa] = useState(false);
 
@@ -161,6 +197,98 @@ export default function FinanceiroContasPagar() {
   });
   const [arquivoEdicaoContaFile, setArquivoEdicaoContaFile] = useState<File | null>(null);
   const [arquivoEdicaoComprovanteFile, setArquivoEdicaoComprovanteFile] = useState<File | null>(null);
+
+  // Alternar Modo Tela Dividida e recolher/abrir a Sidebar automaticamente
+  const toggleModoTelaDividida = () => {
+    setModoTelaDividida((prev) => {
+      const proximo = !prev;
+      try {
+        localStorage.setItem('modo_tela_dividida_contas_pagar', String(proximo));
+      } catch {}
+      if (proximo) {
+        sidebar.setOpen(false);
+      } else {
+        sidebar.setOpen(true);
+      }
+      return proximo;
+    });
+  };
+
+  // Se o usuário entrou com o modo de tela dividida ativo, fecha a sidebar automaticamente
+  useEffect(() => {
+    if (modoTelaDividida) {
+      sidebar.setOpen(false);
+    }
+  }, [modoTelaDividida]);
+
+  // Limpeza de memory leak do URL blob do preview do comprovante
+  useEffect(() => {
+    return () => {
+      if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewComprovanteUrl);
+      }
+    };
+  }, [previewComprovanteUrl]);
+
+  // Processar arquivo de comprovante vindo de upload, drag&drop ou Ctrl+V
+  const processarArquivoComprovante = (file: File) => {
+    if (!file) return;
+
+    // Se o arquivo tiver nome genérico ("image.png"), dá nome amigável com base na conta
+    let fileParaUsar = file;
+    if (file.name === 'image.png' || !file.name) {
+      const contaRef = contaSelecionadaBaixa || arquivoVisualizando?.conta;
+      const tipoFormatado = (contaRef?.tipoConta || 'pagamento').toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const dataStr = hoje.toISOString().split('T')[0];
+      const ext = file.type === 'image/jpeg' ? 'jpg' : file.type === 'application/pdf' ? 'pdf' : 'png';
+      fileParaUsar = new File([file], `comprovante_${tipoFormatado}_${dataStr}.${ext}`, { type: file.type });
+    }
+
+    setArquivoComprovanteFile(fileParaUsar);
+    setFormBaixa((prev) => ({ ...prev, comprovanteNome: fileParaUsar.name }));
+
+    // Se for imagem, gera preview visual para o operador conferir
+    if (fileParaUsar.type.startsWith('image/')) {
+      if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewComprovanteUrl);
+      }
+      const previewUrl = URL.createObjectURL(fileParaUsar);
+      setPreviewComprovanteUrl(previewUrl);
+    } else {
+      setPreviewComprovanteUrl(null);
+    }
+
+    setFeedback(`Comprovante "${fileParaUsar.name}" anexado com sucesso!`);
+    setTimeout(() => {
+      setFeedback((prev) => (prev?.includes('anexado com sucesso') ? null : prev));
+    }, 2500);
+  };
+
+  // Escuta global de Paste (Ctrl + V) para capturar print/imagem copiada no WhatsApp Web
+  useEffect(() => {
+    const handleGlobalPaste = (e: ClipboardEvent) => {
+      // Processa se o modal de baixa OU o modo lado a lado estiverem abertos
+      if (!modalBaixaAberto && !modoDivididoBoletoBaixa) return;
+
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.indexOf('image') !== -1 || item.kind === 'file') {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            processarArquivoComprovante(file);
+            return;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handleGlobalPaste);
+    return () => window.removeEventListener('paste', handleGlobalPaste);
+  }, [modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando]);
 
   // Carregar e sincronizar dados com o Supabase
   useEffect(() => {
@@ -388,17 +516,26 @@ export default function FinanceiroContasPagar() {
     setFeedback(`Tipo de conta "${tipo}" removido com sucesso!`);
   };
 
-  // Abrir Modal de Baixa
-  const handleAbrirBaixa = (conta: ContaPagarItem) => {
+  // Preparar dados de baixa para uma conta selecionada
+  const handlePrepararBaixaParaConta = (conta: ContaPagarItem) => {
     setContaSelecionadaBaixa(conta);
     setArquivoComprovanteFile(null);
+    if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewComprovanteUrl);
+    }
+    setPreviewComprovanteUrl(null);
     setFormBaixa({
       dataPagamento: hoje.toISOString().split('T')[0],
       valorPago: String(conta.valor),
       formaPagamento: 'PIX',
-      comprovanteNome: `comprovante_${conta.tipoConta.toLowerCase()}.pdf`,
+      comprovanteNome: `comprovante_${conta.tipoConta.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`,
       observacoes: '',
     });
+  };
+
+  // Abrir Modal de Baixa tradicional
+  const handleAbrirBaixa = (conta: ContaPagarItem) => {
+    handlePrepararBaixaParaConta(conta);
     setModalBaixaAberto(true);
   };
 
@@ -432,8 +569,14 @@ export default function FinanceiroContasPagar() {
       setContas(listarContasPagar());
       setFeedback(`Conta liquidada! Comprovante arquivado na nuvem e despesa registrada automaticamente em Despesas.`);
       setModalBaixaAberto(false);
+      setModalVisualizarArquivoAberto(false);
+      setModoDivididoBoletoBaixa(false);
       setContaSelecionadaBaixa(null);
       setArquivoComprovanteFile(null);
+      if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewComprovanteUrl);
+      }
+      setPreviewComprovanteUrl(null);
     } catch (err: any) {
       setErro(err?.message || 'Erro ao liquidar conta.');
     } finally {
@@ -688,17 +831,20 @@ export default function FinanceiroContasPagar() {
     url?: string,
     webUrl?: string,
     contaId?: string,
-    ehComprovante?: boolean
+    ehComprovante?: boolean,
+    contaObj?: ContaPagarItem
   ) => {
+    setModoDivididoBoletoBaixa(false);
+
     // Se a URL já for válida com o arquivo completo
     if (url && url !== '#' && url.length > 50) {
-      setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl });
+      setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl, conta: contaObj });
       setModalVisualizarArquivoAberto(true);
       return;
     }
 
     // Se a URL for '#' ou vazia, abre o modal e busca na nuvem Supabase
-    setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl });
+    setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl, conta: contaObj });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
 
@@ -835,6 +981,156 @@ export default function FinanceiroContasPagar() {
     }
   };
 
+  // Renderização da Dropzone e Pastezone de Comprovante (reutilizada no Modal 2 e no Modal 3)
+  const renderAreaUploadComprovante = () => (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <label className="block text-xs font-bold text-gray-700">
+          Arquivo do Comprovante de Pagamento *
+        </label>
+        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-full flex items-center gap-1 border border-emerald-200">
+          <Sparkles className="w-3 h-3 text-emerald-600" />
+          Ctrl + V direto do WhatsApp
+        </span>
+      </div>
+
+      {arquivoComprovanteFile ? (
+        <div className="p-3 rounded-2xl border border-emerald-300 bg-emerald-50/90 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            {previewComprovanteUrl ? (
+              <img
+                src={previewComprovanteUrl}
+                alt="Prévia do comprovante"
+                className="w-12 h-12 rounded-xl object-cover border border-emerald-300 bg-white shrink-0 shadow-xs"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
+                <FileCheck className="w-5 h-5 text-emerald-700" />
+              </div>
+            )}
+            <div className="truncate">
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-bold text-emerald-950 truncate">{arquivoComprovanteFile.name}</p>
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-200 text-emerald-900 shrink-0">
+                  Capturado
+                </span>
+              </div>
+              <p className="text-[10px] text-emerald-700">
+                {(arquivoComprovanteFile.size / 1024).toFixed(1)} KB • Pronto para upload e arquivamento
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setArquivoComprovanteFile(null);
+              if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(previewComprovanteUrl);
+              }
+              setPreviewComprovanteUrl(null);
+            }}
+            className="text-gray-400 hover:text-red-600 p-1.5 rounded-xl hover:bg-white/80 transition cursor-pointer shrink-0"
+            title="Remover arquivo"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : (
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingComprovante(true);
+          }}
+          onDragLeave={() => setIsDraggingComprovante(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingComprovante(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) processarArquivoComprovante(file);
+          }}
+          className={`flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
+            isDraggingComprovante
+              ? 'border-emerald-500 bg-emerald-100/70 scale-[1.01]'
+              : 'border-emerald-300/80 bg-emerald-50/40 hover:bg-emerald-50/80 hover:border-emerald-500'
+          }`}
+        >
+          <div className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700 mb-2 shadow-2xs">
+            <Upload className="w-5 h-5" />
+          </div>
+          <span className="text-xs font-bold text-gray-900">
+            Copie no WhatsApp e aperte <kbd className="px-1.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 text-[10px] font-mono shadow-2xs">Ctrl + V</kbd>
+          </span>
+          <span className="text-[11px] text-emerald-800 font-semibold mt-0.5">
+            ou arraste o arquivo do comprovante para cá
+          </span>
+          <span className="text-[10px] text-gray-500 mt-1">
+            Aceita imagem ou PDF sem precisar salvar no PC
+          </span>
+          <input
+            type="file"
+            accept=".pdf,image/*"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) processarArquivoComprovante(file);
+            }}
+            className="hidden"
+          />
+        </label>
+      )}
+    </div>
+  );
+
+  // Renderização do Visualizador do Documento (Boleto/Comprovante)
+  const renderVisualizadorDocumento = () => {
+    if (carregandoPdfVisualizacao) {
+      return (
+        <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-8 flex flex-col items-center justify-center flex-1 min-h-[350px] space-y-3">
+          <RefreshCw className="w-8 h-8 text-[#2952F3] animate-spin" />
+          <p className="text-sm font-bold text-gray-900">Carregando arquivo da Nuvem Supabase...</p>
+          <p className="text-xs text-gray-500">Recuperando documento em alta resolução...</p>
+        </div>
+      );
+    }
+
+    if (arquivoVisualizando?.url && arquivoVisualizando.url !== '#') {
+      return (
+        <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[350px]">
+          {arquivoVisualizando.url.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome) ? (
+            <img
+              src={arquivoVisualizando.url}
+              alt={arquivoVisualizando.nome}
+              className="max-h-[60vh] w-auto rounded-xl object-contain shadow-xs"
+            />
+          ) : (
+            <iframe
+              src={arquivoVisualizando.url}
+              title={arquivoVisualizando.nome}
+              className="w-full h-[58vh] min-h-[350px] rounded-xl border border-gray-200 bg-white"
+            />
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-6 flex flex-col items-center justify-center flex-1 min-h-[280px] text-center space-y-3">
+        <FileText className="w-10 h-10 text-amber-600" />
+        <p className="text-sm font-bold text-gray-900">Documento em Processamento na Nuvem</p>
+        <p className="text-xs text-gray-600 max-w-md">
+          O arquivo <strong>{arquivoVisualizando?.nome}</strong> está registrado na nuvem da matriz.
+        </p>
+        <button
+          type="button"
+          onClick={() => handleSincronizarNuvem()}
+          className="px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold shadow-xs hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Sincronizar Nuvem Agora</span>
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* CABEÇALHO */}
@@ -864,6 +1160,26 @@ export default function FinanceiroContasPagar() {
 
         {/* STATUS DA NUVEM & BACKUP */}
         <div className="flex items-center gap-2.5 flex-wrap">
+          {/* BOTÃO MODO TELA DIVIDIDA (WHATSAPP) */}
+          <button
+            type="button"
+            onClick={toggleModoTelaDividida}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer ${
+              modoTelaDividida
+                ? 'border-[#2952F3] bg-[#2952F3] text-white shadow-blue-500/20'
+                : 'border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100'
+            }`}
+            title={
+              modoTelaDividida
+                ? 'Voltar ao modo padrão (expandido)'
+                : 'Ativar Modo Tela Dividida (otimizado para usar lado a lado com WhatsApp Web, recolhe a barra lateral e compacta visual)'
+            }
+          >
+            <Columns className="w-4 h-4" />
+            <span>{modoTelaDividida ? 'Modo Dividido: Ativo' : 'Modo Tela Dividida (WhatsApp)'}</span>
+            {modoTelaDividida && <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />}
+          </button>
+
           <button
             type="button"
             onClick={() => setModalBackupAberto(true)}
@@ -939,69 +1255,105 @@ export default function FinanceiroContasPagar() {
         </div>
       )}
 
-      {/* CARDS DE KPIS */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-3xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
-              Depósito para Pagamento (Pendentes)
-            </span>
-            <span className="p-2.5 rounded-2xl bg-amber-100 text-amber-700">
-              <Clock className="w-5 h-5" />
-            </span>
+      {/* CARDS DE KPIS - MODO DIVIDIDO COMPACTO vs MODO NORMAL EXPANDIDO */}
+      {modoTelaDividida ? (
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-blue-200 bg-white shadow-xs text-xs overflow-x-auto">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+            <span className="font-semibold text-gray-500 text-[11px] uppercase">A Pagar (Pendentes):</span>
+            <strong className="text-amber-950 font-extrabold">{formatMoney(kpis.totalPendente)}</strong>
+            <span className="text-[10px] text-gray-500">({kpis.qtdPendentes} contas)</span>
           </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-amber-950">
-              {formatMoney(kpis.totalPendente)}
-            </h3>
-            <p className="text-xs text-amber-700 font-semibold mt-1">
-              {kpis.qtdPendentes} conta(s) aguardando quitação
-            </p>
-          </div>
-        </div>
 
-        <div className="rounded-3xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
-              Arquivos Digitais (Pagas & Quitado)
-            </span>
-            <span className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700">
-              <CheckCircle2 className="w-5 h-5" />
-            </span>
-          </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-emerald-950">
-              {formatMoney(kpis.totalPago)}
-            </h3>
-            <p className="text-xs text-emerald-700 font-semibold mt-1">
-              {kpis.qtdPagas} conta(s) com comprovante arquivado
-            </p>
-          </div>
-        </div>
+          <div className="h-4 w-px bg-gray-200 shrink-0" />
 
-        <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-              {filtroMes !== 'todos'
-                ? `Total do Mês (${MESES_NOMES[filtroMes] || filtroMes})`
-                : 'Total do Período (Todos os Meses)'}
-            </span>
-            <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
-              <Receipt className="w-5 h-5" />
-            </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+            <span className="font-semibold text-gray-500 text-[11px] uppercase">Quitadas:</span>
+            <strong className="text-emerald-950 font-extrabold">{formatMoney(kpis.totalPago)}</strong>
+            <span className="text-[10px] text-gray-500">({kpis.qtdPagas} contas)</span>
           </div>
-          <div className="mt-3">
-            <h3 className="text-2xl font-extrabold text-blue-950">
-              {formatMoney(kpis.totalGeralMes)}
-            </h3>
-            <p className="text-xs text-blue-700 font-semibold mt-1">
-              {filtroMes !== 'todos'
-                ? `Competência ${filtroMes}/${filtroAno !== 'todos' ? filtroAno : 'Todos'}`
-                : `Lançamentos cadastrados: ${contas.length} no total`}
-            </p>
+
+          <div className="h-4 w-px bg-gray-200 shrink-0" />
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#2952F3] shrink-0" />
+            <span className="font-semibold text-gray-500 text-[11px] uppercase">Total Período:</span>
+            <strong className="text-blue-950 font-extrabold">{formatMoney(kpis.totalGeralMes)}</strong>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleModoTelaDividida}
+            className="ml-auto text-[11px] font-bold text-[#2952F3] hover:underline shrink-0"
+          >
+            Modo Normal ↗
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="rounded-3xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 p-5 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                Depósito para Pagamento (Pendentes)
+              </span>
+              <span className="p-2.5 rounded-2xl bg-amber-100 text-amber-700">
+                <Clock className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-3">
+              <h3 className="text-2xl font-extrabold text-amber-950">
+                {formatMoney(kpis.totalPendente)}
+              </h3>
+              <p className="text-xs text-amber-700 font-semibold mt-1">
+                {kpis.qtdPendentes} conta(s) aguardando quitação
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 p-5 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                Arquivos Digitais (Pagas & Quitado)
+              </span>
+              <span className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-3">
+              <h3 className="text-2xl font-extrabold text-emerald-950">
+                {formatMoney(kpis.totalPago)}
+              </h3>
+              <p className="text-xs text-emerald-700 font-semibold mt-1">
+                {kpis.qtdPagas} conta(s) com comprovante arquivado
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-5 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                {filtroMes !== 'todos'
+                  ? `Total do Mês (${MESES_NOMES[filtroMes] || filtroMes})`
+                  : 'Total do Período (Todos os Meses)'}
+              </span>
+              <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
+                <Receipt className="w-5 h-5" />
+              </span>
+            </div>
+            <div className="mt-3">
+              <h3 className="text-2xl font-extrabold text-blue-950">
+                {formatMoney(kpis.totalGeralMes)}
+              </h3>
+              <p className="text-xs text-blue-700 font-semibold mt-1">
+                {filtroMes !== 'todos'
+                  ? `Competência ${filtroMes}/${filtroAno !== 'todos' ? filtroAno : 'Todos'}`
+                  : `Lançamentos cadastrados: ${contas.length} no total`}
+              </p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ABAS: DEPÓSITO PARA PAGAMENTO vs ARQUIVOS DIGITAIS */}
       <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-5">
@@ -1316,7 +1668,7 @@ export default function FinanceiroContasPagar() {
                           <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-blue-100 bg-blue-50/50 hover:bg-blue-100/60 transition group">
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false)}
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta)}
                               className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-900 truncate hover:underline text-left flex-1 cursor-pointer"
                               title={`Visualizar ${conta.arquivoConta.nome}`}
                             >
@@ -1325,9 +1677,9 @@ export default function FinanceiroContasPagar() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false)}
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta)}
                               className="p-1 rounded-lg text-blue-600 hover:bg-blue-200/60 transition shrink-0 cursor-pointer"
-                              title="Visualizar Arquivo"
+                              title="Visualizar Arquivo do Boleto"
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
@@ -1338,7 +1690,7 @@ export default function FinanceiroContasPagar() {
                             <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition group">
                               <button
                                 type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true)}
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
                                 className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-900 truncate hover:underline text-left flex-1 cursor-pointer"
                                 title={`Visualizar ${conta.arquivoComprovante.nome}`}
                               >
@@ -1347,7 +1699,7 @@ export default function FinanceiroContasPagar() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true)}
+                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
                                 className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-200/60 transition shrink-0 cursor-pointer"
                                 title="Visualizar Comprovante"
                               >
@@ -1989,50 +2341,8 @@ export default function FinanceiroContasPagar() {
                 </select>
               </div>
 
-              <div className="sm:col-span-2 space-y-2">
-                <label className="block text-xs font-bold text-gray-700">
-                  Arquivo do Comprovante de Pagamento *
-                </label>
-
-                {arquivoComprovanteFile ? (
-                  <div className="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 overflow-hidden">
-                      <FileCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-                      <div className="truncate">
-                        <p className="text-xs font-bold text-emerald-950 truncate">{arquivoComprovanteFile.name}</p>
-                        <p className="text-[10px] text-emerald-700">
-                          {(arquivoComprovanteFile.size / 1024).toFixed(1)} KB • Pronto para upload no OneDrive
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setArquivoComprovanteFile(null)}
-                      className="text-gray-400 hover:text-red-600 p-1 rounded-lg hover:bg-white/80 transition"
-                      title="Remover arquivo"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-200 rounded-2xl bg-gray-50/60 hover:bg-emerald-50/40 hover:border-emerald-500/40 cursor-pointer transition">
-                    <Cloud className="w-6 h-6 text-emerald-600 mb-1.5" />
-                    <span className="text-xs font-bold text-gray-800">Clique para selecionar o comprovante real</span>
-                    <span className="text-[10px] text-gray-500">PDF, Imagem ou Recibo de Pagamento (PIX, TED, Boleto)</span>
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setArquivoComprovanteFile(file);
-                          setFormBaixa((prev) => ({ ...prev, comprovanteNome: file.name }));
-                        }
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                )}
+              <div className="sm:col-span-2">
+                {renderAreaUploadComprovante()}
               </div>
             </div>
 
@@ -2063,119 +2373,265 @@ export default function FinanceiroContasPagar() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 3: VISUALIZAR ARQUIVO & CAMINHO NA NUVEM */}
-      <Dialog open={modalVisualizarArquivoAberto} onOpenChange={setModalVisualizarArquivoAberto}>
-        <DialogContent className="max-w-4xl sm:max-w-5xl w-[96vw] max-h-[92vh] flex flex-col p-4 sm:p-6 overflow-hidden">
+      {/* MODAL 3: VISUALIZAR ARQUIVO & MODO LADO A LADO: BOLETO + BAIXA */}
+      <Dialog
+        open={modalVisualizarArquivoAberto}
+        onOpenChange={(open) => {
+          setModalVisualizarArquivoAberto(open);
+          if (!open) setModoDivididoBoletoBaixa(false);
+        }}
+      >
+        <DialogContent
+          className={`${
+            modoDivididoBoletoBaixa
+              ? 'max-w-7xl sm:max-w-7xl w-[98vw] max-h-[96vh]'
+              : 'max-w-4xl sm:max-w-5xl w-[96vw] max-h-[92vh]'
+          } flex flex-col p-4 sm:p-6 overflow-hidden transition-all duration-200`}
+        >
           <DialogHeader className="shrink-0 pb-1">
-            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold text-base sm:text-lg">
-              <Eye className="w-5 h-5 text-[#2952F3]" />
-              {arquivoVisualizando?.titulo || 'Visualização do Arquivo'}
-            </DialogTitle>
-            <DialogDescription>
-              Visualização ampliada do documento, detalhes e caminho de arquivamento na nuvem da matriz.
-            </DialogDescription>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Eye className="w-5 h-5 text-[#2952F3]" />
+                <div>
+                  <DialogTitle className="text-base sm:text-lg font-bold text-gray-900">
+                    {arquivoVisualizando?.titulo || 'Visualização do Arquivo'}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-gray-500">
+                    {modoDivididoBoletoBaixa
+                      ? 'Escaneie o código de barras no celular e anexe o comprovante à direita.'
+                      : 'Visualização ampliada do documento, detalhes e caminho de arquivamento.'}
+                  </DialogDescription>
+                </div>
+              </div>
+
+              {/* BOTÃO MODO LADO A LADO SE FOR CONTA PENDENTE */}
+              {arquivoVisualizando?.conta && arquivoVisualizando.conta.status === 'PENDENTE' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!modoDivididoBoletoBaixa && arquivoVisualizando.conta) {
+                      handlePrepararBaixaParaConta(arquivoVisualizando.conta);
+                      setModoDivididoBoletoBaixa(true);
+                    } else {
+                      setModoDivididoBoletoBaixa(false);
+                    }
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-sm cursor-pointer ${
+                    modoDivididoBoletoBaixa
+                      ? 'bg-emerald-800 text-white'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {modoDivididoBoletoBaixa
+                      ? 'Ocultar Baixa (Ver Apenas Boleto)'
+                      : 'Pagar & Escanear (Lado a Lado)'}
+                  </span>
+                </button>
+              )}
+            </div>
           </DialogHeader>
 
           {arquivoVisualizando && (
-            <div className="flex-1 flex flex-col gap-3 overflow-y-auto py-1 pr-1">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs shrink-0">
-                <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-0.5">
-                  <p className="font-bold text-blue-950 text-[11px]">Nome do Arquivo:</p>
-                  <p className="text-blue-900 font-mono text-[11px] truncate" title={arquivoVisualizando.nome}>{arquivoVisualizando.nome}</p>
-                </div>
+            <div className="flex-1 overflow-y-auto py-2 pr-1">
+              {modoDivididoBoletoBaixa ? (
+                /* MODO LADO A LADO: BOLETO NA ESQUERDA (7 cols) + FORMULÁRIO NA DIREITA (5 cols) */
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full min-h-[500px]">
+                  {/* ESQUERDA: BOLETO */}
+                  <div className="lg:col-span-7 flex flex-col gap-2 rounded-2xl border border-gray-200 bg-gray-50/50 p-3">
+                    <div className="flex items-center justify-between text-xs pb-1 border-b border-gray-200">
+                      <span className="font-bold text-gray-800 truncate" title={arquivoVisualizando.nome}>
+                        📄 {arquivoVisualizando.nome}
+                      </span>
+                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                        <Smartphone className="w-3 h-3 text-emerald-700" />
+                        Pronto para o Celular Escanear
+                      </span>
+                    </div>
 
-                <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
-                  <p className="font-bold text-gray-900 text-[11px]">Estrutura de Pastas na Nuvem:</p>
-                  <p className="text-gray-700 font-mono text-[11px] truncate" title={arquivoVisualizando.pathOneDrive}>{arquivoVisualizando.pathOneDrive || 'Raiz do Sistema'}</p>
-                </div>
-              </div>
+                    {renderVisualizadorDocumento()}
 
-              {/* PRÉVIA VISUAL AMPLIADA DO DOCUMENTO (BOLETO / FATURA / COMPROVANTE) */}
-              {carregandoPdfVisualizacao ? (
-                <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-8 flex flex-col items-center justify-center flex-1 min-h-[380px] sm:min-h-[480px] space-y-3">
-                  <RefreshCw className="w-8 h-8 text-[#2952F3] animate-spin" />
-                  <p className="text-sm font-bold text-gray-900">Carregando arquivo da Nuvem Supabase...</p>
-                  <p className="text-xs text-gray-500">Recuperando documento em alta resolução...</p>
-                </div>
-              ) : arquivoVisualizando.url && arquivoVisualizando.url !== '#' ? (
-                <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[380px] sm:min-h-[480px]">
-                  {arquivoVisualizando.url.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome) ? (
-                    <img
-                      src={arquivoVisualizando.url}
-                      alt={arquivoVisualizando.nome}
-                      className="max-h-[60vh] w-auto rounded-xl object-contain shadow-xs"
-                    />
-                  ) : (
-                    <iframe
-                      src={arquivoVisualizando.url}
-                      title={arquivoVisualizando.nome}
-                      className="w-full h-[58vh] min-h-[380px] rounded-xl border border-gray-200 bg-white"
-                    />
-                  )}
+                    <div className="flex items-center gap-2 pt-1">
+                      {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                        <button
+                          type="button"
+                          onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-blue-200 bg-white text-[#2952F3] text-xs font-bold hover:bg-blue-50 transition cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Abrir em Nova Aba</span>
+                        </button>
+                      )}
+                      {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                        <button
+                          type="button"
+                          onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-bold hover:bg-gray-100 transition cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Baixar Arquivo</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* DIREITA: FORMULÁRIO DE BAIXA */}
+                  <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+                    <div>
+                      <div className="flex items-center gap-2 pb-2.5 border-b border-gray-100">
+                        <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+                          <CheckCircle2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-bold text-gray-900">Dar Baixa & Arquivar Comprovante</h4>
+                          <p className="text-[10px] text-gray-500">Cole com Ctrl+V ou arraste o comprovante recebido</p>
+                        </div>
+                      </div>
+
+                      {contaSelecionadaBaixa && (
+                        <div className="mt-3 p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-gray-500">Unidade:</span>
+                            <strong className="text-gray-800">{contaSelecionadaBaixa.unidadeNome}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-gray-500">Conta:</span>
+                            <strong className="text-gray-800">{contaSelecionadaBaixa.tipoConta}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-gray-500">Valor Original:</span>
+                            <strong className="text-blue-900">{formatMoney(contaSelecionadaBaixa.valor)}</strong>
+                          </div>
+                        </div>
+                      )}
+
+                      <form id="form-baixa-lado-a-lado" onSubmit={handleConfirmarBaixa} className="space-y-3 mt-3">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Data Pagamento *</label>
+                            <input
+                              type="date"
+                              value={formBaixa.dataPagamento}
+                              onChange={(e) => setFormBaixa((prev) => ({ ...prev, dataPagamento: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-emerald-500"
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Valor Pago (R$) *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={formBaixa.valorPago}
+                              onChange={(e) => setFormBaixa((prev) => ({ ...prev, valorPago: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500"
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-1">Forma de Pagamento</label>
+                          <select
+                            value={formBaixa.formaPagamento}
+                            onChange={(e) => setFormBaixa((prev) => ({ ...prev, formaPagamento: e.target.value }))}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-emerald-500"
+                          >
+                            <option value="PIX">PIX</option>
+                            <option value="TRANSFERÊNCIA">Transferência Bancária</option>
+                            <option value="BOLETO">Boleto Pago</option>
+                            <option value="CARTÃO">Cartão Corporativo</option>
+                            <option value="DÉBITO AUTOMÁTICO">Débito Automático</option>
+                          </select>
+                        </div>
+
+                        {renderAreaUploadComprovante()}
+                      </form>
+                    </div>
+
+                    <div className="pt-3 border-t border-gray-100 flex items-center gap-2 mt-3">
+                      <button
+                        type="button"
+                        onClick={() => setModoDivididoBoletoBaixa(false)}
+                        className="flex-1 py-2 px-3 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 transition"
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        type="submit"
+                        form="form-baixa-lado-a-lado"
+                        disabled={salvandoBaixa}
+                        className="flex-2 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white transition shadow-sm disabled:opacity-70 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{salvandoBaixa ? 'Arquivando...' : 'Confirmar Pagamento'}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-8 flex flex-col items-center justify-center flex-1 min-h-[300px] text-center space-y-3">
-                  <FileText className="w-10 h-10 text-amber-600" />
-                  <p className="text-sm font-bold text-gray-900">Documento em Processamento na Nuvem</p>
-                  <p className="text-xs text-gray-600 max-w-md">
-                    O arquivo <strong>{arquivoVisualizando.nome}</strong> está registrado na nuvem da matriz.
-                    Você pode clicar em Sincronizar para recarregar ou abrir o backup.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleSincronizarNuvem()}
-                    className="px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold shadow-xs hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Sincronizar Nuvem Agora</span>
-                  </button>
+                /* MODO NORMAL DO MODAL DE VISUALIZAÇÃO */
+                <div className="flex-1 flex flex-col gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs shrink-0">
+                    <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-0.5">
+                      <p className="font-bold text-blue-950 text-[11px]">Nome do Arquivo:</p>
+                      <p className="text-blue-900 font-mono text-[11px] truncate" title={arquivoVisualizando.nome}>{arquivoVisualizando.nome}</p>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                      <p className="font-bold text-gray-900 text-[11px]">Estrutura de Pastas na Nuvem:</p>
+                      <p className="text-gray-700 font-mono text-[11px] truncate" title={arquivoVisualizando.pathOneDrive}>{arquivoVisualizando.pathOneDrive || 'Raiz do Sistema'}</p>
+                    </div>
+                  </div>
+
+                  {renderVisualizadorDocumento()}
+
+                  <div className="flex items-center gap-2 pt-1 shrink-0">
+                    {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                      <button
+                        type="button"
+                        onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Baixar Documento</span>
+                      </button>
+                    )}
+                    {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
+                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-sm cursor-pointer"
+                      >
+                        <Eye className="w-4 h-4" />
+                        <span>Abrir em Nova Aba ↗</span>
+                      </button>
+                    )}
+                    {arquivoVisualizando.webUrl && (
+                      <a
+                        href={arquivoVisualizando.webUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 transition shadow-sm cursor-pointer"
+                      >
+                        <Cloud className="w-4 h-4" />
+                        <span>Abrir na Nuvem ↗</span>
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
-
-              {/* AÇÕES DE VISUALIZAÇÃO E DOWNLOAD */}
-              <div className="flex items-center gap-2 pt-1 shrink-0">
-                {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                  <button
-                    type="button"
-                    onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Baixar Documento</span>
-                  </button>
-                )}
-
-                {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                  <button
-                    type="button"
-                    onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-sm cursor-pointer"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span>Abrir em Nova Aba ↗</span>
-                  </button>
-                )}
-
-                {arquivoVisualizando.webUrl && (
-                  <a
-                    href={arquivoVisualizando.webUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 transition shadow-sm cursor-pointer"
-                  >
-                    <Cloud className="w-4 h-4" />
-                    <span>Abrir na Nuvem ↗</span>
-                  </a>
-                )}
-              </div>
             </div>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="pt-2 border-t border-gray-100">
             <button
               type="button"
-              onClick={() => setModalVisualizarArquivoAberto(false)}
-              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition"
+              onClick={() => {
+                setModalVisualizarArquivoAberto(false);
+                setModoDivididoBoletoBaixa(false);
+              }}
+              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition cursor-pointer"
             >
               Fechar
             </button>

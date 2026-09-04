@@ -93,6 +93,7 @@ const matrizCnpjKey = (cnpj: string) => `matrizCnpj:${String(cnpj || "").trim()}
 const cotacaoFornecedoresKey = (matrizSlug: string) => `cotacaoFornecedores:${normalizeSlug(matrizSlug)}`;
 const cotacaoEspecificacoesKey = (matrizSlug: string) => `cotacaoEspecificacoes:${normalizeSlug(matrizSlug)}`;
 const cotacaoNumeracaoKey = (matrizSlug: string) => `cotacaoNumeracao:${normalizeSlug(matrizSlug)}`;
+const cotacaoBibliotecaKey = (matrizSlug: string) => `cotacaoBiblioteca:${normalizeSlug(matrizSlug)}`;
 const loginKey = (login: string) => `login:${String(login || "").trim()}`;
 const loginUserKey = (codigo: string, nome: string) => `login:${String(codigo || "").trim()}:${firstName(nome)}`;
 const unidadeKey = (slug: string) => `unidade:${normalizeSlug(slug)}`;
@@ -4974,6 +4975,92 @@ app.post("/server/cotacao/pdfs/numeracao/reservar", async (c) => {
       ultimoNumero: reserva.meta.lastNumeroReservado,
       proximoNumero: reserva.meta.nextNumero,
     });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.get("/server/cotacao/biblioteca", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = await getActorMatrizSlug(actor);
+    if (!matrizSlug) return c.json({ error: "Laboratório não identificado." }, 400);
+
+    const items = await store.get(cotacaoBibliotecaKey(matrizSlug));
+    return c.json({ ok: true, items: Array.isArray(items) ? items : [] });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.put("/server/cotacao/biblioteca", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = await getActorMatrizSlug(actor);
+    if (!matrizSlug) return c.json({ error: "Laboratório não identificado." }, 400);
+
+    const body = await c.req.json().catch(() => ({}));
+    const items = Array.isArray(body?.items) ? body.items : [];
+    await store.set(cotacaoBibliotecaKey(matrizSlug), items);
+
+    return c.json({ ok: true, items });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.post("/server/cotacao/biblioteca", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = await getActorMatrizSlug(actor);
+    if (!matrizSlug) return c.json({ error: "Laboratório não identificado." }, 400);
+
+    const body = await c.req.json().catch(() => ({}));
+    const recebidos = Array.isArray(body?.items) ? body.items : body?.item ? [body.item] : [];
+    const salvos = await store.get(cotacaoBibliotecaKey(matrizSlug));
+    const atuais = Array.isArray(salvos) ? salvos : [];
+
+    const mapa = new Map<string, any>();
+    for (const item of atuais) {
+      if (item?.id) mapa.set(item.id, item);
+    }
+    for (const item of recebidos) {
+      if (item?.id) mapa.set(item.id, item);
+    }
+    const next = Array.from(mapa.values());
+    await store.set(cotacaoBibliotecaKey(matrizSlug), next);
+
+    return c.json({ ok: true, items: next });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.delete("/server/cotacao/biblioteca/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = await getActorMatrizSlug(actor);
+    if (!matrizSlug) return c.json({ error: "Laboratório não identificado." }, 400);
+
+    const id = c.req.param("id");
+    const salvos = await store.get(cotacaoBibliotecaKey(matrizSlug));
+    const atuais = Array.isArray(salvos) ? salvos : [];
+    const next = atuais.filter((item: any) => item?.id !== id);
+    await store.set(cotacaoBibliotecaKey(matrizSlug), next);
+
+    return c.json({ ok: true, items: next });
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
   }

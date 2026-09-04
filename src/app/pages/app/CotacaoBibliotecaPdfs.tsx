@@ -17,10 +17,12 @@ import {
   type CotacaoSubgrupo,
 } from '../../types/cotacao';
 import {
+  COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT,
   atualizarCotacaoPdfBiblioteca,
   cadastrarCotacaoPdfBiblioteca,
   listarCotacaoPdfBiblioteca,
   removerCotacaoPdfBiblioteca,
+  sincronizarCotacaoPdfBibliotecaApi,
 } from '../../utils/cotacaoPdfBiblioteca';
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, type EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
@@ -76,6 +78,7 @@ export default function CotacaoBibliotecaPdfs() {
   const [subgruposDisponiveis, setSubgruposDisponiveis] = useState<CotacaoSubgrupo[]>(() => lerSubgruposSalvos());
   const [pdfPendenteRemocao, setPdfPendenteRemocao] = useState<CotacaoPdfBibliotecaItem | null>(null);
   const [loadingCriacao, setLoadingCriacao] = useState(false);
+  const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
   const [modalAdicionarGruposAberto, setModalAdicionarGruposAberto] = useState(false);
   const [pdfPendenteAdicionarGrupos, setPdfPendenteAdicionarGrupos] = useState<CotacaoPdfBibliotecaItem | null>(null);
   const [gruposDisponiveis, setGruposDisponiveis] = useState<EstoqueGrupoResumo[]>([]);
@@ -93,8 +96,40 @@ export default function CotacaoBibliotecaPdfs() {
         : 'Todos os PDFs já têm retorno recebido. Você pode seguir direto para a cotação final.';
 
   useEffect(() => {
+    // 1. Carrega imediatamente do cache local para resposta instantânea
     setPdfs(listarCotacaoPdfBiblioteca());
     setSubgruposDisponiveis(lerSubgruposSalvos());
+
+    // 2. Busca e sincroniza com a nuvem (Supabase) para carregar cotações de outros usuários
+    let active = true;
+    const sincronizar = async () => {
+      try {
+        setSincronizandoNuvem(true);
+        const atualizados = await sincronizarCotacaoPdfBibliotecaApi();
+        if (active) {
+          setPdfs(atualizados);
+        }
+      } catch (err) {
+        console.warn('Erro ao sincronizar cotações com a nuvem:', err);
+      } finally {
+        if (active) setSincronizandoNuvem(false);
+      }
+    };
+
+    void sincronizar();
+
+    // 3. Ouve atualizações de cotações locais ou remotas
+    const handleAtualizacao = () => {
+      setPdfs(listarCotacaoPdfBiblioteca());
+    };
+    window.addEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, handleAtualizacao);
+    window.addEventListener('focus', sincronizar);
+
+    return () => {
+      active = false;
+      window.removeEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, handleAtualizacao);
+      window.removeEventListener('focus', sincronizar);
+    };
   }, []);
 
   useEffect(() => {
@@ -261,6 +296,14 @@ export default function CotacaoBibliotecaPdfs() {
 
           {loadingCriacao ? (
             <div className="px-6 py-10 text-sm text-gray-500">Gerando numeração automática e preparando a pré-visualização...</div>
+          ) : pdfs.length === 0 && sincronizandoNuvem ? (
+            <div className="px-6 py-10 text-sm text-gray-500 flex items-center gap-2">
+              <svg className="animate-spin h-4 w-4 text-blue-600" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+              </svg>
+              Sincronizando cotações da matriz em nuvem...
+            </div>
           ) : pdfs.length === 0 ? (
             <div className="px-6 py-10 text-sm text-gray-500">
               Nenhum PDF foi cadastrado ainda. Vá em `/cotacao`, selecione os grupos e envie direto para a pré-visualização.

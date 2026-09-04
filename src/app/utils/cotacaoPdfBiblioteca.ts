@@ -10,6 +10,11 @@ import {
   type CotacaoPdfBibliotecaVinculoFinal,
   type CotacaoSubgrupo,
 } from '../types/cotacao';
+import {
+  carregarCotacaoBibliotecaRemota,
+  mesclarCotacaoBibliotecaItens,
+  salvarCotacaoBibliotecaRemota,
+} from './cotacaoBibliotecaApi';
 import { normalizarNumeroCotacao } from './cotacaoNumero';
 import { reservarNumerosCotacao as reservarNumerosCotacaoApi } from './cotacaoPdfNumeracaoApi';
 import { getSession } from './session';
@@ -54,7 +59,7 @@ const normalizarVinculoFinal = (value: any): CotacaoPdfBibliotecaVinculoFinal | 
   };
 };
 
-const normalizarBibliotecaItem = (item: CotacaoPdfBibliotecaItem): CotacaoPdfBibliotecaItem => ({
+export const normalizarBibliotecaItem = (item: CotacaoPdfBibliotecaItem): CotacaoPdfBibliotecaItem => ({
   ...item,
   createdByName: String((item as any)?.createdByName || ''),
   config: {
@@ -76,9 +81,51 @@ export const listarCotacaoPdfBiblioteca = (): CotacaoPdfBibliotecaItem[] => {
   }
 };
 
-export const salvarCotacaoPdfBiblioteca = (items: CotacaoPdfBibliotecaItem[]) => {
+export const salvarCotacaoPdfBiblioteca = (
+  items: CotacaoPdfBibliotecaItem[],
+  options?: { syncRemoto?: boolean },
+) => {
   localStorage.setItem(getBibliotecaStorageKey(), JSON.stringify(items));
   notificarAtualizacaoCotacaoPdfBiblioteca();
+  if (options?.syncRemoto !== false) {
+    void salvarCotacaoBibliotecaRemota(items).catch(() => {});
+  }
+};
+
+/**
+ * Sincroniza as cotações da pré-visualização com a nuvem (Supabase),
+ * permitindo que cotações criadas por qualquer usuário ou computador apareçam para todos.
+ */
+export const sincronizarCotacaoPdfBibliotecaApi = async (): Promise<CotacaoPdfBibliotecaItem[]> => {
+  try {
+    const remotos = await carregarCotacaoBibliotecaRemota();
+    const locais = listarCotacaoPdfBiblioteca();
+
+    if (remotos.length > 0) {
+      const mesclados = mesclarCotacaoBibliotecaItens(locais, remotos);
+      localStorage.setItem(getBibliotecaStorageKey(), JSON.stringify(mesclados));
+      notificarAtualizacaoCotacaoPdfBiblioteca();
+
+      const temItensNaoSalvosNaCloud = locais.some(
+        (local) => !remotos.some((remoto) => remoto.id === local.id),
+      );
+      if (temItensNaoSalvosNaCloud) {
+        void salvarCotacaoBibliotecaRemota(mesclados).catch(() => {});
+      }
+
+      return mesclados;
+    }
+
+    if (locais.length > 0) {
+      void salvarCotacaoBibliotecaRemota(locais).catch(() => {});
+      return locais;
+    }
+
+    return [];
+  } catch (error) {
+    console.warn('Falha ao sincronizar cotações da biblioteca:', error);
+    return listarCotacaoPdfBiblioteca();
+  }
 };
 
 export const cadastrarCotacaoPdfBiblioteca = async (
@@ -147,6 +194,13 @@ export const cadastrarCotacaoPdfBiblioteca = async (
 
 export const obterCotacaoPdfBibliotecaPorId = (id: string) =>
   listarCotacaoPdfBiblioteca().find((item) => item.id === id) || null;
+
+export const obterCotacaoPdfBibliotecaPorIdAsync = async (id: string) => {
+  const local = obterCotacaoPdfBibliotecaPorId(id);
+  if (local) return local;
+  const remotos = await sincronizarCotacaoPdfBibliotecaApi();
+  return remotos.find((item) => item.id === id) || null;
+};
 
 export const removerCotacaoPdfBiblioteca = (id: string) => {
   const atuais = listarCotacaoPdfBiblioteca();

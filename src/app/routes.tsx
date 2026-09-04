@@ -279,7 +279,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/arquivos-digitais',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/arquivos-digitais-pagos" replace />
+            <Navigate to="/app/financeiro/contas-a-pagar" replace />
           </RequireRole>
         ),
       },

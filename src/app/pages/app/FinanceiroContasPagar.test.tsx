@@ -35,6 +35,7 @@ describe('FinanceiroContasPagar', () => {
     localStorage.clear();
     salvarContasPagar([{ ...contaMock }]);
     vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([{ ...contaMock }]);
+    vi.spyOn(supabaseService, 'obterContaPagarDoSupabase').mockResolvedValue({ ...contaMock });
     vi.spyOn(supabaseService, 'salvarContaPagarNoSupabase').mockImplementation(async (c: any) => c);
     vi.spyOn(supabaseService, 'excluirContaPagarDoSupabase').mockImplementation(async () => {
       salvarContasPagar([]);
@@ -43,6 +44,8 @@ describe('FinanceiroContasPagar', () => {
 
   afterEach(() => {
     cleanup();
+    document.body.removeAttribute('data-scroll-locked');
+    document.body.style.pointerEvents = '';
     vi.restoreAllMocks();
   });
 
@@ -344,5 +347,73 @@ describe('FinanceiroContasPagar', () => {
     expect(datas[0].textContent).toContain(`05/${mesCompetencia}/${anoCompetencia}`);
     expect(datas[1].textContent).toContain(`12/${mesCompetencia}/${anoCompetencia}`);
     expect(datas[2].textContent).toContain(`25/${mesCompetencia}/${anoCompetencia}`);
+  });
+
+  it('permite alternar para o Modo Tela Dividida (WhatsApp) e exibir barra de KPIs compacta', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnModoDividido = await screen.findByRole('button', { name: /Modo Tela Dividida/i });
+    expect(btnModoDividido).toBeInTheDocument();
+
+    // Clica para ativar o modo dividido
+    fireEvent.click(btnModoDividido);
+
+    // O botão deve indicar ativo
+    expect(screen.getByText(/Modo Dividido: Ativo/i)).toBeInTheDocument();
+
+    // A barra compacta de KPIs deve ser exibida
+    expect(screen.getByText(/A Pagar \(Pendentes\):/i)).toBeInTheDocument();
+    expect(screen.getByText(/Modo Normal ↗/i)).toBeInTheDocument();
+
+    // Clica novamente para voltar ao modo normal
+    fireEvent.click(screen.getByText(/Modo Normal ↗/i));
+    expect(screen.getByText(/Modo Tela Dividida \(WhatsApp\)/i)).toBeInTheDocument();
+  });
+
+  it('exibe a dropzone com suporte a Ctrl+V no modal de dar baixa', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
+    const btnPagar = screen.getByRole('button', { name: /^Pagar$/i });
+    fireEvent.click(btnPagar);
+
+    // Modal de baixa aberto
+    expect(await screen.findByText(/Dar Baixa & Arquivar Comprovante/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ctrl \+ V direto do WhatsApp/i)).toBeInTheDocument();
+    expect(screen.getByText(/Copie no WhatsApp e aperte/i)).toBeInTheDocument();
+  });
+
+  it('permite ativar o modo Lado a Lado (Pagar & Escanear) no modal de visualização do boleto', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Clica no boleto para visualizar
+    expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
+    const btnBoleto = screen.getByTitle(/Visualizar fatura_luz.pdf/i);
+    fireEvent.click(btnBoleto);
+
+    // Modal de visualização aberto com botão de Pagar & Escanear
+    expect(await screen.findByText('Boleto / Fatura')).toBeInTheDocument();
+    const btnPagarEscanear = screen.getByRole('button', { name: /Pagar & Escanear \(Lado a Lado\)/i });
+    expect(btnPagarEscanear).toBeInTheDocument();
+
+    // Clica para ativar o modo lado a lado
+    fireEvent.click(btnPagarEscanear);
+
+    // Deve exibir o cabeçalho dividido com suporte para leitura do celular e área de comprovante
+    expect(screen.getByText(/Pronto para o Celular Escanear/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ocultar Baixa \(Ver Apenas Boleto\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirmar Pagamento/i })).toBeInTheDocument();
   });
 });

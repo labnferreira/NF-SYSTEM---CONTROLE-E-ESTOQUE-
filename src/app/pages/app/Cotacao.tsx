@@ -9,8 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
-import { listarCotacaoFornecedores } from '../../utils/cotacaoFornecedoresApi';
-import { listarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
+import {
+  COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT,
+  listarCotacaoPdfBiblioteca,
+  sincronizarCotacaoPdfBibliotecaApi,
+} from '../../utils/cotacaoPdfBiblioteca';
 import {
   COTACAO_PDF_BIBLIOTECA_STATUS_LABEL,
   COTACAO_GRUPOS_STORAGE_KEY,
@@ -114,8 +117,23 @@ export default function Cotacao() {
   }, []);
 
   useEffect(() => {
-    const pdfs = listarCotacaoPdfBiblioteca();
-    setPdfsDaCotacao(pdfs);
+    const carregar = () => {
+      setPdfsDaCotacao(listarCotacaoPdfBiblioteca());
+    };
+    carregar();
+
+    let active = true;
+    void sincronizarCotacaoPdfBibliotecaApi().then((atualizados) => {
+      if (active && Array.isArray(atualizados)) {
+        setPdfsDaCotacao(atualizados);
+      }
+    });
+
+    window.addEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, carregar);
+    return () => {
+      active = false;
+      window.removeEventListener(COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT, carregar);
+    };
   }, []);
 
   const gruposParaCotacao = useMemo(

@@ -6,6 +6,7 @@ import Cotacao from './Cotacao';
 const navigateMock = vi.fn();
 const listarCotacaoFornecedoresMock = vi.fn();
 const listarCotacaoPdfBibliotecaMock = vi.fn();
+const sincronizarCotacaoPdfBibliotecaApiMock = vi.fn();
 const listarConfiguracoesEstoqueMock = vi.fn();
 const fetchSupabaseJsonMock = vi.fn();
 
@@ -35,7 +36,9 @@ vi.mock('../../utils/cotacaoFornecedoresApi', () => ({
 }));
 
 vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
+  COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT: 'cotacao-pdf-biblioteca-updated',
   listarCotacaoPdfBiblioteca: (...args: unknown[]) => listarCotacaoPdfBibliotecaMock(...args),
+  sincronizarCotacaoPdfBibliotecaApi: (...args: unknown[]) => sincronizarCotacaoPdfBibliotecaApiMock(...args),
 }));
 
 vi.mock('../../utils/estoqueConfiguracoesApi', () => ({
@@ -59,6 +62,8 @@ describe('Cotacao', () => {
     navigateMock.mockReset();
     listarCotacaoFornecedoresMock.mockReset();
     listarCotacaoPdfBibliotecaMock.mockReset();
+    sincronizarCotacaoPdfBibliotecaApiMock.mockReset();
+    sincronizarCotacaoPdfBibliotecaApiMock.mockResolvedValue([]);
     listarConfiguracoesEstoqueMock.mockReset();
     fetchSupabaseJsonMock.mockReset();
 

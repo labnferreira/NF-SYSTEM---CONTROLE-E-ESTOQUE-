@@ -10,8 +10,11 @@ import {
 } from '../../components/ui/dialog';
 import { type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { COTACAO_PDF_ITENS_POR_PAGINA, gerarPdfCotacaoSubgrupo } from '../../utils/cotacaoPdf';
-import { formatarRotuloNumeroCotacao } from '../../utils/cotacaoNumero';
-import { atualizarCotacaoPdfBiblioteca, obterCotacaoPdfBibliotecaPorId } from '../../utils/cotacaoPdfBiblioteca';
+import {
+  atualizarCotacaoPdfBiblioteca,
+  obterCotacaoPdfBibliotecaPorId,
+  obterCotacaoPdfBibliotecaPorIdAsync,
+} from '../../utils/cotacaoPdfBiblioteca';
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, type EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
@@ -121,7 +124,20 @@ export default function CotacaoConfiguracoes() {
 
   useEffect(() => {
     if (!pdfId) return;
-    setPdfItem(obterCotacaoPdfBibliotecaPorId(pdfId));
+    const local = obterCotacaoPdfBibliotecaPorId(pdfId);
+    if (local) {
+      setPdfItem(local);
+      return;
+    }
+    let active = true;
+    void obterCotacaoPdfBibliotecaPorIdAsync(pdfId).then((remoto) => {
+      if (active && remoto) {
+        setPdfItem(remoto);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [pdfId]);
 
   useEffect(() => {
