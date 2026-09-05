@@ -24,6 +24,7 @@ import {
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
+import { listarCotacaoFornecedores } from '../../utils/cotacaoFornecedoresApi';
 
 type ProdutoCotacao = {
   id: string;

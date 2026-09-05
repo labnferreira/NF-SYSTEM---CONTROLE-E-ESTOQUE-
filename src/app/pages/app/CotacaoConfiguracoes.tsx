@@ -12,9 +12,11 @@ import { type CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { COTACAO_PDF_ITENS_POR_PAGINA, gerarPdfCotacaoSubgrupo } from '../../utils/cotacaoPdf';
 import {
   atualizarCotacaoPdfBiblioteca,
+  buildDefaultCotacaoPdfConfig,
   obterCotacaoPdfBibliotecaPorId,
   obterCotacaoPdfBibliotecaPorIdAsync,
 } from '../../utils/cotacaoPdfBiblioteca';
+import { formatarRotuloNumeroCotacao } from '../../utils/cotacaoNumero';
 import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
 import { calcularResumoGrupos, type EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
@@ -86,7 +88,7 @@ export default function CotacaoConfiguracoes() {
   }, []);
 
   const subgrupoPreview = useMemo(() => pdfItem?.subgrupo || null, [pdfItem]);
-  const config = pdfItem?.config || null;
+  const config = pdfItem?.config || buildDefaultCotacaoPdfConfig();
 
   const linhasPreview = useMemo(() => {
     const grupos = subgrupoPreview?.grupos || [];
@@ -209,7 +211,7 @@ export default function CotacaoConfiguracoes() {
     gerarPdfCotacaoSubgrupo(pdfItem.subgrupo, config, matrizInfo);
   };
 
-  if (!pdfItem || !config) {
+  if (!pdfItem) {
     return (
       <div className="min-h-screen bg-[#F5F7FB]">
         <div className="p-6">
@@ -228,7 +230,7 @@ export default function CotacaoConfiguracoes() {
     );
   }
 
-  const idsJaNoPdf = new Set(pdfItem.subgrupo.grupos.map((grupo) => grupo.id));
+  const idsJaNoPdf = new Set((pdfItem.subgrupo?.grupos || []).map((grupo) => grupo.id));
   const gruposParaAdicionar = gruposDisponiveis
     .filter((grupo) => !idsJaNoPdf.has(grupo.id))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -290,10 +292,10 @@ export default function CotacaoConfiguracoes() {
                 <div className="relative flex-none bg-[#3A509B] px-5 py-5 text-white sm:px-7 sm:py-6">
                   <div>
                     <p className="text-[22px] font-bold leading-tight tracking-tight sm:text-[28px]">
-                      {(config.titulo || 'Cotação').trim()}
+                      {(config?.titulo || 'Cotação').trim()}
                     </p>
                     <p className="mt-1 text-[12px] text-white/70 sm:text-[13px]">
-                      {formatarRotuloNumeroCotacao(config.numeroCotacao)}
+                      {formatarRotuloNumeroCotacao(config?.numeroCotacao)}
                     </p>
                     <p className="mt-0.5 text-[10px] text-white/60">
                       Página {paginaIndex + 1} de {paginasPreview.length}

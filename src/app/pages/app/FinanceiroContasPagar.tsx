@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Calendar,
@@ -81,8 +81,35 @@ export default function FinanceiroContasPagar() {
   const navigate = useNavigate();
   const sidebar = useSafeSidebar();
 
-  // Estados principais
-  const [abaAtiva, setAbaAtiva] = useState<'deposito' | 'arquivos_digitais'>('deposito');
+  // Estados principais e alternância entre Depósito (Pagamento) e Arquivos Digitais Pagos
+  const [searchParams, setSearchParams] = useSearchParams();
+  const abaInicial = searchParams.get('aba') === 'arquivos_digitais' ? 'arquivos_digitais' : 'deposito';
+  const [abaAtiva, setAbaAtiva] = useState<'deposito' | 'arquivos_digitais'>(abaInicial);
+
+  const alternarAba = (novaAba: 'deposito' | 'arquivos_digitais') => {
+    setAbaAtiva(novaAba);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (novaAba === 'arquivos_digitais') {
+          next.set('aba', 'arquivos_digitais');
+        } else {
+          next.delete('aba');
+        }
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  useEffect(() => {
+    const abaParam = searchParams.get('aba');
+    if (abaParam === 'arquivos_digitais' && abaAtiva !== 'arquivos_digitais') {
+      setAbaAtiva('arquivos_digitais');
+    } else if (!abaParam && abaAtiva !== 'deposito') {
+      setAbaAtiva('deposito');
+    }
+  }, [searchParams]);
   const [contas, setContas] = useState<ContaPagarItem[]>([]);
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
   const [tiposConta, setTiposConta] = useState<string[]>(listarTiposConta());
@@ -372,7 +399,7 @@ export default function FinanceiroContasPagar() {
         if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
         if (filtroUnidade !== 'todas' && c.unidadeNome !== filtroUnidade) return false;
         if (filtroTipoConta !== 'todos' && c.tipoConta !== filtroTipoConta) return false;
-        if (filtroStatus !== 'todos' && c.status !== filtroStatus) return false;
+        if (abaAtiva === 'deposito' && filtroStatus !== 'todos' && c.status !== filtroStatus) return false;
 
         if (termoBusca.trim()) {
           const t = termoBusca.toLowerCase();
@@ -1361,7 +1388,7 @@ export default function FinanceiroContasPagar() {
           <div className="flex items-center gap-2 p-1 rounded-2xl bg-gray-100/80 border border-gray-200 max-w-fit">
             <button
               type="button"
-              onClick={() => setAbaAtiva('deposito')}
+              onClick={() => alternarAba('deposito')}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
                 abaAtiva === 'deposito'
                   ? 'bg-white text-[#2952F3] shadow-xs'
@@ -1377,9 +1404,13 @@ export default function FinanceiroContasPagar() {
 
             <button
               type="button"
-              onClick={() => navigate('/app/financeiro/arquivos-digitais-pagos')}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer text-gray-600 hover:text-emerald-700 hover:bg-white/60"
-              title="Acessar acervo independente de Arquivos Digitais Pagos"
+              onClick={() => alternarAba('arquivos_digitais')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                abaAtiva === 'arquivos_digitais'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
+              }`}
+              title="Acessar acervo de Arquivos Digitais Pagos"
             >
               <FolderArchive className="w-4 h-4 text-emerald-600" />
               <span>Arquivos Digitais Pagos</span>

@@ -111,7 +111,7 @@ describe('FinanceiroContasPagar', () => {
     });
   });
 
-  it('exibe a aba de navegação para a rota de Arquivos Digitais Pagos', async () => {
+  it('permite alternar entre as abas Depósito para Pagamento e Arquivos Digitais Pagos na mesma tela', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
@@ -119,8 +119,20 @@ describe('FinanceiroContasPagar', () => {
     );
 
     const abaArquivosDigitais = await screen.findByRole('button', { name: /Arquivos Digitais Pagos/i });
+    const abaDeposito = screen.getByRole('button', { name: /Depósito para Pagamento/i });
+
     expect(abaArquivosDigitais).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /Data Pagamento/i })).not.toBeInTheDocument();
+
     fireEvent.click(abaArquivosDigitais);
+
+    // Na aba de Arquivos Digitais, as colunas de pagamento são exibidas
+    expect(screen.getByRole('columnheader', { name: /Data Pagamento/i })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Valor Pago/i })).toBeInTheDocument();
+
+    // Alternando de volta para Depósito
+    fireEvent.click(abaDeposito);
+    expect(screen.queryByRole('columnheader', { name: /Data Pagamento/i })).not.toBeInTheDocument();
   });
 
   it('permite abrir o modal pelo botão de + e cadastrar um novo tipo de conta personalizado', async () => {

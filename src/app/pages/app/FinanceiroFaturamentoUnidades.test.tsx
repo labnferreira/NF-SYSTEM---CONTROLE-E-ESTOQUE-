@@ -71,4 +71,72 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnDiario);
     expect(await screen.findByText(/Dia 01/i)).toBeInTheDocument();
   }, 15000);
+
+  it('no mês de Agosto/2026 ou posterior, ativa modelo independente e exibe botões de importação', async () => {
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-julho',
+          unidadeNome: 'Matriz',
+          dataCaixa: '2026-07-20',
+          dataRecebimento: '2026-07-20',
+          valorTotal: 5000,
+          valorDinheiro: 2000,
+          valorPix: 2000,
+          valorDebito: 500,
+          valorCredito: 500,
+          valorOutros: 0,
+          status: 'conferido',
+          responsavel: 'Igor',
+        },
+        {
+          id: 'cx-agosto-antigo',
+          unidadeNome: 'Matriz',
+          dataCaixa: '2026-08-10',
+          dataRecebimento: '2026-08-10',
+          valorTotal: 999999, // Caixa diário de receita que deve ser CORTADO no novo modelo
+          valorDinheiro: 999999,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          status: 'conferido',
+          responsavel: 'Igor',
+        },
+      ],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Altera para Agosto de 2026
+    const selects = screen.getAllByRole('combobox');
+    const selectMesEl = selects[0]; // mes
+    const selectAnoEl = selects[1]; // ano
+
+    fireEvent.change(selectAnoEl, { target: { value: '2026' } });
+    fireEvent.change(selectMesEl, { target: { value: '8' } }); // Agosto
+
+    await waitFor(() => {
+      expect(screen.getByText(/Fechamento Mensal Independente/i)).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Importar Planilha/i })[0]).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Baixar Modelo/i })[0]).toBeInTheDocument();
+    });
+
+    // O valor do caixa diário de 999999 foi desvinculado
+    expect(screen.queryByText(/R\$ 999\.999,00/i)).not.toBeInTheDocument();
+
+    // Alterna para o modo diário para checar o aviso de hiato
+    const inputBusca = screen.getByPlaceholderText(/Digite para buscar ou selecione a unidade/i);
+    fireEvent.change(inputBusca, { target: { value: 'Matriz' } });
+
+    const btnDiario = screen.getByRole('button', { name: /^Metas Diárias$/i });
+    fireEvent.click(btnDiario);
+
+    expect(await screen.findByText(/Metas Diárias em Hiato Operacional/i)).toBeInTheDocument();
+  }, 15000);
 });
