@@ -15,6 +15,12 @@ export interface FaturamentoUnidadeMesItem {
   importadoEm?: string;
   importadoPor?: string;
   nomeArquivoOrigem?: string;
+  faturamentoMesAnt?: number;
+  faturamentoAnoAnt?: number;
+  faturamentoMes2?: number;
+  faturamentoMes3?: number;
+  pctAumentoMeta?: number;
+  metaPlanilha?: number;
 }
 
 export interface FaturamentoMensalEnvelope {

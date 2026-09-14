@@ -1,0 +1,2102 @@
+[
+  {
+    "ano": 2025,
+    "mes": 1,
+    "sheetName": "JAN25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 5514,
+        "meta": 5690.0925,
+        "pctAumento": -0.1,
+        "m1": 5020,
+        "anoAnt": 3799.3,
+        "m2": 7981,
+        "m3": 8489
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 8942.6,
+        "meta": 9667.88,
+        "pctAumento": 0.25,
+        "m1": 3952,
+        "anoAnt": 10102,
+        "m2": 9889.2,
+        "m3": 6994
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 18134.97,
+        "meta": 13456.05675,
+        "pctAumento": 0.02,
+        "m1": 12420.99,
+        "anoAnt": 13384.9,
+        "m2": 13947,
+        "m3": 13015.96
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 6174,
+        "meta": 5584.1125,
+        "pctAumento": 0.15,
+        "m1": 6338,
+        "anoAnt": 4762,
+        "m2": 3825,
+        "m3": 4498
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 1625,
+        "meta": 2463.0153,
+        "pctAumento": 0.22,
+        "m1": 2088.46,
+        "anoAnt": 1336,
+        "m2": 2326,
+        "m3": 2325
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 9813,
+        "meta": 7840,
+        "pctAumento": 0,
+        "m1": 7844,
+        "anoAnt": 6249,
+        "m2": 8097,
+        "m3": 9170
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 997,
+        "meta": 2751.875,
+        "pctAumento": 0.25,
+        "m1": 1801,
+        "anoAnt": 1625,
+        "m2": 3393,
+        "m3": 1987
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 3591,
+        "meta": 5012.63,
+        "pctAumento": 0.01,
+        "m1": 4568,
+        "anoAnt": 4489,
+        "m2": 6074,
+        "m3": 4721
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 3669.2799999999997,
+        "meta": 3569.67,
+        "pctAumento": 0.2,
+        "m1": 3231,
+        "anoAnt": 2238,
+        "m2": 3166,
+        "m3": 3263.9
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 53791,
+        "meta": 51998.32,
+        "pctAumento": 0.0859,
+        "m1": 49240,
+        "anoAnt": 49240,
+        "m2": 46800,
+        "m3": 46260
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 2,
+    "sheetName": "FEV25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 6212,
+        "meta": 5500,
+        "pctAumento": 0,
+        "m1": 5514,
+        "anoAnt": 3485,
+        "m2": 5020,
+        "m3": 7981
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 6270,
+        "meta": 9438.92,
+        "pctAumento": 0.05,
+        "m1": 8942.6,
+        "anoAnt": 13174,
+        "m2": 3952,
+        "m3": 9889.2
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14604.99,
+        "meta": 14575.561875,
+        "pctAumento": 0.05,
+        "m1": 18134.97,
+        "anoAnt": 11022.99,
+        "m2": 12420.99,
+        "m3": 13947
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7262,
+        "meta": 5445.875,
+        "pctAumento": 0,
+        "m1": 6174,
+        "anoAnt": 5446.5,
+        "m2": 6338,
+        "m3": 3825
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 1923,
+        "meta": 2115.7380000000003,
+        "pctAumento": 0.2,
+        "m1": 1625,
+        "anoAnt": 1013,
+        "m2": 2088.46,
+        "m3": 2326
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 8610,
+        "meta": 7446.15,
+        "pctAumento": -0.1,
+        "m1": 9813,
+        "anoAnt": 7340,
+        "m2": 7844,
+        "m3": 8097
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1922.52,
+        "meta": 2176.25,
+        "pctAumento": 0.25,
+        "m1": 997,
+        "anoAnt": 773,
+        "m2": 1801,
+        "m3": 3393
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 4664,
+        "meta": 4573.065,
+        "pctAumento": -0.03,
+        "m1": 3591,
+        "anoAnt": 4625,
+        "m2": 4568,
+        "m3": 6074
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 4011.5899999999997,
+        "meta": 3980.6479999999997,
+        "pctAumento": 0.4,
+        "m1": 3669.2799999999997,
+        "anoAnt": 1307,
+        "m2": 3231,
+        "m3": 3166
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 54062.98,
+        "meta": 53450.78,
+        "pctAumento": 0.05,
+        "m1": 53791,
+        "anoAnt": 53791,
+        "m2": 49240,
+        "m3": 46800
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 3,
+    "sheetName": "MAR25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7169,
+        "meta": 6488.087500000001,
+        "pctAumento": 0.25,
+        "m1": 6212,
+        "anoAnt": 4015.88,
+        "m2": 5514,
+        "m3": 5020
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 5458,
+        "meta": 8016.94,
+        "pctAumento": 0.06,
+        "m1": 6270,
+        "anoAnt": 11088,
+        "m2": 8942.6,
+        "m3": 3952
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 13063.99,
+        "meta": 14804.971125,
+        "pctAumento": 0.05,
+        "m1": 14604.99,
+        "anoAnt": 11238.94,
+        "m2": 18134.97,
+        "m3": 12420.99
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 6628,
+        "meta": 6610.5,
+        "pctAumento": 0,
+        "m1": 7262,
+        "anoAnt": 6668,
+        "m2": 6174,
+        "m3": 6338
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 1572,
+        "meta": 2056.115,
+        "pctAumento": 0,
+        "m1": 1923,
+        "anoAnt": 2588,
+        "m2": 1625,
+        "m3": 2088.46
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 8480,
+        "meta": 7901.75,
+        "pctAumento": 0,
+        "m1": 8610,
+        "anoAnt": 5340,
+        "m2": 9813,
+        "m3": 7844
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 642,
+        "meta": 2388.721,
+        "pctAumento": 0.7,
+        "m1": 1992.52,
+        "anoAnt": 830,
+        "m2": 997,
+        "m3": 1801
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5381,
+        "meta": 4626.6,
+        "pctAumento": 0.2,
+        "m1": 4664,
+        "anoAnt": 2599,
+        "m2": 3591,
+        "m3": 4568
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 4150.84,
+        "meta": 4108.93275,
+        "pctAumento": 0.3,
+        "m1": 4011.59,
+        "anoAnt": 1731,
+        "m2": 3669.2799999999997,
+        "m3": 3231
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 60222,
+        "meta": 60011.13,
+        "pctAumento": 0.137,
+        "m1": 54044.98,
+        "anoAnt": 54044.98,
+        "m2": 53791,
+        "m3": 49240
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 4,
+    "sheetName": "ABR25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 8201,
+        "meta": 6179.775,
+        "pctAumento": 0.05,
+        "m1": 7169,
+        "anoAnt": 4647,
+        "m2": 6212,
+        "m3": 5514
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 5762,
+        "meta": 8459.65,
+        "pctAumento": 0,
+        "m1": 5458,
+        "anoAnt": 13168,
+        "m2": 6270,
+        "m3": 8942.6
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14048,
+        "meta": 13982.272624999998,
+        "pctAumento": -0.15,
+        "m1": 12903.99,
+        "anoAnt": 20154.98,
+        "m2": 14604.99,
+        "m3": 18134.97
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7915.25,
+        "meta": 6179.0375,
+        "pctAumento": -0.05,
+        "m1": 6628,
+        "anoAnt": 5953,
+        "m2": 7262,
+        "m3": 6174
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 1747,
+        "meta": 2111,
+        "pctAumento": 0,
+        "m1": 1572,
+        "anoAnt": 3324,
+        "m2": 1923,
+        "m3": 1625
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 10803,
+        "meta": 8067.08,
+        "pctAumento": -0.06,
+        "m1": 8479,
+        "anoAnt": 7426,
+        "m2": 8610,
+        "m3": 9813
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1169,
+        "meta": 2066.6730000000002,
+        "pctAumento": 1.1,
+        "m1": 642,
+        "anoAnt": 305,
+        "m2": 1992.52,
+        "m3": 997
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 6577,
+        "meta": 5075.675,
+        "pctAumento": 0.1,
+        "m1": 5381,
+        "anoAnt": 4821,
+        "m2": 4664,
+        "m3": 3591
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 4665.1,
+        "meta": 4265.610000000001,
+        "pctAumento": 0.2,
+        "m1": 4150.86,
+        "anoAnt": 2386.9700000000003,
+        "m2": 4011.59,
+        "m3": 3669.2799999999997
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 65636,
+        "meta": 65620.14,
+        "pctAumento": 0.15,
+        "m1": 60204,
+        "anoAnt": 60204,
+        "m2": 54044.98,
+        "m3": 53791
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 5,
+    "sheetName": "MAI25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7416,
+        "meta": 6609.25,
+        "pctAumento": 0,
+        "m1": 8201,
+        "anoAnt": 4855,
+        "m2": 7169,
+        "m3": 6212
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 7138,
+        "meta": 9041.88,
+        "pctAumento": 0.15,
+        "m1": 5762,
+        "anoAnt": 13960,
+        "m2": 5458,
+        "m3": 6270
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 15028,
+        "meta": 15196.994799999999,
+        "pctAumento": 0.04,
+        "m1": 14048,
+        "anoAnt": 16893,
+        "m2": 12903.99,
+        "m3": 14604.99
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7475,
+        "meta": 7275.0625,
+        "pctAumento": 0,
+        "m1": 7915.25,
+        "anoAnt": 7295,
+        "m2": 6628,
+        "m3": 7262
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 1166,
+        "meta": 2088.9,
+        "pctAumento": 0.1,
+        "m1": 1747,
+        "anoAnt": 2354,
+        "m2": 1572,
+        "m3": 1923
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11825,
+        "meta": 8719.75,
+        "pctAumento": 0,
+        "m1": 10803,
+        "anoAnt": 6987,
+        "m2": 8479,
+        "m3": 8610
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1492,
+        "meta": 2221.76,
+        "pctAumento": 1,
+        "m1": 1169,
+        "anoAnt": 640,
+        "m2": 642,
+        "m3": 1992.52
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 4833,
+        "meta": 5859.54,
+        "pctAumento": 0.08,
+        "m1": 6577,
+        "anoAnt": 5080,
+        "m2": 5381,
+        "m3": 4664
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 5284.88,
+        "meta": 4340.833125,
+        "pctAumento": 0.15,
+        "m1": 4665.1,
+        "anoAnt": 2271,
+        "m2": 4150.86,
+        "m3": 4011.59
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 68260.24,
+        "meta": 68219.06,
+        "pctAumento": 0.25,
+        "m1": 65636,
+        "anoAnt": 38416,
+        "m2": 60204,
+        "m3": 54044.98
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 6,
+    "sheetName": "JUN25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 5175,
+        "meta": 6989.295,
+        "pctAumento": 0.02,
+        "m1": 7416,
+        "anoAnt": 4623,
+        "m2": 8201,
+        "m3": 7169
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 2115,
+        "meta": 4076.8875,
+        "pctAumento": 0,
+        "m1": 3569,
+        "anoAnt": 7128.55,
+        "m2": 2881,
+        "m3": 2729
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 12701,
+        "meta": 12848.494999999999,
+        "pctAumento": 0,
+        "m1": 15064,
+        "anoAnt": 9377.99,
+        "m2": 14048,
+        "m3": 12903.99
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 6098,
+        "meta": 6959.3125,
+        "pctAumento": 0,
+        "m1": 7475,
+        "anoAnt": 5819,
+        "m2": 7915.25,
+        "m3": 6628
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 824,
+        "meta": 2124.843,
+        "pctAumento": 0.4,
+        "m1": 1166,
+        "anoAnt": 1585.98,
+        "m2": 1747,
+        "m3": 1572
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11205,
+        "meta": 9074.5,
+        "pctAumento": 0,
+        "m1": 11825,
+        "anoAnt": 5191,
+        "m2": 10803,
+        "m3": 8479
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1894.57,
+        "meta": 2014.0749999999998,
+        "pctAumento": 0.7,
+        "m1": 1492,
+        "anoAnt": 1436,
+        "m2": 1169,
+        "m3": 642
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 4726,
+        "meta": 5580.025,
+        "pctAumento": 0.1,
+        "m1": 4833,
+        "anoAnt": 3500,
+        "m2": 6577,
+        "m3": 5381
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 4345,
+        "meta": 4194.15675,
+        "pctAumento": 0.05,
+        "m1": 5284.88,
+        "anoAnt": 1876.9,
+        "m2": 4665.1,
+        "m3": 4150.86
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 67191.98,
+        "meta": 66901.92,
+        "pctAumento": 0.02,
+        "m1": 68260.24,
+        "anoAnt": 68260.24,
+        "m2": 65636,
+        "m3": 60204
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 7,
+    "sheetName": "JUL25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7949,
+        "meta": 6745.95,
+        "pctAumento": -0.05,
+        "m1": 5175,
+        "anoAnt": 7612,
+        "m2": 7416,
+        "m3": 8201
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 1122,
+        "meta": 4062.3,
+        "pctAumento": 0.2,
+        "m1": 2115,
+        "anoAnt": 4976,
+        "m2": 3569,
+        "m3": 2881
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 18310,
+        "meta": 12861.895349999999,
+        "pctAumento": -0.07,
+        "m1": 12701,
+        "anoAnt": 13506.98,
+        "m2": 15064,
+        "m3": 14048
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 10055.96,
+        "meta": 6158.30625,
+        "pctAumento": -0.1,
+        "m1": 6098,
+        "anoAnt": 5882,
+        "m2": 7475,
+        "m3": 7915.25
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 964,
+        "meta": 1872.7875,
+        "pctAumento": 0.35,
+        "m1": 824,
+        "anoAnt": 1812,
+        "m2": 1166,
+        "m3": 1747
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 10584,
+        "meta": 10458.5,
+        "pctAumento": 0,
+        "m1": 11205,
+        "anoAnt": 8001,
+        "m2": 11825,
+        "m3": 10803
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1294,
+        "meta": 2273.2709999999997,
+        "pctAumento": 0.2,
+        "m1": 1894.57,
+        "anoAnt": 3022,
+        "m2": 1492,
+        "m3": 1169
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5976,
+        "meta": 5187.75,
+        "pctAumento": 0,
+        "m1": 4726,
+        "anoAnt": 4615,
+        "m2": 4833,
+        "m3": 6577
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 6333,
+        "meta": 4234.535,
+        "pctAumento": 0,
+        "m1": 4345.17,
+        "anoAnt": 2642.99,
+        "m2": 5284.88,
+        "m3": 4665.1
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 69762,
+        "meta": 69082.15,
+        "pctAumento": 0.03,
+        "m1": 67191.98,
+        "anoAnt": 67191.98,
+        "m2": 68260.24,
+        "m3": 65636
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 600,
+        "meta": 2000.1,
+        "pctAumento": 2.3335,
+        "m1": 600,
+        "anoAnt": 600,
+        "m2": 600,
+        "m3": 600
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 8,
+    "sheetName": "AGO25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 6254,
+        "meta": 7947.775,
+        "pctAumento": 0.1,
+        "m1": 7949,
+        "anoAnt": 8361,
+        "m2": 5175,
+        "m3": 7416
+      },
+      {
+        "unidadeNome": "CATINGUEIRA",
+        "faturamento": 0,
+        "meta": 2540,
+        "pctAumento": 0,
+        "m1": 1122,
+        "anoAnt": 3354,
+        "m2": 2115,
+        "m3": 3569
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 13242.74,
+        "meta": 15521.2475,
+        "pctAumento": 0,
+        "m1": 18310,
+        "anoAnt": 16009.99,
+        "m2": 12701,
+        "m3": 15064
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7895,
+        "meta": 7261.99,
+        "pctAumento": 0,
+        "m1": 10055.96,
+        "anoAnt": 5419,
+        "m2": 6098,
+        "m3": 7475
+      },
+      {
+        "unidadeNome": "STA GERTRUDES",
+        "faturamento": 155,
+        "meta": 1159,
+        "pctAumento": 0,
+        "m1": 964,
+        "anoAnt": 1682,
+        "m2": 824,
+        "m3": 1166
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11975,
+        "meta": 10337,
+        "pctAumento": 0,
+        "m1": 10584,
+        "anoAnt": 7734,
+        "m2": 11205,
+        "m3": 11825
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2331,
+        "meta": 2232.58875,
+        "pctAumento": 0.5,
+        "m1": 1294,
+        "anoAnt": 1273,
+        "m2": 1894.57,
+        "m3": 1492
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5535,
+        "meta": 5497.74,
+        "pctAumento": 0.08,
+        "m1": 5976,
+        "anoAnt": 4827,
+        "m2": 4726,
+        "m3": 4833
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 5941,
+        "meta": 4628.2625,
+        "pctAumento": 0,
+        "m1": 6333,
+        "anoAnt": 2550,
+        "m2": 4345.17,
+        "m3": 5284.88
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 70339.28,
+        "meta": 69964.29,
+        "pctAumento": 0.13,
+        "m1": 69762,
+        "anoAnt": 42447,
+        "m2": 67191.98,
+        "m3": 68260.24
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 3000,
+        "meta": 2000.4,
+        "pctAumento": 2.334,
+        "m1": 600,
+        "anoAnt": 600,
+        "m2": 600,
+        "m3": 600
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 9,
+    "sheetName": "SET25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7879,
+        "meta": 6464.405,
+        "pctAumento": 0.07,
+        "m1": 6254,
+        "anoAnt": 4788,
+        "m2": 7949,
+        "m3": 5175
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 15103.99,
+        "meta": 13591.375199999999,
+        "pctAumento": -0.04,
+        "m1": 13242.74,
+        "anoAnt": 12376.99,
+        "m2": 18310,
+        "m3": 12701
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7590,
+        "meta": 7976.5992,
+        "pctAumento": 0.08,
+        "m1": 7895,
+        "anoAnt": 5494,
+        "m2": 10055.96,
+        "m3": 6098
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 10143,
+        "meta": 9906,
+        "pctAumento": 0,
+        "m1": 11975,
+        "anoAnt": 5860,
+        "m2": 10584,
+        "m3": 11205
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2445,
+        "meta": 2347.2995,
+        "pctAumento": 0.4,
+        "m1": 2331,
+        "anoAnt": 1187,
+        "m2": 1294,
+        "m3": 1894.57
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 7209,
+        "meta": 5558.905,
+        "pctAumento": 0.06,
+        "m1": 5535,
+        "anoAnt": 4740,
+        "m2": 5976,
+        "m3": 4726
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7324.610000000001,
+        "meta": 5128.31,
+        "pctAumento": 0.1,
+        "m1": 5941,
+        "anoAnt": 2029.23,
+        "m2": 6333,
+        "m3": 4345.17
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 72237,
+        "meta": 72173.15,
+        "pctAumento": 0.145,
+        "m1": 70339.28,
+        "anoAnt": 44840,
+        "m2": 69762,
+        "m3": 67191.98
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 2410,
+        "meta": 3150,
+        "pctAumento": 0.05,
+        "m1": 3000,
+        "anoAnt": 3000,
+        "m2": 3000,
+        "m3": 3000
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 10,
+    "sheetName": "OUT25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 8443,
+        "meta": 7872.0325,
+        "pctAumento": 0.03,
+        "m1": 7879,
+        "anoAnt": 8489,
+        "m2": 6254,
+        "m3": 7949
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 13067.02,
+        "meta": 14918.172499999999,
+        "pctAumento": 0,
+        "m1": 15103.99,
+        "anoAnt": 13015.96,
+        "m2": 13242.74,
+        "m3": 18310
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 9045,
+        "meta": 7509.74,
+        "pctAumento": 0,
+        "m1": 7590,
+        "anoAnt": 4498,
+        "m2": 7895,
+        "m3": 10055.96
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11642,
+        "meta": 10468.75,
+        "pctAumento": 0,
+        "m1": 10146,
+        "anoAnt": 9170,
+        "m2": 11975,
+        "m3": 10584
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1433,
+        "meta": 2517.8125,
+        "pctAumento": 0.25,
+        "m1": 2445,
+        "anoAnt": 1987,
+        "m2": 2331,
+        "m3": 1294
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 4653,
+        "meta": 6446.275,
+        "pctAumento": 0.1,
+        "m1": 7209,
+        "anoAnt": 4721,
+        "m2": 5535,
+        "m3": 5976
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7653.2699999999995,
+        "meta": 6001.408875000001,
+        "pctAumento": 0.05,
+        "m1": 7324.610000000001,
+        "anoAnt": 3263.9,
+        "m2": 5941,
+        "m3": 6333
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 74360,
+        "meta": 74344.13,
+        "pctAumento": 0.15,
+        "m1": 72227,
+        "anoAnt": 46260,
+        "m2": 70339.28,
+        "m3": 69762
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 3160,
+        "meta": 2700.0000000000027,
+        "pctAumento": 0.12033195020747,
+        "m1": 2410,
+        "anoAnt": 2410,
+        "m2": 2410,
+        "m3": 2410
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 11,
+    "sheetName": "NOV25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 8662,
+        "meta": 8403.175,
+        "pctAumento": 0.1,
+        "m1": 8443,
+        "anoAnt": 7981,
+        "m2": 7879,
+        "m3": 6254
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 11111,
+        "meta": 14393.795,
+        "pctAumento": 0.04,
+        "m1": 13067.02,
+        "anoAnt": 13947,
+        "m2": 15103.99,
+        "m3": 13242.74
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7842.18,
+        "meta": 7655.85,
+        "pctAumento": 0.08,
+        "m1": 9045,
+        "anoAnt": 3825,
+        "m2": 7590,
+        "m3": 7895
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 13811,
+        "meta": 11302.2,
+        "pctAumento": 0.08,
+        "m1": 11642,
+        "anoAnt": 8097,
+        "m2": 10146,
+        "m3": 11975
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2463.99,
+        "meta": 2396,
+        "pctAumento": 0,
+        "m1": 1415,
+        "anoAnt": 3393,
+        "m2": 2445,
+        "m3": 2331
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 6663.05,
+        "meta": 5867.75,
+        "pctAumento": 0,
+        "m1": 4653,
+        "anoAnt": 6074,
+        "m2": 7209,
+        "m3": 5535
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7056,
+        "meta": 6623.342000000001,
+        "pctAumento": 0.1,
+        "m1": 7653.27,
+        "anoAnt": 3166,
+        "m2": 7324.610000000001,
+        "m3": 5941
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 74846,
+        "meta": 74502.67,
+        "pctAumento": 0.13,
+        "m1": 74360,
+        "anoAnt": 46800,
+        "m2": 72227,
+        "m3": 70339.28
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 3310,
+        "meta": 3160,
+        "pctAumento": 0,
+        "m1": 3160,
+        "anoAnt": 3160,
+        "m2": 3160,
+        "m3": 3160
+      }
+    ]
+  },
+  {
+    "ano": 2025,
+    "mes": 12,
+    "sheetName": "DEZ25",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7559.04,
+        "meta": 7501,
+        "pctAumento": 0,
+        "m1": 8662,
+        "anoAnt": 5020,
+        "m2": 8443,
+        "m3": 7879
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14801.74,
+        "meta": 13312.234999999999,
+        "pctAumento": 0.03,
+        "m1": 11106,
+        "anoAnt": 12420.99,
+        "m2": 13067.02,
+        "m3": 15103.99
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 6378,
+        "meta": 7857.8709,
+        "pctAumento": 0.02,
+        "m1": 7842.18,
+        "anoAnt": 6338,
+        "m2": 9045,
+        "m3": 7590
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 10023,
+        "meta": 11077.965,
+        "pctAumento": 0.02,
+        "m1": 13811,
+        "anoAnt": 7844,
+        "m2": 11642,
+        "m3": 10146
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2764.31,
+        "meta": 2478.1219499999997,
+        "pctAumento": 0.22,
+        "m1": 2463.99,
+        "anoAnt": 1801,
+        "m2": 1415,
+        "m3": 2445
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 3175.02,
+        "meta": 6350.58875,
+        "pctAumento": 0.1,
+        "m1": 6663.05,
+        "anoAnt": 4568,
+        "m2": 4653,
+        "m3": 7209
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7035,
+        "meta": 6632.031,
+        "pctAumento": 0.05,
+        "m1": 7056,
+        "anoAnt": 3231,
+        "m2": 7653.27,
+        "m3": 7324.610000000001
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 41950.65,
+        "meta": 44063.39,
+        "pctAumento": 0.125,
+        "m1": 43423,
+        "anoAnt": 30620,
+        "m2": 43180,
+        "m3": 42113.5
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 2690,
+        "meta": 3306.5375,
+        "pctAumento": 0.085,
+        "m1": 3310,
+        "anoAnt": 3310,
+        "m2": 3160,
+        "m3": 2410
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 1,
+    "sheetName": "JAN26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 8161,
+        "meta": 7421.01,
+        "pctAumento": 0,
+        "m1": 7559.04,
+        "anoAnt": 5020,
+        "m2": 8662,
+        "m3": 8443
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 10499,
+        "meta": 13105.91625,
+        "pctAumento": 0.02,
+        "m1": 14801.74,
+        "anoAnt": 12420.99,
+        "m2": 11106,
+        "m3": 13067.02
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7673,
+        "meta": 7474.80295,
+        "pctAumento": 0.01,
+        "m1": 6378,
+        "anoAnt": 6338,
+        "m2": 7842.18,
+        "m3": 9045
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 12290,
+        "meta": 10830,
+        "pctAumento": 0,
+        "m1": 10023,
+        "anoAnt": 7844,
+        "m2": 13811,
+        "m3": 11642
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 4028,
+        "meta": 2744.3974999999996,
+        "pctAumento": 0.3,
+        "m1": 2764.31,
+        "anoAnt": 1801,
+        "m2": 2463.99,
+        "m3": 1415
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5246,
+        "meta": 5241.24425,
+        "pctAumento": 0.1,
+        "m1": 3175.02,
+        "anoAnt": 4568,
+        "m2": 6663.05,
+        "m3": 4653
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 4104.09,
+        "meta": 6556.008375,
+        "pctAumento": 0.05,
+        "m1": 7035,
+        "anoAnt": 3231,
+        "m2": 7056,
+        "m3": 7653.27
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 43771.29,
+        "meta": 44273.62,
+        "pctAumento": 0.13,
+        "m1": 41950.65,
+        "anoAnt": 30620,
+        "m2": 43423,
+        "m3": 43180
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 2410,
+        "meta": 2962.5,
+        "pctAumento": 0,
+        "m1": 2690,
+        "anoAnt": 2690,
+        "m2": 3310,
+        "m3": 3160
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 35734,
+        "meta": 40000.00415383625,
+        "pctAumento": 0.1408405,
+        "m1": 32303.010000000002,
+        "anoAnt": 23378,
+        "m2": 41121.5,
+        "m3": 43444.979999999996
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 2,
+    "sheetName": "FEV26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 5951,
+        "meta": 7648.51,
+        "pctAumento": 0,
+        "m1": 8161,
+        "anoAnt": 6212,
+        "m2": 7559.04,
+        "m3": 8662
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 11271,
+        "meta": 12115.285875,
+        "pctAumento": -0.05,
+        "m1": 10499,
+        "anoAnt": 14604.99,
+        "m2": 14801.74,
+        "m3": 11106
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 6206,
+        "meta": 7288.795,
+        "pctAumento": 0,
+        "m1": 7673,
+        "anoAnt": 7262,
+        "m2": 6378,
+        "m3": 7842.18
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11251,
+        "meta": 11183.5,
+        "pctAumento": 0,
+        "m1": 12290,
+        "anoAnt": 8610,
+        "m2": 10023,
+        "m3": 13811
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2833,
+        "meta": 2761.955,
+        "pctAumento": 0,
+        "m1": 3827,
+        "anoAnt": 1992.52,
+        "m2": 2764.31,
+        "m3": 2463.99
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 6281.66,
+        "meta": 4937.0175,
+        "pctAumento": 0,
+        "m1": 5246,
+        "anoAnt": 4664,
+        "m2": 3175.02,
+        "m3": 6663.05
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 5549,
+        "meta": 4718.900375,
+        "pctAumento": -0.15,
+        "m1": 4104,
+        "anoAnt": 4011.59,
+        "m2": 7035,
+        "m3": 7056
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 30666,
+        "meta": 43027.24,
+        "pctAumento": 0.07,
+        "m1": 43771,
+        "anoAnt": 33022.49,
+        "m2": 41950.65,
+        "m3": 43423
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 750,
+        "meta": 2705,
+        "pctAumento": 0,
+        "m1": 2410,
+        "anoAnt": 2410,
+        "m2": 2690,
+        "m3": 3310
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 0,
+        "meta": 32810.36375,
+        "pctAumento": -0.05,
+        "m1": 35296.99999999999,
+        "anoAnt": 29427.39,
+        "m2": 32303.010000000002,
+        "m3": 41121.5
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 3,
+    "sheetName": "MAR26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 9374,
+        "meta": 7570.5105,
+        "pctAumento": 0.05,
+        "m1": 5951,
+        "anoAnt": 7169,
+        "m2": 8161,
+        "m3": 7559.04
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 15757.5,
+        "meta": 13358.714399999999,
+        "pctAumento": 0.08,
+        "m1": 11271.99,
+        "anoAnt": 12903.99,
+        "m2": 10499,
+        "m3": 14801.74
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 10246.57,
+        "meta": 7191.7375,
+        "pctAumento": 0.07,
+        "m1": 6206,
+        "anoAnt": 6628,
+        "m2": 7673,
+        "m3": 6378
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 11821,
+        "meta": 11561.825,
+        "pctAumento": 0.1,
+        "m1": 11251,
+        "anoAnt": 8479,
+        "m2": 12290,
+        "m3": 10023
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2873.93,
+        "meta": 3000.00495168,
+        "pctAumento": 0.192096,
+        "m1": 2833.01,
+        "anoAnt": 642,
+        "m2": 3827,
+        "m3": 2764.31
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 6060,
+        "meta": 6025.104,
+        "pctAumento": 0.2,
+        "m1": 6281.66,
+        "anoAnt": 5381,
+        "m2": 5246,
+        "m3": 3175.02
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7955,
+        "meta": 4428.25775,
+        "pctAumento": -0.15,
+        "m1": 5549,
+        "anoAnt": 4150.86,
+        "m2": 4104,
+        "m3": 7035
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 38834.91,
+        "meta": 38290.01,
+        "pctAumento": 0.05,
+        "m1": 30566,
+        "anoAnt": 36102,
+        "m2": 43771,
+        "m3": 41950.65
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 2280,
+        "meta": 2062.5,
+        "pctAumento": 0.25,
+        "m1": 750,
+        "anoAnt": 750,
+        "m2": 2410,
+        "m3": 2690
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 40693.47,
+        "meta": 39999.99981978,
+        "pctAumento": 0.115579,
+        "m1": 34590.01,
+        "anoAnt": 41233.26,
+        "m2": 35296.99999999999,
+        "m3": 32303.010000000002
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 4,
+    "sheetName": "ABR26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7608,
+        "meta": 8713.925,
+        "pctAumento": 0.1,
+        "m1": 9374,
+        "anoAnt": 8201,
+        "m2": 5951,
+        "m3": 8161
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14184.85,
+        "meta": 14183.534749999999,
+        "pctAumento": 0.1,
+        "m1": 15757.5,
+        "anoAnt": 14048,
+        "m2": 11271.99,
+        "m3": 10499
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 9240,
+        "meta": 8490.8173,
+        "pctAumento": 0.06,
+        "m1": 10246.57,
+        "anoAnt": 7915.25,
+        "m2": 6206,
+        "m3": 7673
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 13400,
+        "meta": 11555.5,
+        "pctAumento": 0,
+        "m1": 11878,
+        "anoAnt": 10803,
+        "m2": 11251,
+        "m3": 12290
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2072,
+        "meta": 2889.7938000000004,
+        "pctAumento": 0.08,
+        "m1": 2873.93,
+        "anoAnt": 1169,
+        "m2": 2833.01,
+        "m3": 3827
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5821,
+        "meta": 6645.2815,
+        "pctAumento": 0.1,
+        "m1": 6060,
+        "anoAnt": 6577,
+        "m2": 6281.66,
+        "m3": 5246
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 6732.91,
+        "meta": 6403.51625,
+        "pctAumento": 0.15,
+        "m1": 7955,
+        "anoAnt": 4665.1,
+        "m2": 5549,
+        "m3": 4104
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 42014.86,
+        "meta": 40391.33,
+        "pctAumento": 0.07,
+        "m1": 38834.91,
+        "anoAnt": 38818,
+        "m2": 30666,
+        "m3": 43771
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 450,
+        "meta": 1930,
+        "pctAumento": 0,
+        "m1": 2280,
+        "anoAnt": 2280,
+        "m2": 750,
+        "m3": 2410
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 46884.7,
+        "meta": 42000.004154302005,
+        "pctAumento": 0.1476198,
+        "m1": 40693.47,
+        "anoAnt": 35809.48,
+        "m2": 34590.01,
+        "m3": 35296.99999999999
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 5,
+    "sheetName": "MAI26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 7920,
+        "meta": 7966.6125,
+        "pctAumento": 0.05,
+        "m1": 7608,
+        "anoAnt": 7416,
+        "m2": 9374,
+        "m3": 5951
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 13735.29,
+        "meta": 15335.84765,
+        "pctAumento": 0.09,
+        "m1": 14184.85,
+        "anoAnt": 15064,
+        "m2": 15757.5,
+        "m3": 11271.99
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 9281,
+        "meta": 8872.324975,
+        "pctAumento": 0.07,
+        "m1": 9240,
+        "anoAnt": 7475,
+        "m2": 10246.57,
+        "m3": 6206
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 13195,
+        "meta": 13055.58,
+        "pctAumento": 0.08,
+        "m1": 13400,
+        "anoAnt": 11825,
+        "m2": 11878,
+        "m3": 11251
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 3116.47,
+        "meta": 2885.5800750000003,
+        "pctAumento": 0.245,
+        "m1": 2072,
+        "anoAnt": 1492,
+        "m2": 2873.93,
+        "m3": 2833.01
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5124,
+        "meta": 6496.27395,
+        "pctAumento": 0.13,
+        "m1": 5821,
+        "anoAnt": 4833,
+        "m2": 6060,
+        "m3": 6281.66
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 7658.54,
+        "meta": 6954.687775,
+        "pctAumento": 0.09,
+        "m1": 6732.91,
+        "anoAnt": 5284.88,
+        "m2": 7955,
+        "m3": 5549
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 50065.4,
+        "meta": 43000.84,
+        "pctAumento": 0.1317363,
+        "m1": 41627.86,
+        "anoAnt": 40130.12,
+        "m2": 38834.91,
+        "m3": 30666
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 450,
+        "meta": 1965,
+        "pctAumento": 1,
+        "m1": 450,
+        "anoAnt": 450,
+        "m2": 2280,
+        "m3": 750
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 46655.6,
+        "meta": 50000.00276712,
+        "pctAumento": 0.2346265,
+        "m1": 46884.7,
+        "anoAnt": 39824.14,
+        "m2": 40693.47,
+        "m3": 34590.01
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 6,
+    "sheetName": "JUN26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 8598,
+        "meta": 7519.25,
+        "pctAumento": 0,
+        "m1": 7920,
+        "anoAnt": 5175,
+        "m2": 7608,
+        "m3": 9374
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14612.2,
+        "meta": 14094.66,
+        "pctAumento": 0,
+        "m1": 13735.29,
+        "anoAnt": 12701,
+        "m2": 14184.85,
+        "m3": 15757.5
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 7123,
+        "meta": 8716.3925,
+        "pctAumento": 0,
+        "m1": 9281,
+        "anoAnt": 6098,
+        "m2": 9240,
+        "m3": 10246.57
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 14534,
+        "meta": 13227.5625,
+        "pctAumento": -0.05,
+        "m1": 19212,
+        "anoAnt": 11205,
+        "m2": 13400,
+        "m3": 11878
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 3023.65,
+        "meta": 2489.2425,
+        "pctAumento": 0,
+        "m1": 3116.4700000000003,
+        "anoAnt": 1894.57,
+        "m2": 2072,
+        "m3": 2873.93
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 9173.99,
+        "meta": 5432.75,
+        "pctAumento": 0,
+        "m1": 5124,
+        "anoAnt": 4726,
+        "m2": 5821,
+        "m3": 6060
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 8766.99,
+        "meta": 6672.905,
+        "pctAumento": 0,
+        "m1": 7658.54,
+        "anoAnt": 4345.17,
+        "m2": 6732.91,
+        "m3": 7955
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 45617.33,
+        "meta": 44732.33,
+        "pctAumento": 0.0574205,
+        "m1": 50012.4,
+        "anoAnt": 39595.99,
+        "m2": 42014.86,
+        "m3": 38834.91
+      },
+      {
+        "unidadeNome": "Rodoshoping",
+        "faturamento": 0,
+        "meta": 907.5,
+        "pctAumento": 0,
+        "m1": 450,
+        "anoAnt": 450,
+        "m2": 450,
+        "m3": 2280
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 42823.47,
+        "meta": 44303.1175,
+        "pctAumento": 0,
+        "m1": 46655.6,
+        "anoAnt": 42978.7,
+        "m2": 46884.7,
+        "m3": 40693.47
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 7,
+    "sheetName": "JUL26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 11832,
+        "meta": 8018.75,
+        "pctAumento": 0,
+        "m1": 8598,
+        "anoAnt": 7949,
+        "m2": 7920,
+        "m3": 7608
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 15403.380000000001,
+        "meta": 15210.585,
+        "pctAumento": 0,
+        "m1": 14612.2,
+        "anoAnt": 18310,
+        "m2": 13735.29,
+        "m3": 14184.85
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 15215.59,
+        "meta": 8478.7405,
+        "pctAumento": -0.05,
+        "m1": 7123,
+        "anoAnt": 10055.96,
+        "m2": 9281,
+        "m3": 9240
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 14433,
+        "meta": 14432.5,
+        "pctAumento": 0,
+        "m1": 14534,
+        "anoAnt": 10584,
+        "m2": 19212,
+        "m3": 13400
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 1967,
+        "meta": 2519.1218,
+        "pctAumento": 0.06,
+        "m1": 3023.65,
+        "anoAnt": 1294,
+        "m2": 3116.4700000000003,
+        "m3": 2072
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 6627,
+        "meta": 6523.7474999999995,
+        "pctAumento": 0,
+        "m1": 9173.99,
+        "anoAnt": 5976,
+        "m2": 5124,
+        "m3": 5821
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 8415,
+        "meta": 7741.503000000001,
+        "pctAumento": 0.05,
+        "m1": 8766.990000000002,
+        "anoAnt": 6333,
+        "m2": 7658.54,
+        "m3": 6732.91
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 48379.41,
+        "meta": 46668.73,
+        "pctAumento": 0.055,
+        "m1": 45292.33,
+        "anoAnt": 40881,
+        "m2": 50012.4,
+        "m3": 42014.86
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 47045.11,
+        "meta": 45000.003360702,
+        "pctAumento": -0.0150021,
+        "m1": 43183.770000000004,
+        "anoAnt": 46017.45,
+        "m2": 46655.6,
+        "m3": 46884.7
+      }
+    ]
+  },
+  {
+    "ano": 2026,
+    "mes": 8,
+    "sheetName": "AGO26",
+    "itens": [
+      {
+        "unidadeNome": "Cacimba de Areia",
+        "faturamento": 10087,
+        "meta": 8651,
+        "pctAumento": 0,
+        "m1": 11832,
+        "anoAnt": 6254,
+        "m2": 8598,
+        "m3": 7920
+      },
+      {
+        "unidadeNome": "Detran",
+        "faturamento": 14508,
+        "meta": 15245.790675000002,
+        "pctAumento": 0.07,
+        "m1": 15403.380000000001,
+        "anoAnt": 13242.74,
+        "m2": 14612.2,
+        "m3": 13735.29
+      },
+      {
+        "unidadeNome": "Jatobá",
+        "faturamento": 8557.61,
+        "meta": 9878.6475,
+        "pctAumento": 0,
+        "m1": 15215.59,
+        "anoAnt": 7895,
+        "m2": 7123,
+        "m3": 9281
+      },
+      {
+        "unidadeNome": "SJ Sabugi",
+        "faturamento": 16039,
+        "meta": 15038.5,
+        "pctAumento": 0,
+        "m1": 14433,
+        "anoAnt": 11975,
+        "m2": 14534,
+        "m3": 19212
+      },
+      {
+        "unidadeNome": "Vista Serrana",
+        "faturamento": 2198,
+        "meta": 2609.5299999999997,
+        "pctAumento": 0,
+        "m1": 1967,
+        "anoAnt": 2331,
+        "m2": 3023.65,
+        "m3": 3116.4700000000003
+      },
+      {
+        "unidadeNome": "SJ Espinharas",
+        "faturamento": 5535,
+        "meta": 6614.9974999999995,
+        "pctAumento": 0,
+        "m1": 6627,
+        "anoAnt": 5535,
+        "m2": 9173.99,
+        "m3": 5124
+      },
+      {
+        "unidadeNome": "Condado",
+        "faturamento": 8708.92,
+        "meta": 7695.382500000001,
+        "pctAumento": 0,
+        "m1": 8415,
+        "anoAnt": 5941,
+        "m2": 8766.990000000002,
+        "m3": 7658.54
+      },
+      {
+        "unidadeNome": "Serra Negra",
+        "faturamento": 54679,
+        "meta": 49638.19,
+        "pctAumento": 0.07,
+        "m1": 48379.41,
+        "anoAnt": 41169.64,
+        "m2": 45292.33,
+        "m3": 50012.4
+      },
+      {
+        "unidadeNome": "Matriz",
+        "faturamento": 51187.270000000004,
+        "meta": 46836.153000000006,
+        "pctAumento": 0.05,
+        "m1": 47045.11,
+        "anoAnt": 41538.96,
+        "m2": 43183.770000000004,
+        "m3": 46655.6
+      }
+    ]
+  }
+]

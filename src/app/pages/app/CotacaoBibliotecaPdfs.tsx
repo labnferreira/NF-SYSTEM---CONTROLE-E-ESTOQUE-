@@ -80,11 +80,13 @@ export default function CotacaoBibliotecaPdfs() {
   const [loadingCriacao, setLoadingCriacao] = useState(false);
   const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
   const [modalAdicionarGruposAberto, setModalAdicionarGruposAberto] = useState(false);
+  const [modalQuantidadesAberto, setModalQuantidadesAberto] = useState(false);
   const [pdfPendenteAdicionarGrupos, setPdfPendenteAdicionarGrupos] = useState<CotacaoPdfBibliotecaItem | null>(null);
   const [gruposDisponiveis, setGruposDisponiveis] = useState<EstoqueGrupoResumo[]>([]);
   const [loadingGruposDisponiveis, setLoadingGruposDisponiveis] = useState(false);
   const [erroGruposDisponiveis, setErroGruposDisponiveis] = useState<string | null>(null);
   const [grupoIdsAdicionar, setGrupoIdsAdicionar] = useState<string[]>([]);
+  const [quantidadesPorGrupoId, setQuantidadesPorGrupoId] = useState<Record<string, number>>({});
   const [termoPesquisaGrupo, setTermoPesquisaGrupo] = useState('');
   const pdfsPendentes = pdfs.filter((pdf) => (pdf.status || 'pendente') === 'pendente').length;
   const pdfsVisiveis = pdfs.filter((pdf) => !pdf.cotacaoFinalVinculada && (pdf.status || 'pendente') === 'pendente');
@@ -200,8 +202,47 @@ export default function CotacaoBibliotecaPdfs() {
     setModalAdicionarGruposAberto(false);
     setPdfPendenteAdicionarGrupos(null);
     setGrupoIdsAdicionar([]);
+    setQuantidadesPorGrupoId({});
     setErroGruposDisponiveis(null);
     setTermoPesquisaGrupo('');
+  };
+
+  const fecharModalQuantidades = () => {
+    setModalQuantidadesAberto(false);
+    setPdfPendenteAdicionarGrupos(null);
+    setGrupoIdsAdicionar([]);
+    setQuantidadesPorGrupoId({});
+    setErroGruposDisponiveis(null);
+    setTermoPesquisaGrupo('');
+  };
+
+  const avancarParaDefinirQuantidades = () => {
+    if (!pdfPendenteAdicionarGrupos || grupoIdsAdicionar.length === 0) return;
+
+    const selecionados = gruposDisponiveis.filter((grupo) => grupoIdsAdicionar.includes(grupo.id));
+    if (selecionados.length === 0) {
+      setFeedback('Selecione ao menos um grupo para adicionar.');
+      return;
+    }
+
+    setQuantidadesPorGrupoId((prev) => {
+      const novo: Record<string, number> = { ...prev };
+      for (const g of selecionados) {
+        if (novo[g.id] === undefined) {
+          const falta = Math.max(0, (g.estoqueMinimo || 0) - (g.totalAtual || 0));
+          novo[g.id] = g.quantidadeSolicitada ?? (falta > 0 ? falta : 1);
+        }
+      }
+      return novo;
+    });
+
+    setModalAdicionarGruposAberto(false);
+    setModalQuantidadesAberto(true);
+  };
+
+  const voltarParaSelecaoGrupos = () => {
+    setModalQuantidadesAberto(false);
+    setModalAdicionarGruposAberto(true);
   };
 
   const confirmarAdicionarGrupos = () => {
@@ -213,10 +254,18 @@ export default function CotacaoBibliotecaPdfs() {
       return;
     }
 
+    const selecionadosComQuantidade = selecionados.map((grupo) => ({
+      ...grupo,
+      quantidadeSolicitada:
+        quantidadesPorGrupoId[grupo.id] !== undefined
+          ? Math.max(1, Number(quantidadesPorGrupoId[grupo.id]) || 1)
+          : (grupo.quantidadeSolicitada ?? 1),
+    }));
+
     const atualizado = atualizarCotacaoPdfBiblioteca(pdfPendenteAdicionarGrupos.id, (item) => {
       const byId = new Map<string, EstoqueGrupoResumo>();
       for (const grupo of item.subgrupo.grupos) byId.set(grupo.id, grupo);
-      for (const grupo of selecionados) byId.set(grupo.id, grupo);
+      for (const grupo of selecionadosComQuantidade) byId.set(grupo.id, grupo);
       return {
         ...item,
         subgrupo: {
@@ -228,9 +277,9 @@ export default function CotacaoBibliotecaPdfs() {
 
     setPdfs(listarCotacaoPdfBiblioteca());
     if (atualizado) {
-      setFeedback(`${selecionados.length} item(ns) adicionado(s) em "${atualizado.nome}".`);
+      setFeedback(`${selecionadosComQuantidade.length} item(ns) adicionado(s) em "${atualizado.nome}".`);
     }
-    fecharModalAdicionarGrupos();
+    fecharModalQuantidades();
   };
 
   return (
@@ -509,11 +558,145 @@ export default function CotacaoBibliotecaPdfs() {
               </button>
               <button
                 type="button"
-                onClick={confirmarAdicionarGrupos}
+                onClick={avancarParaDefinirQuantidades}
                 disabled={loadingGruposDisponiveis || !pdfPendenteAdicionarGrupos || grupoIdsAdicionar.length === 0}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition disabled:opacity-60 disabled:hover:bg-[#4169E1]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-[#3558C8] transition disabled:opacity-60 disabled:hover:bg-[#4169E1]"
               >
-                Adicionar
+                <span>Avançar para quantidades</span>
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={modalQuantidadesAberto}
+          onOpenChange={(open) => {
+            if (!open) fecharModalQuantidades();
+          }}
+        >
+          <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+            <DialogHeader className="p-6 pb-4 border-b border-[#E5E8F0]">
+              <DialogTitle className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+                Definir quantidade dos itens
+              </DialogTitle>
+              <DialogDescription className="text-xs sm:text-sm text-gray-500">
+                {pdfPendenteAdicionarGrupos
+                  ? `Ajuste a quantidade solicitada de cada item antes de incluir na cotação "${pdfPendenteAdicionarGrupos.nome}".`
+                  : 'Ajuste a quantidade solicitada de cada item antes de incluir na cotação.'}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3 text-xs text-blue-800 flex items-center justify-between">
+                <span>
+                  {gruposDisponiveis.filter((grupo) => grupoIdsAdicionar.includes(grupo.id)).length} item(ns) selecionado(s) para adicionar.
+                </span>
+                <span className="font-semibold text-blue-900">
+                  Total de unidades: {Object.entries(quantidadesPorGrupoId)
+                    .filter(([id]) => grupoIdsAdicionar.includes(id))
+                    .reduce((a, [, b]) => a + (Number(b) || 0), 0)}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {gruposDisponiveis
+                  .filter((grupo) => grupoIdsAdicionar.includes(grupo.id))
+                  .map((grupo, idx) => {
+                    const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
+                    return (
+                      <div
+                        key={grupo.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
+                              {idx + 1}
+                            </span>
+                            <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
+                            {grupo.categoria && (
+                              <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
+                                {grupo.categoria}
+                              </span>
+                            )}
+                            <span>
+                              Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade || 'UN'}</strong>
+                            </span>
+                            <span>•</span>
+                            <span>
+                              Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade || 'UN'}</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          <label className="text-xs font-semibold text-gray-600">Qtd:</label>
+                          <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                            <button
+                              type="button"
+                              aria-label={`Diminuir quantidade de ${grupo.nome}`}
+                              onClick={() =>
+                                setQuantidadesPorGrupoId((prev) => ({
+                                  ...prev,
+                                  [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
+                                }))
+                              }
+                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min="1"
+                              value={qtdAtual}
+                              aria-label={`Quantidade de ${grupo.nome}`}
+                              onChange={(e) => {
+                                const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
+                              }}
+                              className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Aumentar quantidade de ${grupo.nome}`}
+                              onClick={() =>
+                                setQuantidadesPorGrupoId((prev) => ({
+                                  ...prev,
+                                  [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
+                                }))
+                              }
+                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade || 'UN'}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <DialogFooter className="p-4 sm:p-6 border-t border-[#E5E8F0] bg-gray-50 flex flex-row items-center justify-between">
+              <button
+                type="button"
+                onClick={voltarParaSelecaoGrupos}
+                className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={confirmarAdicionarGrupos}
+                className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm"
+              >
+                <span>Adicionar à cotação</span>
               </button>
             </DialogFooter>
           </DialogContent>

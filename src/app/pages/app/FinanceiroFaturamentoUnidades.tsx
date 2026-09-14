@@ -50,9 +50,17 @@ import {
   processarPlanilhaFaturamento,
   converterLinhasParaItensFaturamento,
   baixarPlanilhaModeloFaturamento,
+  subtrairMeses,
+  calcularMediaReferenciaMeta,
+  calcularMetaPelaFormula,
   type ResultadoProcessamentoPlanilha,
   type LinhaPlanilhaProcessada,
 } from '../../utils/planilhaFaturamentoParser';
+import {
+  obterDadosModeloParaMes,
+  converterModeloParaEnvelope,
+  sincronizarTodosMesesComPlanilhaModelo,
+} from '../../data/faturamentoModeloNFSYSTEM';
 
 const formatMoney = (val: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
@@ -102,8 +110,12 @@ export interface MetaConfigLocal {
   ano: number;
   mes: number; // 1 a 12
   metaManual?: number; // Se o usuário quiser fixar meta manual
-  pctAumentoManual?: number; // % aumento em relação ao mês anterior (ex: 0.05 para +5%)
+  pctAumentoManual?: number; // % aumento em relação à média (ex: 0.05 para +5%)
   diasUteisManual?: number; // Dias úteis do mês (ex: 21)
+  faturamentoMesAntManual?: number;
+  faturamentoAnoAntManual?: number;
+  faturamentoMes2Manual?: number;
+  faturamentoMes3Manual?: number;
 }
 
 export default function FinanceiroFaturamentoUnidades() {
@@ -133,9 +145,11 @@ export default function FinanceiroFaturamentoUnidades() {
     }
   });
 
-  // Estados de Faturamento Mensal Independente (a partir de Agosto/2026)
+  // Estados de Faturamento Mensal Independente dos 4 períodos de referência
   const [faturamentoMensalEnvelope, setFaturamentoMensalEnvelope] = useState<FaturamentoMensalEnvelope | null>(null);
-  const [faturamentoMesAntEnvelope, setFaturamentoMesAntEnvelope] = useState<FaturamentoMensalEnvelope | null>(null);
+  const [faturamentoMesAnt1Envelope, setFaturamentoMesAnt1Envelope] = useState<FaturamentoMensalEnvelope | null>(null);
+  const [faturamentoMesAnt2Envelope, setFaturamentoMesAnt2Envelope] = useState<FaturamentoMensalEnvelope | null>(null);
+  const [faturamentoMesAnt3Envelope, setFaturamentoMesAnt3Envelope] = useState<FaturamentoMensalEnvelope | null>(null);
   const [faturamentoAnoAntEnvelope, setFaturamentoAnoAntEnvelope] = useState<FaturamentoMensalEnvelope | null>(null);
 
   // Estados dos Modais de Importação e Ajuste
@@ -165,24 +179,43 @@ export default function FinanceiroFaturamentoUnidades() {
     }
   }, [feedbackMensagem]);
 
-  // Modal para editar meta / dias úteis / % de aumento
+  // Modal para editar meta / dias úteis / % de aumento e referências
   const [modalMetaAberta, setModalMetaAberta] = useState<{
     unidadeNome: string;
     metaCalculada: number;
     metaManual: string;
     pctAumento: string;
     diasUteis: string;
+    faturamentoMesAnt: string;
+    faturamentoAnoAnt: string;
+    faturamentoMes2: string;
+    faturamentoMes3: string;
+    mediaBase: number;
   } | null>(null);
 
-  const salvarMetaConfig = (unidadeNome: string, metaManualNum?: number, pctAumNum?: number, diasUteisNum?: number) => {
+  const salvarMetaConfig = (
+    unidadeNome: string,
+    metaManualNum?: number,
+    pctAumNum?: number,
+    diasUteisNum?: number,
+    mesAntNum?: number,
+    anoAntNum?: number,
+    mes2Num?: number,
+    mes3Num?: number
+  ) => {
     const chave = `${unidadeNome}_${anoSelecionado}_${mesSelecionado}`;
+    const existente = metasCustomizadas[chave] || {};
     const novaConfig: MetaConfigLocal = {
       unidadeNome,
       ano: anoSelecionado,
       mes: mesSelecionado,
-      metaManual: metaManualNum !== undefined ? metaManualNum : metasCustomizadas[chave]?.metaManual,
-      pctAumentoManual: pctAumNum !== undefined ? pctAumNum : metasCustomizadas[chave]?.pctAumentoManual,
-      diasUteisManual: diasUteisNum !== undefined ? diasUteisNum : metasCustomizadas[chave]?.diasUteisManual,
+      metaManual: metaManualNum !== undefined ? metaManualNum : existente.metaManual,
+      pctAumentoManual: pctAumNum !== undefined ? pctAumNum : existente.pctAumentoManual,
+      diasUteisManual: diasUteisNum !== undefined ? diasUteisNum : existente.diasUteisManual,
+      faturamentoMesAntManual: mesAntNum !== undefined ? mesAntNum : existente.faturamentoMesAntManual,
+      faturamentoAnoAntManual: anoAntNum !== undefined ? anoAntNum : existente.faturamentoAnoAntManual,
+      faturamentoMes2Manual: mes2Num !== undefined ? mes2Num : existente.faturamentoMes2Manual,
+      faturamentoMes3Manual: mes3Num !== undefined ? mes3Num : existente.faturamentoMes3Manual,
     };
     const novoMap = { ...metasCustomizadas, [chave]: novaConfig };
     setMetasCustomizadas(novoMap);
@@ -192,26 +225,54 @@ export default function FinanceiroFaturamentoUnidades() {
   const carregarDados = async () => {
     setCarregando(true);
     try {
-      let mesAntNum = mesSelecionado - 1;
-      let anoAntNum = anoSelecionado;
-      if (mesAntNum === 0) {
-        mesAntNum = 12;
-        anoAntNum = anoSelecionado - 1;
-      }
+      const p1 = subtrairMeses(anoSelecionado, mesSelecionado, 1);
+      const p2 = subtrairMeses(anoSelecionado, mesSelecionado, 2);
+      const p3 = subtrairMeses(anoSelecionado, mesSelecionado, 3);
+      const anoAntNum = anoSelecionado - 1;
+      const mesAnoAntNum = mesSelecionado;
 
-      // Carrega caixas, unidades e os envelopes mensais independentes
-      const [resCaixas, resUnidades, envelopeAtual, envelopeMesAnt, envelopeAnoAnt] = await Promise.all([
+      // Carrega caixas, unidades e os envelopes mensais independentes dos 4 períodos
+      const [
+        resCaixas,
+        resUnidades,
+        rawEnvelopeAtual,
+        rawEnvMesAnt1,
+        rawEnvMesAnt2,
+        rawEnvMesAnt3,
+        rawEnvAnoAnt,
+      ] = await Promise.all([
         financeiroListarCaixasDiarios(),
         listarUnidades().catch(() => []),
         obterFaturamentoUnidadesMes(anoSelecionado, mesSelecionado),
-        obterFaturamentoUnidadesMes(anoAntNum, mesAntNum),
-        obterFaturamentoUnidadesMes(anoSelecionado - 1, mesSelecionado),
+        obterFaturamentoUnidadesMes(p1.ano, p1.mes),
+        obterFaturamentoUnidadesMes(p2.ano, p2.mes),
+        obterFaturamentoUnidadesMes(p3.ano, p3.mes),
+        obterFaturamentoUnidadesMes(anoAntNum, mesAnoAntNum),
       ]);
+
+      // Fallback inteligente para dados da Planilha Modelo Oficial NFSYSTEM caso não haja envelope cadastrado
+      const modAtual = obterDadosModeloParaMes(anoSelecionado, mesSelecionado);
+      const envelopeAtual = rawEnvelopeAtual || (modAtual ? converterModeloParaEnvelope(modAtual) : null);
+
+      const modM1 = obterDadosModeloParaMes(p1.ano, p1.mes);
+      const envMesAnt1 = rawEnvMesAnt1 || (modM1 ? converterModeloParaEnvelope(modM1) : null);
+
+      const modM2 = obterDadosModeloParaMes(p2.ano, p2.mes);
+      const envMesAnt2 = rawEnvMesAnt2 || (modM2 ? converterModeloParaEnvelope(modM2) : null);
+
+      const modM3 = obterDadosModeloParaMes(p3.ano, p3.mes);
+      const envMesAnt3 = rawEnvMesAnt3 || (modM3 ? converterModeloParaEnvelope(modM3) : null);
+
+      const modAnoAnt = obterDadosModeloParaMes(anoAntNum, mesAnoAntNum);
+      const envAnoAnt = rawEnvAnoAnt || (modAnoAnt ? converterModeloParaEnvelope(modAnoAnt) : null);
+
       setTodosCaixas(resCaixas?.items || []);
       setUnidadesList(resUnidades || []);
       setFaturamentoMensalEnvelope(envelopeAtual);
-      setFaturamentoMesAntEnvelope(envelopeMesAnt);
-      setFaturamentoAnoAntEnvelope(envelopeAnoAnt);
+      setFaturamentoMesAnt1Envelope(envMesAnt1);
+      setFaturamentoMesAnt2Envelope(envMesAnt2);
+      setFaturamentoMesAnt3Envelope(envMesAnt3);
+      setFaturamentoAnoAntEnvelope(envAnoAnt);
     } catch (err) {
       console.error('Erro ao carregar dados de faturamento:', err);
     } finally {
@@ -223,7 +284,7 @@ export default function FinanceiroFaturamentoUnidades() {
     carregarDados();
   }, [anoSelecionado, mesSelecionado]);
 
-  // Lista consolidada de nomes de unidades presentes no sistema
+  // Lista consolidada de nomes de unidades presentes no sistema e na planilha modelo
   const nomesUnidades = useMemo(() => {
     const setNomes = new Set<string>();
     setNomes.add('Matriz');
@@ -233,8 +294,18 @@ export default function FinanceiroFaturamentoUnidades() {
     todosCaixas.forEach((c) => {
       if (c.unidadeNome) setNomes.add(c.unidadeNome.trim());
     });
+    faturamentoMensalEnvelope?.itens?.forEach((it) => {
+      if (it.unidadeNome) setNomes.add(it.unidadeNome.trim());
+    });
+    faturamentoMesAnt1Envelope?.itens?.forEach((it) => {
+      if (it.unidadeNome) setNomes.add(it.unidadeNome.trim());
+    });
+    const modAtual = obterDadosModeloParaMes(anoSelecionado, mesSelecionado);
+    modAtual?.itens?.forEach((it) => {
+      if (it.unidadeNome) setNomes.add(it.unidadeNome.trim());
+    });
     return Array.from(setNomes).sort((a, b) => a.localeCompare(b));
-  }, [unidadesList, todosCaixas]);
+  }, [unidadesList, todosCaixas, faturamentoMensalEnvelope, faturamentoMesAnt1Envelope, anoSelecionado, mesSelecionado]);
 
   // Cálculos dinâmicos e esquemáticos por unidade no mês selecionado
   const dadosFaturamento = useMemo(() => {
@@ -242,17 +313,16 @@ export default function FinanceiroFaturamentoUnidades() {
     const anoStr = String(anoSelecionado);
     const prefixoMesAtual = `${anoStr}-${mesStr}`;
 
-    // Mês anterior
-    let mesAntNum = mesSelecionado - 1;
-    let anoAntNum = anoSelecionado;
-    if (mesAntNum === 0) {
-      mesAntNum = 12;
-      anoAntNum = anoSelecionado - 1;
-    }
-    const prefixoMesAnt = `${anoAntNum}-${String(mesAntNum).padStart(2, '0')}`;
+    const p1 = subtrairMeses(anoSelecionado, mesSelecionado, 1);
+    const p2 = subtrairMeses(anoSelecionado, mesSelecionado, 2);
+    const p3 = subtrairMeses(anoSelecionado, mesSelecionado, 3);
+    const anoAntNum = anoSelecionado - 1;
+    const mesAnoAntNum = mesSelecionado;
 
-    // Mesmo mês do ano anterior
-    const prefixoAnoAnt = `${anoSelecionado - 1}-${mesStr}`;
+    const prefixoMesAnt1 = `${p1.ano}-${String(p1.mes).padStart(2, '0')}`;
+    const prefixoMesAnt2 = `${p2.ano}-${String(p2.mes).padStart(2, '0')}`;
+    const prefixoMesAnt3 = `${p3.ano}-${String(p3.mes).padStart(2, '0')}`;
+    const prefixoAnoAnt = `${anoAntNum}-${String(mesAnoAntNum).padStart(2, '0')}`;
 
     // Dias do mês atual
     const ultimoDiaMes = new Date(anoSelecionado, mesSelecionado, 0).getDate();
@@ -272,8 +342,10 @@ export default function FinanceiroFaturamentoUnidades() {
     }
 
     const isNovoModeloMesAtual = isMesSobNovoModelo(anoSelecionado, mesSelecionado);
-    const isNovoModeloMesAnt = isMesSobNovoModelo(anoAntNum, mesAntNum);
-    const isNovoModeloAnoAnt = isMesSobNovoModelo(anoSelecionado - 1, mesSelecionado);
+    const isNovoModeloMesAnt1 = isMesSobNovoModelo(p1.ano, p1.mes);
+    const isNovoModeloMesAnt2 = isMesSobNovoModelo(p2.ano, p2.mes);
+    const isNovoModeloMesAnt3 = isMesSobNovoModelo(p3.ano, p3.mes);
+    const isNovoModeloAnoAnt = isMesSobNovoModelo(anoAntNum, mesAnoAntNum);
 
     const normalizarChave = (s: string) =>
       String(s || '')
@@ -282,20 +354,50 @@ export default function FinanceiroFaturamentoUnidades() {
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-z0-9]/g, '');
 
-    const mapaNovoModeloAtual = new Map<string, FaturamentoUnidadeMesItem>();
-    faturamentoMensalEnvelope?.itens.forEach((it) => {
-      mapaNovoModeloAtual.set(normalizarChave(it.unidadeNome), it);
-    });
+    const criarMapaEnvelope = (envelope: FaturamentoMensalEnvelope | null) => {
+      const mapa = new Map<string, FaturamentoUnidadeMesItem>();
+      envelope?.itens.forEach((it) => {
+        mapa.set(normalizarChave(it.unidadeNome), it);
+      });
+      return mapa;
+    };
 
-    const mapaNovoModeloMesAnt = new Map<string, FaturamentoUnidadeMesItem>();
-    faturamentoMesAntEnvelope?.itens.forEach((it) => {
-      mapaNovoModeloMesAnt.set(normalizarChave(it.unidadeNome), it);
-    });
+    const mapaNovoModeloAtual = criarMapaEnvelope(faturamentoMensalEnvelope);
+    const mapaNovoModeloMesAnt1 = criarMapaEnvelope(faturamentoMesAnt1Envelope);
+    const mapaNovoModeloMesAnt2 = criarMapaEnvelope(faturamentoMesAnt2Envelope);
+    const mapaNovoModeloMesAnt3 = criarMapaEnvelope(faturamentoMesAnt3Envelope);
+    const mapaNovoModeloAnoAnt = criarMapaEnvelope(faturamentoAnoAntEnvelope);
 
-    const mapaNovoModeloAnoAnt = new Map<string, FaturamentoUnidadeMesItem>();
-    faturamentoAnoAntEnvelope?.itens.forEach((it) => {
-      mapaNovoModeloAnoAnt.set(normalizarChave(it.unidadeNome), it);
-    });
+    const extrairFaturamentoUnidade = (
+      unidade: string,
+      isNovo: boolean,
+      mapaEnvelope: Map<string, FaturamentoUnidadeMesItem>,
+      prefixoCaixa: string
+    ): number => {
+      const normU = normalizarChave(unidade);
+      if (isNovo) {
+        let itemNovo = mapaEnvelope.get(normU);
+        if (!itemNovo) {
+          for (const [k, v] of mapaEnvelope.entries()) {
+            if (k.includes(normU) || normU.includes(k)) {
+              itemNovo = v;
+              break;
+            }
+          }
+        }
+        return itemNovo ? itemNovo.valorTotal : 0;
+      } else {
+        const caixasMes = todosCaixas.filter((c) => {
+          const uNome = (c.unidadeNome || 'Matriz').trim().toLowerCase();
+          const alvo = unidade.trim().toLowerCase();
+          return uNome === alvo && c.dataCaixa?.startsWith(prefixoCaixa);
+        });
+        return caixasMes.reduce(
+          (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
+          0
+        );
+      }
+    };
 
     // Processamento por unidade
     const unidadesStats = nomesUnidades.map((unidade) => {
@@ -319,31 +421,30 @@ export default function FinanceiroFaturamentoUnidades() {
         return uNome === alvo && c.dataCaixa?.startsWith(prefixoMesAtual);
       });
 
-      if (isNovoModeloMesAtual) {
-        // CORTE: A partir de Agosto/2026, desacopla dos caixas diários de /app/financeiro/receita
-        const normU = normalizarChave(unidade);
-        let itemNovo = mapaNovoModeloAtual.get(normU);
-        if (!itemNovo) {
-          for (const [k, v] of mapaNovoModeloAtual.entries()) {
-            if (k.includes(normU) || normU.includes(k)) {
-              itemNovo = v;
-              break;
-            }
+      const normU = normalizarChave(unidade);
+      let itemNovoAtual = mapaNovoModeloAtual.get(normU);
+      if (!itemNovoAtual) {
+        for (const [k, v] of mapaNovoModeloAtual.entries()) {
+          if (k.includes(normU) || normU.includes(k)) {
+            itemNovoAtual = v;
+            break;
           }
         }
-        if (itemNovo) {
-          faturamentoAtual = itemNovo.valorTotal;
+      }
+
+      if (isNovoModeloMesAtual) {
+        if (itemNovoAtual) {
+          faturamentoAtual = itemNovoAtual.valorTotal;
           formasPagamento = {
-            dinheiro: itemNovo.valorDinheiro || 0,
-            pix: itemNovo.valorPix || 0,
-            debito: itemNovo.valorDebito || 0,
-            credito: itemNovo.valorCredito || 0,
-            outros: itemNovo.valorOutros || 0,
+            dinheiro: itemNovoAtual.valorDinheiro || 0,
+            pix: itemNovoAtual.valorPix || 0,
+            debito: itemNovoAtual.valorDebito || 0,
+            credito: itemNovoAtual.valorCredito || 0,
+            outros: itemNovoAtual.valorOutros || 0,
           };
           temDetalhesFormas = true;
         }
       } else {
-        // Meses anteriores (até Julho/2026): preserva os dados históricos consolidados dos caixas diários
         faturamentoAtual = caixasMesAtual.reduce(
           (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
           0
@@ -358,71 +459,61 @@ export default function FinanceiroFaturamentoUnidades() {
         temDetalhesFormas = faturamentoAtual > 0;
       }
 
-      // Faturamento Mês Anterior
-      let faturamentoMesAnt = 0;
-      if (isNovoModeloMesAnt) {
-        const normU = normalizarChave(unidade);
-        let itemAnt = mapaNovoModeloMesAnt.get(normU);
-        if (!itemAnt) {
-          for (const [k, v] of mapaNovoModeloMesAnt.entries()) {
-            if (k.includes(normU) || normU.includes(k)) {
-              itemAnt = v;
-              break;
-            }
-          }
+      // 4 Faturamentos de Referência
+      let fatMesAnt = extrairFaturamentoUnidade(unidade, isNovoModeloMesAnt1, mapaNovoModeloMesAnt1, prefixoMesAnt1);
+      let fatMes2 = extrairFaturamentoUnidade(unidade, isNovoModeloMesAnt2, mapaNovoModeloMesAnt2, prefixoMesAnt2);
+      let fatMes3 = extrairFaturamentoUnidade(unidade, isNovoModeloMesAnt3, mapaNovoModeloMesAnt3, prefixoMesAnt3);
+      let fatAnoAnt = extrairFaturamentoUnidade(unidade, isNovoModeloAnoAnt, mapaNovoModeloAnoAnt, prefixoAnoAnt);
+
+      // Se a importação da planilha deste mês tiver trazido os campos de referência:
+      if (itemNovoAtual) {
+        if (itemNovoAtual.faturamentoMesAnt !== undefined && itemNovoAtual.faturamentoMesAnt > 0) {
+          fatMesAnt = itemNovoAtual.faturamentoMesAnt;
         }
-        faturamentoMesAnt = itemAnt ? itemAnt.valorTotal : 0;
-      } else {
-        const caixasMesAnt = todosCaixas.filter((c) => {
-          const uNome = (c.unidadeNome || 'Matriz').trim().toLowerCase();
-          const alvo = unidade.trim().toLowerCase();
-          return uNome === alvo && c.dataCaixa?.startsWith(prefixoMesAnt);
-        });
-        faturamentoMesAnt = caixasMesAnt.reduce(
-          (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-          0
-        );
+        if (itemNovoAtual.faturamentoAnoAnt !== undefined && itemNovoAtual.faturamentoAnoAnt > 0) {
+          fatAnoAnt = itemNovoAtual.faturamentoAnoAnt;
+        }
+        if (itemNovoAtual.faturamentoMes2 !== undefined && itemNovoAtual.faturamentoMes2 > 0) {
+          fatMes2 = itemNovoAtual.faturamentoMes2;
+        }
+        if (itemNovoAtual.faturamentoMes3 !== undefined && itemNovoAtual.faturamentoMes3 > 0) {
+          fatMes3 = itemNovoAtual.faturamentoMes3;
+        }
       }
 
-      // Faturamento Ano Anterior
-      let faturamentoAnoAnt = 0;
-      if (isNovoModeloAnoAnt) {
-        const normU = normalizarChave(unidade);
-        let itemAnoAnt = mapaNovoModeloAnoAnt.get(normU);
-        if (!itemAnoAnt) {
-          for (const [k, v] of mapaNovoModeloAnoAnt.entries()) {
-            if (k.includes(normU) || normU.includes(k)) {
-              itemAnoAnt = v;
-              break;
-            }
-          }
-        }
-        faturamentoAnoAnt = itemAnoAnt ? itemAnoAnt.valorTotal : 0;
-      } else {
-        const caixasAnoAnt = todosCaixas.filter((c) => {
-          const uNome = (c.unidadeNome || 'Matriz').trim().toLowerCase();
-          const alvo = unidade.trim().toLowerCase();
-          return uNome === alvo && c.dataCaixa?.startsWith(prefixoAnoAnt);
-        });
-        faturamentoAnoAnt = caixasAnoAnt.reduce(
-          (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-          0
-        );
-      }
+      // Aplica configurações manuais salvas se existirem
+      const vMesAnt = config.faturamentoMesAntManual !== undefined ? config.faturamentoMesAntManual : fatMesAnt;
+      const vAnoAnt = config.faturamentoAnoAntManual !== undefined ? config.faturamentoAnoAntManual : fatAnoAnt;
+      const vMes2 = config.faturamentoMes2Manual !== undefined ? config.faturamentoMes2Manual : fatMes2;
+      const vMes3 = config.faturamentoMes3Manual !== undefined ? config.faturamentoMes3Manual : fatMes3;
 
-      // Definição da Meta Mensal:
-      // Se tiver meta manual, usa meta manual.
-      // Se não, calcula com base no Faturamento do Mês Anterior + % de aumento configurada (padrão 0% ou configurado)
-      const pctAumento = config.pctAumentoManual !== undefined ? config.pctAumentoManual : 0;
+      // % de Aumento da Meta
+      const pctAumento =
+        config.pctAumentoManual !== undefined
+          ? config.pctAumentoManual
+          : itemNovoAtual?.pctAumentoMeta !== undefined
+          ? itemNovoAtual.pctAumentoMeta
+          : 0;
+
+      // Cálculo da Média Base corporativa:
+      // =MÉDIA([@[Faturamento Mês Anterior]];[@[Faturamento Ano Anterior]];[@[Farturamento Mês 2]];[@[Faturamento Mês 3]])
+      const { media: mediaBaseReferencia } = calcularMediaReferenciaMeta(vMesAnt, vAnoAnt, vMes2, vMes3, false);
+
+      // Meta Calculada pela fórmula corporativa:
+      // Meta = MÉDIA + (MÉDIA * [@[% de Aumento da Meta]])
       let metaCalculada = 0;
       if (config.metaManual && config.metaManual > 0) {
         metaCalculada = config.metaManual;
-      } else if (faturamentoMesAnt > 0) {
-        metaCalculada = faturamentoMesAnt * (1 + pctAumento);
-      } else if (faturamentoAnoAnt > 0) {
-        metaCalculada = faturamentoAnoAnt * (1 + pctAumento);
+      } else if (itemNovoAtual?.metaPlanilha && itemNovoAtual.metaPlanilha > 0) {
+        metaCalculada = itemNovoAtual.metaPlanilha;
+      } else if (mediaBaseReferencia > 0) {
+        metaCalculada = calcularMetaPelaFormula(mediaBaseReferencia, pctAumento);
+      } else if (vMesAnt > 0) {
+        metaCalculada = calcularMetaPelaFormula(vMesAnt, pctAumento);
+      } else if (faturamentoAtual > 0) {
+        metaCalculada = calcularMetaPelaFormula(faturamentoAtual, pctAumento);
       } else {
-        metaCalculada = faturamentoAtual > 0 ? faturamentoAtual * (1 + pctAumento) : 10000;
+        metaCalculada = 10000;
       }
 
       const diasUteis = config.diasUteisManual || diasUteisPadrao || 21;
@@ -483,9 +574,12 @@ export default function FinanceiroFaturamentoUnidades() {
         formasPagamento,
         temDetalhesFormas,
         meta: metaCalculada,
+        mediaBase: mediaBaseReferencia,
         pctAumento,
-        faturamentoMesAnt,
-        faturamentoAnoAnt,
+        faturamentoMesAnt: vMesAnt,
+        faturamentoAnoAnt: vAnoAnt,
+        faturamentoMes2: vMes2,
+        faturamentoMes3: vMes3,
         valorFaltante,
         metaBatida,
         pctMetaCompleta,
@@ -506,7 +600,10 @@ export default function FinanceiroFaturamentoUnidades() {
     const totalDebitoGeral = unidadesStats.reduce((acc, u) => acc + u.formasPagamento.debito, 0);
     const totalCreditoGeral = unidadesStats.reduce((acc, u) => acc + u.formasPagamento.credito, 0);
     const totalMetaGeral = unidadesStats.reduce((acc, u) => acc + u.meta, 0);
+    const totalMediaBaseGeral = unidadesStats.reduce((acc, u) => acc + u.mediaBase, 0);
     const totalMesAntGeral = unidadesStats.reduce((acc, u) => acc + u.faturamentoMesAnt, 0);
+    const totalMes2Geral = unidadesStats.reduce((acc, u) => acc + u.faturamentoMes2, 0);
+    const totalMes3Geral = unidadesStats.reduce((acc, u) => acc + u.faturamentoMes3, 0);
     const totalAnoAntGeral = unidadesStats.reduce((acc, u) => acc + u.faturamentoAnoAnt, 0);
     const qtdMetasBatidas = unidadesStats.filter((u) => u.metaBatida).length;
     const totalUnidades = unidadesStats.length;
@@ -519,12 +616,22 @@ export default function FinanceiroFaturamentoUnidades() {
       totalDebitoGeral,
       totalCreditoGeral,
       totalMetaGeral,
+      totalMediaBaseGeral,
       totalMesAntGeral,
+      totalMes2Geral,
+      totalMes3Geral,
       totalAnoAntGeral,
       qtdMetasBatidas,
       totalUnidades,
       pctMetaGeral: totalMetaGeral > 0 ? totalFaturadoGeral / totalMetaGeral : 0,
       isNovoModeloMesAtual,
+      periodos: {
+        p1,
+        p2,
+        p3,
+        anoAntNum,
+        mesAnoAntNum,
+      },
     };
   }, [
     todosCaixas,
@@ -533,7 +640,9 @@ export default function FinanceiroFaturamentoUnidades() {
     mesSelecionado,
     metasCustomizadas,
     faturamentoMensalEnvelope,
-    faturamentoMesAntEnvelope,
+    faturamentoMesAnt1Envelope,
+    faturamentoMesAnt2Envelope,
+    faturamentoMesAnt3Envelope,
     faturamentoAnoAntEnvelope,
   ]);
 
@@ -636,7 +745,10 @@ export default function FinanceiroFaturamentoUnidades() {
       let tipoLayout: 'movimento_diario' | 'tabela_simples' = 'tabela_simples';
 
       for (const file of listaArquivos) {
-        const res = await processarPlanilhaFaturamento(file, nomesUnidades);
+        const res = await processarPlanilhaFaturamento(file, nomesUnidades, {
+          ano: anoSelecionado,
+          mes: mesSelecionado,
+        });
         if (res.tipoLayoutDetectado === 'movimento_diario') {
           tipoLayout = 'movimento_diario';
         }
@@ -664,6 +776,27 @@ export default function FinanceiroFaturamentoUnidades() {
               valorDebito: Math.round((anterior.valorDebito + linha.valorDebito) * 100) / 100,
               valorCredito: Math.round((anterior.valorCredito + linha.valorCredito) * 100) / 100,
               valorOutros: Math.round((anterior.valorOutros + linha.valorOutros) * 100) / 100,
+              metaPlanilha:
+                anterior.metaPlanilha !== undefined || linha.metaPlanilha !== undefined
+                  ? Math.round(((anterior.metaPlanilha || 0) + (linha.metaPlanilha || 0)) * 100) / 100
+                  : undefined,
+              faturamentoMesAnt:
+                anterior.faturamentoMesAnt !== undefined || linha.faturamentoMesAnt !== undefined
+                  ? Math.round(((anterior.faturamentoMesAnt || 0) + (linha.faturamentoMesAnt || 0)) * 100) / 100
+                  : undefined,
+              faturamentoAnoAnt:
+                anterior.faturamentoAnoAnt !== undefined || linha.faturamentoAnoAnt !== undefined
+                  ? Math.round(((anterior.faturamentoAnoAnt || 0) + (linha.faturamentoAnoAnt || 0)) * 100) / 100
+                  : undefined,
+              faturamentoMes2:
+                anterior.faturamentoMes2 !== undefined || linha.faturamentoMes2 !== undefined
+                  ? Math.round(((anterior.faturamentoMes2 || 0) + (linha.faturamentoMes2 || 0)) * 100) / 100
+                  : undefined,
+              faturamentoMes3:
+                anterior.faturamentoMes3 !== undefined || linha.faturamentoMes3 !== undefined
+                  ? Math.round(((anterior.faturamentoMes3 || 0) + (linha.faturamentoMes3 || 0)) * 100) / 100
+                  : undefined,
+              pctAumentoMeta: anterior.pctAumentoMeta !== undefined ? anterior.pctAumentoMeta : linha.pctAumentoMeta,
             });
           } else {
             mapaLinhas.set(chave, { ...linha });
@@ -739,6 +872,40 @@ export default function FinanceiroFaturamentoUnidades() {
         itensFinais,
         nomeArquivoCarregado || 'relatorio_movimento.xlsx'
       );
+
+      // Sincroniza configurações de metas e referências da planilha no localStorage caso informadas
+      let mapMetasAtualizado = { ...metasCustomizadas };
+      let houveAtualizacaoMetas = false;
+      for (const it of novosItens) {
+        if (
+          it.pctAumentoMeta !== undefined ||
+          it.metaPlanilha !== undefined ||
+          it.faturamentoMesAnt !== undefined ||
+          it.faturamentoAnoAnt !== undefined ||
+          it.faturamentoMes2 !== undefined ||
+          it.faturamentoMes3 !== undefined
+        ) {
+          const chave = `${it.unidadeNome}_${anoSelecionado}_${mesSelecionado}`;
+          mapMetasAtualizado[chave] = {
+            unidadeNome: it.unidadeNome,
+            ano: anoSelecionado,
+            mes: mesSelecionado,
+            pctAumentoManual: it.pctAumentoMeta !== undefined ? it.pctAumentoMeta : mapMetasAtualizado[chave]?.pctAumentoManual,
+            metaManual: it.metaPlanilha !== undefined ? it.metaPlanilha : mapMetasAtualizado[chave]?.metaManual,
+            faturamentoMesAntManual: it.faturamentoMesAnt !== undefined ? it.faturamentoMesAnt : mapMetasAtualizado[chave]?.faturamentoMesAntManual,
+            faturamentoAnoAntManual: it.faturamentoAnoAnt !== undefined ? it.faturamentoAnoAnt : mapMetasAtualizado[chave]?.faturamentoAnoAntManual,
+            faturamentoMes2Manual: it.faturamentoMes2 !== undefined ? it.faturamentoMes2 : mapMetasAtualizado[chave]?.faturamentoMes2Manual,
+            faturamentoMes3Manual: it.faturamentoMes3 !== undefined ? it.faturamentoMes3 : mapMetasAtualizado[chave]?.faturamentoMes3Manual,
+            diasUteisManual: mapMetasAtualizado[chave]?.diasUteisManual,
+          };
+          houveAtualizacaoMetas = true;
+        }
+      }
+      if (houveAtualizacaoMetas) {
+        setMetasCustomizadas(mapMetasAtualizado);
+        localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(mapMetasAtualizado));
+      }
+
       setModalImportacaoAberta(false);
       setResultadoPreviaPlanilha(null);
       setFeedbackMensagem({
@@ -751,6 +918,30 @@ export default function FinanceiroFaturamentoUnidades() {
       setErroPlanilha(err?.message || 'Falha ao salvar faturamento.');
     } finally {
       setSalvandoImportacao(false);
+    }
+  };
+
+  const handleSincronizarPlanilhaModelo = async () => {
+    try {
+      setCarregando(true);
+      const res = sincronizarTodosMesesComPlanilhaModelo();
+      try {
+        const salvo = localStorage.getItem('financeiro_faturamento_metas_config');
+        if (salvo) setMetasCustomizadas(JSON.parse(salvo));
+      } catch {}
+      await carregarDados();
+      setFeedbackMensagem({
+        tipo: 'sucesso',
+        texto: `${res.totalMesesSincronizados} meses de faturamento e metas (JAN/2025 a AGO/2026) sincronizados com sucesso da Planilha Modelo NFSYSTEM!`,
+      });
+    } catch (err: any) {
+      console.error('Erro ao sincronizar com planilha modelo:', err);
+      setFeedbackMensagem({
+        tipo: 'erro',
+        texto: `Erro ao sincronizar com a planilha modelo: ${err?.message || err}`,
+      });
+    } finally {
+      setCarregando(false);
     }
   };
 
@@ -844,6 +1035,18 @@ export default function FinanceiroFaturamentoUnidades() {
               >
                 <Download className="w-4 h-4 text-gray-500" />
                 <span className="hidden sm:inline">Baixar Modelo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSincronizarPlanilhaModelo}
+                disabled={carregando}
+                className="px-3 py-2 rounded-2xl bg-blue-50 border border-blue-200 text-[#2952F3] hover:bg-blue-100 text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                title="Sincronizar faturamento e metas dos 20 meses da planilha modelo do OneDrive (JAN/2025 a AGO/2026)"
+              >
+                <Sparkles className="w-4 h-4 text-[#2952F3]" />
+                <span className="hidden sm:inline">Sincronizar Modelo NFSYSTEM</span>
+                <span className="sm:hidden">Sincronizar</span>
               </button>
 
               {faturamentoMensalEnvelope && (
@@ -1238,7 +1441,7 @@ export default function FinanceiroFaturamentoUnidades() {
       {/* MODO 1: TABELA ESQUEMÁTICA E DINÂMICA (ESTILO DA PLANILHA ORIGINAL) */}
       {modoVisao === 'esquematico' && (
         <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-sm">
-          <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+          <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
                 <Target className="w-5 h-5" />
@@ -1252,9 +1455,15 @@ export default function FinanceiroFaturamentoUnidades() {
                 </p>
               </div>
             </div>
-            <span className="text-xs text-gray-400 font-medium hidden md:inline">
-              Clique no botão de engrenagem para ajustar meta manual ou % de aumento
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="px-3 py-1.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-[11px] font-bold text-blue-900 flex items-center gap-1.5"
+                title="=MÉDIA([@[Faturamento Mês Anterior]];[@[Faturamento Ano Anterior]];[@[Farturamento Mês 2]];[@[Faturamento Mês 3]])+(MÉDIA(...)*[@[% de Aumento da Meta]])"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#2952F3]" />
+                <span>Fórmula: =MÉDIA(M-1; Ano Ant; M-2; M-3) + (MÉDIA * % Aumento)</span>
+              </div>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -1264,12 +1473,27 @@ export default function FinanceiroFaturamentoUnidades() {
                   <th className="py-3.5 px-4">Unidade</th>
                   <th className="py-3.5 px-4 text-center">Status Meta</th>
                   <th className="py-3.5 px-4 text-right">Faturamento Atual</th>
-                  <th className="py-3.5 px-4 text-right">Meta Mensal</th>
+                  <th className="py-3.5 px-4 text-right" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano}`}>
+                    Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                  </th>
+                  <th className="py-3.5 px-4 text-right" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano}`}>
+                    Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                  </th>
+                  <th className="py-3.5 px-4 text-right" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano}`}>
+                    Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                  </th>
+                  <th className="py-3.5 px-4 text-right" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
+                    Ano Anterior
+                  </th>
+                  <th className="py-3.5 px-4 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
+                    Média Base
+                  </th>
                   <th className="py-3.5 px-4 text-center">% Aumento</th>
+                  <th className="py-3.5 px-4 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
+                    Meta Mensal
+                  </th>
                   <th className="py-3.5 px-4 text-right">Faltante / Excedente</th>
                   <th className="py-3.5 px-4 text-center">% Atingido</th>
-                  <th className="py-3.5 px-4 text-right">Mês Anterior</th>
-                  <th className="py-3.5 px-4 text-right">Ano Anterior</th>
                   <th className="py-3.5 px-4 text-center">Dias Úteis Rest.</th>
                   <th className="py-3.5 px-4 text-right">Meta Diária Rest.</th>
                   <th className="py-3.5 px-4 text-center">Ações</th>
@@ -1278,7 +1502,7 @@ export default function FinanceiroFaturamentoUnidades() {
               <tbody className="divide-y divide-gray-100 text-xs">
                 {unidadesFiltradas.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-gray-400 font-medium">
+                    <td colSpan={15} className="py-12 text-center text-gray-400 font-medium">
                       Nenhuma unidade encontrada para os filtros aplicados.
                     </td>
                   </tr>
@@ -1332,8 +1556,20 @@ export default function FinanceiroFaturamentoUnidades() {
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-semibold text-blue-700">
-                          {formatMoney(u.meta)}
+                        <td className="py-3.5 px-4 text-right text-gray-600">
+                          {formatMoney(u.faturamentoMesAnt)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-gray-600">
+                          {formatMoney(u.faturamentoMes2)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-gray-600">
+                          {formatMoney(u.faturamentoMes3)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right text-gray-500">
+                          {formatMoney(u.faturamentoAnoAnt)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-bold text-[#2952F3] bg-blue-50/40">
+                          {formatMoney(u.mediaBase)}
                         </td>
                         <td className="py-3.5 px-4 text-center font-medium text-gray-600">
                           {u.pctAumento !== 0 ? (
@@ -1347,8 +1583,11 @@ export default function FinanceiroFaturamentoUnidades() {
                               {u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}
                             </span>
                           ) : (
-                            <span className="text-gray-400">-</span>
+                            <span className="text-gray-400">0%</span>
                           )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-extrabold text-blue-800 bg-blue-50/20">
+                          {formatMoney(u.meta)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-semibold">
                           <span
@@ -1371,12 +1610,6 @@ export default function FinanceiroFaturamentoUnidades() {
                           >
                             {formatPercent(u.pctMetaCompleta)}
                           </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-gray-600">
-                          {formatMoney(u.faturamentoMesAnt)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-gray-500">
-                          {formatMoney(u.faturamentoAnoAnt)}
                         </td>
                         <td className="py-3.5 px-4 text-center text-gray-600 font-medium">
                           {u.diasRestantes} dias
@@ -1413,6 +1646,11 @@ export default function FinanceiroFaturamentoUnidades() {
                                   metaManual: currencyInputFormatter.format(u.meta || 0),
                                   pctAumento: (u.pctAumento * 100).toString(),
                                   diasUteis: u.diasUteis.toString(),
+                                  faturamentoMesAnt: u.faturamentoMesAnt > 0 ? currencyInputFormatter.format(u.faturamentoMesAnt) : '',
+                                  faturamentoAnoAnt: u.faturamentoAnoAnt > 0 ? currencyInputFormatter.format(u.faturamentoAnoAnt) : '',
+                                  faturamentoMes2: u.faturamentoMes2 > 0 ? currencyInputFormatter.format(u.faturamentoMes2) : '',
+                                  faturamentoMes3: u.faturamentoMes3 > 0 ? currencyInputFormatter.format(u.faturamentoMes3) : '',
+                                  mediaBase: u.mediaBase,
                                 })
                               }
                               className="px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[11px] transition cursor-pointer shadow-2xs"
@@ -1437,10 +1675,25 @@ export default function FinanceiroFaturamentoUnidades() {
                     <td className="py-4 px-4 text-right text-[#1E3A8A] text-sm">
                       {formatMoney(dadosFaturamento.totalFaturadoGeral)}
                     </td>
-                    <td className="py-4 px-4 text-right text-blue-800 text-sm">
-                      {formatMoney(dadosFaturamento.totalMetaGeral)}
+                    <td className="py-4 px-4 text-right text-gray-700">
+                      {formatMoney(dadosFaturamento.totalMesAntGeral)}
+                    </td>
+                    <td className="py-4 px-4 text-right text-gray-700">
+                      {formatMoney(dadosFaturamento.totalMes2Geral)}
+                    </td>
+                    <td className="py-4 px-4 text-right text-gray-700">
+                      {formatMoney(dadosFaturamento.totalMes3Geral)}
+                    </td>
+                    <td className="py-4 px-4 text-right text-gray-600">
+                      {formatMoney(dadosFaturamento.totalAnoAntGeral)}
+                    </td>
+                    <td className="py-4 px-4 text-right font-bold text-[#2952F3] bg-blue-100/60">
+                      {formatMoney(dadosFaturamento.totalMediaBaseGeral)}
                     </td>
                     <td className="py-4 px-4 text-center text-gray-400">-</td>
+                    <td className="py-4 px-4 text-right text-blue-900 font-extrabold text-sm bg-blue-100/40">
+                      {formatMoney(dadosFaturamento.totalMetaGeral)}
+                    </td>
                     <td className="py-4 px-4 text-right">
                       <span
                         className={
@@ -1454,12 +1707,6 @@ export default function FinanceiroFaturamentoUnidades() {
                     </td>
                     <td className="py-4 px-4 text-center text-emerald-700 font-extrabold">
                       {formatPercent(dadosFaturamento.pctMetaGeral)}
-                    </td>
-                    <td className="py-4 px-4 text-right text-gray-700">
-                      {formatMoney(dadosFaturamento.totalMesAntGeral)}
-                    </td>
-                    <td className="py-4 px-4 text-right text-gray-600">
-                      {formatMoney(dadosFaturamento.totalAnoAntGeral)}
                     </td>
                     <td colSpan={3} className="py-4 px-4"></td>
                   </tr>
@@ -1544,14 +1791,42 @@ export default function FinanceiroFaturamentoUnidades() {
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-gray-100 grid grid-cols-2 gap-2 text-xs">
-                      <div className="bg-gray-50 p-2.5 rounded-2xl">
-                        <span className="text-[10px] text-gray-400 font-semibold block uppercase">Mês Anterior</span>
-                        <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMesAnt)}</strong>
+                    <div className="pt-2 border-t border-gray-100 space-y-2 text-xs">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-gray-700">Faturamentos de Referência</span>
+                        <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-100">
+                          Média Base: {formatMoney(u.mediaBase)}
+                        </span>
                       </div>
-                      <div className="bg-gray-50 p-2.5 rounded-2xl">
-                        <span className="text-[10px] text-gray-400 font-semibold block uppercase">Meta Diária Média</span>
-                        <strong className="text-gray-800 font-bold">{formatMoney(u.metaDiariaMedia)}</strong>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}`}>
+                            M-1 ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMesAnt)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}`}>
+                            M-2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes2)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}`}>
+                            M-3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes3)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
+                            Ano Ant.
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoAnoAnt)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] pt-0.5 text-gray-500">
+                        <span>% Aumento da Meta:</span>
+                        <strong className="text-blue-700">{u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}</strong>
                       </div>
                     </div>
 
@@ -1724,10 +1999,10 @@ export default function FinanceiroFaturamentoUnidades() {
         )
       )}
 
-      {/* MODAL DE AJUSTE DE METAS & DIAS ÚTEIS */}
+      {/* MODAL DE AJUSTE DE METAS & DIAS ÚTEIS COM FÓRMULA CORPORATIVA */}
       {modalMetaAberta && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Target className="w-5 h-5 text-[#2952F3]" />
@@ -1744,16 +2019,155 @@ export default function FinanceiroFaturamentoUnidades() {
               </button>
             </div>
 
-            <p className="text-xs text-gray-500">
-              Ajuste as diretrizes de meta e dias úteis para a unidade{' '}
-              <strong className="text-gray-900">{modalMetaAberta.unidadeNome}</strong> no mês{' '}
-              {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}.
-            </p>
+            <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-blue-900">
+                <Sparkles className="w-4 h-4 text-[#2952F3]" />
+                <span>Fórmula Corporativa da Meta:</span>
+              </div>
+              <p className="text-[11px] text-blue-800 font-mono">
+                =MÉDIA(Mês Anterior; Ano Anterior; Mês 2; Mês 3) + (MÉDIA * % de Aumento)
+              </p>
+              <p className="text-[11px] text-gray-600">
+                Unidade: <strong className="text-gray-900">{modalMetaAberta.unidadeNome}</strong> ({mesesNomes[mesSelecionado - 1]}/{anoSelecionado})
+              </p>
+            </div>
 
             <div className="space-y-4">
+              {/* 4 Faturamentos de Referência */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Faturamentos Históricos de Referência (R$)
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-500 block mb-0.5">
+                      Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMesAnt}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(novoVal);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoMesAnt: novoVal,
+                          mediaBase: media,
+                          metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-500 block mb-0.5">
+                      Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMes2}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(novoVal);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoMes2: novoVal,
+                          mediaBase: media,
+                          metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-500 block mb-0.5">
+                      Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMes3}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(novoVal);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoMes3: novoVal,
+                          mediaBase: media,
+                          metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-500 block mb-0.5">
+                      Ano Anterior ({mesesNomes[mesSelecionado - 1].slice(0, 3)}/{anoSelecionado - 1})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoAnoAnt}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(novoVal);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoAnoAnt: novoVal,
+                          mediaBase: media,
+                          metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-2 p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                  <span className="text-gray-600 font-semibold">Média Base Calculada:</span>
+                  <strong className="text-base font-extrabold text-[#2952F3]">
+                    {formatMoney(modalMetaAberta.mediaBase)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* % de Aumento da Meta */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Aumento/Diminuição da meta mensal em %
+                  % de Aumento da Meta
                 </label>
                 <div className="relative">
                   <input
@@ -1763,17 +2177,13 @@ export default function FinanceiroFaturamentoUnidades() {
                     onChange={(e) => {
                       const novoPctStr = e.target.value;
                       const pNum = parseFloat(novoPctStr) / 100;
-                      // Recalcula o valor da Meta em R$ automaticamente na tela
-                      const uAtual = dadosFaturamento.unidadesStats.find(
-                        (item) => item.unidade === modalMetaAberta.unidadeNome
-                      );
-                      const baseAnt = uAtual?.faturamentoMesAnt || uAtual?.faturamentoAnoAnt || uAtual?.faturamentoAtual || 0;
-                      const novaMetaCalculada = !isNaN(pNum) && baseAnt > 0 ? baseAnt * (1 + pNum) : baseAnt;
+                      const media = modalMetaAberta.mediaBase;
+                      const novaMeta = !isNaN(pNum) && media > 0 ? calcularMetaPelaFormula(media, pNum) : media;
 
                       setModalMetaAberta({
                         ...modalMetaAberta,
                         pctAumento: novoPctStr,
-                        metaManual: novaMetaCalculada > 0 ? currencyInputFormatter.format(novaMetaCalculada) : modalMetaAberta.metaManual,
+                        metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
                       });
                     }}
                     placeholder="Ex: 5 (para +5%) ou -5 (para -5%)"
@@ -1784,13 +2194,14 @@ export default function FinanceiroFaturamentoUnidades() {
                   </span>
                 </div>
                 <span className="text-[10px] text-gray-400 mt-1 block">
-                  Altera a meta proporcionalmente sobre o faturamento do mês anterior ({formatMoney(dadosFaturamento.unidadesStats.find((item) => item.unidade === modalMetaAberta.unidadeNome)?.faturamentoMesAnt || 0)}).
+                  Aplica-se diretamente sobre a média aritmética ({formatMoney(modalMetaAberta.mediaBase)}).
                 </span>
               </div>
 
+              {/* Meta Mensal Resultante */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Meta Mensal Resultante / Fixa (R$)
+                  Meta Mensal Resultante (R$)
                 </label>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500 select-none pointer-events-none">
@@ -1803,13 +2214,10 @@ export default function FinanceiroFaturamentoUnidades() {
                     onChange={(e) => {
                       const novoValorStr = formatCurrencyMask(e.target.value);
                       const valNum = parseCurrencyValue(novoValorStr);
-                      const uAtual = dadosFaturamento.unidadesStats.find(
-                        (item) => item.unidade === modalMetaAberta.unidadeNome
-                      );
-                      const baseAnt = uAtual?.faturamentoMesAnt || uAtual?.faturamentoAnoAnt || 0;
+                      const media = modalMetaAberta.mediaBase;
                       let novoPct = '';
-                      if (baseAnt > 0 && valNum > 0) {
-                        novoPct = (((valNum - baseAnt) / baseAnt) * 100).toFixed(1);
+                      if (media > 0 && valNum > 0) {
+                        novoPct = (((valNum - media) / media) * 100).toFixed(1);
                       }
                       setModalMetaAberta({
                         ...modalMetaAberta,
@@ -1826,6 +2234,7 @@ export default function FinanceiroFaturamentoUnidades() {
                 </span>
               </div>
 
+              {/* Dias Úteis */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
                   Dias Úteis de Funcionamento
@@ -1842,7 +2251,7 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
               <button
                 type="button"
                 onClick={() => setModalMetaAberta(null)}
@@ -1856,11 +2265,19 @@ export default function FinanceiroFaturamentoUnidades() {
                   const mNum = parseCurrencyValue(modalMetaAberta.metaManual);
                   const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                   const dNum = parseInt(modalMetaAberta.diasUteis, 10);
+                  const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                  const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                  const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                  const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
                   salvarMetaConfig(
                     modalMetaAberta.unidadeNome,
                     mNum > 0 ? mNum : undefined,
                     !isNaN(pNum) ? pNum : undefined,
-                    !isNaN(dNum) ? dNum : undefined
+                    !isNaN(dNum) ? dNum : undefined,
+                    vAnt > 0 ? vAnt : undefined,
+                    vAno > 0 ? vAno : undefined,
+                    v2 > 0 ? v2 : undefined,
+                    v3 > 0 ? v3 : undefined
                   );
                   setModalMetaAberta(null);
                 }}

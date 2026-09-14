@@ -1,3 +1,4 @@
+// Access to fetch at '...supabase.co/functions/v1/server/equipe/usuarios/x' from origin 'http://localhost:5179' has been blocked by CORS policy
 const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
@@ -27,16 +28,7 @@ for (const line of rawProps.split('\n')) {
 console.log('Props atuais:', propsAtuais.length);
 console.log(propsAtuais.join(', '));
 
-// 2) Extrair o body do componente EstoqueCentral (até o return), para termos TODAS as declarações em contexto
 const fnStart = estoque.indexOf('export default function EstoqueCentral(');
-// Vamos inserir logo APÓS a abertura da funcao (na linha depois do primeiro {) um bloco de console.log que referencia TODAS props.
-// Depois tentamos compilar com esbuild. As que nao existem aparecem no erro? Não, esbuild não faz typecheck.
-// 
-// Solução: usar TypeScript compiler via esbuild? Nao, esbuild nao faz typecheck.
-//
-// ALTERNATIVA: Extrair o CORPO da funcao (character-by-character depth 1 tracking)
-// e montar Set com identificadores declarados. Isso é o que VARREDURA_NIVEL1 tentou fazer
-// mas vamos fazer TOKENIZANDO por caractere, ignorando strings / comentarios.
 
 const paramsEnd = estoque.indexOf(')', fnStart);
 let bodyStart = -1;

@@ -2,9 +2,14 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   parseNumericValue,
+  parsePercentValue,
+  subtrairMeses,
+  calcularMediaReferenciaMeta,
+  calcularMetaPelaFormula,
   encontrarUnidadeCorrespondente,
   processarPlanilhaFaturamento,
   converterLinhasParaItensFaturamento,
+  encontrarAbaParaMesAno,
 } from './planilhaFaturamentoParser';
 
 describe('planilhaFaturamentoParser', () => {
@@ -315,6 +320,151 @@ describe('planilhaFaturamentoParser', () => {
     expect(linha.valorDebito).toBe(95);
     expect(linha.valorCredito).toBe(5144);
   });
+
+  it('subtrai corretamente meses tratando viradas de ano', () => {
+    expect(subtrairMeses(2026, 8, 1)).toEqual({ ano: 2026, mes: 7 });
+    expect(subtrairMeses(2026, 8, 2)).toEqual({ ano: 2026, mes: 6 });
+    expect(subtrairMeses(2026, 8, 3)).toEqual({ ano: 2026, mes: 5 });
+
+    expect(subtrairMeses(2026, 1, 1)).toEqual({ ano: 2025, mes: 12 });
+    expect(subtrairMeses(2026, 1, 2)).toEqual({ ano: 2025, mes: 11 });
+    expect(subtrairMeses(2026, 1, 3)).toEqual({ ano: 2025, mes: 10 });
+
+    expect(subtrairMeses(2026, 2, 2)).toEqual({ ano: 2025, mes: 12 });
+  });
+
+  it('calcula a meta corporativa pela fórmula MÉDIA + (MÉDIA * % de Aumento)', () => {
+    // Referências: Mês Anterior: 100k, Ano Anterior: 80k, Mês 2: 90k, Mês 3: 110k
+    // Média = (100k + 80k + 90k + 110k) / 4 = 380k / 4 = 95k
+    const { media, qtdUsada } = calcularMediaReferenciaMeta(100000, 80000, 90000, 110000);
+    expect(media).toBe(95000);
+    expect(qtdUsada).toBe(4);
+
+    // Com +5% de aumento: 95.000 + (95.000 * 0.05) = 99.750
+    expect(calcularMetaPelaFormula(media, 0.05)).toBe(99750);
+
+    // Com 0% de aumento: 95.000
+    expect(calcularMetaPelaFormula(media, 0)).toBe(95000);
+
+    // Com -5% de aumento: 95.000 - 4.750 = 90.250
+    expect(calcularMetaPelaFormula(media, -0.05)).toBe(90250);
+  });
+
+  it('faz parse de valores percentuais em diversos formatos', () => {
+    expect(parsePercentValue('5%')).toBe(0.05);
+    expect(parsePercentValue('10,5%')).toBe(0.105);
+    expect(parsePercentValue(0.05)).toBe(0.05);
+    expect(parsePercentValue(5)).toBe(0.05);
+    expect(parsePercentValue('-5%')).toBe(-0.05);
+    expect(parsePercentValue('')).toBe(0);
+    expect(parsePercentValue(null)).toBe(0);
+  });
+
+  it('processa planilha contendo as colunas corporativas de referência e meta', async () => {
+    const unidades = ['Matriz', 'Teixeira'];
+    const dados = [
+      {
+        Unidade: 'Matriz',
+        'Faturamento Total (R$)': '120.000,00',
+        Dinheiro: '30.000,00',
+        Pix: '90.000,00',
+        'Faturamento Mês Anterior': '100.000,00',
+        'Faturamento Ano Anterior': '80.000,00',
+        'Farturamento Mês 2': '90.000,00',
+        'Faturamento Mês 3': '110.000,00',
+        '% de Aumento da Meta': '5%',
+        Meta: '99.750,00',
+      },
+    ];
+
+    const ws = XLSX.utils.json_to_sheet(dados);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Metas');
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+    const resultado = await processarPlanilhaFaturamento(buffer, unidades);
+    expect(resultado.linhas).toHaveLength(1);
+    const l = resultado.linhas[0];
+    expect(l.unidadeIdentificada).toBe('Matriz');
+    expect(l.valorTotal).toBe(120000);
+    expect(l.faturamentoMesAnt).toBe(100000);
+    expect(l.faturamentoAnoAnt).toBe(80000);
+    expect(l.faturamentoMes2).toBe(90000);
+    expect(l.faturamentoMes3).toBe(110000);
+    expect(l.pctAumentoMeta).toBe(0.05);
+    expect(l.metaPlanilha).toBe(99750);
+  });
+
+  it('encontra a aba correspondente ao mês e ano especificados', () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([['UNIDADE', 'Total']]);
+    XLSX.utils.book_append_sheet(wb, ws, 'MTZ 2021');
+    XLSX.utils.book_append_sheet(wb, ws, 'JUL26');
+    XLSX.utils.book_append_sheet(wb, ws, 'AGO26');
+
+    expect(encontrarAbaParaMesAno(wb, 2026, 8)).toBe('AGO26');
+    expect(encontrarAbaParaMesAno(wb, 2026, 7)).toBe('JUL26');
+  });
+
+  it('processa perfeitamente a aba AGO26 da planilha modelo oficial com metas exatas', async () => {
+    const fs = await import('fs');
+    const path = 'C:/Users/Usuário/OneDrive/NFSYSTEM/planilha modelo/Faturamento Mensal das Unidades 1.xlsx';
+    if (!fs.existsSync(path)) return;
+
+    const buffer = fs.readFileSync(path);
+    const unidades = ['Matriz', 'Cacimba de Areia', 'Detran', 'Jatobá', 'SJ Sabugi', 'Vista Serrana', 'SJ Espinharas', 'Condado', 'Serra Negra'];
+
+    const res = await processarPlanilhaFaturamento(buffer, unidades, { ano: 2026, mes: 8 });
+    expect(res.nomeArquivoProcessado).toBe('AGO26');
+
+    const cacimba = res.linhas.find((l) => l.unidadeIdentificada === 'Cacimba de Areia');
+    expect(cacimba).toBeDefined();
+    expect(cacimba?.valorTotal).toBe(10087);
+    expect(cacimba?.metaPlanilha).toBe(8651);
+    expect(cacimba?.faturamentoMesAnt).toBe(11832);
+    expect(cacimba?.faturamentoAnoAnt).toBe(6254);
+    expect(cacimba?.faturamentoMes2).toBe(8598);
+    expect(cacimba?.faturamentoMes3).toBe(7920);
+
+    const detran = res.linhas.find((l) => l.unidadeIdentificada === 'Detran');
+    expect(detran).toBeDefined();
+    expect(detran?.valorTotal).toBe(14508);
+    expect(Math.round(detran!.metaPlanilha! * 100) / 100).toBe(15245.79);
+    expect(detran?.pctAumentoMeta).toBe(0.07);
+
+    const sabugi = res.linhas.find((l) => l.unidadeIdentificada === 'SJ Sabugi');
+    expect(sabugi).toBeDefined();
+    expect(sabugi?.metaPlanilha).toBe(15038.5);
+
+    const vista = res.linhas.find((l) => l.unidadeIdentificada === 'Vista Serrana');
+    expect(vista).toBeDefined();
+    expect(Math.round(vista!.metaPlanilha! * 100) / 100).toBe(2609.53);
+  });
+
+  it('processa a aba JUL26 com as metas que conferem 100% com a imagem fornecida pelo usuário', async () => {
+    const fs = await import('fs');
+    const path = 'C:/Users/Usuário/OneDrive/NFSYSTEM/planilha modelo/Faturamento Mensal das Unidades 1.xlsx';
+    if (!fs.existsSync(path)) return;
+
+    const buffer = fs.readFileSync(path);
+    const unidades = ['Matriz', 'Cacimba de Areia', 'Detran', 'Jatobá', 'SJ Sabugi', 'Vista Serrana', 'SJ Espinharas', 'Condado', 'Serra Negra'];
+
+    const res = await processarPlanilhaFaturamento(buffer, unidades, { ano: 2026, mes: 7 });
+    expect(res.nomeArquivoProcessado).toBe('JUL26');
+
+    const cacimba = res.linhas.find((l) => l.unidadeIdentificada === 'Cacimba de Areia');
+    expect(cacimba?.metaPlanilha).toBe(8018.75);
+
+    const jatoba = res.linhas.find((l) => l.unidadeIdentificada === 'Jatobá');
+    expect(Math.round(jatoba!.metaPlanilha! * 100) / 100).toBe(8478.74);
+
+    const sabugi = res.linhas.find((l) => l.unidadeIdentificada === 'SJ Sabugi');
+    expect(sabugi?.metaPlanilha).toBe(14432.5);
+
+    const matriz = res.linhas.find((l) => l.unidadeIdentificada === 'Matriz');
+    expect(Math.round(matriz!.metaPlanilha!)).toBe(45000);
+  });
 });
+
 
 

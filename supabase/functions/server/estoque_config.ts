@@ -8,8 +8,8 @@ export type EstoqueConfigItemInput = {
   unidade?: string;
   fornecedor?: string;
   localizacao?: string;
-  qtd?: number;
-  qtdPorApresentacao?: number;
+  qtd?: number | string;
+  qtdPorApresentacao?: number | string;
   unidadesPorConteudo?: string;
   observacoes?: string;
   grupoId?: string;
@@ -21,7 +21,7 @@ export type EstoqueGrupoInput = {
   descricao?: string;
   classificacao?: string;
   padraoReferencia?: string;
-  estoqueMinimo?: number;
+  estoqueMinimo?: number | string;
 };
 
 export type EstoqueClassificacaoInput = string;

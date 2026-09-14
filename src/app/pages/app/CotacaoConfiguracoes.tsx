@@ -50,6 +50,9 @@ export default function CotacaoConfiguracoes() {
   const { pdfId } = useParams();
   const [pdfItem, setPdfItem] = useState<CotacaoPdfBibliotecaItem | null>(null);
   const [modalAdicionarGruposAberto, setModalAdicionarGruposAberto] = useState(false);
+  const [modalModificarItensAberto, setModalModificarItensAberto] = useState(false);
+  const [itensEdicao, setItensEdicao] = useState<EstoqueGrupoResumo[]>([]);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [gruposDisponiveis, setGruposDisponiveis] = useState<EstoqueGrupoResumo[]>([]);
   const [loadingGruposDisponiveis, setLoadingGruposDisponiveis] = useState(false);
   const [erroGruposDisponiveis, setErroGruposDisponiveis] = useState<string | null>(null);
@@ -183,16 +186,66 @@ export default function CotacaoConfiguracoes() {
     setTermoPesquisaGrupo('');
   };
 
+  const abrirModalModificarItens = () => {
+    if (!pdfItem?.subgrupo?.grupos) return;
+    setItensEdicao(
+      pdfItem.subgrupo.grupos.map((g) => ({
+        ...g,
+        quantidadeSolicitada: g.quantidadeSolicitada ?? 1,
+      })),
+    );
+    setModalModificarItensAberto(true);
+  };
+
+  const fecharModalModificarItens = () => {
+    setModalModificarItensAberto(false);
+    setItensEdicao([]);
+  };
+
+  const alterarQuantidadeItem = (grupoId: string, novaQtd: number) => {
+    const val = Math.max(1, novaQtd || 1);
+    setItensEdicao((prev) =>
+      prev.map((item) => (item.id === grupoId ? { ...item, quantidadeSolicitada: val } : item)),
+    );
+  };
+
+  const removerItemEdicao = (grupoId: string) => {
+    setItensEdicao((prev) => prev.filter((item) => item.id !== grupoId));
+  };
+
+  const salvarModificacoesItens = () => {
+    if (!pdfId || !pdfItem) return;
+    if (itensEdicao.length === 0) return;
+
+    const atualizado = atualizarCotacaoPdfBiblioteca(pdfId, (item) => ({
+      ...item,
+      subgrupo: {
+        ...item.subgrupo,
+        grupos: itensEdicao,
+      },
+    }));
+
+    setPdfItem(atualizado);
+    setFeedback('Itens da cotação atualizados com sucesso.');
+    fecharModalModificarItens();
+  };
+
   const confirmarAdicionarGrupos = () => {
     if (!pdfId || !pdfItem) return;
 
     const selecionados = gruposDisponiveis.filter((grupo) => grupoIdsAdicionar.includes(grupo.id));
     if (selecionados.length === 0) return;
 
+    const selecionadosComQuantidade = selecionados.map((g) => ({
+      ...g,
+      quantidadeSolicitada:
+        g.quantidadeSolicitada ?? (Math.max(0, (g.estoqueMinimo || 0) - (g.totalAtual || 0)) || 1),
+    }));
+
     const atualizado = atualizarCotacaoPdfBiblioteca(pdfId, (item) => {
       const byId = new Map<string, EstoqueGrupoResumo>();
       for (const grupo of item.subgrupo.grupos) byId.set(grupo.id, grupo);
-      for (const grupo of selecionados) byId.set(grupo.id, grupo);
+      for (const grupo of selecionadosComQuantidade) byId.set(grupo.id, grupo);
       return {
         ...item,
         subgrupo: {
@@ -203,6 +256,7 @@ export default function CotacaoConfiguracoes() {
     });
 
     setPdfItem(atualizado);
+    setFeedback(`${selecionadosComQuantidade.length} item(ns) adicionado(s) à cotação.`);
     fecharModalAdicionarGrupos();
   };
 
@@ -259,6 +313,19 @@ export default function CotacaoConfiguracoes() {
           </button>
         </div>
 
+        {feedback ? (
+          <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700 flex items-center justify-between">
+            <span>{feedback}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+        ) : null}
+
         <div className="rounded-[28px] border border-[#E5E8F0] bg-white p-4 md:p-6 lg:p-8">
           <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div>
@@ -268,6 +335,21 @@ export default function CotacaoConfiguracoes() {
               </p>
             </div>
             <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+              <button
+                type="button"
+                onClick={abrirModalModificarItens}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D7DCEC] bg-white px-4 py-3 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition shadow-xs"
+              >
+                <svg className="h-4 w-4 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                  />
+                </svg>
+                <span>Modificar itens</span>
+              </button>
               <button
                 type="button"
                 onClick={exportarPdf}
@@ -380,16 +462,173 @@ export default function CotacaoConfiguracoes() {
               </div>
             ))}
 
-            <button
-              type="button"
-              onClick={abrirModalAdicionarGrupos}
-              className="rounded-xl bg-[#4169E1] px-5 py-3 text-sm font-medium text-white hover:bg-[#3558C8] transition"
-            >
-              Adicionar mais itens à cotação
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={abrirModalModificarItens}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D7DCEC] bg-white px-5 py-3 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition shadow-xs"
+              >
+                <svg className="h-4 w-4 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                  />
+                </svg>
+                <span>Modificar itens da cotação</span>
+              </button>
+              <button
+                type="button"
+                onClick={abrirModalAdicionarGrupos}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#4169E1] px-5 py-3 text-sm font-medium text-white hover:bg-[#3558C8] transition shadow-xs"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                </svg>
+                <span>Adicionar mais itens à cotação</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
+
+      {/* MODAL PARA MODIFICAR QUANTIDADES E EXCLUIR ITENS DA COTAÇÃO */}
+      <Dialog
+        open={modalModificarItensAberto}
+        onOpenChange={(open) => {
+          if (!open) fecharModalModificarItens();
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="p-6 pb-4 border-b border-[#E5E8F0]">
+            <DialogTitle className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+              Modificar itens da cotação
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-gray-500">
+              Ajuste as quantidades solicitadas ou exclua itens desta cotação.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-6 space-y-3">
+            <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3 text-xs text-blue-800 flex items-center justify-between">
+              <span>{itensEdicao.length} item(ns) na cotação.</span>
+              <span className="font-semibold text-blue-900">
+                Total de unidades: {itensEdicao.reduce((a, b) => a + (Number(b.quantidadeSolicitada) || 1), 0)}
+              </span>
+            </div>
+
+            {itensEdicao.length === 0 ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center text-sm text-amber-800">
+                Todos os itens foram removidos. Mantenha ao menos 1 item para salvar a cotação.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {itensEdicao.map((grupo, idx) => {
+                  const qtdAtual = grupo.quantidadeSolicitada ?? 1;
+                  return (
+                    <div
+                      key={grupo.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
+                            {idx + 1}
+                          </span>
+                          <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
+                          {grupo.categoria && (
+                            <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
+                              {grupo.categoria}
+                            </span>
+                          )}
+                          <span>
+                            Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade || 'UN'}</strong>
+                          </span>
+                          <span>•</span>
+                          <span>
+                            Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade || 'UN'}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+                        <div className="flex items-center gap-2">
+                          <label className="text-xs font-semibold text-gray-600">Qtd:</label>
+                          <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                            <button
+                              type="button"
+                              aria-label={`Diminuir quantidade de ${grupo.nome}`}
+                              onClick={() => alterarQuantidadeItem(grupo.id, qtdAtual - 1)}
+                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min="1"
+                              value={qtdAtual}
+                              aria-label={`Quantidade de ${grupo.nome}`}
+                              onChange={(e) => alterarQuantidadeItem(grupo.id, parseInt(e.target.value, 10))}
+                              className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Aumentar quantidade de ${grupo.nome}`}
+                              onClick={() => alterarQuantidadeItem(grupo.id, qtdAtual + 1)}
+                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade || 'UN'}</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => removerItemEdicao(grupo.id)}
+                          aria-label={`Excluir ${grupo.nome} da cotação`}
+                          className="inline-flex items-center justify-center p-2 rounded-xl text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer"
+                          title="Excluir item da cotação"
+                        >
+                          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="p-4 sm:p-6 border-t border-[#E5E8F0] bg-gray-50 flex flex-row items-center justify-between">
+            <button
+              type="button"
+              onClick={fecharModalModificarItens}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarModificacoesItens}
+              disabled={itensEdicao.length === 0}
+              className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm disabled:opacity-60 disabled:hover:bg-[#4169E1]"
+            >
+              <span>Salvar alterações</span>
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={modalAdicionarGruposAberto}

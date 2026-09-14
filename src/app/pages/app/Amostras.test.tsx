@@ -166,6 +166,17 @@ describe('Amostras', () => {
         })
       );
     });
+
+    // Tela de impressão da etiqueta térmica 50x25mm é exibida após clicar em Confirmar e Registrar Envio
+    expect(await screen.findByText('Impressão da Etiqueta do Lote')).toBeInTheDocument();
+    expect(screen.getByText('Etiqueta Térmica 50x25mm')).toBeInTheDocument();
+    expect(screen.getByText('AMOSTRAS: 2 UN')).toBeInTheDocument();
+    expect(screen.getByText(/CAIXA: ENVIADO \(2 cx\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Imprimir Etiqueta \(50x25\)/i })).toBeInTheDocument();
+
+    // Fecha a tela de impressão
+    fireEvent.click(screen.getByRole('button', { name: /Concluir/i }));
+    expect(screen.queryByText('Impressão da Etiqueta do Lote')).not.toBeInTheDocument();
   });
 
   it('renderiza os botões dos dias do mês e navega para o histórico com a data clicada', async () => {
