@@ -1,84 +1,147 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  isMesSobNovoModelo,
-  obterFaturamentoUnidadesMes,
-  salvarFaturamentoUnidadesMes,
-  removerFaturamentoUnidadesMes,
-  type FaturamentoUnidadeMesItem,
+  obterFaturamentoDiarioUnidadesMes,
+  salvarFaturamentoDiarioUnidadesMes,
+  removerFaturamentoDiarioDia,
+  limparFaturamentoDiarioMes,
+  type FaturamentoDiarioUnidadeItem,
 } from './faturamentoUnidadesService';
 
-describe('faturamentoUnidadesService', () => {
-  beforeEach(() => {
+describe('faturamentoUnidadesService - Faturamento Diário', () => {
+  beforeEach(async () => {
     localStorage.clear();
-    vi.restoreAllMocks();
+    await limparFaturamentoDiarioMes(2026, 8);
   });
 
-  it('determina corretamente o marco de corte em Agosto de 2026', () => {
-    // Meses anteriores (devem permanecer sob o modelo antigo de caixas diários)
-    expect(isMesSobNovoModelo(2025, 12)).toBe(false);
-    expect(isMesSobNovoModelo(2026, 1)).toBe(false);
-    expect(isMesSobNovoModelo(2026, 7)).toBe(false);
-
-    // A partir de Agosto de 2026 (novo modelo de importação de planilha mensal)
-    expect(isMesSobNovoModelo(2026, 8)).toBe(true);
-    expect(isMesSobNovoModelo(2026, 9)).toBe(true);
-    expect(isMesSobNovoModelo(2026, 12)).toBe(true);
-    expect(isMesSobNovoModelo(2027, 1)).toBe(true);
-  });
-
-  it('salva e recupera dados de faturamento do mês no cache local e Supabase', async () => {
-    const itensMock: FaturamentoUnidadeMesItem[] = [
+  it('salva e recupera lançamentos diários para um determinado mês', async () => {
+    const itensDia1: FaturamentoDiarioUnidadeItem[] = [
       {
-        id: 'fat_2026_08_patos',
+        id: 'fatdia_2026-08-01_matriz',
         ano: 2026,
         mes: 8,
-        unidadeNome: 'UNIDADE PATOS',
-        valorTotal: 50000,
-        valorDinheiro: 5000,
-        valorPix: 25000,
-        valorDebito: 10000,
-        valorCredito: 10000,
+        dia: 1,
+        data: '2026-08-01',
+        unidadeNome: 'Matriz',
+        valorTotal: 1500,
+        valorPix: 800,
+        valorDinheiro: 700,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+      },
+      {
+        id: 'fatdia_2026-08-01_patos',
+        ano: 2026,
+        mes: 8,
+        dia: 1,
+        data: '2026-08-01',
+        unidadeNome: 'Patos',
+        valorTotal: 900,
+        valorPix: 500,
+        valorDinheiro: 400,
+        valorDebito: 0,
+        valorCredito: 0,
         valorOutros: 0,
       },
     ];
 
-    // Mock fetch para o Supabase
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => [{ value: { ano: 2026, mes: 8, itens: itensMock } }],
-    } as any);
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, itensDia1, 'dia01.xlsx');
 
-    const salvo = await salvarFaturamentoUnidadesMes(2026, 8, itensMock, 'fechamento_agosto.xlsx');
-    expect(salvo.itens).toHaveLength(1);
-    expect(salvo.itens[0].valorTotal).toBe(50000);
-    expect(salvo.nomeArquivoOrigem).toBe('fechamento_agosto.xlsx');
+    const res = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(res).not.toBeNull();
+    expect(res?.itens.length).toBe(2);
+    expect(res?.itens[0].valorTotal).toBe(1500);
 
-    const recuperado = await obterFaturamentoUnidadesMes(2026, 8);
-    expect(recuperado).not.toBeNull();
-    expect(recuperado?.itens[0].unidadeNome).toBe('UNIDADE PATOS');
-    expect(recuperado?.itens[0].valorPix).toBe(25000);
-  });
-
-  it('remove dados de faturamento do mês ao resetar', async () => {
-    const itensMock: FaturamentoUnidadeMesItem[] = [
+    // Salva dia 2 e garante que o dia 1 não seja perdido (mesclagem cumulativa)
+    const itensDia2: FaturamentoDiarioUnidadeItem[] = [
       {
-        id: 'fat_2026_08_matriz',
+        id: 'fatdia_2026-08-02_matriz',
         ano: 2026,
         mes: 8,
-        unidadeNome: 'UNIDADE MATRIZ',
-        valorTotal: 80000,
-        valorDinheiro: 10000,
-        valorPix: 40000,
-        valorDebito: 15000,
-        valorCredito: 15000,
+        dia: 2,
+        data: '2026-08-02',
+        unidadeNome: 'Matriz',
+        valorTotal: 2000,
+        valorPix: 1500,
+        valorDinheiro: 500,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
       },
     ];
 
-    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] } as any);
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, itensDia2, 'dia02.xlsx');
 
-    await salvarFaturamentoUnidadesMes(2026, 8, itensMock);
-    await removerFaturamentoUnidadesMes(2026, 8);
+    const resMesclado = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(resMesclado?.itens.length).toBe(3); // 2 do dia 1 + 1 do dia 2
 
-    expect(localStorage.getItem('financeiro_faturamento_unidades_2026_08')).toBeNull();
+    // Remove apenas o dia 2 da Matriz
+    await removerFaturamentoDiarioDia(2026, 8, 2, 'Matriz');
+
+    const resAposRemover = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(resAposRemover?.itens.length).toBe(2);
+    expect(resAposRemover?.itens.some((it) => it.dia === 2)).toBe(false);
+
+    // Limpa todos os lançamentos diários do mês
+    await limparFaturamentoDiarioMes(2026, 8);
+    const resVazio = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(resVazio).toBeNull();
+  });
+
+  it('suporta faturamento diário com divisões distintas para a mesma unidade', async () => {
+    const itensComDivisao: FaturamentoDiarioUnidadeItem[] = [
+      {
+        id: 'fatdia_2026-08-01_serra_negra_div1',
+        ano: 2026,
+        mes: 8,
+        dia: 1,
+        data: '2026-08-01',
+        unidadeNome: 'Serra Negra',
+        divisaoId: 'div-1',
+        divisaoNome: 'Geral',
+        divisaoIndex: 1,
+        valorTotal: 1800,
+        valorPix: 1000,
+        valorDinheiro: 800,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+      },
+      {
+        id: 'fatdia_2026-08-01_serra_negra_div2',
+        ano: 2026,
+        mes: 8,
+        dia: 1,
+        data: '2026-08-01',
+        unidadeNome: 'Serra Negra',
+        divisaoId: 'div-2',
+        divisaoNome: 'Atendente Leticia',
+        divisaoIndex: 2,
+        valorTotal: 450,
+        valorPix: 450,
+        valorDinheiro: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+      },
+    ];
+
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, itensComDivisao, 'dia01_serra_negra.xlsx');
+
+    const res = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(res).not.toBeNull();
+    expect(res?.itens.length).toBe(2);
+
+    const div1 = res?.itens.find((it) => it.divisaoId === 'div-1');
+    const div2 = res?.itens.find((it) => it.divisaoId === 'div-2');
+
+    expect(div1).toBeDefined();
+    expect(div1?.valorTotal).toBe(1800);
+    expect(div1?.divisaoNome).toBe('Geral');
+
+    expect(div2).toBeDefined();
+    expect(div2?.valorTotal).toBe(450);
+    expect(div2?.divisaoNome).toBe('Atendente Leticia');
   });
 });
+

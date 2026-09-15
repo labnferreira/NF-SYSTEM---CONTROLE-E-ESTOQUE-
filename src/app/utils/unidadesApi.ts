@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
+import { obterNomeCanonicoUnidade, normalizarTexto } from './planilhaFaturamentoParser';
 
 export type UnidadeCadastro = {
   nome: string;
@@ -127,6 +128,70 @@ export const isUnidadeAtiva = (unidade: { slug: string; ativo?: boolean } | stri
   if (desativadas.includes(slug)) return false;
   if (typeof unidade !== 'string' && unidade.ativo === false) return false;
   return true;
+};
+
+/**
+ * Determina se o mês e ano informados correspondem ao mês atual ou a meses futuros em relação à data corrente.
+ */
+export const isMesAtualOuFuturo = (ano: number, mes: number, dataReferencia: Date = new Date()): boolean => {
+  const anoAtual = dataReferencia.getFullYear();
+  const mesAtual = dataReferencia.getMonth() + 1; // 1 a 12
+  if (ano > anoAtual) return true;
+  if (ano === anoAtual && mes >= mesAtual) return true;
+  return false;
+};
+
+/**
+ * Verifica se uma unidade (identificada por nome, slug ou canônico) está marcada como inativa
+ * nas configurações gerais de unidades (/app/configuracoes/unidades).
+ */
+export const isUnidadeInativaNoCadastro = (
+  nomeOuSlug: string,
+  unidadesCadastradas: UnidadeResumo[] = []
+): boolean => {
+  if (!nomeOuSlug) return false;
+  const canonico = obterNomeCanonicoUnidade(nomeOuSlug);
+  if (canonico === 'Matriz') return false;
+
+  const normCanonico = normalizarTexto(canonico);
+  const normRaw = normalizarTexto(nomeOuSlug);
+
+  const desativadas = getUnidadesDesativadasLocal();
+  const slugDesativadoLocal = desativadas.some((slugDesat) => {
+    const slugNorm = normalizarTexto(slugDesat);
+    return (
+      slugNorm === normCanonico ||
+      slugNorm === normRaw ||
+      (slugNorm && (slugNorm.includes(normCanonico) || normCanonico.includes(slugNorm)))
+    );
+  });
+
+  const cadastrada = unidadesCadastradas.find((u) => {
+    if (!u) return false;
+    const uSlugNorm = normalizarTexto(u.slug || '');
+    const uNomeNorm = normalizarTexto(u.nome || '');
+    const uCanonicoNorm = normalizarTexto(obterNomeCanonicoUnidade(u.nome || u.slug || ''));
+
+    return (
+      uSlugNorm === normCanonico ||
+      uSlugNorm === normRaw ||
+      uNomeNorm === normCanonico ||
+      uNomeNorm === normRaw ||
+      uCanonicoNorm === normCanonico ||
+      uCanonicoNorm === normRaw ||
+      (uSlugNorm && (uSlugNorm.includes(normCanonico) || normCanonico.includes(uSlugNorm))) ||
+      (uCanonicoNorm && (uCanonicoNorm.includes(normCanonico) || normCanonico.includes(uCanonicoNorm)))
+    );
+  });
+
+  if (cadastrada) {
+    if (cadastrada.ativo === false) return true;
+    if (!isUnidadeAtiva(cadastrada)) return true;
+    if (desativadas.includes(cadastrada.slug)) return true;
+    return false;
+  }
+
+  return slugDesativadoLocal;
 };
 
 export const alternarStatusUnidade = async (unidade: UnidadeResumo, ativo: boolean): Promise<UnidadeResumo> => {

@@ -33,6 +33,7 @@ const contaMock = {
 describe('FinanceiroContasPagar', () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     salvarContasPagar([{ ...contaMock }]);
     vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([{ ...contaMock }]);
     vi.spyOn(supabaseService, 'obterContaPagarDoSupabase').mockResolvedValue({ ...contaMock });
@@ -428,4 +429,159 @@ describe('FinanceiroContasPagar', () => {
     expect(screen.getByText(/Ocultar Baixa \(Ver Apenas Boleto\)/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Confirmar Pagamento/i })).toBeInTheDocument();
   });
+
+  it('mantém o filtro por mês e ano através do sessionStorage sem resetar ao navegar para /app/financeiro e retornar', async () => {
+    // 1. Simula que o usuário filtrou por maio/2025 anteriormente
+    sessionStorage.setItem(
+      'financeiro_contas_pagar_filtros',
+      JSON.stringify({
+        filtroAno: '2025',
+        filtroMes: '05',
+        filtroUnidade: 'todas',
+        filtroTipoConta: 'todos',
+        filtroStatus: 'todos',
+        termoBusca: '',
+      })
+    );
+
+    // 2. Renderiza a tela de contas a pagar
+    const { unmount } = render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Verifica se os seletores carregaram os valores salvos no sessionStorage
+    const selects = screen.getAllByRole('combobox');
+    const selectAno = selects.find((s) => (s as HTMLSelectElement).value === '2025');
+    const selectMes = selects.find((s) => (s as HTMLSelectElement).value === '05');
+    expect(selectAno).toBeDefined();
+    expect(selectMes).toBeDefined();
+
+    // 3. Simula navegação para /app/financeiro (desmontagem do componente)
+    unmount();
+
+    // O sessionStorage ainda contém os valores salvos
+    const salvoAposSair = JSON.parse(sessionStorage.getItem('financeiro_contas_pagar_filtros') || '{}');
+    expect(salvoAposSair.filtroAno).toBe('2025');
+    expect(salvoAposSair.filtroMes).toBe('05');
+
+    // 4. Simula o retorno de /app/financeiro para /app/financeiro/contas-a-pagar (remontagem)
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const selectsRetorno = screen.getAllByRole('combobox');
+    const selectAnoRetorno = selectsRetorno.find((s) => (s as HTMLSelectElement).value === '2025');
+    const selectMesRetorno = selectsRetorno.find((s) => (s as HTMLSelectElement).value === '05');
+    expect(selectAnoRetorno).toBeDefined();
+    expect(selectMesRetorno).toBeDefined();
+  });
+
+  it('restringe o cadastro de novas contas para permitir apenas do mês atual em diante', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(screen.getByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // Data mínima permitida esperada: primeiro dia do mês atual
+    const mesAtualNum = hoje.getMonth() + 1;
+    const mesAtualStrEsperado = String(mesAtualNum).padStart(2, '0');
+    const anoAtualStrEsperado = String(hoje.getFullYear());
+    const dataMinimaEsperada = `${anoAtualStrEsperado}-${mesAtualStrEsperado}-01`;
+
+    const inputVencimento = screen.getByTestId('input-vencimento-nova-conta') as HTMLInputElement;
+    expect(inputVencimento).toBeInTheDocument();
+    expect(inputVencimento.getAttribute('min')).toBe(dataMinimaEsperada);
+
+    // Preenche valor
+    const inputValor = screen.getByPlaceholderText('0,00');
+    fireEvent.change(inputValor, { target: { value: '250.00' } });
+
+    // Calcula uma data do mês anterior (ex: dia 15 do mês anterior)
+    const dataMesPassado = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 15);
+    const dataMesPassadoIso = `${dataMesPassado.getFullYear()}-${String(dataMesPassado.getMonth() + 1).padStart(2, '0')}-15`;
+
+    // Tenta definir vencimento no mês passado
+    fireEvent.change(inputVencimento, { target: { value: dataMesPassadoIso } });
+
+    // Deve exibir mensagem de erro bloqueando o cadastro imediatamente
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Não é permitido cadastrar contas de meses anteriores/i)[0]
+      ).toBeInTheDocument();
+    });
+
+    // Tenta submeter mesmo assim
+    const btnSalvar = screen.getByRole('button', { name: /Cadastrar e Salvar na Nuvem/i });
+    fireEvent.click(btnSalvar);
+
+    expect(
+      screen.getAllByText(/Não é permitido cadastrar contas de meses anteriores/i)[0]
+    ).toBeInTheDocument();
+
+    // Agora altera para o dia 25 do mês atual (válido)
+    const dataValidaMesAtual = `${anoAtualStrEsperado}-${mesAtualStrEsperado}-25`;
+    fireEvent.change(inputVencimento, { target: { value: dataValidaMesAtual } });
+
+    // Submete novamente
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.getByText(/salva na nuvem Supabase com segurança/i)).toBeInTheDocument();
+    });
+  });
+
+  it('impede alterar a data de vencimento na edição para um mês anterior', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Clica no botão de editar da conta listada
+    const btnEditar = await screen.findByTitle('Editar Dados da Conta');
+    fireEvent.click(btnEditar);
+
+    expect(await screen.findByText(/Editar Conta a Pagar/i)).toBeInTheDocument();
+
+    const mesAtualNum = hoje.getMonth() + 1;
+    const mesAtualStrEsperado = String(mesAtualNum).padStart(2, '0');
+    const anoAtualStrEsperado = String(hoje.getFullYear());
+    const dataMinimaEsperada = `${anoAtualStrEsperado}-${mesAtualStrEsperado}-01`;
+
+    const inputVencimentoEdicao = screen.getByTestId('input-vencimento-edicao') as HTMLInputElement;
+    expect(inputVencimentoEdicao).toBeInTheDocument();
+    expect(inputVencimentoEdicao.getAttribute('min')).toBe(dataMinimaEsperada);
+
+    // Tenta alterar para um mês anterior
+    const dataMesPassado = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 10);
+    const dataMesPassadoIso = `${dataMesPassado.getFullYear()}-${String(dataMesPassado.getMonth() + 1).padStart(2, '0')}-10`;
+
+    fireEvent.change(inputVencimentoEdicao, { target: { value: dataMesPassadoIso } });
+
+    // Deve exibir erro de bloqueio
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/Não é permitido colocar contas com vencimento em meses anteriores/i)[0]
+      ).toBeInTheDocument();
+    });
+
+    // Submete edição
+    const btnSalvarEdicao = screen.getByRole('button', { name: /Salvar Alterações/i });
+    fireEvent.click(btnSalvarEdicao);
+
+    expect(
+      screen.getAllByText(/Não é permitido colocar contas com vencimento em meses anteriores/i)[0]
+    ).toBeInTheDocument();
+  });
 });
+

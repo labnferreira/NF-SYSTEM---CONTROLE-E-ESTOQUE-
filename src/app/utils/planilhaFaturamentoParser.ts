@@ -1,10 +1,13 @@
 import * as XLSX from 'xlsx';
-import type { FaturamentoUnidadeMesItem } from '../services/faturamentoUnidadesService';
+import type { FaturamentoUnidadeMesItem, FaturamentoDiarioUnidadeItem } from '../services/faturamentoUnidadesService';
 
 export interface LinhaPlanilhaProcessada {
   unidadeOriginal: string;
   unidadeIdentificada: string;
   unidadeReconhecida: boolean;
+  divisaoId?: string;
+  divisaoNome?: string;
+  divisaoIndex?: number;
   valorTotal: number;
   valorDinheiro: number;
   valorPix: number;
@@ -35,6 +38,7 @@ export interface ResultadoProcessamentoPlanilha {
   tipoLayoutDetectado?: 'movimento_diario' | 'tabela_simples';
   totalBrutoNominal?: number;
   totalAPagar?: number;
+  nomeArquivoProcessado?: string;
 }
 
 /**
@@ -141,7 +145,7 @@ export const parseNumericValue = (val: any): number => {
   return isNaN(num) ? 0 : Math.round(num * 100) / 100;
 };
 
-const normalizarTexto = (texto: string): string =>
+export const normalizarTexto = (texto: string): string =>
   String(texto || '')
     .toLowerCase()
     .normalize('NFD')
@@ -150,64 +154,207 @@ const normalizarTexto = (texto: string): string =>
     .trim();
 
 /**
+ * Remove prefixos operacionais comuns como "UNIDADE ", "LABORATÓRIO ", "POSTO ", "FILIAL " etc.
+ */
+export const removerPrefixosUnidade = (nome: string): string => {
+  if (!nome) return '';
+  return String(nome)
+    .replace(/^(\s*(?:unidade|laborat[oó]rio|posto|filial)\s+(?:de\s+|do\s+|da\s+)?)+/gi, '')
+    .trim();
+};
+
+/**
  * Dicionário inteligente de siglas e apelidos comuns das unidades da rede
  */
 export const ALIASES_UNIDADES: Record<string, string> = {
+  // Matriz
   mtz: 'Matriz',
   matriz: 'Matriz',
   sede: 'Matriz',
   nfe: 'Matriz',
+  matrizcentral: 'Matriz',
+  unidadematriz: 'Matriz',
+  unidadematrizcentral: 'Matriz',
+
+  // Cacimba de Areia
   cba: 'Cacimba de Areia',
   cac: 'Cacimba de Areia',
   cacimba: 'Cacimba de Areia',
   cacimbadeareia: 'Cacimba de Areia',
   cacimbadeareia2: 'Cacimba de Areia',
+  unidadecacimbadeareia: 'Cacimba de Areia',
+
+  // Teixeira
   teix: 'Teixeira',
   pte: 'Teixeira',
   teixeira: 'Teixeira',
-  detran: 'DETRAN',
-  det: 'DETRAN',
+  unidadeteixeira: 'Teixeira',
+
+  // Detran
+  detran: 'Detran',
+  det: 'Detran',
+  unidadedetran: 'Detran',
+
+  // Jatobá
   jatoba: 'Jatobá',
   jat: 'Jatobá',
   jtb: 'Jatobá',
+  unidadejatoba: 'Jatobá',
+
+  // Condado
   condado: 'Condado',
   cond: 'Condado',
   con: 'Condado',
+  unidadecondado: 'Condado',
+
+  // Vista Serrana
   vistaserrana: 'Vista Serrana',
   vs: 'Vista Serrana',
   vis: 'Vista Serrana',
+  unidadevistaserrana: 'Vista Serrana',
+
+  // Tuparetama
   tuparetama: 'Tuparetama',
   tupa: 'Tuparetama',
   tup: 'Tuparetama',
   tap: 'Tuparetama',
+  unidadetuparetama: 'Tuparetama',
+
+  // Brejinho
   brejinho: 'Brejinho',
   brej: 'Brejinho',
   bre: 'Brejinho',
+  unidadebrejinho: 'Brejinho',
+
+  // Catingueira
   catingueira: 'Catingueira',
   cat: 'Catingueira',
+  unidadecatingueira: 'Catingueira',
+
+  // Conceição
   conceicao: 'Conceição',
   conc: 'Conceição',
+  unidadeconceicao: 'Conceição',
+
+  // Rodoshoping
   rodoshoping: 'Rodoshoping',
+  rodoshopping: 'Rodoshoping',
   rodo: 'Rodoshoping',
+  rodos: 'Rodoshoping',
+  unidaderodoshoping: 'Rodoshoping',
+  unidaderodoshopping: 'Rodoshoping',
+
+  // Serra Negra
   serranegra: 'Serra Negra',
   sn: 'Serra Negra',
   sne: 'Serra Negra',
+  unidadeserranegra: 'Serra Negra',
+
+  // Santa Terezinha
   santaterezinha: 'Santa Terezinha',
   st: 'Santa Terezinha',
   pst: 'Santa Terezinha',
+  unidadesantaterezinha: 'Santa Terezinha',
+
+  // Santa Gertrudes
+  santagertrudes: 'Santa Gertrudes',
+  stagertrudes: 'Santa Gertrudes',
+  stgertrudes: 'Santa Gertrudes',
+  stg: 'Santa Gertrudes',
+  gertrudes: 'Santa Gertrudes',
+  unidadesantagertrudes: 'Santa Gertrudes',
+  unidadestagertrudes: 'Santa Gertrudes',
+
+  // São José do Egito
   saojosedoegito: 'São José do Egito',
   sjdoegito: 'São José do Egito',
   sje: 'São José do Egito',
+  unidadesaojosedoegito: 'São José do Egito',
+
+  // SJ Espinharas
   saojosedeespinharas: 'SJ Espinharas',
   sjdespinharas: 'SJ Espinharas',
   sjosespinharas: 'SJ Espinharas',
   sjespinharas: 'SJ Espinharas',
   psj: 'SJ Espinharas',
+  unidadesjespinharas: 'SJ Espinharas',
+  unidadesaojosedeespinharas: 'SJ Espinharas',
+
+  // SJ Sabugi
   saojosedosabugi: 'SJ Sabugi',
   sjdosabugi: 'SJ Sabugi',
   sjossabugi: 'SJ Sabugi',
   sjsabugi: 'SJ Sabugi',
   sbg: 'SJ Sabugi',
+  unidadesjsabugi: 'SJ Sabugi',
+  unidadesaojosedosabugi: 'SJ Sabugi',
+
+  // Patos
+  patos: 'Patos',
+  unidadepatos: 'Patos',
+  postopatos: 'Patos',
+
+  // Catolé
+  catole: 'Catolé',
+  catoledorocha: 'Catolé',
+  unidadecatole: 'Catolé',
+  unidadecatoledorocha: 'Catolé',
+};
+
+/**
+ * Retorna o nome padronizado/canônico da unidade para evitar duplicidades
+ * causadas por variações de caixa alta, siglas, prefixos ou acentuação.
+ */
+export const obterNomeCanonicoUnidade = (nome: string): string => {
+  if (!nome || typeof nome !== 'string') return '';
+  const trimmed = nome.trim();
+  if (!trimmed) return '';
+
+  const normCompleto = normalizarTexto(trimmed);
+  // 1. Consulta direta do texto completo no dicionário de aliases
+  if (ALIASES_UNIDADES[normCompleto]) {
+    return ALIASES_UNIDADES[normCompleto];
+  }
+
+  // 2. Remove prefixos como "UNIDADE ", "LABORATÓRIO ", "POSTO "
+  const semPrefixo = removerPrefixosUnidade(trimmed);
+  const normSemPrefixo = normalizarTexto(semPrefixo);
+  if (ALIASES_UNIDADES[normSemPrefixo]) {
+    return ALIASES_UNIDADES[normSemPrefixo];
+  }
+
+  // 3. Regras inteligentes por palavras-chave
+  if (normSemPrefixo.includes('matriz')) return 'Matriz';
+  if (normSemPrefixo.includes('catingueira')) return 'Catingueira';
+  if (normSemPrefixo.includes('gertrudes')) return 'Santa Gertrudes';
+  if (normSemPrefixo.includes('sabugi')) return 'SJ Sabugi';
+  if (normSemPrefixo.includes('espinharas')) return 'SJ Espinharas';
+  if (normSemPrefixo.includes('cacimba')) return 'Cacimba de Areia';
+  if (normSemPrefixo.includes('detran')) return 'Detran';
+  if (normSemPrefixo.includes('jatoba')) return 'Jatobá';
+  if (normSemPrefixo.includes('vistaserrana') || (normSemPrefixo.includes('vista') && normSemPrefixo.includes('serrana'))) return 'Vista Serrana';
+  if (normSemPrefixo.includes('serranegra') || (normSemPrefixo.includes('serra') && normSemPrefixo.includes('negra'))) return 'Serra Negra';
+  if (normSemPrefixo.includes('rodos') || normSemPrefixo.includes('shopping')) return 'Rodoshoping';
+  if (normSemPrefixo.includes('condado')) return 'Condado';
+  if (normSemPrefixo.includes('teixeira')) return 'Teixeira';
+  if (normSemPrefixo.includes('tuparetama')) return 'Tuparetama';
+  if (normSemPrefixo.includes('brejinho')) return 'Brejinho';
+  if (normSemPrefixo.includes('conceicao')) return 'Conceição';
+  if (normSemPrefixo.includes('terezinha')) return 'Santa Terezinha';
+  if (normSemPrefixo.includes('egito')) return 'São José do Egito';
+  if (normSemPrefixo.includes('patos')) return 'Patos';
+  if (normSemPrefixo.includes('catole')) return 'Catolé';
+
+  // 4. Se não pertence ao dicionário, formata mantendo capitalização adequada (Title Case se for ALL CAPS)
+  if (semPrefixo === semPrefixo.toUpperCase() && semPrefixo.length > 2) {
+    return semPrefixo
+      .toLowerCase()
+      .split(' ')
+      .map((w) => (w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+      .join(' ');
+  }
+
+  return semPrefixo || trimmed;
 };
 
 /**
@@ -222,14 +369,26 @@ export const encontrarUnidadeCorrespondente = (
     return { unidade: nomeNaPlanilha || 'Unidade Desconhecida', reconhecida: false };
   }
 
-  // 1. Correspondência exata normalizada
+  // 1. Correspondência exata normalizada com unidades cadastradas
   for (const u of unidadesDisponiveis) {
     if (normalizarTexto(u) === normPlanilha) {
       return { unidade: u, reconhecida: true };
     }
   }
 
-  // 2. Consulta pelo dicionário de siglas e aliases (ex: MTZ -> Matriz)
+  // 2. Correspondência canônica com as unidades cadastradas
+  const canonicoPlanilha = obterNomeCanonicoUnidade(nomeNaPlanilha);
+  const normCanonico = normalizarTexto(canonicoPlanilha);
+  for (const u of unidadesDisponiveis) {
+    if (
+      normalizarTexto(u) === normCanonico ||
+      normalizarTexto(obterNomeCanonicoUnidade(u)) === normCanonico
+    ) {
+      return { unidade: u, reconhecida: true };
+    }
+  }
+
+  // 3. Consulta pelo dicionário de siglas e aliases (ex: MTZ -> Matriz)
   if (ALIASES_UNIDADES[normPlanilha]) {
     const alvoAlias = ALIASES_UNIDADES[normPlanilha];
     const normAlvo = normalizarTexto(alvoAlias);
@@ -241,7 +400,7 @@ export const encontrarUnidadeCorrespondente = (
     return { unidade: alvoAlias, reconhecida: true };
   }
 
-  // 3. Correspondência parcial (ex: "Patos" bate com "UNIDADE PATOS" ou vice-versa)
+  // 4. Correspondência parcial (ex: "Patos" bate com "UNIDADE PATOS" ou vice-versa)
   for (const u of unidadesDisponiveis) {
     const normU = normalizarTexto(u);
     if (normU.includes(normPlanilha) || normPlanilha.includes(normU)) {
@@ -249,11 +408,16 @@ export const encontrarUnidadeCorrespondente = (
     }
   }
 
-  // 4. Casos especiais comuns (ex: "matriz" / "mtz" -> "Matriz")
+  // 5. Casos especiais comuns (ex: "matriz" / "mtz" -> "Matriz")
   if (normPlanilha.includes('matriz') || normPlanilha === 'mtz') {
     const uMatriz = unidadesDisponiveis.find((u) => normalizarTexto(u).includes('matriz'));
     if (uMatriz) return { unidade: uMatriz, reconhecida: true };
     return { unidade: 'Matriz', reconhecida: true };
+  }
+
+  // 6. Se o nome canônico for conhecido na rede, adota o nome canônico
+  if (canonicoPlanilha && canonicoPlanilha !== nomeNaPlanilha.trim()) {
+    return { unidade: canonicoPlanilha, reconhecida: true };
   }
 
   // Se não encontrou correspondência nas cadastradas, preserva o nome digitado na planilha
@@ -648,6 +812,42 @@ const processarRelatorioMovimentoDiario = (
 };
 
 /**
+ * Extrai ou infere o nome da divisão / atendente com base no nome original da linha ou no índice da ocorrência
+ */
+export const extrairNomeDivisao = (rawNome: string, ocorrenciaIndex: number): string => {
+  if (!rawNome) {
+    return ocorrenciaIndex === 1 ? 'Geral' : (ocorrenciaIndex === 2 ? 'Atendente' : `Atendente ${ocorrenciaIndex - 1}`);
+  }
+
+  // Se houver parênteses com conteúdo: "Serra Negra (Atendente)" ou "Serra Negra (Letícia)"
+  if (rawNome.includes('(') && rawNome.includes(')')) {
+    const match = rawNome.match(/\(([^)]+)\)/);
+    if (match && match[1]?.trim()) {
+      return match[1].trim();
+    }
+  }
+
+  // Se houver hífen separador: "Serra Negra - Atendente" ou "Serra Negra - Letícia"
+  if (rawNome.includes('-')) {
+    const partes = rawNome.split('-');
+    if (partes.length > 1 && partes[partes.length - 1]?.trim()) {
+      const possivelNome = partes[partes.length - 1].trim();
+      const norm = possivelNome.toLowerCase();
+      if (
+        possivelNome.length > 1 &&
+        !norm.includes('posto') &&
+        !norm.includes('lab') &&
+        !norm.includes('unidade')
+      ) {
+        return possivelNome;
+      }
+    }
+  }
+
+  return ocorrenciaIndex === 1 ? 'Geral' : (ocorrenciaIndex === 2 ? 'Atendente' : `Atendente ${ocorrenciaIndex - 1}`);
+};
+
+/**
  * Processador para planilhas em formato de tabela simples por unidade
  */
 const processarPlanilhaSimples = (
@@ -782,8 +982,9 @@ const processarPlanilhaSimples = (
   if (colUnidade === -1 && header.length > 0) colUnidade = 0;
   if (colTotal === -1 && header.length > 1) colTotal = 1;
 
-  // Mapa para consolidar linhas da mesma unidade (ex: duas linhas de Serra Negra)
-  const mapaLinhasUnidade = new Map<string, LinhaPlanilhaProcessada>();
+  // Rastreia ocorrências por unidade para permitir divisões de metas (ex: 2 linhas de Serra Negra)
+  const contagemOcorrencias = new Map<string, number>();
+  const listaBrutaLinhas: LinhaPlanilhaProcessada[] = [];
 
   for (let r = headerRowIndex + 1; r < grid.length; r++) {
     const row = grid[r];
@@ -830,62 +1031,45 @@ const processarPlanilhaSimples = (
     const metaPlanilha = colMeta !== -1 ? parseNumericValue(row[colMeta]) : undefined;
 
     const chaveUnidade = normalizarTexto(unidadeIdentificada);
+    const ocorrenciaAtual = (contagemOcorrencias.get(chaveUnidade) || 0) + 1;
+    contagemOcorrencias.set(chaveUnidade, ocorrenciaAtual);
 
-    if (mapaLinhasUnidade.has(chaveUnidade)) {
-      // Já existe uma linha desta unidade: consolida somando valores
-      const ant = mapaLinhasUnidade.get(chaveUnidade)!;
-      mapaLinhasUnidade.set(chaveUnidade, {
-        ...ant,
-        valorTotal: Math.round((ant.valorTotal + valorTotal) * 100) / 100,
-        valorDinheiro: Math.round((ant.valorDinheiro + valorDinheiro) * 100) / 100,
-        valorPix: Math.round((ant.valorPix + valorPix) * 100) / 100,
-        valorDebito: Math.round((ant.valorDebito + valorDebito) * 100) / 100,
-        valorCredito: Math.round((ant.valorCredito + valorCredito) * 100) / 100,
-        valorOutros: Math.round((ant.valorOutros + valorOutros) * 100) / 100,
-        metaPlanilha:
-          ant.metaPlanilha !== undefined || metaPlanilha !== undefined
-            ? Math.round(((ant.metaPlanilha || 0) + (metaPlanilha || 0)) * 100) / 100
-            : undefined,
-        faturamentoMesAnt:
-          ant.faturamentoMesAnt !== undefined || faturamentoMesAnt !== undefined
-            ? Math.round(((ant.faturamentoMesAnt || 0) + (faturamentoMesAnt || 0)) * 100) / 100
-            : undefined,
-        faturamentoAnoAnt:
-          ant.faturamentoAnoAnt !== undefined || faturamentoAnoAnt !== undefined
-            ? Math.round(((ant.faturamentoAnoAnt || 0) + (faturamentoAnoAnt || 0)) * 100) / 100
-            : undefined,
-        faturamentoMes2:
-          ant.faturamentoMes2 !== undefined || faturamentoMes2 !== undefined
-            ? Math.round(((ant.faturamentoMes2 || 0) + (faturamentoMes2 || 0)) * 100) / 100
-            : undefined,
-        faturamentoMes3:
-          ant.faturamentoMes3 !== undefined || faturamentoMes3 !== undefined
-            ? Math.round(((ant.faturamentoMes3 || 0) + (faturamentoMes3 || 0)) * 100) / 100
-            : undefined,
-        pctAumentoMeta: ant.pctAumentoMeta || pctAumentoMeta,
-      });
-    } else {
-      mapaLinhasUnidade.set(chaveUnidade, {
-        unidadeOriginal: rawUnidade,
-        unidadeIdentificada,
-        unidadeReconhecida: reconhecida,
-        valorTotal,
-        valorDinheiro,
-        valorPix,
-        valorDebito,
-        valorCredito,
-        valorOutros,
-        faturamentoMesAnt,
-        faturamentoAnoAnt,
-        faturamentoMes2,
-        faturamentoMes3,
-        pctAumentoMeta,
-        metaPlanilha,
-      });
-    }
+    listaBrutaLinhas.push({
+      unidadeOriginal: rawUnidade,
+      unidadeIdentificada,
+      unidadeReconhecida: reconhecida,
+      divisaoIndex: ocorrenciaAtual,
+      divisaoId: `div-${ocorrenciaAtual}`,
+      divisaoNome: extrairNomeDivisao(rawUnidade, ocorrenciaAtual),
+      valorTotal,
+      valorDinheiro,
+      valorPix,
+      valorDebito,
+      valorCredito,
+      valorOutros,
+      faturamentoMesAnt,
+      faturamentoAnoAnt,
+      faturamentoMes2,
+      faturamentoMes3,
+      pctAumentoMeta,
+      metaPlanilha,
+    });
   }
 
-  const linhasProcessadas = Array.from(mapaLinhasUnidade.values());
+  // Se a unidade apareceu apenas 1 vez em toda a planilha, mantém como unidade simples sem divisões
+  const linhasProcessadas = listaBrutaLinhas.map((linha) => {
+    const chave = normalizarTexto(linha.unidadeIdentificada);
+    const totalOcorrencias = contagemOcorrencias.get(chave) || 1;
+    if (totalOcorrencias <= 1) {
+      return {
+        ...linha,
+        divisaoIndex: undefined,
+        divisaoId: undefined,
+        divisaoNome: undefined,
+      };
+    }
+    return linha;
+  });
 
   if (linhasProcessadas.length === 0) {
     throw new Error('Nenhuma unidade com faturamento válido pôde ser extraída da planilha.');
@@ -970,13 +1154,15 @@ export const encontrarAbaParaMesAno = (
  * Processa o arquivo de planilha (XLSX, XLS ou CSV) com detecção inteligente de layout
  */
 export const processarPlanilhaFaturamento = async (
-  file: File | ArrayBuffer,
+  file: File | ArrayBuffer | Uint8Array,
   unidadesDisponiveis: string[],
   options?: ProcessarPlanilhaOptions
 ): Promise<ResultadoProcessamentoPlanilha> => {
   let dataBuffer: ArrayBuffer;
   if (file instanceof File) {
     dataBuffer = await file.arrayBuffer();
+  } else if (file instanceof Uint8Array) {
+    dataBuffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
   } else {
     dataBuffer = file;
   }
@@ -1064,25 +1250,57 @@ export const converterLinhasParaItensFaturamento = (
   mes: number,
   nomeArquivo?: string
 ): FaturamentoUnidadeMesItem[] => {
-  return linhas.map((linha) => ({
-    id: `fat_${ano}_${String(mes).padStart(2, '0')}_${normalizarTexto(linha.unidadeIdentificada)}`,
-    ano,
-    mes,
-    unidadeNome: linha.unidadeIdentificada,
-    valorTotal: linha.valorTotal,
-    valorDinheiro: linha.valorDinheiro,
-    valorPix: linha.valorPix,
-    valorDebito: linha.valorDebito,
-    valorCredito: linha.valorCredito,
-    valorOutros: linha.valorOutros,
-    nomeArquivoOrigem: nomeArquivo,
-    faturamentoMesAnt: linha.faturamentoMesAnt,
-    faturamentoAnoAnt: linha.faturamentoAnoAnt,
-    faturamentoMes2: linha.faturamentoMes2,
-    faturamentoMes3: linha.faturamentoMes3,
-    pctAumentoMeta: linha.pctAumentoMeta,
-    metaPlanilha: linha.metaPlanilha,
-  }));
+  const mapa = new Map<string, FaturamentoUnidadeMesItem>();
+
+  linhas.forEach((linha) => {
+    const nomeCanonico = obterNomeCanonicoUnidade(linha.unidadeIdentificada);
+    const chaveBase = normalizarTexto(nomeCanonico);
+    const chave = linha.divisaoId ? `${chaveBase}__${linha.divisaoId}` : chaveBase;
+    const existente = mapa.get(chave);
+
+    if (existente) {
+      // Consolida valores caso haja múltiplas linhas para a mesma unidade canônica e mesma divisão
+      existente.valorTotal = Math.round((existente.valorTotal + (linha.valorTotal || 0)) * 100) / 100;
+      existente.valorDinheiro = Math.round(((existente.valorDinheiro || 0) + (linha.valorDinheiro || 0)) * 100) / 100;
+      existente.valorPix = Math.round(((existente.valorPix || 0) + (linha.valorPix || 0)) * 100) / 100;
+      existente.valorDebito = Math.round(((existente.valorDebito || 0) + (linha.valorDebito || 0)) * 100) / 100;
+      existente.valorCredito = Math.round(((existente.valorCredito || 0) + (linha.valorCredito || 0)) * 100) / 100;
+      existente.valorOutros = Math.round(((existente.valorOutros || 0) + (linha.valorOutros || 0)) * 100) / 100;
+      if (!existente.faturamentoMesAnt && linha.faturamentoMesAnt) existente.faturamentoMesAnt = linha.faturamentoMesAnt;
+      if (!existente.faturamentoAnoAnt && linha.faturamentoAnoAnt) existente.faturamentoAnoAnt = linha.faturamentoAnoAnt;
+      if (!existente.faturamentoMes2 && linha.faturamentoMes2) existente.faturamentoMes2 = linha.faturamentoMes2;
+      if (!existente.faturamentoMes3 && linha.faturamentoMes3) existente.faturamentoMes3 = linha.faturamentoMes3;
+      if (!existente.metaPlanilha && linha.metaPlanilha) existente.metaPlanilha = linha.metaPlanilha;
+      if (!existente.pctAumentoMeta && linha.pctAumentoMeta) existente.pctAumentoMeta = linha.pctAumentoMeta;
+      if (!existente.divisaoNome && linha.divisaoNome) existente.divisaoNome = linha.divisaoNome;
+      if (!existente.divisaoIndex && linha.divisaoIndex) existente.divisaoIndex = linha.divisaoIndex;
+    } else {
+      mapa.set(chave, {
+        id: `fat_${ano}_${String(mes).padStart(2, '0')}_${chave}`,
+        ano,
+        mes,
+        unidadeNome: nomeCanonico,
+        divisaoId: linha.divisaoId,
+        divisaoNome: linha.divisaoNome,
+        divisaoIndex: linha.divisaoIndex,
+        valorTotal: linha.valorTotal,
+        valorDinheiro: linha.valorDinheiro,
+        valorPix: linha.valorPix,
+        valorDebito: linha.valorDebito,
+        valorCredito: linha.valorCredito,
+        valorOutros: linha.valorOutros,
+        nomeArquivoOrigem: nomeArquivo,
+        faturamentoMesAnt: linha.faturamentoMesAnt,
+        faturamentoAnoAnt: linha.faturamentoAnoAnt,
+        faturamentoMes2: linha.faturamentoMes2,
+        faturamentoMes3: linha.faturamentoMes3,
+        pctAumentoMeta: linha.pctAumentoMeta,
+        metaPlanilha: linha.metaPlanilha,
+      });
+    }
+  });
+
+  return Array.from(mapa.values());
 };
 
 /**
@@ -1204,3 +1422,495 @@ export const processarTodasAbasPlanilhaModelo = async (
 
   return listaLote;
 };
+
+/* ==========================================================================
+   PROCESSAMENTO DE PLANILHAS E RELATÓRIOS DE FATURAMENTO DIÁRIO (DIA A DIA)
+   ========================================================================== */
+
+export interface LinhaPlanilhaDiariaProcessada {
+  data: string; // 'YYYY-MM-DD'
+  dia: number; // 1 a 31
+  unidadeOriginal: string;
+  unidadeIdentificada: string;
+  unidadeReconhecida: boolean;
+  valorTotal: number;
+  valorDinheiro: number;
+  valorPix: number;
+  valorDebito: number;
+  valorCredito: number;
+  valorOutros: number;
+}
+
+export interface ResultadoProcessamentoPlanilhaDiaria {
+  linhas: LinhaPlanilhaDiariaProcessada[];
+  totalGeral: number;
+  totalDinheiro: number;
+  totalPix: number;
+  totalDebito: number;
+  totalCredito: number;
+  totalOutros: number;
+  qtdDiasDetectados: number;
+  qtdUnidades: number;
+  dataDetectada?: string;
+  diasIdentificados: string[];
+  tipoLayoutDetectado: 'relatorio_movimento_diario' | 'colunas_com_data' | 'grade_dias' | 'tabela_simples_dia';
+}
+
+export interface ProcessarPlanilhaDiariaOptions {
+  dataReferenciaPadrao?: string; // 'YYYY-MM-DD'
+  anoPadrao?: number;
+  mesPadrao?: number;
+  abaNome?: string;
+}
+
+/**
+ * Converte data em diversos formatos (serial Excel, DD/MM/AAAA, YYYY-MM-DD, ou dia numérico)
+ */
+export const parseDataExcelOuString = (
+  val: any,
+  anoPadrao?: number,
+  mesPadrao?: number
+): { dataIso: string; dia: number; mes: number; ano: number } | null => {
+  if (val === undefined || val === null || val === '') return null;
+
+  // Se for número serial de data do Excel (ex: ~45000 a 50000 para anos 2023-2036)
+  if (typeof val === 'number' && val > 30000 && val < 60000) {
+    const dataObj = new Date((val - (25567 + 2)) * 86400 * 1000);
+    const a = dataObj.getUTCFullYear();
+    const m = dataObj.getUTCMonth() + 1;
+    const d = dataObj.getUTCDate();
+    const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return { dataIso, dia: d, mes: m, ano: a };
+  }
+
+  const str = String(val).trim();
+
+  // Formato YYYY-MM-DD
+  const matchIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (matchIso) {
+    const a = parseInt(matchIso[1], 10);
+    const m = parseInt(matchIso[2], 10);
+    const d = parseInt(matchIso[3], 10);
+    const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return { dataIso, dia: d, mes: m, ano: a };
+  }
+
+  // Formato DD/MM/AAAA
+  const matchBr = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (matchBr) {
+    const d = parseInt(matchBr[1], 10);
+    const m = parseInt(matchBr[2], 10);
+    const a = parseInt(matchBr[3], 10);
+    const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return { dataIso, dia: d, mes: m, ano: a };
+  }
+
+  // Formato apenas dia número (1 a 31) se anoPadrao e mesPadrao forem fornecidos
+  const numDia = parseInt(str, 10);
+  if (!isNaN(numDia) && numDia >= 1 && numDia <= 31 && anoPadrao && mesPadrao) {
+    const dataIso = `${anoPadrao}-${String(mesPadrao).padStart(2, '0')}-${String(numDia).padStart(2, '0')}`;
+    return { dataIso, dia: numDia, mes: mesPadrao, ano: anoPadrao };
+  }
+
+  return null;
+};
+
+/**
+ * Processa uma planilha ou relatório de faturamento diário
+ */
+export const processarPlanilhaFaturamentoDiario = async (
+  file: File | ArrayBuffer | any,
+  unidadesOuOptions?: string[] | ProcessarPlanilhaDiariaOptions,
+  options?: ProcessarPlanilhaDiariaOptions
+): Promise<ResultadoProcessamentoPlanilhaDiaria> => {
+  let unidadesDisponiveis: string[] = [];
+  let opts: ProcessarPlanilhaDiariaOptions | undefined = options;
+
+  if (Array.isArray(unidadesOuOptions)) {
+    unidadesDisponiveis = unidadesOuOptions;
+  } else if (unidadesOuOptions && typeof unidadesOuOptions === 'object') {
+    opts = unidadesOuOptions;
+  }
+
+  let bytes: Uint8Array;
+  if (file instanceof Uint8Array) {
+    bytes = file;
+  } else if (file instanceof ArrayBuffer) {
+    bytes = new Uint8Array(file);
+  } else if (typeof Buffer !== 'undefined' && Buffer.isBuffer(file)) {
+    bytes = new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
+  } else if (file && typeof file.arrayBuffer === 'function') {
+    const ab = await file.arrayBuffer();
+    bytes = new Uint8Array(ab);
+  } else if (file && file.buffer instanceof ArrayBuffer) {
+    bytes = new Uint8Array(file.buffer, file.byteOffset || 0, file.byteLength || file.size || file.length || 0);
+  } else {
+    bytes = new Uint8Array(file);
+  }
+
+  let workbook: XLSX.WorkBook;
+  let isHtml = false;
+  for (let i = 0; i < Math.min(bytes.length, 30); i++) {
+    const b = bytes[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    if (b === 0x3c) isHtml = true;
+    break;
+  }
+
+  if (isHtml) {
+    let htmlStr = new TextDecoder('utf-8').decode(bytes);
+    if (htmlStr.includes('\uFFFD')) {
+      try {
+        htmlStr = new TextDecoder('windows-1252').decode(bytes);
+      } catch {}
+    }
+    workbook = XLSX.read(htmlStr, { type: 'string' });
+  } else {
+    workbook = XLSX.read(bytes, { type: 'array' });
+  }
+
+  if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+    throw new Error('A planilha selecionada não possui abas válidas.');
+  }
+
+  let sheetName = workbook.SheetNames[0];
+  if (opts?.abaNome && workbook.SheetNames.includes(opts.abaNome)) {
+    sheetName = opts.abaNome;
+  }
+
+  const sheet = workbook.Sheets[sheetName];
+  const grid = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
+
+  if (!grid || grid.length === 0) {
+    throw new Error('Nenhuma linha de dados encontrada na planilha diária informada.');
+  }
+
+  const anoPadrao = opts?.anoPadrao || new Date().getFullYear();
+  const mesPadrao = opts?.mesPadrao || new Date().getMonth() + 1;
+  const dataHojeIso = opts?.dataReferenciaPadrao || `${anoPadrao}-${String(mesPadrao).padStart(2, '0')}-01`;
+
+  // 1. CASO 1: Relatório de Movimento Diário Detalhado do ERP Laboratorial
+  if (isLayoutMovimentoDiario(grid)) {
+    const resMensal = processarRelatorioMovimentoDiario(grid, unidadesDisponiveis);
+    let dataEfetivaIso = dataHojeIso;
+    let diaEfetivo = parseInt(dataEfetivaIso.split('-')[2] || '1', 10);
+
+    // Tenta obter data a partir do período detectado (ex: "periodo de 05/08/2026 a 05/08/2026")
+    if (resMensal.periodoDetectado) {
+      const matchDia = resMensal.periodoDetectado.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+      if (matchDia) {
+        const d = parseInt(matchDia[1], 10);
+        const m = parseInt(matchDia[2], 10);
+        const a = parseInt(matchDia[3], 10);
+        dataEfetivaIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        diaEfetivo = d;
+      }
+    }
+
+    const linhasDiarias: LinhaPlanilhaDiariaProcessada[] = resMensal.linhas.map((l) => ({
+      data: dataEfetivaIso,
+      dia: diaEfetivo,
+      unidadeOriginal: l.unidadeOriginal,
+      unidadeIdentificada: l.unidadeIdentificada,
+      unidadeReconhecida: l.unidadeReconhecida,
+      valorTotal: l.valorTotal,
+      valorDinheiro: l.valorDinheiro,
+      valorPix: l.valorPix,
+      valorDebito: l.valorDebito,
+      valorCredito: l.valorCredito,
+      valorOutros: l.valorOutros,
+    }));
+
+    const setUnidades = new Set(linhasDiarias.map((l) => l.unidadeIdentificada));
+
+    return {
+      linhas: linhasDiarias,
+      totalGeral: resMensal.totalGeral,
+      totalDinheiro: resMensal.totalDinheiro,
+      totalPix: resMensal.totalPix,
+      totalDebito: resMensal.totalDebito,
+      totalCredito: resMensal.totalCredito,
+      totalOutros: resMensal.totalOutros,
+      qtdDiasDetectados: 1,
+      qtdUnidades: setUnidades.size,
+      dataDetectada: dataEfetivaIso,
+      diasIdentificados: [dataEfetivaIso],
+      tipoLayoutDetectado: 'relatorio_movimento_diario',
+    };
+  }
+
+  // 2. CASO 2: Tabela com Coluna de Data ou Grade Diária
+  let headerRowIdx = -1;
+  for (let r = 0; r < Math.min(grid.length, 20); r++) {
+    const rowStr = grid[r].map((c: any) => normalizarTexto(String(c || ''))).join(' ');
+    if (
+      rowStr.includes('data') ||
+      rowStr.includes('dia') ||
+      (rowStr.includes('unidade') && (rowStr.includes('valor') || rowStr.includes('total') || rowStr.includes('faturamento')))
+    ) {
+      headerRowIdx = r;
+      break;
+    }
+  }
+
+  if (headerRowIdx === -1) {
+    headerRowIdx = 0;
+  }
+
+  const header = grid[headerRowIdx] || [];
+  let colData = -1;
+  let colUnidade = -1;
+  let colTotal = -1;
+  let colDinheiro = -1;
+  let colPix = -1;
+  let colDebito = -1;
+  let colCredito = -1;
+  let colOutros = -1;
+
+  // Verifica se é grade de dias (ex: colunas 1, 2, 3... 31)
+  const colunasDiasMap = new Map<number, number>(); // dia (1 a 31) => índice da coluna
+
+  header.forEach((val: any, idx: number) => {
+    const n = normalizarTexto(String(val || ''));
+    if (colData === -1 && (n === 'data' || n === 'dt' || n.includes('data movimento') || n.includes('data caixa'))) {
+      colData = idx;
+    } else if (colUnidade === -1 && (n.includes('unidade') || n.includes('filial') || n.includes('posto') || n.includes('loja'))) {
+      colUnidade = idx;
+    } else if (colTotal === -1 && (n === 'total' || n === 'valor total' || n.includes('faturamento') || n === 'valor')) {
+      colTotal = idx;
+    } else if (colDinheiro === -1 && (n.includes('dinheiro') || n.includes('especie'))) {
+      colDinheiro = idx;
+    } else if (colPix === -1 && n.includes('pix')) {
+      colPix = idx;
+    } else if (colDebito === -1 && isFormaDebito(n)) {
+      colDebito = idx;
+    } else if (colCredito === -1 && isFormaCredito(n)) {
+      colCredito = idx;
+    } else if (colOutros === -1 && (n.includes('outros') || n.includes('convenio') || n.includes('faturado'))) {
+      colOutros = idx;
+    }
+
+    // Detecta colunas que representam dias (ex: "1", "2", ... "31" ou "Dia 01")
+    const matchDiaCol = n.match(/^(?:dia\s*)?(\d{1,2})$/);
+    if (matchDiaCol) {
+      const d = parseInt(matchDiaCol[1], 10);
+      if (d >= 1 && d <= 31) {
+        colunasDiasMap.set(d, idx);
+      }
+    }
+  });
+
+  const linhasDiarias: LinhaPlanilhaDiariaProcessada[] = [];
+
+  // Se houver colunas de dias (grade de dias)
+  if (colunasDiasMap.size >= 5 && colUnidade !== -1) {
+    for (let r = headerRowIdx + 1; r < grid.length; r++) {
+      const row = grid[r] || [];
+      if (!row || row.length === 0) continue;
+
+      const rawUnidade = String(row[colUnidade] || '').trim();
+      if (!rawUnidade || rawUnidade.toLowerCase().includes('total')) continue;
+
+      const { unidade: unidadeIdentificada, reconhecida } = encontrarUnidadeCorrespondente(
+        rawUnidade,
+        unidadesDisponiveis
+      );
+
+      for (const [dia, colIdx] of colunasDiasMap.entries()) {
+        const valTotal = parseNumericValue(row[colIdx]);
+        if (valTotal > 0) {
+          const dataIso = `${anoPadrao}-${String(mesPadrao).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+          linhasDiarias.push({
+            data: dataIso,
+            dia,
+            unidadeOriginal: rawUnidade,
+            unidadeIdentificada,
+            unidadeReconhecida: reconhecida,
+            valorTotal: valTotal,
+            valorDinheiro: 0,
+            valorPix: 0,
+            valorDebito: 0,
+            valorCredito: 0,
+            valorOutros: 0,
+          });
+        }
+      }
+    }
+
+    const totalGeral = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorTotal, 0) * 100) / 100;
+    const setDias = new Set(linhasDiarias.map((l) => l.dia));
+    const setUnidades = new Set(linhasDiarias.map((l) => l.unidadeIdentificada));
+
+    return {
+      linhas: linhasDiarias,
+      totalGeral,
+      totalDinheiro: 0,
+      totalPix: 0,
+      totalDebito: 0,
+      totalCredito: 0,
+      totalOutros: 0,
+      qtdDiasDetectados: setDias.size,
+      qtdUnidades: setUnidades.size,
+      diasIdentificados: Array.from(new Set(linhasDiarias.map((l) => l.data))).sort(),
+      tipoLayoutDetectado: 'grade_dias',
+    };
+  }
+
+  // Se houver coluna de Data por linha
+  if (colData !== -1) {
+    for (let r = headerRowIdx + 1; r < grid.length; r++) {
+      const row = grid[r] || [];
+      if (!row || row.length === 0) continue;
+
+      const cellData = row[colData];
+      const parsedData = parseDataExcelOuString(cellData, anoPadrao, mesPadrao);
+      if (!parsedData) continue;
+
+      const rawUnidade = colUnidade !== -1 ? String(row[colUnidade] || '').trim() : 'Matriz';
+      if (!rawUnidade || rawUnidade.toLowerCase().includes('total')) continue;
+
+      const { unidade: unidadeIdentificada, reconhecida } = encontrarUnidadeCorrespondente(
+        rawUnidade,
+        unidadesDisponiveis
+      );
+
+      const vTotal = colTotal !== -1 ? parseNumericValue(row[colTotal]) : 0;
+      const vDin = colDinheiro !== -1 ? parseNumericValue(row[colDinheiro]) : 0;
+      const vPix = colPix !== -1 ? parseNumericValue(row[colPix]) : 0;
+      const vDeb = colDebito !== -1 ? parseNumericValue(row[colDebito]) : 0;
+      const vCred = colCredito !== -1 ? parseNumericValue(row[colCredito]) : 0;
+      const vOut = colOutros !== -1 ? parseNumericValue(row[colOutros]) : 0;
+
+      let valorFinal = vTotal;
+      if (valorFinal === 0 && (vDin + vPix + vDeb + vCred + vOut) > 0) {
+        valorFinal = Math.round((vDin + vPix + vDeb + vCred + vOut) * 100) / 100;
+      }
+
+      if (valorFinal > 0 || (vDin + vPix + vDeb + vCred + vOut) > 0) {
+        linhasDiarias.push({
+          data: parsedData.dataIso,
+          dia: parsedData.dia,
+          unidadeOriginal: rawUnidade,
+          unidadeIdentificada,
+          unidadeReconhecida: reconhecida,
+          valorTotal: valorFinal,
+          valorDinheiro: vDin,
+          valorPix: vPix,
+          valorDebito: vDeb,
+          valorCredito: vCred,
+          valorOutros: vOut,
+        });
+      }
+    }
+
+    if (linhasDiarias.length > 0) {
+      const totalGeral = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorTotal, 0) * 100) / 100;
+      const totalDinheiro = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorDinheiro, 0) * 100) / 100;
+      const totalPix = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorPix, 0) * 100) / 100;
+      const totalDebito = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorDebito, 0) * 100) / 100;
+      const totalCredito = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorCredito, 0) * 100) / 100;
+      const totalOutros = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorOutros, 0) * 100) / 100;
+      const setDias = new Set(linhasDiarias.map((l) => l.dia));
+      const setUnidades = new Set(linhasDiarias.map((l) => l.unidadeIdentificada));
+
+      return {
+        linhas: linhasDiarias,
+        totalGeral,
+        totalDinheiro,
+        totalPix,
+        totalDebito,
+        totalCredito,
+        totalOutros,
+        qtdDiasDetectados: setDias.size,
+        qtdUnidades: setUnidades.size,
+        diasIdentificados: Array.from(new Set(linhasDiarias.map((l) => l.data))).sort(),
+        tipoLayoutDetectado: 'colunas_com_data',
+      };
+    }
+  }
+
+  // 3. CASO 3: Tabela simples por unidade atribuída à data de referência selecionada
+  const resSimples = processarPlanilhaSimples(sheet, unidadesDisponiveis);
+  const diaPadrao = parseInt(dataHojeIso.split('-')[2] || '1', 10);
+
+  const linhasSimplesDiarias: LinhaPlanilhaDiariaProcessada[] = resSimples.linhas.map((l) => ({
+    data: dataHojeIso,
+    dia: diaPadrao,
+    unidadeOriginal: l.unidadeOriginal,
+    unidadeIdentificada: l.unidadeIdentificada,
+    unidadeReconhecida: l.unidadeReconhecida,
+    valorTotal: l.valorTotal,
+    valorDinheiro: l.valorDinheiro,
+    valorPix: l.valorPix,
+    valorDebito: l.valorDebito,
+    valorCredito: l.valorCredito,
+    valorOutros: l.valorOutros,
+  }));
+
+  const setUnidadesSimples = new Set(linhasSimplesDiarias.map((l) => l.unidadeIdentificada));
+
+  return {
+    linhas: linhasSimplesDiarias,
+    totalGeral: resSimples.totalGeral,
+    totalDinheiro: resSimples.totalDinheiro,
+    totalPix: resSimples.totalPix,
+    totalDebito: resSimples.totalDebito,
+    totalCredito: resSimples.totalCredito,
+    totalOutros: resSimples.totalOutros,
+    qtdDiasDetectados: 1,
+    qtdUnidades: setUnidadesSimples.size,
+    dataDetectada: dataHojeIso,
+    diasIdentificados: [dataHojeIso],
+    tipoLayoutDetectado: 'tabela_simples_dia',
+  };
+};
+
+/**
+ * Converte linhas diárias processadas para a lista de itens prontos para persistência
+ */
+export const converterLinhasParaItensFaturamentoDiario = (
+  linhas: LinhaPlanilhaDiariaProcessada[],
+  ano: number,
+  mes: number,
+  nomeArquivo?: string
+): FaturamentoDiarioUnidadeItem[] => {
+  const mapa = new Map<string, FaturamentoDiarioUnidadeItem>();
+
+  linhas.forEach((linha) => {
+    const nomeCanonico = obterNomeCanonicoUnidade(linha.unidadeIdentificada);
+    const chave = `${linha.data}_${normalizarTexto(nomeCanonico)}`;
+    const existente = mapa.get(chave);
+
+    if (existente) {
+      existente.valorTotal = Math.round((existente.valorTotal + (linha.valorTotal || 0)) * 100) / 100;
+      existente.valorDinheiro = Math.round((existente.valorDinheiro + (linha.valorDinheiro || 0)) * 100) / 100;
+      existente.valorPix = Math.round((existente.valorPix + (linha.valorPix || 0)) * 100) / 100;
+      existente.valorDebito = Math.round((existente.valorDebito + (linha.valorDebito || 0)) * 100) / 100;
+      existente.valorCredito = Math.round((existente.valorCredito + (linha.valorCredito || 0)) * 100) / 100;
+      existente.valorOutros = Math.round(((existente.valorOutros || 0) + (linha.valorOutros || 0)) * 100) / 100;
+    } else {
+      mapa.set(chave, {
+        id: `fatdia_${linha.data}_${normalizarTexto(nomeCanonico)}`,
+        ano,
+        mes,
+        dia: linha.dia,
+        data: linha.data,
+        unidadeNome: nomeCanonico,
+        valorTotal: linha.valorTotal,
+        valorDinheiro: linha.valorDinheiro,
+        valorPix: linha.valorPix,
+        valorDebito: linha.valorDebito,
+        valorCredito: linha.valorCredito,
+        valorOutros: linha.valorOutros,
+        nomeArquivoOrigem: nomeArquivo || 'Importação Diária',
+        importadoEm: new Date().toISOString(),
+      });
+    }
+  });
+
+  return Array.from(mapa.values()).sort((a, b) => {
+    if (a.data !== b.data) return a.data.localeCompare(b.data);
+    return a.unidadeNome.localeCompare(b.unidadeNome);
+  });
+};
+

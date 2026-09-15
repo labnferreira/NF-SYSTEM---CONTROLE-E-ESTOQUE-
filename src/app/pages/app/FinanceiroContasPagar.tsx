@@ -77,6 +77,61 @@ function useSafeSidebar() {
   }
 }
 
+// Chave do sessionStorage para persistir filtros durante a sessão do navegador
+export const SESSION_KEY_FILTROS_CONTAS_PAGAR = 'financeiro_contas_pagar_filtros';
+
+export interface FiltrosSessionContasPagar {
+  filtroAno: string;
+  filtroMes: string;
+  filtroUnidade: string;
+  filtroTipoConta: string;
+  filtroStatus: string;
+  termoBusca: string;
+}
+
+export function obterFiltrosSessionContasPagar(mesPadrao: string, anoPadrao: string): FiltrosSessionContasPagar {
+  try {
+    const raw = typeof window !== 'undefined' ? sessionStorage.getItem(SESSION_KEY_FILTROS_CONTAS_PAGAR) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        filtroAno: typeof parsed.filtroAno === 'string' ? parsed.filtroAno : anoPadrao,
+        filtroMes: typeof parsed.filtroMes === 'string' ? parsed.filtroMes : mesPadrao,
+        filtroUnidade: typeof parsed.filtroUnidade === 'string' ? parsed.filtroUnidade : 'todas',
+        filtroTipoConta: typeof parsed.filtroTipoConta === 'string' ? parsed.filtroTipoConta : 'todos',
+        filtroStatus: typeof parsed.filtroStatus === 'string' ? parsed.filtroStatus : 'todos',
+        termoBusca: typeof parsed.termoBusca === 'string' ? parsed.termoBusca : '',
+      };
+    }
+  } catch {
+    // fallback seguro
+  }
+
+  return {
+    filtroAno: anoPadrao,
+    filtroMes: mesPadrao,
+    filtroUnidade: 'todas',
+    filtroTipoConta: 'todos',
+    filtroStatus: 'todos',
+    termoBusca: '',
+  };
+}
+
+export function salvarFiltrosSessionContasPagar(filtros: Partial<FiltrosSessionContasPagar>) {
+  try {
+    if (typeof window !== 'undefined') {
+      const existenteRaw = sessionStorage.getItem(SESSION_KEY_FILTROS_CONTAS_PAGAR);
+      const existente = existenteRaw ? JSON.parse(existenteRaw) : {};
+      sessionStorage.setItem(
+        SESSION_KEY_FILTROS_CONTAS_PAGAR,
+        JSON.stringify({ ...existente, ...filtros })
+      );
+    }
+  } catch {
+    // fallback seguro
+  }
+}
+
 export default function FinanceiroContasPagar() {
   const navigate = useNavigate();
   const sidebar = useSafeSidebar();
@@ -138,21 +193,29 @@ export default function FinanceiroContasPagar() {
   const hoje = new Date();
   const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
   const anoAtualStr = String(hoje.getFullYear());
+  // Data mínima permitida para novas contas ou alterações: 1º dia do mês atual
+  const dataMinimaPermitida = `${anoAtualStr}-${mesAtualStr}-01`;
+  const nomeMesAtual = MESES_NOMES[mesAtualStr] || `Mês ${mesAtualStr}`;
 
-  const [filtroAno, setFiltroAno] = useState<string>(anoAtualStr);
-  const [filtroMes, setFiltroMes] = useState<string>(mesAtualStr);
-  const [filtroUnidade, setFiltroUnidade] = useState<string>('todas');
-  const [filtroTipoConta, setFiltroTipoConta] = useState<string>('todos');
-  const [filtroStatus, setFiltroStatus] = useState<string>('todos');
-  const [termoBusca, setTermoBusca] = useState<string>('');
+  // Recupera filtros ativos salvos no sessionStorage (mantém ao navegar para /app/financeiro e só reseta se a página/site for fechada)
+  const filtrosIniciais = useMemo(() => {
+    return obterFiltrosSessionContasPagar(mesAtualStr, anoAtualStr);
+  }, []);
 
-  // Filtros Pendentes para o Modal de Seleção
-  const [tempFiltroAno, setTempFiltroAno] = useState<string>(anoAtualStr);
-  const [tempFiltroMes, setTempFiltroMes] = useState<string>(mesAtualStr);
-  const [tempFiltroUnidade, setTempFiltroUnidade] = useState<string>('todas');
-  const [tempFiltroTipoConta, setTempFiltroTipoConta] = useState<string>('todos');
-  const [tempFiltroStatus, setTempFiltroStatus] = useState<string>('todos');
-  const [tempTermoBusca, setTempTermoBusca] = useState<string>('');
+  const [filtroAno, setFiltroAno] = useState<string>(() => filtrosIniciais.filtroAno);
+  const [filtroMes, setFiltroMes] = useState<string>(() => filtrosIniciais.filtroMes);
+  const [filtroUnidade, setFiltroUnidade] = useState<string>(() => filtrosIniciais.filtroUnidade);
+  const [filtroTipoConta, setFiltroTipoConta] = useState<string>(() => filtrosIniciais.filtroTipoConta);
+  const [filtroStatus, setFiltroStatus] = useState<string>(() => filtrosIniciais.filtroStatus);
+  const [termoBusca, setTermoBusca] = useState<string>(() => filtrosIniciais.termoBusca);
+
+  // Filtros Pendentes para o Modal de Seleção e Barra de Filtros
+  const [tempFiltroAno, setTempFiltroAno] = useState<string>(() => filtrosIniciais.filtroAno);
+  const [tempFiltroMes, setTempFiltroMes] = useState<string>(() => filtrosIniciais.filtroMes);
+  const [tempFiltroUnidade, setTempFiltroUnidade] = useState<string>(() => filtrosIniciais.filtroUnidade);
+  const [tempFiltroTipoConta, setTempFiltroTipoConta] = useState<string>(() => filtrosIniciais.filtroTipoConta);
+  const [tempFiltroStatus, setTempFiltroStatus] = useState<string>(() => filtrosIniciais.filtroStatus);
+  const [tempTermoBusca, setTempTermoBusca] = useState<string>(() => filtrosIniciais.termoBusca);
 
   // Modo Tela Dividida (Otimizado para Meia-Tela ao lado do WhatsApp Web)
   const [modoTelaDividida, setModoTelaDividida] = useState<boolean>(() => {
@@ -188,14 +251,18 @@ export default function FinanceiroContasPagar() {
   const [salvandoBaixa, setSalvandoBaixa] = useState(false);
 
   // Formulário Nova Conta
-  const [formNovaConta, setFormNovaConta] = useState({
-    unidadeNome: 'UNIDADE PATOS',
-    tipoConta: TIPOS_CONTA_PADRAO[0],
-    dataVencimento: hoje.toISOString().split('T')[0],
-    dataEmissao: hoje.toISOString().split('T')[0],
-    valor: '',
-    observacoes: '',
-    arquivoNome: '',
+  const [formNovaConta, setFormNovaConta] = useState(() => {
+    const dataHojeIso = hoje.toISOString().split('T')[0];
+    const dataMin = `${anoAtualStr}-${mesAtualStr}-01`;
+    return {
+      unidadeNome: 'UNIDADE PATOS',
+      tipoConta: TIPOS_CONTA_PADRAO[0],
+      dataVencimento: dataHojeIso < dataMin ? dataMin : dataHojeIso,
+      dataEmissao: dataHojeIso,
+      valor: '',
+      observacoes: '',
+      arquivoNome: '',
+    };
   });
 
   // Formulário Baixa / Comprovante
@@ -370,6 +437,18 @@ export default function FinanceiroContasPagar() {
     return Array.from(setU);
   }, [unidades, contas]);
 
+  // Persistir filtros no sessionStorage sempre que forem alterados
+  useEffect(() => {
+    salvarFiltrosSessionContasPagar({
+      filtroAno,
+      filtroMes,
+      filtroUnidade,
+      filtroTipoConta,
+      filtroStatus,
+      termoBusca,
+    });
+  }, [filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca]);
+
   // Verifica se o usuário selecionou algum dos filtros
   const temFiltroAtivo = useMemo(() => {
     return (
@@ -446,12 +525,39 @@ export default function FinanceiroContasPagar() {
     return (val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
+  // Abrir Modal de Cadastro de Nova Conta com validação de data inicial
+  const handleAbrirNovaConta = () => {
+    setErro(null);
+    const dataHojeIso = hoje.toISOString().split('T')[0];
+    const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
+    setFormNovaConta((prev) => ({
+      ...prev,
+      dataVencimento: prev.dataVencimento < dataMinimaPermitida ? dataVencPadrao : prev.dataVencimento,
+    }));
+    setModalNovaContaAberto(true);
+  };
+
   // Cadastrar nova conta
   const handleCadastrarConta = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       if (!formNovaConta.unidadeNome) {
         setErro('Selecione a unidade da conta.');
+        return;
+      }
+      if (!formNovaConta.dataVencimento) {
+        setErro('Informe a data de vencimento da conta.');
+        return;
+      }
+      // Regra: Só pode colocar conta do mês atual em diante
+      if (formNovaConta.dataVencimento < dataMinimaPermitida) {
+        const partes = formNovaConta.dataVencimento.split('-');
+        const mesVenc = partes[1] || '01';
+        const anoVenc = partes[0] || anoAtualStr;
+        const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+        setErro(
+          `Não é permitido cadastrar contas de meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido cadastrar contas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+        );
         return;
       }
       const valorNum = parseFloat(formNovaConta.valor.replace(',', '.'));
@@ -493,11 +599,13 @@ export default function FinanceiroContasPagar() {
       setFeedback(`Conta de ${nova.tipoConta} (${nova.unidadeNome}) salva na nuvem Supabase com segurança!`);
       setModalNovaContaAberto(false);
       setArquivoContaFile(null);
+      const dataHojeIso = hoje.toISOString().split('T')[0];
+      const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
       setFormNovaConta({
         unidadeNome: unidadesNomes[0] || '',
         tipoConta: TIPOS_CONTA_PADRAO[0],
-        dataVencimento: hoje.toISOString().split('T')[0],
-        dataEmissao: hoje.toISOString().split('T')[0],
+        dataVencimento: dataVencPadrao,
+        dataEmissao: dataHojeIso,
         valor: '',
         observacoes: '',
         arquivoNome: '',
@@ -613,6 +721,7 @@ export default function FinanceiroContasPagar() {
 
   // Abrir Modal de Edição
   const handleAbrirEdicao = (conta: ContaPagarItem) => {
+    setErro(null);
     setContaEmEdicao(conta);
     setArquivoEdicaoContaFile(null);
     setArquivoEdicaoComprovanteFile(null);
@@ -638,6 +747,21 @@ export default function FinanceiroContasPagar() {
     try {
       if (!formEdicao.unidadeNome) {
         setErro('Selecione a unidade da conta.');
+        return;
+      }
+      if (!formEdicao.dataVencimento) {
+        setErro('Informe a data de vencimento da conta.');
+        return;
+      }
+      // Regra: Não pode colocar/alterar data de vencimento para meses anteriores
+      if (formEdicao.dataVencimento < dataMinimaPermitida) {
+        const partes = formEdicao.dataVencimento.split('-');
+        const mesVenc = partes[1] || '01';
+        const anoVenc = partes[0] || anoAtualStr;
+        const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+        setErro(
+          `Não é permitido colocar contas com vencimento em meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido alterar para datas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+        );
         return;
       }
       const valorNum = parseFloat(formEdicao.valor.replace(',', '.'));
@@ -796,6 +920,16 @@ export default function FinanceiroContasPagar() {
       setTempFiltroTipoConta(fTipo);
       setTempFiltroStatus(fStatus);
       setTempTermoBusca(fBusca);
+
+      // Salva imediatamente no sessionStorage para garantir integridade
+      salvarFiltrosSessionContasPagar({
+        filtroAno: fAno,
+        filtroMes: fMes,
+        filtroUnidade: fUnidade,
+        filtroTipoConta: fTipo,
+        filtroStatus: fStatus,
+        termoBusca: fBusca,
+      });
 
       // Animação visual ultra rápida e fluida de apenas 180ms
       await new Promise((resolve) => setTimeout(resolve, 180));
@@ -1251,7 +1385,7 @@ export default function FinanceiroContasPagar() {
 
           <button
             type="button"
-            onClick={() => setModalNovaContaAberto(true)}
+            onClick={handleAbrirNovaConta}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -1594,6 +1728,14 @@ export default function FinanceiroContasPagar() {
                 setTempFiltroTipoConta('todos');
                 setTempFiltroStatus('todos');
                 setTempTermoBusca('');
+                salvarFiltrosSessionContasPagar({
+                  filtroAno: 'todos',
+                  filtroMes: 'todos',
+                  filtroUnidade: 'todas',
+                  filtroTipoConta: 'todos',
+                  filtroStatus: 'todos',
+                  termoBusca: '',
+                });
               }}
               className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer"
             >
@@ -1801,6 +1943,15 @@ export default function FinanceiroContasPagar() {
           </DialogHeader>
 
           <form onSubmit={handleCadastrarConta} className="space-y-4 py-2">
+            {erro && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center justify-between">
+                <span>{erro}</span>
+                <button type="button" onClick={() => setErro(null)} className="text-red-500 hover:text-red-700 ml-2 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
@@ -1859,14 +2010,38 @@ export default function FinanceiroContasPagar() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-gray-700">Data de Vencimento *</label>
+                  <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md">
+                    A partir de {mesAtualStr}/{anoAtualStr}
+                  </span>
+                </div>
                 <input
                   type="date"
+                  min={dataMinimaPermitida}
+                  data-testid="input-vencimento-nova-conta"
                   value={formNovaConta.dataVencimento}
-                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, dataVencimento: e.target.value }))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormNovaConta((prev) => ({ ...prev, dataVencimento: val }));
+                    if (val && val < dataMinimaPermitida) {
+                      const partes = val.split('-');
+                      const mesVenc = partes[1] || '01';
+                      const anoVenc = partes[0] || anoAtualStr;
+                      const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+                      setErro(
+                        `Não é permitido cadastrar contas de meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido lançar contas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+                      );
+                    } else if (erro?.includes('meses anteriores')) {
+                      setErro(null);
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                   required
                 />
+                <p className="text-[10px] text-gray-500 mt-1">
+                  Permitido apenas contas do mês atual ({nomeMesAtual} de {anoAtualStr}) em diante.
+                </p>
               </div>
 
               <div>
@@ -1985,6 +2160,15 @@ export default function FinanceiroContasPagar() {
           </DialogHeader>
 
           <form onSubmit={handleSalvarEdicao} className="space-y-4 py-2">
+            {erro && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center justify-between">
+                <span>{erro}</span>
+                <button type="button" onClick={() => setErro(null)} className="text-red-500 hover:text-red-700 ml-2 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
@@ -2016,14 +2200,38 @@ export default function FinanceiroContasPagar() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-gray-700">Data de Vencimento *</label>
+                  <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md">
+                    A partir de {mesAtualStr}/{anoAtualStr}
+                  </span>
+                </div>
                 <input
                   type="date"
+                  min={dataMinimaPermitida}
+                  data-testid="input-vencimento-edicao"
                   value={formEdicao.dataVencimento}
-                  onChange={(e) => setFormEdicao((prev) => ({ ...prev, dataVencimento: e.target.value }))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormEdicao((prev) => ({ ...prev, dataVencimento: val }));
+                    if (val && val < dataMinimaPermitida) {
+                      const partes = val.split('-');
+                      const mesVenc = partes[1] || '01';
+                      const anoVenc = partes[0] || anoAtualStr;
+                      const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+                      setErro(
+                        `Não é permitido colocar contas com vencimento em meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido alterar para datas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+                      );
+                    } else if (erro?.includes('meses anteriores')) {
+                      setErro(null);
+                    }
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                   required
                 />
+                <p className="text-[10px] text-gray-500 mt-1">
+                  Permitido apenas contas do mês atual ({nomeMesAtual} de {anoAtualStr}) em diante.
+                </p>
               </div>
 
               <div>

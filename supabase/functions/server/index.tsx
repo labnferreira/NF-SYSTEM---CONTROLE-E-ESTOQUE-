@@ -480,10 +480,29 @@ const toStockAuditItem = (item: any): StockAuditItem => ({
       ? Number(item.quantidadeAtual)
       : undefined,
 });
-const sanitizeStockAuditItems = (items: any) =>
-  Array.isArray(items)
-    ? items.map((item) => toStockAuditItem(item)).slice(0, 200)
+const sanitizeStockAuditItems = (items: any) => {
+  if (!items) return [];
+  let parsed = items;
+  if (typeof items === "string") {
+    const trimmed = items.trim();
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return [{ nome: trimmed }];
+      }
+    } else {
+      return [{ nome: trimmed }];
+    }
+  }
+  if (!Array.isArray(parsed) && typeof parsed === "object") {
+    parsed = Object.values(parsed);
+  }
+  return Array.isArray(parsed)
+    ? parsed.map((item) => toStockAuditItem(item)).slice(0, 200)
     : [];
+};
+
 const listStockAuditEvents = async (
   store: KvStore,
   opts?: { scope?: "matriz" | "unidade"; unidadeSlug?: string },
@@ -498,6 +517,10 @@ const listStockAuditEvents = async (
       }
     })
     .filter((event: any) => String(event?.type || "").startsWith("estoque_"))
+    .map((event: any) => ({
+      ...event,
+      itens: sanitizeStockAuditItems(event?.itens),
+    }))
     .filter((event: any) => {
       const eventScope = String(event?.scope || "matriz");
       if (opts?.scope && eventScope !== opts.scope) return false;

@@ -1,5 +1,6 @@
 import dadosJson from './faturamentoModeloNFSYSTEM.json';
 import { FaturamentoMensalEnvelope, FaturamentoUnidadeMesItem } from '../services/faturamentoUnidadesService';
+import { obterNomeCanonicoUnidade, normalizarTexto } from '../utils/planilhaFaturamentoParser';
 
 export interface ItemModeloFaturamento {
   unidadeNome: string;
@@ -29,33 +30,51 @@ export const obterDadosModeloParaMes = (ano: number, mes: number): MesModeloFatu
 };
 
 /**
- * Converte os itens do modelo para o envelope do sistema
+ * Converte os itens do modelo para o envelope do sistema com nomes padronizados e sem duplicidades
  */
 export const converterModeloParaEnvelope = (modelo: MesModeloFaturamento): FaturamentoMensalEnvelope => {
-  const itens: FaturamentoUnidadeMesItem[] = modelo.itens.map((it) => ({
-    id: `fat_${modelo.ano}_${String(modelo.mes).padStart(2, '0')}_${it.unidadeNome.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-    ano: modelo.ano,
-    mes: modelo.mes,
-    unidadeNome: it.unidadeNome,
-    valorTotal: it.faturamento,
-    valorDinheiro: 0,
-    valorPix: 0,
-    valorDebito: 0,
-    valorCredito: 0,
-    valorOutros: 0,
-    nomeArquivoOrigem: 'Planilha Modelo NFSYSTEM (' + modelo.sheetName + ')',
-    faturamentoMesAnt: it.m1,
-    faturamentoAnoAnt: it.anoAnt,
-    faturamentoMes2: it.m2,
-    faturamentoMes3: it.m3,
-    pctAumentoMeta: it.pctAumento,
-    metaPlanilha: it.meta,
-  }));
+  const mapa = new Map<string, FaturamentoUnidadeMesItem>();
+
+  modelo.itens.forEach((it) => {
+    const nomeCanonico = obterNomeCanonicoUnidade(it.unidadeNome);
+    const chave = normalizarTexto(nomeCanonico);
+    const existente = mapa.get(chave);
+
+    if (existente) {
+      existente.valorTotal = Math.round((existente.valorTotal + (it.faturamento || 0)) * 100) / 100;
+      if (!existente.metaPlanilha && it.meta) existente.metaPlanilha = it.meta;
+      if (!existente.faturamentoMesAnt && it.m1) existente.faturamentoMesAnt = it.m1;
+      if (!existente.faturamentoAnoAnt && it.anoAnt) existente.faturamentoAnoAnt = it.anoAnt;
+      if (!existente.faturamentoMes2 && it.m2) existente.faturamentoMes2 = it.m2;
+      if (!existente.faturamentoMes3 && it.m3) existente.faturamentoMes3 = it.m3;
+      if (!existente.pctAumentoMeta && it.pctAumento) existente.pctAumentoMeta = it.pctAumento;
+    } else {
+      mapa.set(chave, {
+        id: `fat_${modelo.ano}_${String(modelo.mes).padStart(2, '0')}_${chave}`,
+        ano: modelo.ano,
+        mes: modelo.mes,
+        unidadeNome: nomeCanonico,
+        valorTotal: it.faturamento,
+        valorDinheiro: 0,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        nomeArquivoOrigem: 'Planilha Modelo NFSYSTEM (' + modelo.sheetName + ')',
+        faturamentoMesAnt: it.m1,
+        faturamentoAnoAnt: it.anoAnt,
+        faturamentoMes2: it.m2,
+        faturamentoMes3: it.m3,
+        pctAumentoMeta: it.pctAumento,
+        metaPlanilha: it.meta,
+      });
+    }
+  });
 
   return {
     ano: modelo.ano,
     mes: modelo.mes,
-    itens,
+    itens: Array.from(mapa.values()),
     importadoEm: new Date().toISOString(),
     importadoPor: 'Sincronização Planilha Modelo NFSYSTEM',
     nomeArquivoOrigem: 'Faturamento Mensal das Unidades 1.xlsx',

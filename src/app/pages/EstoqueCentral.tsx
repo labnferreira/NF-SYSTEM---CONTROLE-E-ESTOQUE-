@@ -40,6 +40,7 @@ import {
   EstoqueHistoricoAuditPayload,
   EstoqueHistoricoEvento,
   listarHistoricoEstoque,
+  normalizarItensHistorico,
 } from '../utils/estoqueHistoricoApi';
 import {
   fetchSupabaseJson,
@@ -359,8 +360,9 @@ function getBadgeTipoEvento(evento: EstoqueHistoricoEvento) {
 function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
   const actor = getNomeActor(evento);
   const hora = formatarDataHoraHistorico(evento.at);
+  const qtdItens = evento.totalProdutos || (Array.isArray(evento.itens) ? evento.itens.length : 0);
   if (evento.type === 'estoque_entrada_registrada') {
-    return `${actor} fez o anexo de ${evento.totalProdutos || evento.itens?.length || 0} produto(s) às ${hora}.`;
+    return `${actor} fez o anexo de ${qtdItens} produto(s) às ${hora}.`;
   }
   if (evento.type === 'estoque_movimentacao_registrada') {
     return `${actor} registrou uma movimentação de ${evento.movimento || 'estoque'} às ${hora}.`;
@@ -369,7 +371,7 @@ function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
     return `${actor} excluiu 1 produto do estoque às ${hora}.`;
   }
   if (evento.type === 'estoque_lote_atualizado') {
-    return `${actor} atualizou ${evento.totalProdutos || evento.itens?.length || 0} produto(s) no estoque às ${hora}.`;
+    return `${actor} atualizou ${qtdItens} produto(s) no estoque às ${hora}.`;
   }
   return `${actor} realizou uma ação no estoque às ${hora}.`;
 }
@@ -1103,7 +1105,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setHistoricoLoading(true);
       setHistoricoErro(null);
       const eventos = await listarHistoricoEstoque(unidadeSlug);
-      setHistorico(eventos);
+      const eventosNormalizados = (Array.isArray(eventos) ? eventos : []).map((ev) => ({
+        ...ev,
+        itens: normalizarItensHistorico(ev?.itens),
+      }));
+      setHistorico(eventosNormalizados);
     } catch (err) {
       console.error('[historico] Erro ao carregar:', err);
       setHistorico([]);
@@ -1213,8 +1219,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const fornecedor = String(ev.fornecedor || '').toLowerCase();
         const justificativa = String(ev.justificativa || '').toLowerCase();
         const autor = getNomeActor(ev).toLowerCase();
-        const itensConcat = (ev.itens || [])
-          .map(i => `${i.nome || ''} ${i.codigo || ''} ${i.lote || ''} ${i.classificacao || ''}`)
+        const itensValidos = normalizarItensHistorico(ev.itens);
+        const itensConcat = itensValidos
+          .map((i) => {
+            if (!i || typeof i !== 'object') return String(i || '');
+            return `${i.nome || ''} ${i.codigo || ''} ${i.lote || ''} ${i.classificacao || ''}`;
+          })
           .join(' ')
           .toLowerCase();
 
@@ -1222,6 +1232,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           fornecedor.includes(termo) ||
           justificativa.includes(termo) ||
           autor.includes(termo) ||
+          String(ev.unidadeSlug || '').toLowerCase().includes(termo) ||
           itensConcat.includes(termo);
 
         if (!bateu) return false;
@@ -1306,7 +1317,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       const tipo = getBadgeTipoEvento(ev).tipo;
       if (tipo === 'entrada') totalEntradas += 1;
       if (tipo === 'saida') totalSaidas += 1;
-      const itensQtd = ev.totalItensConsolidado ?? ev.totalProdutos ?? ev.itens?.length ?? 0;
+      const itensArray = normalizarItensHistorico(ev.itens);
+      const itensQtd = ev.totalItensConsolidado ?? ev.totalProdutos ?? itensArray.length;
       totalItensMovimentados += Number(itensQtd) || 0;
     }
 
@@ -3663,7 +3675,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             const iniciais = getIniciaisColaborador(nomeActor);
                             const corAvatar = getCorAvatarColaborador(nomeActor);
                             const hora = formatarDataHoraHistorico(evento.at);
-                            const itensCount = evento.itens?.length || evento.totalProdutos || 0;
+                            const listaItens = normalizarItensHistorico(evento.itens);
+                            const itensCount = listaItens.length || evento.totalProdutos || 0;
 
                             return (
                               <div
@@ -3738,30 +3751,30 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                       )}
 
                                       {/* Prévia dos Produtos da Ação (se houver lista de itens) */}
-                                      {evento.itens && evento.itens.length > 0 && (
+                                      {listaItens.length > 0 && (
                                         <div className="pt-2">
                                           <div className="flex flex-wrap gap-1.5">
-                                            {evento.itens.slice(0, 3).map((it, idx) => (
+                                            {listaItens.slice(0, 3).map((it, idx) => (
                                               <span
                                                 key={idx}
                                                 className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs text-gray-700 shadow-2xs font-medium"
                                               >
-                                                <span className="font-semibold text-gray-900">{it.nome || 'Produto'}</span>
-                                                {it.quantidade !== undefined && (
+                                                <span className="font-semibold text-gray-900">{it?.nome || it?.codigo || 'Produto'}</span>
+                                                {it?.quantidade !== undefined && (
                                                   <span className="text-[#3558C8] font-bold">
                                                     ({it.quantidade}{it.unidade ? ` ${it.unidade}` : ''})
                                                   </span>
                                                 )}
-                                                {it.lote && (
+                                                {it?.lote && (
                                                   <span className="text-gray-400 text-[10px]">
                                                     • L: {it.lote}
                                                   </span>
                                                 )}
                                               </span>
                                             ))}
-                                            {evento.itens.length > 3 && (
+                                            {listaItens.length > 3 && (
                                               <span className="inline-flex items-center px-2 py-1 bg-gray-100 border border-gray-200 rounded-lg text-xs text-gray-600 font-semibold">
-                                                +{evento.itens.length - 3} outro(s)
+                                                +{listaItens.length - 3} outro(s)
                                               </span>
                                             )}
                                           </div>
@@ -6355,7 +6368,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 </div>
                 <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
                   <p className="text-xs text-gray-400">Itens da ação</p>
-                  <p className="text-sm font-semibold text-gray-900">{historicoSelecionado.itens?.length || 0}</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    {normalizarItensHistorico(historicoSelecionado.itens).length}
+                  </p>
                 </div>
                 <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-3">
                   <p className="text-xs text-gray-400">Local</p>
@@ -6365,40 +6380,46 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 </div>
               </div>
 
-              {historicoSelecionado.itens?.length ? (
-                <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
-                  <table className="w-full text-left">
-                    <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Código</th>
-                        <th className="px-4 py-3 font-medium">Produto</th>
-                        <th className="px-4 py-3 font-medium">Classificação</th>
-                        <th className="px-4 py-3 font-medium">Quantidade</th>
-                        <th className="px-4 py-3 font-medium">Lote</th>
-                        <th className="px-4 py-3 font-medium">Validade</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F1F3F9]">
-                      {historicoSelecionado.itens.map((item, index) => (
-                        <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`}>
-                          <td className="px-4 py-3 text-sm font-mono text-gray-700">{item.codigo || '-'}</td>
-                          <td className="px-4 py-3 text-sm text-gray-900">{item.nome || '-'}</td>
-                          <td className="px-4 py-3 text-sm text-gray-600">{item.classificacao || '-'}</td>
-                          <td className="px-4 py-3 text-sm text-gray-600">
-                            {item.quantidade ?? '-'}{item.unidade ? ` ${item.unidade}` : ''}
-                          </td>
-                          <td className="px-4 py-3 text-sm text-gray-600">{item.lote || '-'}</td>
-                          <td className="px-4 py-3 text-sm text-gray-600">{item.validade || '-'}</td>
+              {(() => {
+                const itensModal = normalizarItensHistorico(historicoSelecionado.itens);
+                if (itensModal.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                      Esta ação não trouxe uma lista detalhada de produtos.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
+                    <table className="w-full text-left">
+                      <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Código</th>
+                          <th className="px-4 py-3 font-medium">Produto</th>
+                          <th className="px-4 py-3 font-medium">Classificação</th>
+                          <th className="px-4 py-3 font-medium">Quantidade</th>
+                          <th className="px-4 py-3 font-medium">Lote</th>
+                          <th className="px-4 py-3 font-medium">Validade</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
-                  Esta ação não trouxe uma lista detalhada de produtos.
-                </div>
-              )}
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F3F9]">
+                        {itensModal.map((item, index) => (
+                          <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`}>
+                            <td className="px-4 py-3 text-sm font-mono text-gray-700">{item.codigo || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-gray-900">{item.nome || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-gray-600">{item.classificacao || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-gray-600">
+                              {item.quantidade ?? '-'}{item.unidade ? ` ${item.unidade}` : ''}
+                            </td>
+                            <td className="px-4 py-3 text-sm text-gray-600">{item.lote || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-gray-600">{item.validade || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
