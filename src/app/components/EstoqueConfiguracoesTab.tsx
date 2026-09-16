@@ -45,6 +45,7 @@ type EstoqueConfiguracoesTabProps = {
   onConfiguracaoAtualizada?: (configuracao: EstoqueConfiguracao | null) => void;
   grupoParaAutoAbrirId?: string | null;
   onGrupoAutoAberto?: () => void;
+  onClassificacaoRenomeada?: (antigoNome: string, novoNome: string) => Promise<void> | void;
 };
 
 const novoGrupo = (): EstoqueGrupo => ({
@@ -70,7 +71,10 @@ const criarSnapshotGrupo = (grupo: EstoqueGrupo) =>
   });
 
 const mergeClassificacoes = (classificacoes: string[], itens: EstoqueConfiguracaoItem[]) => {
-  const base = [...CLASSIFICACOES_LIST, ...classificacoes, ...itens.map((item) => item.classificacao).filter(Boolean)];
+  const base =
+    classificacoes && classificacoes.length > 0
+      ? [...classificacoes, ...itens.map((item) => item.classificacao).filter(Boolean)]
+      : [...CLASSIFICACOES_LIST, ...classificacoes, ...itens.map((item) => item.classificacao).filter(Boolean)];
   const seen = new Set<string>();
   const result: string[] = [];
   for (const value of base) {
@@ -176,6 +180,7 @@ export default function EstoqueConfiguracoesTab({
   onConfiguracaoAtualizada,
   grupoParaAutoAbrirId,
   onGrupoAutoAberto,
+  onClassificacaoRenomeada,
 }: EstoqueConfiguracoesTabProps) {
   const lastSavedSnapshotRef = useRef('');
   const lastSavedGroupSnapshotsRef = useRef<Record<string, string>>({});
@@ -202,6 +207,10 @@ export default function EstoqueConfiguracoesTab({
   const [classificacoes, setClassificacoes] = useState<string[]>([]);
   const [novaClassificacao, setNovaClassificacao] = useState('');
   const [modalNovaClassificacaoAberto, setModalNovaClassificacaoAberto] = useState(false);
+  const [modalEditarClassificacaoAberto, setModalEditarClassificacaoAberto] = useState(false);
+  const [classificacaoEditandoOriginal, setClassificacaoEditandoOriginal] = useState<string | null>(null);
+  const [classificacaoEditandoNome, setClassificacaoEditandoNome] = useState('');
+  const [erroEdicaoClassificacao, setErroEdicaoClassificacao] = useState<string | null>(null);
   const [modalNovoGrupoAberto, setModalNovoGrupoAberto] = useState(false);
   const [novoGrupoDraft, setNovoGrupoDraft] = useState<EstoqueGrupo>(() => novoGrupo());
   const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
@@ -299,21 +308,114 @@ export default function EstoqueConfiguracoesTab({
     );
   };
 
-  const atualizarClassificacao = (index: number, value: string) => {
-    setClassificacoes((prev) => {
-      const anterior = prev[index] || '';
-      const next = [...prev];
-      next[index] = value;
-      const novoNome = value.trim();
-      setItens((oldItems) =>
-        oldItems.map((item) =>
-          String(item.classificacao || '').trim().toLowerCase() === anterior.trim().toLowerCase()
-            ? { ...item, classificacao: novoNome }
-            : item,
-        ),
+  const abrirModalEditarClassificacao = (nome: string) => {
+    setErro(null);
+    setErroEdicaoClassificacao(null);
+    setClassificacaoEditandoOriginal(nome);
+    setClassificacaoEditandoNome(nome);
+    setModalEditarClassificacaoAberto(true);
+  };
+
+  const fecharModalEditarClassificacao = () => {
+    setModalEditarClassificacaoAberto(false);
+    setClassificacaoEditandoOriginal(null);
+    setClassificacaoEditandoNome('');
+    setErroEdicaoClassificacao(null);
+  };
+
+  const salvarEdicaoClassificacao = async () => {
+    if (!classificacaoEditandoOriginal) return;
+    const antigoNome = classificacaoEditandoOriginal.trim();
+    const novoNome = classificacaoEditandoNome.trim();
+
+    if (novoNome.length < 2) {
+      setErroEdicaoClassificacao('Informe um nome com pelo menos 2 caracteres.');
+      return;
+    }
+
+    const antigoLower = antigoNome.toLowerCase();
+    const novoLower = novoNome.toLowerCase();
+
+    // Se o nome não foi alterado de forma alguma
+    if (antigoNome === novoNome) {
+      fecharModalEditarClassificacao();
+      return;
+    }
+
+    // Verificar se já existe outra classificação com o mesmo nome
+    if (
+      antigoLower !== novoLower &&
+      classificacoes.some((item) => item.trim().toLowerCase() === novoLower)
+    ) {
+      setErroEdicaoClassificacao('Já existe outra classificação cadastrada com esse nome.');
+      return;
+    }
+
+    try {
+      setSalvando(true);
+      setErro(null);
+      setErroEdicaoClassificacao(null);
+
+      // 1. Atualiza a lista de classificações
+      const novasClassificacoes = classificacoes.map((item) =>
+        item.trim().toLowerCase() === antigoLower ? novoNome : item
       );
-      return next;
-    });
+
+      // 2. Atualiza os grupos vinculados
+      const novosGrupos = grupos.map((grupo) =>
+        String(grupo.classificacao || '').trim().toLowerCase() === antigoLower
+          ? { ...grupo, classificacao: novoNome }
+          : grupo
+      );
+
+      // 3. Atualiza os itens do catálogo
+      const novosItens = itens.map((item) =>
+        String(item.classificacao || '').trim().toLowerCase() === antigoLower
+          ? { ...item, classificacao: novoNome }
+          : item
+      );
+
+      const classificacoesNorm = normalizarClassificacoes(novasClassificacoes);
+
+      // 4. Salva a configuração atualizada no backend
+      const response = await salvarConfiguracoesEstoque(novosItens, novosGrupos, classificacoesNorm);
+      const config = response.configuracao;
+      const gruposAtualizados = config?.grupos || novosGrupos;
+      const itensAtualizados = config?.itens || novosItens;
+      const classificacoesAtualizadas = config?.classificacoes || novasClassificacoes;
+
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
+        itensAtualizados,
+        gruposAtualizados,
+        normalizarClassificacoes(classificacoesAtualizadas),
+      );
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+
+      setItens(itensAtualizados);
+      setGrupos(gruposAtualizados);
+      setClassificacoes(classificacoesAtualizadas);
+      setUpdatedAt(config?.updatedAt || new Date().toISOString());
+
+      // 5. Propaga para todo o sistema (produtos já cadastrados, estoques, etc.)
+      if (typeof onClassificacaoRenomeada === 'function') {
+        await onClassificacaoRenomeada(antigoNome, novoNome);
+      }
+
+      onConfiguracaoAtualizada?.(
+        config
+          ? { ...config, itens: itensAtualizados, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
+          : null,
+      );
+
+      setFeedback(`Classificação "${antigoNome}" renomeada para "${novoNome}" com sucesso em todo o sistema.`);
+      fecharModalEditarClassificacao();
+    } catch (e) {
+      setErroEdicaoClassificacao(formatarErro(e));
+    } finally {
+      setSalvando(false);
+    }
   };
 
   const removerGrupo = async (id: string) => {
@@ -972,23 +1074,38 @@ export default function EstoqueConfiguracoesTab({
                 classificacoesOrdenadas.map((classificacao, index) => {
                   const vinculados = countItensByClassificacao(itens, produtosBase, classificacao);
                   return (
-                    <div key={`${classificacao}-${index}`} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4 space-y-3">
-                      <input
-                        value={classificacao}
-                        onChange={(e) => atualizarClassificacao(classificacoes.indexOf(classificacao), e.target.value)}
-                        disabled={!canManageStock}
-                        aria-label={`Nome da classificação ${classificacao}`}
-                        className={inputBaseClassName}
-                      />
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-xs font-medium text-gray-500">
-                          {vinculados} item(ns) vinculados
-                        </span>
+                    <div
+                      key={`${classificacao}-${index}`}
+                      className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] p-4 flex flex-col justify-between gap-3 hover:border-[#D1D5DB] transition"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#4169E1] shrink-0" />
+                            <h5 className="text-sm font-semibold text-[#1D2939] truncate" title={classificacao}>
+                              {classificacao}
+                            </h5>
+                          </div>
+                          <p className="text-xs font-medium text-gray-500 pl-4.5">
+                            {vinculados} item(ns) vinculados
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EDF2F7]">
+                        <button
+                          type="button"
+                          onClick={() => abrirModalEditarClassificacao(classificacao)}
+                          disabled={!canManageStock}
+                          className="px-3 py-1.5 rounded-xl border border-[#E5E8F0] text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 transition text-xs font-medium cursor-pointer shadow-2xs"
+                        >
+                          Editar
+                        </button>
                         <button
                           type="button"
                           onClick={() => removerClassificacao(classificacao)}
                           disabled={!canManageStock}
-                          className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 transition text-xs font-medium"
+                          className="px-3 py-1.5 rounded-xl border border-red-200 text-red-600 bg-white hover:bg-red-50 disabled:opacity-50 transition text-xs font-medium cursor-pointer shadow-2xs"
                         >
                           Excluir
                         </button>
@@ -1122,6 +1239,73 @@ export default function EstoqueConfiguracoesTab({
         onConfirm={adicionarClassificacao}
         error={erro}
       />
+
+      <Dialog
+        open={modalEditarClassificacaoAberto}
+        onOpenChange={(open) => (!open ? fecharModalEditarClassificacao() : setModalEditarClassificacaoAberto(true))}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Editar classificação</DialogTitle>
+            <DialogDescription>
+              Altere o nome da classificação. A alteração será atualizada automaticamente em todo o sistema, incluindo produtos cadastrados, grupos vinculados e filtros.
+            </DialogDescription>
+          </DialogHeader>
+
+          {erroEdicaoClassificacao ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {erroEdicaoClassificacao}
+            </div>
+          ) : null}
+
+          {classificacaoEditandoOriginal ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-[#D7DDEA] bg-[#F8FAFC] px-4 py-3 text-xs text-gray-600">
+                <span className="font-semibold text-gray-700">Itens vinculados atualmente: </span>
+                {countItensByClassificacao(itens, produtosBase, classificacaoEditandoOriginal)}{' '}
+                item(ns) serão atualizados automaticamente com o novo nome.
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700">Nome da classificação</label>
+                <input
+                  value={classificacaoEditandoNome}
+                  onChange={(e) => setClassificacaoEditandoNome(e.target.value)}
+                  disabled={!canManageStock || salvando}
+                  placeholder="Ex.: Bioquímica"
+                  className={inputBaseClassName}
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void salvarEdicaoClassificacao();
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={fecharModalEditarClassificacao}
+              disabled={salvando}
+              className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarEdicaoClassificacao}
+              disabled={!canManageStock || salvando}
+              className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-sm font-medium text-white hover:bg-[#3558C8] disabled:opacity-60 transition cursor-pointer"
+            >
+              {salvando ? 'Salvando...' : 'Salvar alterações'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={modalEditarGrupoAberto} onOpenChange={(open) => (!open ? fecharModalEditarGrupo() : setModalEditarGrupoAberto(true))}>
         <DialogContent className="sm:max-w-lg">

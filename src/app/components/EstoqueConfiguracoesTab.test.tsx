@@ -191,4 +191,131 @@ describe('EstoqueConfiguracoesTab', () => {
     expect(screen.queryByText('Grupo Para Deletar')).not.toBeInTheDocument();
     expect(screen.getByText('Grupo Que Fica')).toBeInTheDocument();
   });
+
+  it('abre modal para editar classificação e persiste a renomeação com propagação global', async () => {
+    const onClassificacaoRenomeadaMock = vi.fn();
+    listarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:00:00Z',
+        classificacoes: ['Bioquímica', 'Hematologia'],
+        grupos: [
+          {
+            id: 'grupo-bio',
+            nome: 'Reagentes Bio',
+            classificacao: 'Bioquímica',
+            estoqueMinimo: 10,
+          },
+        ],
+        itens: [
+          {
+            id: 'item-bio',
+            codigo: 'BIO-01',
+            produto: 'Reagente Glicose',
+            classificacao: 'Bioquímica',
+            apresentacao: 'FR',
+            qtdPorApresentacao: 1,
+            unidadesPorConteudo: 'UN',
+            qtd: 10,
+          },
+        ],
+      },
+      permissions: {
+        canManageStock: true,
+      },
+    });
+
+    salvarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:05:00Z',
+        classificacoes: ['Bioquímica & Sorologia', 'Hematologia'],
+        grupos: [
+          {
+            id: 'grupo-bio',
+            nome: 'Reagentes Bio',
+            classificacao: 'Bioquímica & Sorologia',
+            estoqueMinimo: 10,
+          },
+        ],
+        itens: [
+          {
+            id: 'item-bio',
+            codigo: 'BIO-01',
+            produto: 'Reagente Glicose',
+            classificacao: 'Bioquímica & Sorologia',
+            apresentacao: 'FR',
+            qtdPorApresentacao: 1,
+            unidadesPorConteudo: 'UN',
+            qtd: 10,
+          },
+        ],
+      },
+      permissions: {
+        canManageStock: true,
+      },
+    });
+
+    render(
+      <EstoqueConfiguracoesTab
+        produtosBase={[
+          {
+            codigo: 'BIO-01',
+            nome: 'Reagente Glicose',
+            classificacao: 'Bioquímica',
+            unidade: 'FR',
+            categoria: 'Coleta',
+            fornecedor: 'Fornecedor A',
+            localizacao: 'A1',
+            qtdDisponivel: 10,
+          } as any,
+        ]}
+        canManageStock={true}
+        onClassificacaoRenomeada={onClassificacaoRenomeadaMock}
+      />,
+    );
+
+    // Aguarda carregar
+    const headingBio = await screen.findByRole('heading', { name: 'Bioquímica' });
+    expect(headingBio).toBeInTheDocument();
+
+    // Localiza o card da classificação "Bioquímica"
+    const cardBioquimica = headingBio.closest('.rounded-2xl') as HTMLElement;
+    expect(cardBioquimica).toBeInTheDocument();
+
+    // Deve possuir o botão Editar
+    const btnEditar = within(cardBioquimica).getByRole('button', { name: 'Editar' });
+    fireEvent.click(btnEditar);
+
+    // O modal deve ser aberto
+    expect(await screen.findByRole('heading', { name: 'Editar classificação' })).toBeInTheDocument();
+    expect(screen.getByText(/item\(ns\) serão atualizados automaticamente com o novo nome/)).toBeInTheDocument();
+
+    // Altera o nome no input do modal
+    const inputNome = screen.getByDisplayValue('Bioquímica');
+    fireEvent.change(inputNome, { target: { value: 'Bioquímica & Sorologia' } });
+
+    // Clica em Salvar alterações
+    const btnSalvar = screen.getByRole('button', { name: 'Salvar alterações' });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      // salvarConfiguracoesEstoque deve ser chamado com grupos e itens renomeados
+      expect(salvarConfiguracoesEstoqueMock).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'item-bio', classificacao: 'Bioquímica & Sorologia' }),
+        ]),
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'grupo-bio', classificacao: 'Bioquímica & Sorologia' }),
+        ]),
+        expect.arrayContaining(['Bioquímica & Sorologia', 'Hematologia']),
+      );
+
+      // onClassificacaoRenomeada deve ser invocado para atualizar produtos existentes
+      expect(onClassificacaoRenomeadaMock).toHaveBeenCalledWith(
+        'Bioquímica',
+        'Bioquímica & Sorologia',
+      );
+    });
+  });
 });

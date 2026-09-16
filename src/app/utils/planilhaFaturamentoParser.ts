@@ -1461,6 +1461,7 @@ export interface ProcessarPlanilhaDiariaOptions {
   anoPadrao?: number;
   mesPadrao?: number;
   abaNome?: string;
+  unidadePadrao?: string;
 }
 
 /**
@@ -1766,7 +1767,7 @@ export const processarPlanilhaFaturamentoDiario = async (
       const parsedData = parseDataExcelOuString(cellData, anoPadrao, mesPadrao);
       if (!parsedData) continue;
 
-      const rawUnidade = colUnidade !== -1 ? String(row[colUnidade] || '').trim() : 'Matriz';
+      const rawUnidade = colUnidade !== -1 ? String(row[colUnidade] || '').trim() : (opts?.unidadePadrao || 'Matriz');
       if (!rawUnidade || rawUnidade.toLowerCase().includes('total')) continue;
 
       const { unidade: unidadeIdentificada, reconhecida } = encontrarUnidadeCorrespondente(

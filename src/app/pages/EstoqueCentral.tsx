@@ -1632,6 +1632,115 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     recarregarPaginaAposMudanca();
   };
 
+  const handleClassificacaoRenomeada = async (antigoNome: string, novoNome: string) => {
+    const antigoTrim = String(antigoNome || '').trim();
+    const novoTrim = String(novoNome || '').trim();
+    if (!antigoTrim || !novoTrim || antigoTrim === novoTrim) return;
+
+    const antigoLower = antigoTrim.toLowerCase();
+    let produtosAfetados = 0;
+
+    // 1. Atualizar todos os produtos do estado local
+    const produtosAtualizados = produtos.map((p) => {
+      const classifProd = String(p.classificacao || '').trim().toLowerCase();
+      const classifNfe = String(p.nfeDetails?.classificacao || '').trim().toLowerCase();
+      const bateuProd = classifProd === antigoLower;
+      const bateuNfe = classifNfe === antigoLower;
+
+      if (bateuProd || bateuNfe) {
+        produtosAfetados++;
+        return {
+          ...p,
+          classificacao: bateuProd ? novoTrim : p.classificacao,
+          ...(p.nfeDetails
+            ? {
+                nfeDetails: {
+                  ...p.nfeDetails,
+                  classificacao: bateuNfe ? novoTrim : p.nfeDetails.classificacao,
+                },
+              }
+            : {}),
+        };
+      }
+      return p;
+    });
+
+    setProdutos(produtosAtualizados);
+
+    // 2. Se houver produtos afetados, persistir no backend e no storage local
+    if (produtosAfetados > 0) {
+      try {
+        await salvarLote(produtosAtualizados, {
+          type: 'movimentacao',
+          movimento: 'ajuste',
+          justificativa: `Classificação renomeada de "${antigoTrim}" para "${novoTrim}" (${produtosAfetados} produto(s) atualizados)`,
+        });
+      } catch (err) {
+        console.warn('[EstoqueCentral] Erro ao persistir lote de produtos com classificação renomeada:', err);
+      }
+    }
+
+    // 3. Atualizar estoques locais de unidades e do estoque central em cache
+    if (typeof localStorage !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && (key.startsWith('estoque-unidade-') || key.startsWith('estoque-central-') || key === STORAGE_KEY)) {
+            const raw = localStorage.getItem(key);
+            if (raw && raw.toLowerCase().includes(antigoLower)) {
+              try {
+                const itensStorage = JSON.parse(raw);
+                if (Array.isArray(itensStorage)) {
+                  let alterouStorage = false;
+                  const itensAtualizadosStorage = itensStorage.map((it: any) => {
+                    if (String(it?.classificacao || '').trim().toLowerCase() === antigoLower) {
+                      alterouStorage = true;
+                      return {
+                        ...it,
+                        classificacao: novoTrim,
+                        ...(it.nfeDetails && String(it.nfeDetails?.classificacao || '').trim().toLowerCase() === antigoLower
+                          ? { nfeDetails: { ...it.nfeDetails, classificacao: novoTrim } }
+                          : {}),
+                      };
+                    }
+                    return it;
+                  });
+                  if (alterouStorage) {
+                    localStorage.setItem(key, JSON.stringify(itensAtualizadosStorage));
+                  }
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 4. Atualizar também rascunhos abertos de formulário manual e leitura
+    setFormManual((prev) => {
+      if (String(prev.classificacao || '').trim().toLowerCase() === antigoLower) {
+        return { ...prev, classificacao: novoTrim };
+      }
+      return prev;
+    });
+
+    setProdutosLeitura((prev) =>
+      prev.map((item) => {
+        if (String(item.classificacao || '').trim().toLowerCase() === antigoLower) {
+          return { ...item, classificacao: novoTrim };
+        }
+        return item;
+      }),
+    );
+
+    setProdutoDetalheSelecionado((prev) => {
+      if (prev && String(prev.classificacao || '').trim().toLowerCase() === antigoLower) {
+        return { ...prev, classificacao: novoTrim };
+      }
+      return prev;
+    });
+  };
+
   const normalizarTexto = (v: unknown) => String(v ?? '').trim().toLowerCase();
   const normalizarNumero = (v: unknown) => {
     const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.'));
@@ -2533,11 +2642,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     [produtosComSaldo, statusPorGrupoId, itensConfiguracaoLookup],
   );
   const classificacoesDisponiveis = useMemo(() => {
-    const base = [
-      ...CLASSIFICACOES_LIST,
-      ...(catalogoConfig?.classificacoes || []),
-      ...produtosComSaldo.map((produto) => String(produto.classificacao || '')),
-    ];
+    const base = catalogoConfig?.classificacoes && catalogoConfig.classificacoes.length > 0
+      ? [
+          ...catalogoConfig.classificacoes,
+          ...produtosComSaldo.map((produto) => String(produto.classificacao || '')),
+        ]
+      : [
+          ...CLASSIFICACOES_LIST,
+          ...produtosComSaldo.map((produto) => String(produto.classificacao || '')),
+        ];
     const unicos = new Set<string>();
     const result: string[] = [];
     for (const value of base) {
@@ -3829,6 +3942,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 onConfiguracaoAtualizada={setCatalogoConfig}
                 grupoParaAutoAbrirId={grupoEditarGlobalId}
                 onGrupoAutoAberto={onGrupoAutoAbertoHandler}
+                onClassificacaoRenomeada={handleClassificacaoRenomeada}
               />
             </TabsContent>
           </Tabs>

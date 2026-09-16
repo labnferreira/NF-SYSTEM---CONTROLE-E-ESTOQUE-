@@ -1862,16 +1862,6 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 <p className="mt-1 text-lg font-semibold text-gray-900">{produtosLeitura.length} produtos</p>
                               </div>
                               <div className="bg-white px-4 sm:px-5 py-3.5">
-                                <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400 font-semibold">Quantidade Total</p>
-                                <p className="mt-1 text-lg font-semibold text-gray-900">
-                                  {(() => {
-                                    const s = calcularTotalConsolidadoItens(produtosLeitura);
-                                    return Number.isInteger(s) ? String(s) : s.toFixed(2).replace('.', ',');
-                                  })()}
-                                  <span className="ml-1 text-sm font-normal text-gray-500">unidades consolidadas</span>
-                                </p>
-                              </div>
-                              <div className="bg-white px-4 sm:px-5 py-3.5">
                                 <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400 font-semibold">Valor Total</p>
                                 <p className="mt-1 text-lg font-bold text-emerald-700">
                                   {formatarMoeda(
@@ -1901,7 +1891,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   {pedidoRecebimentoSelecionado?.nome || 'Nenhum pedido vinculado'}
                                 </p>
                               </div>
-                              <div className="bg-white px-4 sm:px-5 py-3.5">
+                              <div className="bg-white px-4 sm:px-5 py-3.5 md:col-span-2">
                                 <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400 font-semibold">Lotes diferentes</p>
                                 <p className="mt-1 text-lg font-semibold text-gray-900">
                                   {new Set(produtosLeitura.map((p) => p.lote || p.nLote).filter(Boolean)).size || 0}
@@ -1970,20 +1960,10 @@ export default function ModalAdicionarEntrada(vars: any) {
                       <h3 className="text-sm font-semibold text-gray-900">Resumo da Entrada</h3>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
-                      <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-3">
-                        <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens</p>
+                      <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-3 col-span-2">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400 font-semibold">Itens</p>
                         <p className="mt-1 text-lg font-semibold text-gray-900">{produtosLeitura.length}</p>
-                        <p className="text-[10px] text-gray-500 mt-0.5">produtos</p>
-                      </div>
-                      <div className="rounded-xl border border-[#E5E8F0] bg-[#F8FAFF] px-3 py-3">
-                        <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Quantidade Total</p>
-                        <p className="mt-1 text-lg font-semibold text-gray-900">
-                          {(() => {
-                            const s = calcularTotalConsolidadoItens(produtosLeitura);
-                            return formatarNumeroCompacto(s);
-                          })()}
-                        </p>
-                        <p className="text-[10px] text-gray-500 mt-0.5">Total consolidado</p>
+                        <p className="text-[10px] text-gray-500 mt-0.5">{produtosLeitura.length === 1 ? 'produto adicionado' : 'produtos adicionados'}</p>
                       </div>
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 col-span-2">
                         <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-700">Valor Total</p>
