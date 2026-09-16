@@ -724,8 +724,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
     fireEvent.change(inputArquivo, { target: { files: [fakeFile] } });
 
-    // Aguarda prévia carregar com o botão de confirmar
+    // Aguarda prévia carregar com o botão de confirmar habilitado
     const btnConfirmar = await screen.findByRole('button', { name: /Confirmar e Somar aos Caixas e Metas/i });
+    await waitFor(() => {
+      expect(btnConfirmar).not.toBeDisabled();
+    });
     fireEvent.click(btnConfirmar);
 
     // Deve ter somado o valor aos caixas diários: 1000 existente + 2500 importado = 3500
@@ -746,6 +749,26 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
       { id: 'u-1', nome: 'Cacimba de Areia', slug: 'cacimba-de-areia', cidade: 'Cacimba de Areia' },
     ]);
+
+    let envelopeArmazenado: any = {
+      ano: 2026,
+      mes: 8,
+      nomeArquivoOrigem: 'Ajuste',
+      importadoEm: new Date().toISOString(),
+      itens: [],
+    };
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockImplementation(async () => envelopeArmazenado);
+    vi.spyOn(faturamentoService, 'salvarFaturamentoUnidadesMes').mockImplementation(async (a, m, itens, arq) => {
+      envelopeArmazenado = {
+        ano: a,
+        mes: m,
+        nomeArquivoOrigem: arq,
+        importadoEm: new Date().toISOString(),
+        itens,
+      };
+      return envelopeArmazenado;
+    });
 
     // Simula caixas avulsos existentes da unidade em Agosto/2026 que totalizam R$ 8.744,00
     vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
@@ -829,6 +852,78 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(screen.queryByText(/588,00/)).not.toBeInTheDocument();
     expect(screen.queryByText(/3\.164,00/)).not.toBeInTheDocument();
   }, 20000);
+
+  it('no modal de importação diária, exibe a unidade reconhecida e layout idêntico ao mensal mesmo quando o arquivo tem nome diferente (ex: SJ Espinharas.xls)', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockImplementation(async () => [
+      { id: 'u-1', nome: 'São José do Egito', slug: 'sao-jose-do-egito', cidade: 'São José do Egito' },
+    ]);
+
+    vi.spyOn(planilhaParser, 'processarPlanilhaFaturamentoDiario').mockResolvedValue({
+      linhas: [
+        {
+          data: '2026-09-16',
+          dia: 16,
+          unidadeOriginal: 'São José do Egito',
+          unidadeIdentificada: 'São José do Egito',
+          unidadeNome: 'São José do Egito',
+          unidadeReconhecida: true,
+          valorTotal: 92,
+          valorDinheiro: 92,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+        },
+      ],
+      totalGeral: 92,
+      totalDinheiro: 92,
+      totalPix: 0,
+      totalDebito: 0,
+      totalCredito: 0,
+      totalOutros: 0,
+      qtdDiasDetectados: 1,
+      qtdUnidades: 1,
+      diasIdentificados: ['2026-09-16'],
+      tipoLayoutDetectado: 'relatorio_movimento_diario',
+      periodoDetectado: '16/09/2026 a 16/09/2026',
+      totalBrutoNominal: 42.37,
+      totalAPagar: 8.99,
+      qtdReconhecidas: 1,
+      qtdNaoReconhecidas: 0,
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Abre o modal de Importação Diária
+    const btnAbrirModal = screen.getByRole('button', { name: /Importar Diário/i });
+    fireEvent.click(btnAbrirModal);
+
+    expect(await screen.findByText(/Importação de Faturamento Diário \(Dia a Dia\)/i)).toBeInTheDocument();
+
+    // Simula upload do arquivo SJ Espinharas.xls
+    const inputArquivo = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const fakeFile = new File(['fake content'], 'SJ Espinharas.xls', {
+      type: 'application/vnd.ms-excel',
+    });
+    fireEvent.change(inputArquivo, { target: { files: [fakeFile] } });
+
+    // Deve exibir o banner de Movimento Diário Detalhado com Período e Totais Nominais
+    expect(await screen.findByText(/Movimento Diário Detalhado/i)).toBeInTheDocument();
+    expect(screen.getByText(/16\/09\/2026 a 16\/09\/2026/i)).toBeInTheDocument();
+    expect(screen.getByText(/Total Nominal:/i)).toBeInTheDocument();
+    expect(screen.getByText(/A Pagar \(Convênios\):/i)).toBeInTheDocument();
+
+    // Deve exibir na prévia a Unidade Reconhecida "São José do Egito", e NÃO o nome do arquivo "SJ Espinharas"
+    expect(screen.getByText('São José do Egito')).toBeInTheDocument();
+    expect(screen.getByText(/Prévia das Unidades \(1 de 1 reconhecidas\)/i)).toBeInTheDocument();
+
+    // Status OK visível
+    expect(screen.getByText('OK')).toBeInTheDocument();
+  });
 });
 
 

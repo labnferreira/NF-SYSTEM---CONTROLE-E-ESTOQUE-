@@ -516,6 +516,64 @@ const identificarTipoLinhaRodape = (
 };
 
 /**
+ * Extrai nome da unidade a partir do cabeçalho ou das primeiras linhas do grid/planilha
+ */
+export const extrairUnidadeDoCabecalhoOuGrid = (
+  grid: any[][],
+  unidadesDisponiveis: string[] = []
+): { unidade: string; reconhecida: boolean } | null => {
+  if (!grid || !Array.isArray(grid)) return null;
+
+  // 1. Procura por rótulos clássicos nas primeiras 30 linhas
+  for (let r = 0; r < Math.min(30, grid.length); r++) {
+    const row = grid[r] || [];
+    const rowStr = row.map((c) => String(c || '').trim()).join(' ');
+
+    const matchLabel = rowStr.match(
+      /(?:Unidade|Filial|Posto(?:\s+de\s+coleta)?|Empresa|Estabelecimento|Local|Cliente):\s*([^\r\n\t,;|<>\/]+)/i
+    );
+    if (matchLabel && matchLabel[1]?.trim()) {
+      const candidato = matchLabel[1].trim();
+      const normCand = normalizarTexto(candidato);
+      if (!normCand.includes('todos') && !normCand.includes('todas') && candidato.length > 1) {
+        const res = encontrarUnidadeCorrespondente(candidato, unidadesDisponiveis);
+        if (res.reconhecida) return res;
+        return { unidade: candidato, reconhecida: false };
+      }
+    }
+  }
+
+  // 2. Se não encontrou por rótulo, varre as primeiras 25 linhas procurando qualquer célula
+  // que corresponda exatamente ou canonicamente a uma das unidades cadastradas
+  if (unidadesDisponiveis.length > 0) {
+    for (let r = 0; r < Math.min(25, grid.length); r++) {
+      const row = grid[r] || [];
+      for (const cell of row) {
+        const strCell = String(cell || '').trim();
+        if (!strCell || strCell.length < 3) continue;
+        const normCell = normalizarTexto(strCell);
+        if (
+          normCell.includes('total') ||
+          normCell.includes('periodo') ||
+          normCell.includes('relatorio') ||
+          normCell.includes('cadastro') ||
+          normCell.includes('movimento')
+        ) {
+          continue;
+        }
+
+        const res = encontrarUnidadeCorrespondente(strCell, unidadesDisponiveis);
+        if (res.reconhecida) {
+          return res;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+/**
  * Processador especializado para o Relatório de Movimento Diário Detalhado (ERP Laboratorial)
  */
 const processarRelatorioMovimentoDiario = (
@@ -528,21 +586,21 @@ const processarRelatorioMovimentoDiario = (
   let unidadeNoCabecalho: string | undefined;
 
   // 1. Metadados do topo
-  for (let r = 0; r < Math.min(20, grid.length); r++) {
+  for (let r = 0; r < Math.min(30, grid.length); r++) {
     const row = grid[r] || [];
     const rowStr = row.map((c) => String(c || '').trim()).join(' ');
 
-    const matchPeriodo = rowStr.match(/periodo de (\d{2})\/(\d{2})\/(\d{4}) a (\d{2})\/(\d{2})\/(\d{4})/i);
+    const matchPeriodo = rowStr.match(/per[ií]odo\s+(?:de\s+)?(\d{2})\/(\d{2})\/(\d{4})\s+a\s+(\d{2})\/(\d{2})\/(\d{4})/i);
     if (matchPeriodo) {
       periodoDetectado = `${matchPeriodo[1]}/${matchPeriodo[2]}/${matchPeriodo[3]} a ${matchPeriodo[4]}/${matchPeriodo[5]}/${matchPeriodo[6]}`;
       mesDetectado = parseInt(matchPeriodo[2], 10);
       anoDetectado = parseInt(matchPeriodo[3], 10);
     }
+  }
 
-    const matchUnidade = rowStr.match(/Unidade:\s*([A-Za-z0-9\s\-]+)/i);
-    if (matchUnidade && matchUnidade[1]?.trim() && !matchUnidade[1].toLowerCase().includes('todos')) {
-      unidadeNoCabecalho = matchUnidade[1].trim();
-    }
+  const unidadeExtraida = extrairUnidadeDoCabecalhoOuGrid(grid, unidadesDisponiveis);
+  if (unidadeExtraida) {
+    unidadeNoCabecalho = unidadeExtraida.unidade;
   }
 
   // 2. Identifica a linha do cabeçalho da tabela de atendimentos
@@ -1432,6 +1490,7 @@ export interface LinhaPlanilhaDiariaProcessada {
   dia: number; // 1 a 31
   unidadeOriginal: string;
   unidadeIdentificada: string;
+  unidadeNome?: string; // Sinônimo para compatibilidade com templates e componentes
   unidadeReconhecida: boolean;
   valorTotal: number;
   valorDinheiro: number;
@@ -1454,6 +1513,11 @@ export interface ResultadoProcessamentoPlanilhaDiaria {
   dataDetectada?: string;
   diasIdentificados: string[];
   tipoLayoutDetectado: 'relatorio_movimento_diario' | 'colunas_com_data' | 'grade_dias' | 'tabela_simples_dia';
+  periodoDetectado?: string;
+  totalBrutoNominal?: number;
+  totalAPagar?: number;
+  qtdReconhecidas?: number;
+  qtdNaoReconhecidas?: number;
 }
 
 export interface ProcessarPlanilhaDiariaOptions {
@@ -1613,6 +1677,7 @@ export const processarPlanilhaFaturamentoDiario = async (
       dia: diaEfetivo,
       unidadeOriginal: l.unidadeOriginal,
       unidadeIdentificada: l.unidadeIdentificada,
+      unidadeNome: l.unidadeIdentificada,
       unidadeReconhecida: l.unidadeReconhecida,
       valorTotal: l.valorTotal,
       valorDinheiro: l.valorDinheiro,
@@ -1637,8 +1702,16 @@ export const processarPlanilhaFaturamentoDiario = async (
       dataDetectada: dataEfetivaIso,
       diasIdentificados: [dataEfetivaIso],
       tipoLayoutDetectado: 'relatorio_movimento_diario',
+      periodoDetectado: resMensal.periodoDetectado,
+      totalBrutoNominal: resMensal.totalBrutoNominal,
+      totalAPagar: resMensal.totalAPagar,
+      qtdReconhecidas: resMensal.qtdReconhecidas,
+      qtdNaoReconhecidas: resMensal.qtdNaoReconhecidas,
     };
   }
+
+  // Tenta extrair unidade a partir do cabeçalho ou primeiras linhas se não for relatório de movimento clássico
+  const unidadeDetectadaNoCabecalho = extrairUnidadeDoCabecalhoOuGrid(grid, unidadesDisponiveis);
 
   // 2. CASO 2: Tabela com Coluna de Data ou Grade Diária
   let headerRowIdx = -1;
@@ -1726,6 +1799,7 @@ export const processarPlanilhaFaturamentoDiario = async (
             dia,
             unidadeOriginal: rawUnidade,
             unidadeIdentificada,
+            unidadeNome: unidadeIdentificada,
             unidadeReconhecida: reconhecida,
             valorTotal: valTotal,
             valorDinheiro: 0,
@@ -1741,6 +1815,7 @@ export const processarPlanilhaFaturamentoDiario = async (
     const totalGeral = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorTotal, 0) * 100) / 100;
     const setDias = new Set(linhasDiarias.map((l) => l.dia));
     const setUnidades = new Set(linhasDiarias.map((l) => l.unidadeIdentificada));
+    const qtdReconhecidas = linhasDiarias.filter((l) => l.unidadeReconhecida).length;
 
     return {
       linhas: linhasDiarias,
@@ -1754,6 +1829,8 @@ export const processarPlanilhaFaturamentoDiario = async (
       qtdUnidades: setUnidades.size,
       diasIdentificados: Array.from(new Set(linhasDiarias.map((l) => l.data))).sort(),
       tipoLayoutDetectado: 'grade_dias',
+      qtdReconhecidas,
+      qtdNaoReconhecidas: linhasDiarias.length - qtdReconhecidas,
     };
   }
 
@@ -1767,7 +1844,9 @@ export const processarPlanilhaFaturamentoDiario = async (
       const parsedData = parseDataExcelOuString(cellData, anoPadrao, mesPadrao);
       if (!parsedData) continue;
 
-      const rawUnidade = colUnidade !== -1 ? String(row[colUnidade] || '').trim() : (opts?.unidadePadrao || 'Matriz');
+      const rawUnidade = colUnidade !== -1
+        ? String(row[colUnidade] || '').trim()
+        : (unidadeDetectadaNoCabecalho?.unidade || opts?.unidadePadrao || 'Matriz');
       if (!rawUnidade || rawUnidade.toLowerCase().includes('total')) continue;
 
       const { unidade: unidadeIdentificada, reconhecida } = encontrarUnidadeCorrespondente(
@@ -1793,6 +1872,7 @@ export const processarPlanilhaFaturamentoDiario = async (
           dia: parsedData.dia,
           unidadeOriginal: rawUnidade,
           unidadeIdentificada,
+          unidadeNome: unidadeIdentificada,
           unidadeReconhecida: reconhecida,
           valorTotal: valorFinal,
           valorDinheiro: vDin,
@@ -1813,6 +1893,7 @@ export const processarPlanilhaFaturamentoDiario = async (
       const totalOutros = Math.round(linhasDiarias.reduce((acc, l) => acc + l.valorOutros, 0) * 100) / 100;
       const setDias = new Set(linhasDiarias.map((l) => l.dia));
       const setUnidades = new Set(linhasDiarias.map((l) => l.unidadeIdentificada));
+      const qtdReconhecidas = linhasDiarias.filter((l) => l.unidadeReconhecida).length;
 
       return {
         linhas: linhasDiarias,
@@ -1826,6 +1907,8 @@ export const processarPlanilhaFaturamentoDiario = async (
         qtdUnidades: setUnidades.size,
         diasIdentificados: Array.from(new Set(linhasDiarias.map((l) => l.data))).sort(),
         tipoLayoutDetectado: 'colunas_com_data',
+        qtdReconhecidas,
+        qtdNaoReconhecidas: linhasDiarias.length - qtdReconhecidas,
       };
     }
   }
@@ -1839,6 +1922,7 @@ export const processarPlanilhaFaturamentoDiario = async (
     dia: diaPadrao,
     unidadeOriginal: l.unidadeOriginal,
     unidadeIdentificada: l.unidadeIdentificada,
+    unidadeNome: l.unidadeIdentificada,
     unidadeReconhecida: l.unidadeReconhecida,
     valorTotal: l.valorTotal,
     valorDinheiro: l.valorDinheiro,
@@ -1863,6 +1947,8 @@ export const processarPlanilhaFaturamentoDiario = async (
     dataDetectada: dataHojeIso,
     diasIdentificados: [dataHojeIso],
     tipoLayoutDetectado: 'tabela_simples_dia',
+    qtdReconhecidas: resSimples.qtdReconhecidas,
+    qtdNaoReconhecidas: resSimples.qtdNaoReconhecidas,
   };
 };
 

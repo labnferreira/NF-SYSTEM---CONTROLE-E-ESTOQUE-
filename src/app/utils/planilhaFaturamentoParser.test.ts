@@ -118,5 +118,50 @@ describe('planilhaFaturamentoParser - Faturamento Diário', () => {
     expect(itensSerraNegra[0].divisaoId).toBe('div-1');
     expect(itensSerraNegra[1].divisaoId).toBe('div-2');
   });
+
+  it('identifica corretamente o nome da unidade no faturamento diário independente do nome do arquivo excel (ex: SJ Espinharas.xls contendo São José do Egito)', async () => {
+    // Conteúdo gerado pelo ERP com cabeçalho "Unidade: São José do Egito" e nome de arquivo genérico
+    const dados = [
+      ['RELATÓRIO MOVIMENTO DIÁRIO DETALHADO'],
+      ['Período de 16/09/2026 a 16/09/2026'],
+      ['Unidade: São José do Egito'],
+      ['Data', 'Cadastro', 'Paciente', 'Convênio', 'Pago', 'Total', 'Forma Pagamento', 'Unidade'],
+      ['16/09/2026', '5001', 'MARIA TESTE', 'PARTICULAR', 92.00, 42.37, 'DINHEIRO', 'São José do Egito'],
+    ];
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(dados);
+    XLSX.utils.book_append_sheet(wb, ws, 'Movimento');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xls' });
+
+    // Passamos unidades cadastradas incluindo "São José do Egito"
+    const unidadesCadastradas = ['Matriz', 'São José do Egito', 'Patos', 'Cacimba de Areia'];
+
+    const res = await processarPlanilhaFaturamentoDiario(new Uint8Array(buf), unidadesCadastradas, {
+      anoPadrao: 2026,
+      mesPadrao: 9,
+    });
+
+    expect(res.tipoLayoutDetectado).toBe('relatorio_movimento_diario');
+    expect(res.periodoDetectado).toBe('16/09/2026 a 16/09/2026');
+    expect(res.totalGeral).toBe(92.00);
+    expect(res.totalDinheiro).toBe(92.00);
+    expect(res.qtdReconhecidas).toBe(1);
+
+    expect(res.linhas.length).toBe(1);
+    expect(res.linhas[0].unidadeIdentificada).toBe('São José do Egito');
+    expect(res.linhas[0].unidadeNome).toBe('São José do Egito');
+    expect(res.linhas[0].unidadeReconhecida).toBe(true);
+    expect(res.linhas[0].data).toBe('2026-09-16');
+    expect(res.linhas[0].dia).toBe(16);
+
+    const itens = converterLinhasParaItensFaturamentoDiario(res.linhas, 2026, 9, 'SJ Espinharas.xls');
+    expect(itens.length).toBe(1);
+    expect(itens[0].unidadeNome).toBe('São José do Egito');
+    expect(itens[0].data).toBe('2026-09-16');
+    expect(itens[0].valorTotal).toBe(92.00);
+    expect(itens[0].valorDinheiro).toBe(92.00);
+    expect(itens[0].nomeArquivoOrigem).toBe('SJ Espinharas.xls');
+  });
 });
 

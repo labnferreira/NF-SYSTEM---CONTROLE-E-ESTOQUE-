@@ -1670,6 +1670,10 @@ export default function FinanceiroFaturamentoUnidades() {
     try {
       const todosItensProcessados: LinhaPlanilhaDiariaProcessada[] = [];
       const nomesArquivos: string[] = [];
+      let periodoDetectado: string | undefined;
+      let totalBrutoNominal = 0;
+      let totalAPagar = 0;
+      let tipoLayoutDetectado: 'relatorio_movimento_diario' | 'colunas_com_data' | 'grade_dias' | 'tabela_simples_dia' = 'tabela_simples_dia';
 
       for (const file of files) {
         nomesArquivos.push(file.name);
@@ -1677,8 +1681,24 @@ export default function FinanceiroFaturamentoUnidades() {
           anoPadrao: anoSelecionado,
           mesPadrao: mesSelecionado,
           dataReferenciaPadrao: dataReferenciaDiaria,
-          unidadePadrao: unidadeFoco !== 'todas' ? unidadeFoco : (termoBusca || 'Matriz'),
+          unidadePadrao: unidadeFoco !== 'todas' ? unidadeFoco : undefined,
         });
+
+        if (res.tipoLayoutDetectado === 'relatorio_movimento_diario') {
+          tipoLayoutDetectado = 'relatorio_movimento_diario';
+        } else if (tipoLayoutDetectado === 'tabela_simples_dia') {
+          tipoLayoutDetectado = res.tipoLayoutDetectado;
+        }
+
+        if (res.periodoDetectado && !periodoDetectado) {
+          periodoDetectado = res.periodoDetectado;
+        }
+        if (res.totalBrutoNominal) {
+          totalBrutoNominal += res.totalBrutoNominal;
+        }
+        if (res.totalAPagar) {
+          totalAPagar += res.totalAPagar;
+        }
 
         if (res.linhas.length > 0) {
           todosItensProcessados.push(...res.linhas);
@@ -1692,17 +1712,20 @@ export default function FinanceiroFaturamentoUnidades() {
         return;
       }
 
-      const totalGeral = todosItensProcessados.reduce((acc, l) => acc + l.valorTotal, 0);
-      const totalDinheiro = todosItensProcessados.reduce((acc, l) => acc + (l.valorDinheiro || 0), 0);
-      const totalPix = todosItensProcessados.reduce((acc, l) => acc + (l.valorPix || 0), 0);
-      const totalDebito = todosItensProcessados.reduce((acc, l) => acc + (l.valorDebito || 0), 0);
-      const totalCredito = todosItensProcessados.reduce((acc, l) => acc + (l.valorCredito || 0), 0);
-      const totalOutros = todosItensProcessados.reduce((acc, l) => acc + (l.valorOutros || 0), 0);
+      const totalGeral = Math.round(todosItensProcessados.reduce((acc, l) => acc + l.valorTotal, 0) * 100) / 100;
+      const totalDinheiro = Math.round(todosItensProcessados.reduce((acc, l) => acc + (l.valorDinheiro || 0), 0) * 100) / 100;
+      const totalPix = Math.round(todosItensProcessados.reduce((acc, l) => acc + (l.valorPix || 0), 0) * 100) / 100;
+      const totalDebito = Math.round(todosItensProcessados.reduce((acc, l) => acc + (l.valorDebito || 0), 0) * 100) / 100;
+      const totalCredito = Math.round(todosItensProcessados.reduce((acc, l) => acc + (l.valorCredito || 0), 0) * 100) / 100;
+      const totalOutros = Math.round(todosItensProcessados.reduce((acc, l) => acc + (l.valorOutros || 0), 0) * 100) / 100;
       const diasEncontrados = Array.from(new Set(todosItensProcessados.map((l) => l.data))).sort();
 
       if (diasEncontrados.length === 1) {
         setDataReferenciaDiaria(diasEncontrados[0]);
       }
+
+      const reconhecidasTotal = todosItensProcessados.filter((l) => l.unidadeReconhecida).length;
+      const naoReconhecidasTotal = todosItensProcessados.length - reconhecidasTotal;
 
       setNomeArquivoDiarioCarregado(nomesArquivos.join(', '));
       setResultadoPreviaDiaria({
@@ -1713,7 +1736,16 @@ export default function FinanceiroFaturamentoUnidades() {
         totalDebito,
         totalCredito,
         totalOutros,
+        qtdDiasDetectados: diasEncontrados.length,
+        qtdUnidades: new Set(todosItensProcessados.map((l) => l.unidadeIdentificada)).size,
+        dataDetectada: diasEncontrados[0],
         diasIdentificados: diasEncontrados,
+        tipoLayoutDetectado,
+        periodoDetectado,
+        totalBrutoNominal: totalBrutoNominal > 0 ? totalBrutoNominal : totalGeral,
+        totalAPagar,
+        qtdReconhecidas: reconhecidasTotal,
+        qtdNaoReconhecidas: naoReconhecidasTotal,
       });
     } catch (err: any) {
       console.error('Erro ao processar arquivo(s) de faturamento diário:', err);
@@ -4129,7 +4161,7 @@ export default function FinanceiroFaturamentoUnidades() {
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
                     <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{nomeArquivoDiarioCarregado ? 'Substituir / Adicionar Arquivos' : 'Selecionar Arquivo Diário'}</span>
+                      <span>{nomeArquivoDiarioCarregado ? 'Adicionar / Trocar Arquivos' : 'Selecionar Arquivo Diário'}</span>
                       <input
                         type="file"
                         multiple
@@ -4142,6 +4174,15 @@ export default function FinanceiroFaturamentoUnidades() {
                         }}
                       />
                     </label>
+
+                    <button
+                      type="button"
+                      onClick={() => baixarPlanilhaModeloFaturamento(nomesUnidades, mesesNomes[mesSelecionado - 1], anoSelecionado)}
+                      className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 text-gray-500" />
+                      <span>Baixar Modelo Pré-Preenchido</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -4163,77 +4204,142 @@ export default function FinanceiroFaturamentoUnidades() {
                 </div>
               )}
 
+              {/* Avisos de unidades não reconhecidas exatamente */}
+              {resultadoPreviaDiaria && resultadoPreviaDiaria.qtdNaoReconhecidas !== undefined && resultadoPreviaDiaria.qtdNaoReconhecidas > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                    <Info className="w-4 h-4 text-amber-600" />
+                    <span>Observações da importação:</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    {resultadoPreviaDiaria.qtdNaoReconhecidas} unidade(s) tiveram correspondência aproximada. Confira a lista na prévia antes de confirmar.
+                  </p>
+                </div>
+              )}
+
               {/* Pré-visualização dos Registros Diários */}
               {resultadoPreviaDiaria && resultadoPreviaDiaria.linhas.length > 0 && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-100">
-                      <span className="text-[11px] font-bold text-indigo-700 block">Total Geral Diário</span>
-                      <span className="text-base font-extrabold text-indigo-950">
-                        {formatMoney(resultadoPreviaDiaria.totalGeral)}
-                      </span>
+                  {/* Banner informativo de Layout Movimento Diário */}
+                  {(resultadoPreviaDiaria.tipoLayoutDetectado === 'relatorio_movimento_diario' || resultadoPreviaDiaria.periodoDetectado) && (
+                    <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                      <div className="flex flex-wrap items-center gap-2 font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-[#2952F3] text-white text-[10px] uppercase font-extrabold tracking-wider">
+                          Movimento Diário Detalhado
+                        </span>
+                        {resultadoPreviaDiaria.periodoDetectado && (
+                          <span className="text-gray-700 font-medium">
+                            Período: <strong className="text-gray-900">{resultadoPreviaDiaria.periodoDetectado}</strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {resultadoPreviaDiaria.totalBrutoNominal !== undefined && (
+                          <span className="text-gray-600 font-medium">
+                            Total Nominal: <strong className="text-gray-900 font-bold">{formatMoney(resultadoPreviaDiaria.totalBrutoNominal)}</strong>
+                          </span>
+                        )}
+                        {resultadoPreviaDiaria.totalAPagar !== undefined && resultadoPreviaDiaria.totalAPagar > 0 && (
+                          <span className="text-amber-800 font-medium bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                            A Pagar (Convênios): <strong className="font-bold">{formatMoney(resultadoPreviaDiaria.totalAPagar)}</strong>
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-100">
-                      <span className="text-[11px] font-bold text-emerald-700 block">Dias Identificados</span>
-                      <span className="text-base font-extrabold text-emerald-950">
-                        {resultadoPreviaDiaria.diasIdentificados.length} dia(s)
-                      </span>
+                  )}
+
+                  {/* Cards de Resumo da Importação */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Realizado</span>
+                      <strong className="text-sm font-extrabold text-[#1E3A8A]">{formatMoney(resultadoPreviaDiaria.totalGeral)}</strong>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-100">
-                      <span className="text-[11px] font-bold text-blue-700 block">Lançamentos</span>
-                      <span className="text-base font-extrabold text-blue-950">
-                        {resultadoPreviaDiaria.linhas.length} registro(s)
-                      </span>
+                    <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Dinheiro</span>
+                      <strong className="text-sm font-extrabold text-emerald-800">{formatMoney(resultadoPreviaDiaria.totalDinheiro)}</strong>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-purple-50 border border-purple-100">
-                      <span className="text-[11px] font-bold text-purple-700 block">Total Pix / Dinheiro</span>
-                      <span className="text-base font-extrabold text-purple-950">
-                        {formatMoney((resultadoPreviaDiaria.totalPix || 0) + (resultadoPreviaDiaria.totalDinheiro || 0))}
-                      </span>
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Pix</span>
+                      <strong className="text-sm font-extrabold text-blue-800">{formatMoney(resultadoPreviaDiaria.totalPix)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Débito</span>
+                      <strong className="text-sm font-extrabold text-indigo-800">{formatMoney(resultadoPreviaDiaria.totalDebito)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Crédito</span>
+                      <strong className="text-sm font-extrabold text-purple-800">{formatMoney(resultadoPreviaDiaria.totalCredito)}</strong>
                     </div>
                   </div>
 
-                  <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-xs">
-                    <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
-                      <h4 className="text-xs font-bold text-gray-800">
-                        Prévia dos Lançamentos ({resultadoPreviaDiaria.linhas.length})
-                      </h4>
-                      <span className="text-[11px] text-gray-500 font-semibold">
-                        Dias: {resultadoPreviaDiaria.diasIdentificados.map((d) => d.split('-')[2]).join(', ')}
+                  {/* Tabela de Prévia Linha a Linha */}
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+                    <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-gray-700">
+                      <span>
+                        Prévia das Unidades ({resultadoPreviaDiaria.qtdReconhecidas ?? resultadoPreviaDiaria.linhas.filter((l) => l.unidadeReconhecida).length} de {resultadoPreviaDiaria.linhas.length} reconhecidas)
+                      </span>
+                      <span className="text-[11px] text-gray-500 font-normal">
+                        Verifique os valores antes de confirmar a importação
                       </span>
                     </div>
-                    <div className="max-h-64 overflow-y-auto">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-gray-50/80 text-gray-500 font-bold border-b border-gray-100 sticky top-0">
+                    <div className="max-h-60 overflow-y-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-gray-50/60 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-100 sticky top-0">
                           <tr>
-                            <th className="px-3 py-2">Data/Dia</th>
-                            <th className="px-3 py-2">Unidade</th>
-                            <th className="px-3 py-2 text-right">Valor Total</th>
-                            <th className="px-3 py-2 text-right hidden sm:table-cell">Dinheiro</th>
-                            <th className="px-3 py-2 text-right hidden sm:table-cell">Pix</th>
-                            <th className="px-3 py-2 text-right hidden sm:table-cell">Cartões</th>
+                            <th className="py-2.5 px-3">Unidade Reconhecida</th>
+                            <th className="py-2.5 px-3">Data / Dia</th>
+                            <th className="py-2.5 px-3 text-right">Total (R$)</th>
+                            <th className="py-2.5 px-3 text-right">Dinheiro</th>
+                            <th className="py-2.5 px-3 text-right">Pix</th>
+                            <th className="py-2.5 px-3 text-right">Débito</th>
+                            <th className="py-2.5 px-3 text-right">Crédito</th>
+                            <th className="py-2.5 px-3 text-center">Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
-                          {resultadoPreviaDiaria.linhas.map((l, idx) => (
-                            <tr key={idx} className="hover:bg-gray-50/50">
-                              <td className="px-3 py-2 font-bold text-indigo-700 whitespace-nowrap">
+                          {resultadoPreviaDiaria.linhas.map((l, i) => (
+                            <tr key={i} className="hover:bg-gray-50/70">
+                              <td className="py-2.5 px-3 font-bold text-gray-900">
+                                {l.unidadeIdentificada || l.unidadeNome || l.unidadeOriginal}
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-indigo-700 whitespace-nowrap">
                                 Dia {l.data.split('-')[2]} ({l.data.split('-').reverse().join('/')})
                               </td>
-                              <td className="px-3 py-2 font-extrabold text-gray-900">
-                                {l.unidadeNome}
-                              </td>
-                              <td className="px-3 py-2 text-right font-extrabold text-emerald-700 whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right font-extrabold text-blue-900 whitespace-nowrap">
                                 {formatMoney(l.valorTotal)}
                               </td>
-                              <td className="px-3 py-2 text-right text-gray-600 hidden sm:table-cell whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right text-emerald-800 font-semibold whitespace-nowrap">
                                 {formatMoney(l.valorDinheiro || 0)}
                               </td>
-                              <td className="px-3 py-2 text-right text-gray-600 hidden sm:table-cell whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right text-blue-800 font-semibold whitespace-nowrap">
                                 {formatMoney(l.valorPix || 0)}
                               </td>
-                              <td className="px-3 py-2 text-right text-gray-600 hidden sm:table-cell whitespace-nowrap">
-                                {formatMoney((l.valorDebito || 0) + (l.valorCredito || 0))}
+                              <td className="py-2.5 px-3 text-right text-indigo-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorDebito || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-purple-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorCredito || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    l.unidadeReconhecida
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {l.unidadeReconhecida ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      OK
+                                    </>
+                                  ) : (
+                                    <>
+                                      <AlertCircle className="w-3 h-3 text-amber-600" />
+                                      Ajustado
+                                    </>
+                                  )}
+                                </span>
                               </td>
                             </tr>
                           ))}
