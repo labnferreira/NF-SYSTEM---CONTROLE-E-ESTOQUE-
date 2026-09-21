@@ -3,8 +3,10 @@ import { Link } from 'react-router';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileText,
   Layers,
   Loader2,
@@ -13,6 +15,7 @@ import {
   Trash2,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
@@ -39,6 +42,23 @@ export interface FileQueueItem {
   regraAplicada?: string | null;
   regraPendenteCriacao?: FinanceiroRegraImportacaoPayload | null;
   error?: string;
+}
+
+export interface ModalSucessoDespesa {
+  descricao: string;
+  valor: number | null;
+  data_transacao?: string | null;
+  competencia?: string | null;
+  unidade?: string | null;
+  custo?: string | null;
+  tipo?: string | null;
+  forma_pagamento?: string | null;
+  regraAplicada?: string | null;
+  temProximo: boolean;
+  proximoNome?: string | null;
+  totalRestantes?: number;
+  totalSalvos?: number;
+  mensagem: string;
 }
 
 const initialForm: FinanceiroDespesaPayload = {
@@ -244,6 +264,7 @@ export default function FinanceiroEntrada() {
   const [criandoRegra, setCriandoRegra] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
+  const [modalSucesso, setModalSucesso] = useState<ModalSucessoDespesa | null>(null);
 
   // Fila de arquivos para seleção e processamento sequencial
   const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
@@ -523,6 +544,8 @@ export default function FinanceiroEntrada() {
 
       await financeiroCriarDespesa(payload);
 
+      const regraMsg = regraAplicada || (regraPendenteCriacao ? `Regra criada: ${regraPendenteCriacao.palavra_chave}` : null);
+
       if (currentQueueId) {
         const updatedQueue = fileQueue.map((it) =>
           it.id === currentQueueId ? { ...it, status: 'saved' as const } : it,
@@ -535,6 +558,9 @@ export default function FinanceiroEntrada() {
         const nextItem =
           updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
           updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
+
+        const restantes = updatedQueue.filter((it) => it.status !== 'saved' && it.status !== 'skipped').length;
+        const totalSalvos = updatedQueue.filter((it) => it.status === 'saved').length;
 
         if (nextItem) {
           setCurrentQueueId(nextItem.id);
@@ -549,6 +575,22 @@ export default function FinanceiroEntrada() {
             setRegraPendenteCriacao(null);
           }
           setSuccess(`Despesa de "${currentFileName}" salva com sucesso! Próximo arquivo carregado.`);
+          setModalSucesso({
+            descricao: String(payload.descricao || currentFileName),
+            valor: payload.valor,
+            data_transacao: payload.data_transacao,
+            competencia: payload.competencia,
+            unidade: payload.unidade,
+            custo: payload.custo,
+            tipo: payload.tipo,
+            forma_pagamento: payload.forma_pagamento,
+            regraAplicada: regraMsg,
+            temProximo: true,
+            proximoNome: nextItem.file.name,
+            totalRestantes: restantes,
+            totalSalvos,
+            mensagem: `Despesa de "${currentFileName}" lançada com sucesso!`,
+          });
         } else {
           setCurrentQueueId(null);
           setForm(initialForm);
@@ -557,6 +599,22 @@ export default function FinanceiroEntrada() {
           setRegraPendenteCriacao(null);
           const totalSaved = updatedQueue.filter((it) => it.status === 'saved').length;
           setSuccess(`Sucesso! Todas as ${totalSaved} despesas da fila foram lançadas.`);
+          setModalSucesso({
+            descricao: String(payload.descricao || currentFileName),
+            valor: payload.valor,
+            data_transacao: payload.data_transacao,
+            competencia: payload.competencia,
+            unidade: payload.unidade,
+            custo: payload.custo,
+            tipo: payload.tipo,
+            forma_pagamento: payload.forma_pagamento,
+            regraAplicada: regraMsg,
+            temProximo: false,
+            proximoNome: null,
+            totalRestantes: 0,
+            totalSalvos: totalSaved,
+            mensagem: `Sucesso! Todas as ${totalSaved} despesas da fila foram lançadas.`,
+          });
         }
       } else {
         setForm(initialForm);
@@ -564,6 +622,19 @@ export default function FinanceiroEntrada() {
         setRegraAplicada(null);
         setRegraPendenteCriacao(null);
         setSuccess('Despesa lançada com sucesso.');
+        setModalSucesso({
+          descricao: String(payload.descricao || 'Despesa avulsa'),
+          valor: payload.valor,
+          data_transacao: payload.data_transacao,
+          competencia: payload.competencia,
+          unidade: payload.unidade,
+          custo: payload.custo,
+          tipo: payload.tipo,
+          forma_pagamento: payload.forma_pagamento,
+          regraAplicada: regraMsg,
+          temProximo: false,
+          mensagem: 'Despesa lançada com sucesso no sistema!',
+        });
       }
     } catch (e) {
       setError(formatarErro(e));
@@ -1012,6 +1083,157 @@ export default function FinanceiroEntrada() {
           </button>
         </div>
       </div>
+
+      {/* MODAL DE CONFIRMAÇÃO DE SUCESSO */}
+      {modalSucesso && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-sucesso-titulo"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalSucesso(null);
+          }}
+        >
+          <div className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-zinc-100 overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Barra superior decorativa */}
+            <div className="h-2 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
+
+            {/* Cabeçalho do modal */}
+            <div className="p-6 pb-4 flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 shadow-xs ring-4 ring-emerald-50">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 id="modal-sucesso-titulo" className="text-lg font-bold text-zinc-900 leading-tight">
+                    Despesa Lançada com Sucesso!
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    {modalSucesso.mensagem}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalSucesso(null)}
+                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+                title="Fechar confirmação"
+                aria-label="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Conteúdo com os dados da despesa cadastrada */}
+            <div className="px-6 py-2 overflow-y-auto space-y-3.5 flex-1 text-sm">
+              <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-emerald-100/80 pb-2.5">
+                  <span className="text-xs font-semibold text-emerald-900 uppercase tracking-wider">
+                    Descrição da Despesa
+                  </span>
+                  <span className="text-base font-bold text-emerald-800">
+                    {modalSucesso.valor !== null && Number.isFinite(modalSucesso.valor)
+                      ? `R$ ${currencyFormatter.format(modalSucesso.valor)}`
+                      : 'R$ 0,00'}
+                  </span>
+                </div>
+
+                <div className="font-semibold text-zinc-900 text-sm break-all">
+                  {modalSucesso.descricao}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs text-zinc-600">
+                  {modalSucesso.data_transacao && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Data da Transação</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.data_transacao}</span>
+                    </div>
+                  )}
+                  {modalSucesso.competencia && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Competência</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.competencia}</span>
+                    </div>
+                  )}
+                  {modalSucesso.unidade && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Unidade</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.unidade}</span>
+                    </div>
+                  )}
+                  {modalSucesso.forma_pagamento && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Forma de Pagamento</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.forma_pagamento}</span>
+                    </div>
+                  )}
+                  {modalSucesso.custo && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Categoria / Custo</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.custo}</span>
+                    </div>
+                  )}
+                  {modalSucesso.tipo && (
+                    <div>
+                      <span className="text-zinc-400 block font-medium">Tipo</span>
+                      <span className="font-semibold text-zinc-800">{modalSucesso.tipo}</span>
+                    </div>
+                  )}
+                </div>
+
+                {modalSucesso.regraAplicada && (
+                  <div className="text-[11px] text-blue-700 bg-blue-50/80 rounded-lg p-2 border border-blue-100 flex items-center gap-1.5 font-medium">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>{modalSucesso.regraAplicada}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Informação sobre o próximo arquivo da fila */}
+              {modalSucesso.temProximo && modalSucesso.proximoNome && (
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5 flex items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-2xs">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div className="text-xs">
+                    <div className="font-bold text-indigo-950">Próximo arquivo pronto para conferência</div>
+                    <div className="text-indigo-700 font-medium truncate max-w-[280px]">
+                      {modalSucesso.proximoNome}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Rodapé com botões de ação */}
+            <div className="p-4 px-6 bg-zinc-50 border-t border-zinc-100 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+              <Link
+                to="/app/financeiro/listagem"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold transition cursor-pointer order-2 sm:order-1 shadow-2xs"
+              >
+                <span>Ver Dados Detalhados</span>
+                <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => setModalSucesso(null)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer order-1 sm:order-2"
+              >
+                <span>
+                  {modalSucesso.temProximo ? 'Continuar e ir para o próximo' : 'OK, Entendido'}
+                </span>
+                {modalSucesso.temProximo ? (
+                  <ArrowRight className="w-4 h-4" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -155,5 +155,54 @@ describe('FinanceiroEntrada', () => {
       expect(screen.getAllByText(/comprovante_02\.pdf/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByRole('button', { name: /(Salvar despesa|Criar regra)/i })).toBeInTheDocument();
     });
+
+    // O modal de confirmação deve ser exibido com os dados do arquivo salvo
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Despesa Lançada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
+
+    // Fecha o modal pelo botão "Continuar e ir para o próximo"
+    const fecharBtn = screen.getByRole('button', { name: /Continuar e ir para o próximo/i });
+    fireEvent.click(fecharBtn);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('exibe modal de confirmação de sucesso com detalhes ao salvar despesa avulsa', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    // Preenche descrição e valor
+    const descInput = screen.getByLabelText(/^Descrição$/i);
+    fireEvent.change(descInput, { target: { value: 'Compra de Suprimentos TI' } });
+
+    const valorInput = screen.getByLabelText(/^Valor$/i);
+    fireEvent.change(valorInput, { target: { value: '450,00' } });
+
+    const salvarBtn = screen.getByRole('button', { name: /^Salvar despesa$/i });
+    fireEvent.click(salvarBtn);
+
+    // O modal deve ser exibido
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Despesa Lançada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByText('Compra de Suprimentos TI')).toBeInTheDocument();
+    expect(screen.getByText('R$ 450,00')).toBeInTheDocument();
+
+    // Link para Dados Detalhados
+    const linkDetalhes = screen.getByRole('link', { name: /Ver Dados Detalhados/i });
+    expect(linkDetalhes).toHaveAttribute('href', '/app/financeiro/listagem');
+
+    // Botão de fechar modal
+    const okBtn = screen.getByRole('button', { name: /OK, Entendido/i });
+    fireEvent.click(okBtn);
+
+    // Modal deve ter sido fechado
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
