@@ -42,9 +42,10 @@ export interface FileQueueItem {
   regraAplicada?: string | null;
   regraPendenteCriacao?: FinanceiroRegraImportacaoPayload | null;
   error?: string;
+  savedPayload?: FinanceiroDespesaPayload;
 }
 
-export interface ModalSucessoDespesa {
+export interface ConferenciaDespesaItem {
   descricao: string;
   valor: number | null;
   data_transacao?: string | null;
@@ -53,12 +54,15 @@ export interface ModalSucessoDespesa {
   custo?: string | null;
   tipo?: string | null;
   forma_pagamento?: string | null;
-  regraAplicada?: string | null;
-  temProximo: boolean;
-  proximoNome?: string | null;
-  totalRestantes?: number;
-  totalSalvos?: number;
+}
+
+export interface ModalSucessoDespesa {
+  titulo: string;
   mensagem: string;
+  totalDespesas: number;
+  valorTotal: number;
+  itensConferencia: ConferenciaDespesaItem[];
+  regraAplicada?: string | null;
 }
 
 const initialForm: FinanceiroDespesaPayload = {
@@ -548,7 +552,7 @@ export default function FinanceiroEntrada() {
 
       if (currentQueueId) {
         const updatedQueue = fileQueue.map((it) =>
-          it.id === currentQueueId ? { ...it, status: 'saved' as const } : it,
+          it.id === currentQueueId ? { ...it, status: 'saved' as const, savedPayload: payload } : it,
         );
         setFileQueue(updatedQueue);
 
@@ -559,10 +563,12 @@ export default function FinanceiroEntrada() {
           updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
           updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
 
-        const restantes = updatedQueue.filter((it) => it.status !== 'saved' && it.status !== 'skipped').length;
         const totalSalvos = updatedQueue.filter((it) => it.status === 'saved').length;
+        const totalFila = updatedQueue.length;
 
         if (nextItem) {
+          // Quando tiver mais de uma despesa na fila, a conferência é feita na última despesa!
+          // Não interrompe com modal; avança diretamente para o próximo arquivo.
           setCurrentQueueId(nextItem.id);
           const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
           if (nextItem.formState) {
@@ -574,55 +580,66 @@ export default function FinanceiroEntrada() {
             setRegraAplicada(null);
             setRegraPendenteCriacao(null);
           }
-          setSuccess(`Despesa de "${currentFileName}" salva com sucesso! Próximo arquivo carregado.`);
-          setModalSucesso({
-            descricao: String(payload.descricao || currentFileName),
-            valor: payload.valor,
-            data_transacao: payload.data_transacao,
-            competencia: payload.competencia,
-            unidade: payload.unidade,
-            custo: payload.custo,
-            tipo: payload.tipo,
-            forma_pagamento: payload.forma_pagamento,
-            regraAplicada: regraMsg,
-            temProximo: true,
-            proximoNome: nextItem.file.name,
-            totalRestantes: restantes,
-            totalSalvos,
-            mensagem: `Despesa de "${currentFileName}" lançada com sucesso!`,
-          });
+          setSuccess(`Despesa de "${currentFileName}" salva com sucesso! Próximo arquivo carregado (${totalSalvos}/${totalFila}).`);
+          setModalSucesso(null);
         } else {
+          // Chegou na ÚLTIMA despesa da fila: agora sim abre o modal para CONFERÊNCIA!
+          const itensSalvos: ConferenciaDespesaItem[] = updatedQueue
+            .filter((it) => it.status === 'saved' && it.savedPayload)
+            .map((it) => ({
+              descricao: String(it.savedPayload?.descricao || it.file.name.replace(/\.[^.]+$/, '').trim()),
+              valor: it.savedPayload?.valor ?? null,
+              data_transacao: it.savedPayload?.data_transacao,
+              competencia: it.savedPayload?.competencia,
+              unidade: it.savedPayload?.unidade,
+              custo: it.savedPayload?.custo,
+              tipo: it.savedPayload?.tipo,
+              forma_pagamento: it.savedPayload?.forma_pagamento,
+            }));
+
+          if (itensSalvos.length === 0) {
+            itensSalvos.push({
+              descricao: String(payload.descricao || currentFileName),
+              valor: payload.valor,
+              data_transacao: payload.data_transacao,
+              competencia: payload.competencia,
+              unidade: payload.unidade,
+              custo: payload.custo,
+              tipo: payload.tipo,
+              forma_pagamento: payload.forma_pagamento,
+            });
+          }
+
+          const valorTotal = itensSalvos.reduce((acc, it) => acc + (Number(it.valor) || 0), 0);
+
+          // E quando der a conferência, LIMPA A FILA:
+          setFileQueue([]);
           setCurrentQueueId(null);
           setForm(initialForm);
           setTextoLivre('');
           setRegraAplicada(null);
           setRegraPendenteCriacao(null);
-          const totalSaved = updatedQueue.filter((it) => it.status === 'saved').length;
-          setSuccess(`Sucesso! Todas as ${totalSaved} despesas da fila foram lançadas.`);
+
+          setSuccess(`Sucesso! Todas as ${totalSalvos} despesas da fila foram lançadas.`);
           setModalSucesso({
-            descricao: String(payload.descricao || currentFileName),
-            valor: payload.valor,
-            data_transacao: payload.data_transacao,
-            competencia: payload.competencia,
-            unidade: payload.unidade,
-            custo: payload.custo,
-            tipo: payload.tipo,
-            forma_pagamento: payload.forma_pagamento,
+            titulo: totalSalvos > 1 ? 'Conferência de Despesas Lançadas' : 'Despesa Lançada com Sucesso!',
+            mensagem: totalSalvos > 1
+              ? `Conferência final: todas as ${totalSalvos} despesas do lote foram lançadas com sucesso!`
+              : 'Despesa lançada com sucesso no sistema!',
+            totalDespesas: totalSalvos,
+            valorTotal,
+            itensConferencia: itensSalvos,
             regraAplicada: regraMsg,
-            temProximo: false,
-            proximoNome: null,
-            totalRestantes: 0,
-            totalSalvos: totalSaved,
-            mensagem: `Sucesso! Todas as ${totalSaved} despesas da fila foram lançadas.`,
           });
         }
       } else {
+        // Despesa única / avulsa (sem fila)
         setForm(initialForm);
         setTextoLivre('');
         setRegraAplicada(null);
         setRegraPendenteCriacao(null);
         setSuccess('Despesa lançada com sucesso.');
-        setModalSucesso({
+        const itemUnico: ConferenciaDespesaItem = {
           descricao: String(payload.descricao || 'Despesa avulsa'),
           valor: payload.valor,
           data_transacao: payload.data_transacao,
@@ -631,9 +648,14 @@ export default function FinanceiroEntrada() {
           custo: payload.custo,
           tipo: payload.tipo,
           forma_pagamento: payload.forma_pagamento,
-          regraAplicada: regraMsg,
-          temProximo: false,
+        };
+        setModalSucesso({
+          titulo: 'Despesa Lançada com Sucesso!',
           mensagem: 'Despesa lançada com sucesso no sistema!',
+          totalDespesas: 1,
+          valorTotal: Number(payload.valor) || 0,
+          itensConferencia: [itemUnico],
+          regraAplicada: regraMsg,
         });
       }
     } catch (e) {
@@ -1084,7 +1106,7 @@ export default function FinanceiroEntrada() {
         </div>
       </div>
 
-      {/* MODAL DE CONFIRMAÇÃO DE SUCESSO */}
+      {/* MODAL DE CONFIRMAÇÃO E CONFERÊNCIA DE SUCESSO */}
       {modalSucesso && (
         <div
           role="dialog"
@@ -1095,7 +1117,7 @@ export default function FinanceiroEntrada() {
             if (e.target === e.currentTarget) setModalSucesso(null);
           }}
         >
-          <div className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-zinc-100 overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-zinc-100 overflow-hidden flex flex-col max-h-[90vh]">
             {/* Barra superior decorativa */}
             <div className="h-2 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
 
@@ -1107,7 +1129,7 @@ export default function FinanceiroEntrada() {
                 </div>
                 <div>
                   <h3 id="modal-sucesso-titulo" className="text-lg font-bold text-zinc-900 leading-tight">
-                    Despesa Lançada com Sucesso!
+                    {modalSucesso.titulo}
                   </h3>
                   <p className="text-xs text-zinc-500 mt-1">
                     {modalSucesso.mensagem}
@@ -1125,83 +1147,132 @@ export default function FinanceiroEntrada() {
               </button>
             </div>
 
-            {/* Conteúdo com os dados da despesa cadastrada */}
+            {/* Conteúdo com a conferência das despesas */}
             <div className="px-6 py-2 overflow-y-auto space-y-3.5 flex-1 text-sm">
-              <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 border-b border-emerald-100/80 pb-2.5">
-                  <span className="text-xs font-semibold text-emerald-900 uppercase tracking-wider">
-                    Descrição da Despesa
-                  </span>
-                  <span className="text-base font-bold text-emerald-800">
-                    {modalSucesso.valor !== null && Number.isFinite(modalSucesso.valor)
-                      ? `R$ ${currencyFormatter.format(modalSucesso.valor)}`
-                      : 'R$ 0,00'}
-                  </span>
-                </div>
-
-                <div className="font-semibold text-zinc-900 text-sm break-all">
-                  {modalSucesso.descricao}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs text-zinc-600">
-                  {modalSucesso.data_transacao && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Data da Transação</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.data_transacao}</span>
-                    </div>
-                  )}
-                  {modalSucesso.competencia && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Competência</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.competencia}</span>
-                    </div>
-                  )}
-                  {modalSucesso.unidade && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Unidade</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.unidade}</span>
-                    </div>
-                  )}
-                  {modalSucesso.forma_pagamento && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Forma de Pagamento</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.forma_pagamento}</span>
-                    </div>
-                  )}
-                  {modalSucesso.custo && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Categoria / Custo</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.custo}</span>
-                    </div>
-                  )}
-                  {modalSucesso.tipo && (
-                    <div>
-                      <span className="text-zinc-400 block font-medium">Tipo</span>
-                      <span className="font-semibold text-zinc-800">{modalSucesso.tipo}</span>
-                    </div>
-                  )}
-                </div>
-
-                {modalSucesso.regraAplicada && (
-                  <div className="text-[11px] text-blue-700 bg-blue-50/80 rounded-lg p-2 border border-blue-100 flex items-center gap-1.5 font-medium">
-                    <FileText className="w-3.5 h-3.5 shrink-0" />
-                    <span>{modalSucesso.regraAplicada}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Informação sobre o próximo arquivo da fila */}
-              {modalSucesso.temProximo && modalSucesso.proximoNome && (
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5 flex items-center gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-2xs">
-                    <Layers className="w-4 h-4" />
-                  </div>
+              {/* Barra de resumo quando houver mais de uma despesa no lote */}
+              {modalSucesso.itensConferencia.length > 1 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 flex items-center justify-between gap-3">
                   <div className="text-xs">
-                    <div className="font-bold text-indigo-950">Próximo arquivo pronto para conferência</div>
-                    <div className="text-indigo-700 font-medium truncate max-w-[280px]">
-                      {modalSucesso.proximoNome}
-                    </div>
+                    <span className="text-emerald-900 font-bold block">
+                      Lote de {modalSucesso.totalDespesas} despesas finalizado
+                    </span>
+                    <span className="text-emerald-700 text-[11px]">
+                      Todas as despesas foram gravadas e conferidas com sucesso.
+                    </span>
                   </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] uppercase font-bold text-emerald-800/80 block">
+                      Valor Total
+                    </span>
+                    <span className="text-base font-extrabold text-emerald-900">
+                      {`R$ ${currencyFormatter.format(modalSucesso.valorTotal)}`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Se houver múltiplas despesas, lista de conferência das despesas do lote */}
+              {modalSucesso.itensConferencia.length > 1 ? (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-zinc-500 uppercase tracking-wider px-1">
+                    Lista de Conferência ({modalSucesso.itensConferencia.length} despesas)
+                  </div>
+                  <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                    {modalSucesso.itensConferencia.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="font-semibold text-zinc-900 truncate">
+                            <span className="text-zinc-400 font-normal mr-1.5">#{idx + 1}</span>
+                            {item.descricao}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                            {item.data_transacao && (
+                              <span>Data: <strong className="text-zinc-700">{item.data_transacao}</strong></span>
+                            )}
+                            {item.forma_pagamento && (
+                              <span>• Pagto: <strong className="text-zinc-700">{item.forma_pagamento}</strong></span>
+                            )}
+                            {item.unidade && (
+                              <span>• Unidade: <strong className="text-zinc-700">{item.unidade}</strong></span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-sm font-bold text-emerald-800 shrink-0 self-end sm:self-center">
+                          {item.valor !== null && Number.isFinite(item.valor)
+                            ? `R$ ${currencyFormatter.format(item.valor)}`
+                            : 'R$ 0,00'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                /* Card detalhado de despesa única */
+                <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-emerald-100/80 pb-2.5">
+                    <span className="text-xs font-semibold text-emerald-900 uppercase tracking-wider">
+                      Descrição da Despesa
+                    </span>
+                    <span className="text-base font-bold text-emerald-800">
+                      {modalSucesso.itensConferencia[0]?.valor !== null &&
+                      Number.isFinite(modalSucesso.itensConferencia[0]?.valor)
+                        ? `R$ ${currencyFormatter.format(modalSucesso.itensConferencia[0]?.valor)}`
+                        : 'R$ 0,00'}
+                    </span>
+                  </div>
+
+                  <div className="font-semibold text-zinc-900 text-sm break-all">
+                    {modalSucesso.itensConferencia[0]?.descricao}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs text-zinc-600">
+                    {modalSucesso.itensConferencia[0]?.data_transacao && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Data da Transação</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.data_transacao}</span>
+                      </div>
+                    )}
+                    {modalSucesso.itensConferencia[0]?.competencia && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Competência</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.competencia}</span>
+                      </div>
+                    )}
+                    {modalSucesso.itensConferencia[0]?.unidade && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Unidade</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.unidade}</span>
+                      </div>
+                    )}
+                    {modalSucesso.itensConferencia[0]?.forma_pagamento && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Forma de Pagamento</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.forma_pagamento}</span>
+                      </div>
+                    )}
+                    {modalSucesso.itensConferencia[0]?.custo && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Categoria / Custo</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.custo}</span>
+                      </div>
+                    )}
+                    {modalSucesso.itensConferencia[0]?.tipo && (
+                      <div>
+                        <span className="text-zinc-400 block font-medium">Tipo</span>
+                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.tipo}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {modalSucesso.regraAplicada && (
+                    <div className="text-[11px] text-blue-700 bg-blue-50/80 rounded-lg p-2 border border-blue-100 flex items-center gap-1.5 font-medium">
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>{modalSucesso.regraAplicada}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1221,14 +1292,8 @@ export default function FinanceiroEntrada() {
                 onClick={() => setModalSucesso(null)}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer order-1 sm:order-2"
               >
-                <span>
-                  {modalSucesso.temProximo ? 'Continuar e ir para o próximo' : 'OK, Entendido'}
-                </span>
-                {modalSucesso.temProximo ? (
-                  <ArrowRight className="w-4 h-4" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
-                )}
+                <span>OK, Entendido</span>
+                <CheckCircle2 className="w-4 h-4" />
               </button>
             </div>
           </div>

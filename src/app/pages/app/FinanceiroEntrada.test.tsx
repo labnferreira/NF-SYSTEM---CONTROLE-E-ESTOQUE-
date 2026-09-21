@@ -156,14 +156,41 @@ describe('FinanceiroEntrada', () => {
       expect(screen.getByRole('button', { name: /(Salvar despesa|Criar regra)/i })).toBeInTheDocument();
     });
 
-    // O modal de confirmação deve ser exibido com os dados do arquivo salvo
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Despesa Lançada com Sucesso!')).toBeInTheDocument();
-    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
+    // Como tem mais de uma despesa, a conferência NÃO é feita no 1º arquivo (sem modal intermediário)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Fecha o modal pelo botão "Continuar e ir para o próximo"
-    const fecharBtn = screen.getByRole('button', { name: /Continuar e ir para o próximo/i });
-    fireEvent.click(fecharBtn);
+    // A descrição do 2º arquivo deve ter sido carregada
+    const descInput2 = screen.getByLabelText(/Descrição/i) as HTMLInputElement;
+    expect(descInput2.value).toBe('comprovante_02');
+
+    // Botão de salvar o 2º arquivo (último da fila)
+    const salvarBtn2 = screen.getByRole('button', {
+      name: /(Salvar despesa|Criar regra e salvar despesa)/i,
+    });
+    fireEvent.click(salvarBtn2);
+
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(2);
+      expect(financeiroCriarDespesa).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          descricao: 'comprovante_02',
+        }),
+      );
+    });
+
+    // Na última despesa, a conferência é exibida no modal
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Conferência de Despesas Lançadas')).toBeInTheDocument();
+    expect(screen.getByText(/Lote de 2 despesas finalizado/i)).toBeInTheDocument();
+    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
+    expect(screen.getByText('comprovante_02')).toBeInTheDocument();
+
+    // E quando der a conferência, a fila é limpa!
+    expect(screen.queryByText(/Fila de Leitura Sequencial/i)).not.toBeInTheDocument();
+
+    // Fecha o modal pelo botão "OK, Entendido"
+    const okBtn = screen.getByRole('button', { name: /OK, Entendido/i });
+    fireEvent.click(okBtn);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
