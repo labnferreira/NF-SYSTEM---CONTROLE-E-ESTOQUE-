@@ -960,3 +960,32 @@ export const financeiroRegistrarCaixasExcluidosLote = async (itens: CaixaExcluid
   return true;
 };
 
+export const financeiroImportarDespesasEmLote = async (
+  despesas: FinanceiroDespesaPayload[],
+  onProgress?: (atual: number, total: number) => void
+): Promise<{ sucesso: number; erros: string[] }> => {
+  let sucesso = 0;
+  const erros: string[] = [];
+  const chunkSize = 10;
+  const total = despesas.length;
+
+  for (let i = 0; i < total; i += chunkSize) {
+    const chunk = despesas.slice(i, i + chunkSize);
+    await Promise.all(
+      chunk.map(async (despesa) => {
+        try {
+          await financeiroCriarDespesa(despesa);
+          sucesso++;
+        } catch (err: any) {
+          erros.push(err?.message || 'Falha ao registrar despesa.');
+        }
+      })
+    );
+    if (onProgress) {
+      onProgress(Math.min(i + chunkSize, total), total);
+    }
+  }
+
+  return { sucesso, erros };
+};
+

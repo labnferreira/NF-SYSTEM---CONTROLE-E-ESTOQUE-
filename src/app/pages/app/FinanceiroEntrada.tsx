@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   FinanceiroCatalogos,
@@ -354,16 +354,19 @@ export default function FinanceiroEntrada() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
-          <p className="text-sm text-gray-500 mt-1">Lançamento de despesas integrado ao Controle de Despesas</p>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/app/financeiro"
+            className="p-2.5 rounded-2xl border border-[#E5E8F0] bg-white text-gray-600 hover:text-gray-900 hover:bg-[#F5F7FB] transition shadow-xs cursor-pointer"
+            title="Voltar ao Painel Financeiro"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
+            <p className="text-sm text-gray-500 mt-1">Lançamento de despesas integrado ao Controle de Despesas</p>
+          </div>
         </div>
-        <Link
-          to="/app/financeiro/listagem"
-          className="px-4 py-2 rounded-lg bg-white border border-[#E5E8F0] text-sm font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
-        >
-          Ver listagem
-        </Link>
       </div>
 
       <FinanceiroTabsNav value="despesas" />

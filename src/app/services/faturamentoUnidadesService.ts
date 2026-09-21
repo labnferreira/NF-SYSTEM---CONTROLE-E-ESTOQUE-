@@ -156,8 +156,26 @@ export const removerFaturamentoUnidadesMes = async (ano: number, mes: number): P
     localStorage.removeItem(storageKey);
   }
 
+  const supabaseKey = obterSupabaseKey(ano, mes);
   try {
-    const supabaseKey = obterSupabaseKey(ano, mes);
+    await fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        key: supabaseKey,
+        value: { ano, mes, itens: [], importadoEm: new Date().toISOString() },
+      }),
+    });
+  } catch (err) {
+    console.warn('[FaturamentoUnidades] Erro ao sobrescrever vazio no Supabase:', err);
+  }
+
+  try {
     const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
     await fetch(url, {
       method: 'DELETE',
@@ -328,7 +346,10 @@ export const obterFaturamentoDiarioUnidadesMes = async (
 ): Promise<FaturamentoDiarioEnvelope | null> => {
   const storageKey = obterStorageKeyDiario(ano, mes);
   const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null;
-  const cacheLocal: FaturamentoDiarioEnvelope | null = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
+  let cacheLocal: FaturamentoDiarioEnvelope | null = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
+  if (cacheLocal && (!cacheLocal.itens || cacheLocal.itens.length === 0)) {
+    cacheLocal = null;
+  }
 
   try {
     const supabaseKey = obterSupabaseKeyDiario(ano, mes);
@@ -345,9 +366,14 @@ export const obterFaturamentoDiarioUnidadesMes = async (
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
         const remoto = data[0].value as FaturamentoDiarioEnvelope;
         if (typeof window !== 'undefined') {
-          localStorage.setItem(storageKey, JSON.stringify(remoto));
+          if (!remoto.itens || remoto.itens.length === 0) {
+            localStorage.removeItem(storageKey);
+            return null;
+          } else {
+            localStorage.setItem(storageKey, JSON.stringify(remoto));
+          }
         }
-        return remoto;
+        return (!remoto.itens || remoto.itens.length === 0) ? null : remoto;
       }
     }
   } catch (err) {
@@ -409,7 +435,11 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
 
   const storageKey = obterStorageKeyDiario(ano, mes);
   if (typeof window !== 'undefined') {
-    localStorage.setItem(storageKey, JSON.stringify(envelope));
+    if (envelope.itens.length === 0) {
+      localStorage.removeItem(storageKey);
+    } else {
+      localStorage.setItem(storageKey, JSON.stringify(envelope));
+    }
   }
 
   try {
@@ -444,7 +474,8 @@ export const removerFaturamentoDiarioDia = async (
   unidadeNome?: string
 ): Promise<FaturamentoDiarioEnvelope> => {
   const envelope = await obterFaturamentoDiarioUnidadesMes(ano, mes);
-  if (!envelope || !envelope.itens) {
+  if (!envelope || !envelope.itens || envelope.itens.length === 0) {
+    await limparFaturamentoDiarioMes(ano, mes);
     return { ano, mes, itens: [] };
   }
 
@@ -457,6 +488,11 @@ export const removerFaturamentoDiarioDia = async (
     }
     return true;
   });
+
+  if (itensFiltrados.length === 0) {
+    await limparFaturamentoDiarioMes(ano, mes);
+    return { ano, mes, itens: [] };
+  }
 
   return salvarFaturamentoDiarioUnidadesMes(
     ano,
@@ -476,8 +512,35 @@ export const limparFaturamentoDiarioMes = async (ano: number, mes: number): Prom
     localStorage.removeItem(storageKey);
   }
 
+  const supabaseKey = obterSupabaseKeyDiario(ano, mes);
+
+  // 1. Sobrescreve no Supabase com envelope vazio garantido (protegendo contra bloqueios de RLS no DELETE)
   try {
-    const supabaseKey = obterSupabaseKeyDiario(ano, mes);
+    const envelopeVazio: FaturamentoDiarioEnvelope = {
+      ano,
+      mes,
+      itens: [],
+      importadoEm: new Date().toISOString(),
+    };
+    await fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        key: supabaseKey,
+        value: envelopeVazio,
+      }),
+    });
+  } catch (err) {
+    console.warn('[FaturamentoUnidadesDiario] Erro ao sobrescrever envelope vazio no Supabase:', err);
+  }
+
+  // 2. Tenta também DELETE explícito
+  try {
     const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
     await fetch(url, {
       method: 'DELETE',

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router';
+import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   Dialog,
@@ -263,9 +264,18 @@ export default function FinanceiroConfiguracoes() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
-        <p className="mt-1 text-sm text-gray-500">Configure os catálogos e as regras de importação do módulo financeiro.</p>
+      <div className="flex items-center gap-3">
+        <Link
+          to="/app/financeiro"
+          className="p-2.5 rounded-2xl border border-[#E5E8F0] bg-white text-gray-600 hover:text-gray-900 hover:bg-[#F5F7FB] transition shadow-xs cursor-pointer"
+          title="Voltar ao Painel Financeiro"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </Link>
+        <div>
+          <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
+          <p className="mt-1 text-sm text-gray-500">Configure os catálogos e as regras de importação do módulo financeiro.</p>
+        </div>
       </div>
 
       <FinanceiroTabsNav value="configuracoes" />

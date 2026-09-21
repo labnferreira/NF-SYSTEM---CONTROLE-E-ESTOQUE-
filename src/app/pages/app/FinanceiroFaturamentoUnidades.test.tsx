@@ -632,32 +632,13 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
   }, 20000);
 
-  it('ao importar planilha diária da Matriz para o dia 16, salva e soma nos caixas diários (financeiroSalvarCaixaDiario) e alimenta o calendário de metas diárias', async () => {
+  it('ao importar planilha diária da Matriz para o dia 16, salva exclusivamente no faturamento diário sem chamar financeiroSalvarCaixaDiario e alimenta o calendário de metas diárias', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockImplementation(async () => [
       { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
     ]);
 
     const spySalvarCaixa = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockResolvedValue({} as any);
-
-    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
-      items: [
-        {
-          id: 'cx-existente-16',
-          unidadeNome: 'Matriz',
-          dataCaixa: '2026-09-16',
-          dataRecebimento: '2026-09-16',
-          valorDinheiro: 500,
-          valorPix: 500,
-          valorDebito: 0,
-          valorCredito: 0,
-          valorOutros: 0,
-          valorTotal: 1000,
-          status: 'conferido',
-          responsavel: 'Operador',
-        },
-      ],
-      excluidos: [],
-    });
+    const spySalvarDiario = vi.spyOn(faturamentoService, 'salvarFaturamentoDiarioUnidadesMes');
 
     vi.spyOn(planilhaParser, 'processarPlanilhaFaturamentoDiario').mockResolvedValue({
       linhas: [
@@ -705,7 +686,6 @@ describe('FinanceiroFaturamentoUnidades', () => {
     const btnModoDiario = screen.getByRole('button', { name: /^Metas Diárias$/i });
     fireEvent.click(btnModoDiario);
 
-    // O Dia 16 da Matriz já reflete inicialmente o caixa existente de 1.000
     await waitFor(() => {
       expect(screen.getByText(/Dia 16/i)).toBeInTheDocument();
     });
@@ -725,23 +705,80 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.change(inputArquivo, { target: { files: [fakeFile] } });
 
     // Aguarda prévia carregar com o botão de confirmar habilitado
-    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar e Somar aos Caixas e Metas/i });
+    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar e Gravar Faturamento Diário/i });
     await waitFor(() => {
       expect(btnConfirmar).not.toBeDisabled();
     });
     fireEvent.click(btnConfirmar);
 
-    // Deve ter somado o valor aos caixas diários: 1000 existente + 2500 importado = 3500
+    // Deve ter gravado exclusivamente no faturamento diário sem acoplar com caixas de receita
     await waitFor(() => {
-      expect(spySalvarCaixa).toHaveBeenCalledWith(
-        expect.objectContaining({
-          unidadeNome: 'Matriz',
-          dataCaixa: '2026-09-16',
-          valorTotal: 3500, // 1000 anterior + 2500 da planilha
-          valorDinheiro: 1500, // 500 + 1000
-          valorPix: 1500, // 500 + 1000
-        })
+      expect(spySalvarDiario).toHaveBeenCalledWith(
+        2026,
+        9,
+        expect.arrayContaining([
+          expect.objectContaining({
+            unidadeNome: 'Matriz',
+            data: '2026-09-16',
+            valorTotal: 2500,
+          }),
+        ]),
+        expect.any(String)
       );
+      // NUNCA deve gravar em financeiroSalvarCaixaDiario
+      expect(spySalvarCaixa).not.toHaveBeenCalled();
+    });
+  }, 20000);
+
+  it('ao clicar em Limpar Todos os Dias, chama limparFaturamentoDiarioMes e limpa os lançamentos imediatamente', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const spyLimpar = vi.spyOn(faturamentoService, 'limparFaturamentoDiarioMes').mockResolvedValue();
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue({
+      ano: 2026,
+      mes: 9,
+      itens: [
+        {
+          id: 'fatdia-16',
+          ano: 2026,
+          mes: 9,
+          dia: 16,
+          data: '2026-09-16',
+          unidadeNome: 'Matriz',
+          valorTotal: 2500,
+          valorDinheiro: 1000,
+          valorPix: 1500,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Seleciona Setembro de 2026
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[1], { target: { value: '2026' } });
+    fireEvent.change(selects[0], { target: { value: '9' } });
+
+    // Clica no botão para gerenciar os lançamentos diários do mês
+    const btnGerenciar = await screen.findByRole('button', { name: /^Ver$/i });
+    fireEvent.click(btnGerenciar);
+
+    // O modal abre mostrando o dia 16
+    expect(await screen.findByText(/Dia 16 \(16\/09\/2026\)/i)).toBeInTheDocument();
+
+    // Clica em "Limpar Todos os Dias"
+    const btnLimpar = screen.getByRole('button', { name: /Limpar Todos os Dias/i });
+    fireEvent.click(btnLimpar);
+
+    // Deve ter chamado a rotina de limpeza definitiva
+    await waitFor(() => {
+      expect(spyLimpar).toHaveBeenCalledWith(2026, 9);
     });
   }, 20000);
 

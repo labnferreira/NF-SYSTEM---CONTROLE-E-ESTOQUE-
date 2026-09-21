@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { Download, Filter, Loader2, Pencil, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Download, Filter, Loader2, Pencil, Search, Table, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
+import FinanceiroDespesasDashboardView from '../../components/FinanceiroDespesasDashboardView';
+import ModalExportarPlanilhaDespesas from '../../components/ModalExportarPlanilhaDespesas';
 import {
   FinanceiroCatalogos,
   FinanceiroDespesa,
@@ -104,8 +106,11 @@ export default function FinanceiroListagem() {
   const [filtros, setFiltros] = useState<FinanceiroFiltros>(filtrosIniciais);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
+  const [modalExportarAberto, setModalExportarAberto] = useState(false);
   const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string }) | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [modoVisao, setModoVisao] = useState<'tabela' | 'dashboard'>('tabela');
 
   const load = async () => {
     setLoading(true);
@@ -117,7 +122,15 @@ export default function FinanceiroListagem() {
         listarUnidades(),
       ]);
       setItems(Array.isArray(despesas) ? despesas : []);
-      setCatalogos(catalogosData);
+      setCatalogos(
+        catalogosData || {
+          custo: [],
+          fonte_financeira: [],
+          unidade: [],
+          tipo: [],
+          forma_pagamento: [],
+        },
+      );
       setUnidadesOptions(
         sortValues((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
       );
@@ -292,27 +305,73 @@ export default function FinanceiroListagem() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
-          <p className="text-sm text-gray-500 mt-1">Listagem de despesas do Controle de Despesas</p>
+        <div className="flex items-center gap-3">
+          <Link
+            to="/app/financeiro"
+            className="p-2.5 rounded-2xl border border-[#E5E8F0] bg-white text-gray-600 hover:text-gray-900 hover:bg-[#F5F7FB] transition shadow-xs cursor-pointer"
+            title="Voltar ao Painel Financeiro"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
+            <p className="text-sm text-gray-500 mt-1">Listagem de despesas do Controle de Despesas</p>
+          </div>
         </div>
-        <Link
-          to="/app/financeiro/despesas"
-          className="px-4 py-2 rounded-lg bg-white border border-[#E5E8F0] text-sm font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
-        >
-          Nova despesa
-        </Link>
       </div>
 
       <FinanceiroTabsNav value="listagem" />
 
-      {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
-
-      <div className="rounded-2xl border border-[#E5E8F0] bg-white p-6 space-y-5">
-        <div className="flex items-center gap-2 text-[#344054]">
-          <Filter className="h-4 w-4" />
-          <h2 className="text-base font-semibold">Filtros</h2>
+      {/* Alternador de Visualização: Tabela ou Dashboard */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex rounded-2xl bg-slate-100 p-1 border border-slate-200 shadow-inner">
+          <button
+            type="button"
+            onClick={() => setModoVisao('tabela')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
+              modoVisao === 'tabela'
+                ? 'bg-white text-blue-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Table className="w-4 h-4 text-slate-500" />
+            Tabela Detalhada
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoVisao('dashboard')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
+              modoVisao === 'dashboard'
+                ? 'bg-white text-blue-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 text-blue-600" />
+            Dashboard e Gráficos
+          </button>
         </div>
+      </div>
+
+      {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
+      {mensagemSucesso ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">
+          {mensagemSucesso}
+        </div>
+      ) : null}
+
+      {modoVisao === 'dashboard' ? (
+        <FinanceiroDespesasDashboardView
+          despesas={items}
+          unidadesOptions={unidadesOptions}
+          catalogos={catalogos}
+          onExportarPlanilha={() => setModalExportarAberto(true)}
+        />
+      ) : (
+        <div className="rounded-2xl border border-[#E5E8F0] bg-white p-6 space-y-5">
+          <div className="flex items-center gap-2 text-[#344054]">
+            <Filter className="h-4 w-4" />
+            <h2 className="text-base font-semibold">Filtros</h2>
+          </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div className="space-y-1.5">
@@ -356,7 +415,7 @@ export default function FinanceiroListagem() {
               className={selectBaseClassName}
             >
               <option value="">Selecione</option>
-              {catalogos.tipo.map((option) => (
+              {(catalogos?.tipo || []).map((option) => (
                 <option key={option} value={option}>
                   {option}
                 </option>
@@ -371,7 +430,7 @@ export default function FinanceiroListagem() {
               className={selectBaseClassName}
             >
               <option value="">Selecione</option>
-              {catalogos.custo.map((option) => (
+              {(catalogos?.custo || []).map((option) => (
                 <option key={option} value={option}>
                   {option}
                 </option>
@@ -386,7 +445,7 @@ export default function FinanceiroListagem() {
               className={selectBaseClassName}
             >
               <option value="">Selecione</option>
-              {catalogos.fonte_financeira.map((option) => (
+              {(catalogos?.fonte_financeira || []).map((option) => (
                 <option key={option} value={option}>
                   {option}
                 </option>
@@ -421,11 +480,10 @@ export default function FinanceiroListagem() {
             </button>
             <button
               type="button"
-              onClick={exportarPlanilha}
-              disabled={!itemsFiltrados.length}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D0D5DD] bg-white px-4 py-2.5 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => setModalExportarAberto(true)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#D0D5DD] bg-white px-4 py-2.5 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] cursor-pointer"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4 text-[#2952F3]" />
               Exportar Planilha
             </button>
             <button
@@ -503,6 +561,7 @@ export default function FinanceiroListagem() {
           </table>
         </div>
       </div>
+      )}
 
       {edicao ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
@@ -674,6 +733,18 @@ export default function FinanceiroListagem() {
           </div>
         </div>
       ) : null}
+
+      <ModalExportarPlanilhaDespesas
+        open={modalExportarAberto}
+        onOpenChange={setModalExportarAberto}
+        despesas={items}
+        unidadesDisponiveis={unidadesOptions}
+        tiposDisponiveis={catalogos?.tipo || []}
+        onSuccess={({ totalExportado }) => {
+          setMensagemSucesso(`Planilha gerada e exportada com sucesso (${totalExportado} registros incluídos)!`);
+          setTimeout(() => setMensagemSucesso(null), 5000);
+        }}
+      />
     </div>
   );
 }

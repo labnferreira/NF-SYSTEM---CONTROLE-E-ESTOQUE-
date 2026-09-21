@@ -39,10 +39,7 @@ import {
   CalendarDays,
 } from 'lucide-react';
 import {
-  financeiroListarCaixasDiarios,
-  financeiroSalvarCaixaDiario,
   financeiroExcluirCaixaDiario,
-  CaixaDiarioItem,
 } from '../../utils/financeiroApi';
 import {
   listarUnidades,
@@ -51,7 +48,6 @@ import {
   isUnidadeInativaNoCadastro,
   isUnidadeAtiva,
 } from '../../utils/unidadesApi';
-import { calcularTotalFaturadoCaixa } from './FinanceiroReceita';
 import {
   isMesSobNovoModelo,
   obterFaturamentoUnidadesMes,
@@ -156,7 +152,6 @@ export default function FinanceiroFaturamentoUnidades() {
   const [anoSelecionado, setAnoSelecionado] = useState<number>(agora.getFullYear());
   const [mesSelecionado, setMesSelecionado] = useState<number>(agora.getMonth() + 1);
   const [carregando, setCarregando] = useState<boolean>(true);
-  const [todosCaixas, setTodosCaixas] = useState<CaixaDiarioItem[]>([]);
   const [unidadesList, setUnidadesList] = useState<UnidadeResumo[]>([]);
   const [unidadeFoco, setUnidadeFoco] = useState<string | 'todas'>('todas');
   const [termoBusca, setTermoBusca] = useState<string>('');
@@ -313,9 +308,8 @@ export default function FinanceiroFaturamentoUnidades() {
       const anoAntNum = anoSelecionado - 1;
       const mesAnoAntNum = mesSelecionado;
 
-      // Carrega caixas, unidades e os envelopes mensais independentes dos 4 períodos + lançamentos diários
+      // Carrega unidades e os envelopes mensais independentes dos 4 períodos + lançamentos diários
       const [
-        resCaixas,
         resUnidades,
         rawEnvelopeAtual,
         rawEnvMesAnt1,
@@ -325,7 +319,6 @@ export default function FinanceiroFaturamentoUnidades() {
         cfgUnidades,
         rawEnvDiario,
       ] = await Promise.all([
-        financeiroListarCaixasDiarios(),
         listarUnidades().catch(() => []),
         obterFaturamentoUnidadesMes(anoSelecionado, mesSelecionado),
         obterFaturamentoUnidadesMes(p1.ano, p1.mes),
@@ -353,7 +346,6 @@ export default function FinanceiroFaturamentoUnidades() {
       const envAnoAnt = rawEnvAnoAnt || (modAnoAnt ? converterModeloParaEnvelope(modAnoAnt) : null);
 
       if (!isMountedRef.current) return;
-      setTodosCaixas(resCaixas?.items || []);
       setUnidadesList(resUnidades || []);
       setConfigUnidades(cfgUnidades || {});
       setFaturamentoMensalEnvelope(envelopeAtual);
@@ -379,6 +371,31 @@ export default function FinanceiroFaturamentoUnidades() {
     return () => {
       isMountedRef.current = false;
     };
+  }, []);
+
+  // Expurgar caixas diários órfãos gerados por importações anteriores de faturamento diário
+  useEffect(() => {
+    const expurgarCaixasLegadosImportacao = async () => {
+      try {
+        const raw =
+          localStorage.getItem('financeiro_caixas_diarios') ||
+          localStorage.getItem('caixas_diarios_financeiro_cache');
+        if (!raw) return;
+        const caixas = JSON.parse(raw);
+        if (!Array.isArray(caixas)) return;
+        const criadosPorImportacao = caixas.filter(
+          (c: any) =>
+            c.responsavel === 'Importação Diária' ||
+            (typeof c.id === 'string' &&
+              c.id.startsWith('cx-diario-') &&
+              c.observacoes?.includes('Importado via planilha diária:'))
+        );
+        for (const c of criadosPorImportacao) {
+          await financeiroExcluirCaixaDiario(c.id, c.unidadeNome, c.dataCaixa);
+        }
+      } catch {}
+    };
+    void expurgarCaixasLegadosImportacao();
   }, []);
 
   useEffect(() => {
@@ -420,8 +437,8 @@ export default function FinanceiroFaturamentoUnidades() {
     unidadesList.forEach((u) => {
       if (u.nome) registrarNome(u.nome);
     });
-    todosCaixas.forEach((c) => {
-      if (c.unidadeNome) registrarNome(c.unidadeNome);
+    faturamentoDiarioEnvelope?.itens?.forEach((it) => {
+      if (it.unidadeNome) registrarNome(it.unidadeNome);
     });
     faturamentoMensalEnvelope?.itens?.forEach((it) => {
       if (it.unidadeNome) registrarNome(it.unidadeNome);
@@ -444,7 +461,7 @@ export default function FinanceiroFaturamentoUnidades() {
     }
 
     return lista.sort((a, b) => a.localeCompare(b));
-  }, [unidadesList, todosCaixas, faturamentoMensalEnvelope, faturamentoMesAnt1Envelope, anoSelecionado, mesSelecionado]);
+  }, [unidadesList, faturamentoDiarioEnvelope, faturamentoMensalEnvelope, faturamentoMesAnt1Envelope, anoSelecionado, mesSelecionado]);
 
   // Caso uma unidade inativa estivesse em foco e agora foi ocultada, reseta o foco para 'todas'
   useEffect(() => {
@@ -582,31 +599,20 @@ export default function FinanceiroFaturamentoUnidades() {
     ): number => {
       const uCanonico = obterNomeCanonicoUnidade(unidade);
       const normU = normalizarTexto(uCanonico);
-      if (isNovo) {
-        if (divisaoId) {
-          const itemDiv = envProcessado.mapaPorDivisao.get(`${normU}__${divisaoId}`);
-          if (itemDiv) return itemDiv.valorTotal;
-        }
-        let itemNovo = envProcessado.mapaConsolidado.get(normU);
-        if (!itemNovo) {
-          for (const [k, v] of envProcessado.mapaConsolidado.entries()) {
-            if (k === normU || k.includes(normU) || normU.includes(k)) {
-              itemNovo = v;
-              break;
-            }
+      if (divisaoId) {
+        const itemDiv = envProcessado.mapaPorDivisao.get(`${normU}__${divisaoId}`);
+        if (itemDiv) return itemDiv.valorTotal;
+      }
+      let itemNovo = envProcessado.mapaConsolidado.get(normU);
+      if (!itemNovo) {
+        for (const [k, v] of envProcessado.mapaConsolidado.entries()) {
+          if (k === normU || k.includes(normU) || normU.includes(k)) {
+            itemNovo = v;
+            break;
           }
         }
-        return itemNovo ? itemNovo.valorTotal : 0;
-      } else {
-        const caixasMes = todosCaixas.filter((c) => {
-          const uCaixaCanonico = normalizarTexto(obterNomeCanonicoUnidade(c.unidadeNome || 'Matriz'));
-          return uCaixaCanonico === normU && c.dataCaixa?.startsWith(prefixoCaixa);
-        });
-        return caixasMes.reduce(
-          (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-          0
-        );
       }
+      return itemNovo ? itemNovo.valorTotal : 0;
     };
 
     // Processamento por unidade com suporte a divisões de metas
@@ -702,12 +708,6 @@ export default function FinanceiroFaturamentoUnidades() {
         };
         let temDetalhesFormas = false;
 
-        // Caixas do mês atual para esta unidade
-        const caixasMesAtual = todosCaixas.filter((c) => {
-          const uCaixaCanonico = normalizarTexto(obterNomeCanonicoUnidade(c.unidadeNome || 'Matriz'));
-          return uCaixaCanonico === normU && c.dataCaixa?.startsWith(prefixoMesAtual);
-        });
-
         // Item do envelope para esta divisão ou para a unidade
         let itemNovoAtual: FaturamentoUnidadeMesItem | undefined;
         if (isDivisao) {
@@ -737,69 +737,30 @@ export default function FinanceiroFaturamentoUnidades() {
         const totalOutrosDiario = itensDiariosUnidade.reduce((acc, it) => acc + (it.valorOutros || 0), 0);
 
         if (temFaturamento) {
-          if (isNovoModeloMesAtual) {
+          if (itemNovoAtual) {
             // Se a unidade possui lançamento no envelope mensal (importado da planilha ou ajustado manualmente):
             // O fechamento mensal da unidade é a base soberana do mês.
-            // Caixas avulsos do mês NÃO devem ser somados por cima de itemNovoAtual, evitando valores duplicados/absurdos!
-            if (itemNovoAtual) {
-              faturamentoAtual = itemNovoAtual.valorTotal;
-              formasPagamento = {
-                dinheiro: itemNovoAtual.valorDinheiro || 0,
-                pix: itemNovoAtual.valorPix || 0,
-                debito: itemNovoAtual.valorDebito || 0,
-                credito: itemNovoAtual.valorCredito || 0,
-                outros: itemNovoAtual.valorOutros || 0,
-              };
-              temDetalhesFormas = true;
-            } else {
-              // Se a unidade ainda NÃO possui fechamento mensal neste mês,
-              // calcula a partir dos lançamentos diários e caixas avulsos do mês
-              const datasCobertasDiario = new Set(itensDiariosUnidade.map((it) => it.data));
-              const caixasAvulsos = (idx === 0 || !isDivisao)
-                ? caixasMesAtual.filter((c) => !datasCobertasDiario.has(c.dataCaixa))
-                : [];
-              const totalCaixasAvulsos = caixasAvulsos.reduce(
-                (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-                0
-              );
-
-              faturamentoAtual = totalDiarioUnidade + totalCaixasAvulsos;
-              formasPagamento = {
-                dinheiro:
-                  totalDinheiroDiario +
-                  caixasAvulsos.reduce((acc, c) => acc + (Number(c.valorDinheiro) || 0), 0),
-                pix:
-                  totalPixDiario +
-                  caixasAvulsos.reduce((acc, c) => acc + (Number(c.valorPix) || 0), 0),
-                debito:
-                  totalDebitoDiario +
-                  caixasAvulsos.reduce((acc, c) => acc + (Number(c.valorDebito) || 0), 0),
-                credito:
-                  totalCreditoDiario +
-                  caixasAvulsos.reduce((acc, c) => acc + (Number(c.valorCredito) || 0), 0),
-                outros:
-                  totalOutrosDiario +
-                  caixasAvulsos.reduce((acc, c) => acc + (Number(c.valorOutros) || 0), 0),
-              };
-              temDetalhesFormas = totalDiarioUnidade > 0 || totalCaixasAvulsos > 0;
-            }
-          } else {
-            // Em meses sob modelo legado, divide caixas apenas se for a divisão 0 (Geral)
-            const baseCaixas = idx === 0
-              ? caixasMesAtual.reduce(
-                  (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-                  0
-                )
-              : 0;
-            faturamentoAtual = baseCaixas + totalDiarioUnidade;
+            faturamentoAtual = itemNovoAtual.valorTotal;
             formasPagamento = {
-              dinheiro: (idx === 0 ? caixasMesAtual.reduce((acc, c) => acc + (Number(c.valorDinheiro) || 0), 0) : 0) + totalDinheiroDiario,
-              pix: (idx === 0 ? caixasMesAtual.reduce((acc, c) => acc + (Number(c.valorPix) || 0), 0) : 0) + totalPixDiario,
-              debito: (idx === 0 ? caixasMesAtual.reduce((acc, c) => acc + (Number(c.valorDebito) || 0), 0) : 0) + totalDebitoDiario,
-              credito: (idx === 0 ? caixasMesAtual.reduce((acc, c) => acc + (Number(c.valorCredito) || 0), 0) : 0) + totalCreditoDiario,
-              outros: (idx === 0 ? caixasMesAtual.reduce((acc, c) => acc + (Number(c.valorOutros) || 0), 0) : 0) + totalOutrosDiario,
+              dinheiro: itemNovoAtual.valorDinheiro || 0,
+              pix: itemNovoAtual.valorPix || 0,
+              debito: itemNovoAtual.valorDebito || 0,
+              credito: itemNovoAtual.valorCredito || 0,
+              outros: itemNovoAtual.valorOutros || 0,
             };
-            temDetalhesFormas = faturamentoAtual > 0;
+            temDetalhesFormas = true;
+          } else {
+            // Se a unidade ainda NÃO possui fechamento mensal neste mês,
+            // calcula soberanamente a partir dos lançamentos diários importados para a unidade no mês (100% desvinculado dos caixas de receita)
+            faturamentoAtual = totalDiarioUnidade;
+            formasPagamento = {
+              dinheiro: totalDinheiroDiario,
+              pix: totalPixDiario,
+              debito: totalDebitoDiario,
+              credito: totalCreditoDiario,
+              outros: totalOutrosDiario,
+            };
+            temDetalhesFormas = totalDiarioUnidade > 0;
           }
         }
 
@@ -863,22 +824,16 @@ export default function FinanceiroFaturamentoUnidades() {
         const diasUteis = temMeta ? (config.diasUteisManual || diasUteisPadrao || 21) : 0;
         const metaDiariaMedia = temMeta && diasUteis > 0 ? metaCalculada / diasUteis : 0;
 
-        // Dias com faturamento registrado no mês (inclui dias com lançamentos diários importados)
+        // Dias com faturamento registrado no mês (com base exclusiva nos lançamentos diários importados)
         const datasDiariasPreenchidas = new Set(
           itensDiariosUnidade.filter((it) => (it.valorTotal || 0) > 0).map((it) => it.data)
         );
-        const datasCaixasPreenchidas = new Set(
-          caixasMesAtual.filter((c) => (Number(c.valorTotal) || 0) > 0).map((c) => c.dataCaixa)
-        );
-        const todasDatasComFaturamento = new Set([...datasDiariasPreenchidas, ...datasCaixasPreenchidas]);
 
-        const diasComFaturamento = isNovoModeloMesAtual
-          ? datasDiariasPreenchidas.size > 0
-            ? datasDiariasPreenchidas.size
-            : faturamentoAtual > 0
-            ? (diasUteis || diasUteisPadrao || 21)
-            : 0
-          : todasDatasComFaturamento.size;
+        const diasComFaturamento = datasDiariasPreenchidas.size > 0
+          ? datasDiariasPreenchidas.size
+          : faturamentoAtual > 0
+          ? (diasUteis || diasUteisPadrao || 21)
+          : 0;
 
         const diasRestantes = Math.max(0, diasUteis - diasComFaturamento);
 
@@ -893,34 +848,15 @@ export default function FinanceiroFaturamentoUnidades() {
           mediaDiariaNecessaria = Math.abs(valorFaltante) / diasRestantes;
         }
 
-        // Detalhamento diário do mês
-        const mapaDiario = new Map<string, CaixaDiarioItem[]>();
-        caixasMesAtual.forEach((c) => {
-          if (!mapaDiario.has(c.dataCaixa)) mapaDiario.set(c.dataCaixa, []);
-          mapaDiario.get(c.dataCaixa)!.push(c);
-        });
-
+        // Detalhamento diário do mês com base nos lançamentos diários de faturamento
         const mapaItensDiariosPorData = new Map<string, FaturamentoDiarioUnidadeItem>();
         itensDiariosUnidade.forEach((it) => {
           mapaItensDiariosPorData.set(it.data, it);
         });
 
         const evolucaoDias = diasMesAtual.map((dt) => {
-          const caixasDoDia = mapaDiario.get(dt) || [];
           const itemDiario = mapaItensDiariosPorData.get(dt);
-
-          const totalCaixasDoDia = caixasDoDia.reduce(
-            (acc, c) => acc + (calcularTotalFaturadoCaixa(c) || Number(c.valorTotal) || 0),
-            0
-          );
-
-          let faturadoDia = 0;
-          if (totalCaixasDoDia > 0) {
-            faturadoDia = totalCaixasDoDia;
-          } else if (itemDiario && itemDiario.valorTotal > 0) {
-            faturadoDia = itemDiario.valorTotal;
-          }
-
+          const faturadoDia = itemDiario && itemDiario.valorTotal > 0 ? itemDiario.valorTotal : 0;
           const diferencaMetaDiaria = faturadoDia > 0 ? faturadoDia - metaDiariaMedia : -metaDiariaMedia;
           const atingiuMetaDia = faturadoDia >= metaDiariaMedia && faturadoDia > 0;
 
@@ -930,8 +866,8 @@ export default function FinanceiroFaturamentoUnidades() {
             metaDiaria: metaDiariaMedia,
             diferenca: diferencaMetaDiaria,
             atingiuMetaDia,
-            qtdCaixas: caixasDoDia.length,
-            caixas: caixasDoDia,
+            qtdCaixas: faturadoDia > 0 ? 1 : 0,
+            caixas: [],
             itemDiario,
           };
         });
@@ -967,9 +903,9 @@ export default function FinanceiroFaturamentoUnidades() {
           metaDiariaMedia,
           mediaDiariaNecessaria,
           evolucaoDias,
-          totalCaixasRegistrados: caixasMesAtual.length > 0 ? caixasMesAtual.length : (faturamentoAtual > 0 ? 1 : 0),
+          totalCaixasRegistrados: datasDiariasPreenchidas.size > 0 ? datasDiariasPreenchidas.size : (faturamentoAtual > 0 ? 1 : 0),
           totalDiarioUnidade,
-          qtdDiasLancados: todasDatasComFaturamento.size > 0 ? todasDatasComFaturamento.size : datasDiariasPreenchidas.size,
+          qtdDiasLancados: datasDiariasPreenchidas.size,
           itensDiariosUnidade,
         };
       });
@@ -1033,7 +969,6 @@ export default function FinanceiroFaturamentoUnidades() {
       },
     };
   }, [
-    todosCaixas,
     nomesUnidades,
     anoSelecionado,
     mesSelecionado,
@@ -1766,7 +1701,7 @@ export default function FinanceiroFaturamentoUnidades() {
         nomeArquivoDiarioCarregado || 'movimento_diario.xlsx'
       );
 
-      // 1. Salva no envelope de faturamento diário
+      // Salva exclusivamente no envelope de faturamento diário das unidades (sem tocar em caixas de receita)
       await salvarFaturamentoDiarioUnidadesMes(
         anoSelecionado,
         mesSelecionado,
@@ -1774,64 +1709,11 @@ export default function FinanceiroFaturamentoUnidades() {
         nomeArquivoDiarioCarregado || 'movimento_diario.xlsx'
       );
 
-      // 2. Salva e SOMA diretamente nos Caixas Diários do sistema financeiro
-      const caixasAtuaisRes = await financeiroListarCaixasDiarios();
-      const listaCaixas = caixasAtuaisRes?.items || todosCaixas || [];
-
-      for (const item of novosItens) {
-        const uCanonico = obterNomeCanonicoUnidade(item.unidadeNome);
-        const normItem = normalizarTexto(uCanonico);
-
-        const caixaExistente = listaCaixas.find((c) => {
-          const uCaixaNorm = normalizarTexto(obterNomeCanonicoUnidade(c.unidadeNome || 'Matriz'));
-          return uCaixaNorm === normItem && c.dataCaixa === item.data;
-        });
-
-        if (caixaExistente) {
-          // Soma os valores importados aos caixas diários existentes
-          const caixaAtualizado: CaixaDiarioItem = {
-            ...caixaExistente,
-            valorDinheiro: Math.round(((caixaExistente.valorDinheiro || 0) + (item.valorDinheiro || 0)) * 100) / 100,
-            valorPix: Math.round(((caixaExistente.valorPix || 0) + (item.valorPix || 0)) * 100) / 100,
-            valorDebito: Math.round(((caixaExistente.valorDebito || 0) + (item.valorDebito || 0)) * 100) / 100,
-            valorCredito: Math.round(((caixaExistente.valorCredito || 0) + (item.valorCredito || 0)) * 100) / 100,
-            valorOutros: Math.round(((caixaExistente.valorOutros || 0) + (item.valorOutros || 0)) * 100) / 100,
-            valorTotal: Math.round(((caixaExistente.valorTotal || 0) + (item.valorTotal || 0)) * 100) / 100,
-            status: 'conferido',
-            observacoes: caixaExistente.observacoes
-              ? `${caixaExistente.observacoes} | Planilha Diária (${nomeArquivoDiarioCarregado || 'importação'})`
-              : `Importado via planilha diária: ${nomeArquivoDiarioCarregado || 'movimento_diario.xlsx'}`,
-            updated_at: new Date().toISOString(),
-          };
-          await financeiroSalvarCaixaDiario(caixaAtualizado);
-        } else {
-          // Cria novo registro de caixa diário conferido
-          const novoCaixa: CaixaDiarioItem = {
-            id: `cx-diario-${item.data}-${normItem}-${Date.now()}`,
-            unidadeNome: uCanonico,
-            dataCaixa: item.data,
-            dataRecebimento: item.data,
-            valorDinheiro: item.valorDinheiro || 0,
-            valorPix: item.valorPix || 0,
-            valorDebito: item.valorDebito || 0,
-            valorCredito: item.valorCredito || 0,
-            valorOutros: item.valorOutros || 0,
-            valorTotal: item.valorTotal,
-            status: 'conferido',
-            responsavel: 'Importação Diária',
-            observacoes: `Importado via planilha diária: ${nomeArquivoDiarioCarregado || 'movimento_diario.xlsx'}`,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-          await financeiroSalvarCaixaDiario(novoCaixa);
-        }
-      }
-
       setModalImportacaoDiariaAberta(false);
       setResultadoPreviaDiaria(null);
       setFeedbackMensagem({
         tipo: 'sucesso',
-        texto: `${novosItens.length} lançamento(s) diário(s) gravado(s) com sucesso, somados aos caixas diários e às metas!`,
+        texto: `${novosItens.length} lançamento(s) diário(s) gravado(s) com sucesso nas metas e faturamento das unidades!`,
       });
       await carregarDados();
     } catch (err: any) {
@@ -1851,6 +1733,7 @@ export default function FinanceiroFaturamentoUnidades() {
       return;
     }
     try {
+      setFaturamentoDiarioEnvelope({ ano: anoSelecionado, mes: mesSelecionado, itens: [] });
       await limparFaturamentoDiarioMes(anoSelecionado, mesSelecionado);
       setFeedbackMensagem({
         tipo: 'sucesso',
@@ -1868,6 +1751,19 @@ export default function FinanceiroFaturamentoUnidades() {
 
   const handleRemoverDiaFaturamentoDiario = async (dia: number, unidadeNome?: string) => {
     try {
+      setFaturamentoDiarioEnvelope((prev) => {
+        if (!prev) return null;
+        const filtrados = prev.itens.filter((it) => {
+          if (it.dia === dia) {
+            if (unidadeNome) {
+              return it.unidadeNome.trim().toLowerCase() !== unidadeNome.trim().toLowerCase();
+            }
+            return false;
+          }
+          return true;
+        });
+        return { ...prev, itens: filtrados };
+      });
       await removerFaturamentoDiarioDia(anoSelecionado, mesSelecionado, dia, unidadeNome);
       setFeedbackMensagem({
         tipo: 'sucesso',
@@ -4112,7 +4008,7 @@ export default function FinanceiroFaturamentoUnidades() {
                       )}
                     </div>
                     <p className="text-indigo-800 text-[11px] mt-0.5">
-                      Ao importar a planilha diária, os valores serão somados aos caixas diários do sistema financeiro e alimentarão a meta da unidade!
+                      Ao importar a planilha diária, os lançamentos serão registrados no faturamento diário das unidades e alimentarão as metas do mês!
                     </p>
                   </div>
                 </div>
@@ -4354,7 +4250,7 @@ export default function FinanceiroFaturamentoUnidades() {
             {/* Rodapé do Modal */}
             <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-gray-500">
-                Os valores da planilha somarão diretamente nos caixas diários do sistema e abaterão a meta da unidade no dia.
+                Os lançamentos da planilha serão gravados no faturamento diário das unidades e abaterão a meta da unidade no dia.
               </span>
               <div className="flex items-center gap-2.5">
                 <button
@@ -4381,12 +4277,12 @@ export default function FinanceiroFaturamentoUnidades() {
                   {salvandoImportacaoDiaria ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Gravando nos Caixas e Metas...</span>
+                      <span>Gravando Faturamento Diário...</span>
                     </>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Confirmar e Somar aos Caixas e Metas</span>
+                      <span>Confirmar e Gravar Faturamento Diário</span>
                     </>
                   )}
                 </button>
