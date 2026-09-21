@@ -1,25 +1,26 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FinanceiroEntrada from './FinanceiroEntrada';
+import {
+  financeiroIngestArquivo,
+  financeiroCriarDespesa,
+  financeiroListarCatalogos,
+  financeiroListarRegrasImportacao,
+} from '../../utils/financeiroApi';
+import { listarUnidades } from '../../utils/unidadesApi';
 
 vi.mock('../../utils/financeiroApi', () => ({
-  financeiroListarCatalogos: vi.fn().mockResolvedValue({
-    custo: [],
-    fonte_financeira: [],
-    unidade: [],
-    tipo: [],
-    forma_pagamento: [],
-  }),
-  financeiroListarRegrasImportacao: vi.fn().mockResolvedValue([]),
-  financeiroCriarDespesa: vi.fn().mockResolvedValue({}),
-  financeiroCriarRegraImportacao: vi.fn().mockResolvedValue({}),
-  financeiroIngestArquivo: vi.fn().mockResolvedValue({}),
-  financeiroIngestTexto: vi.fn().mockResolvedValue({}),
+  financeiroListarCatalogos: vi.fn(),
+  financeiroListarRegrasImportacao: vi.fn(),
+  financeiroCriarDespesa: vi.fn(),
+  financeiroCriarRegraImportacao: vi.fn(),
+  financeiroIngestArquivo: vi.fn(),
+  financeiroIngestTexto: vi.fn(),
 }));
 
 vi.mock('../../utils/unidadesApi', () => ({
-  listarUnidades: vi.fn().mockResolvedValue([]),
+  listarUnidades: vi.fn(),
 }));
 
 vi.mock('../../services/contasPagarSupabaseService', () => ({
@@ -29,6 +30,26 @@ vi.mock('../../services/contasPagarSupabaseService', () => ({
 describe('FinanceiroEntrada', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Operacional', 'Material'],
+      fonte_financeira: ['Matriz', 'Caixa'],
+      unidade: ['Matriz'],
+      tipo: ['Despesa Fixa', 'Despesa Variável'],
+      forma_pagamento: ['PIX', 'Boleto'],
+    });
+    vi.mocked(financeiroListarRegrasImportacao).mockResolvedValue([
+      {
+        id: '1',
+        palavra_chave: 'comprovante_01',
+        custo: 'Operacional',
+        fonte_financeira: 'Matriz',
+        unidade: 'Matriz',
+        tipo: 'Despesa Fixa',
+        forma_pagamento: 'PIX',
+      } as any,
+    ]);
+    vi.mocked(listarUnidades).mockResolvedValue([]);
+    vi.mocked(financeiroCriarDespesa).mockResolvedValue({} as any);
   });
 
   it('exibe botão de voltar com seta para /app/financeiro e não exibe o botão Início nas abas', async () => {
@@ -47,9 +68,92 @@ describe('FinanceiroEntrada', () => {
     expect(screen.queryByRole('link', { name: 'Início' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Ver listagem' })).not.toBeInTheDocument();
 
-    // Deve conter as abas Nova despesa, Listagem, Configurações
+    // Deve conter as abas Nova despesa, Dados Detalhados, Configurações
     expect(screen.getByRole('link', { name: 'Nova despesa' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Listagem' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dados Detalhados' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Configurações' })).toBeInTheDocument();
+  });
+
+  it('permite seleção múltipla de arquivos e processa sequencialmente em fila', async () => {
+    const file1 = new File(['conteudo 1'], 'comprovante_01.pdf', { type: 'application/pdf' });
+    const file2 = new File(['conteudo 2'], 'comprovante_02.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo)
+      .mockResolvedValueOnce({
+        descricao: 'Comprovante Luz',
+        valor: 150.5,
+      })
+      .mockResolvedValueOnce({
+        descricao: 'Comprovante Internet',
+        valor: 200,
+      });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    // Aguarda carregar dados iniciais da tela
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+      expect(financeiroListarRegrasImportacao).toHaveBeenCalled();
+    });
+
+    // O input de arquivo deve possuir o atributo multiple
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveAttribute('multiple');
+
+    // Simula a seleção de 2 arquivos de uma vez
+    fireEvent.change(input, {
+      target: { files: [file1, file2] },
+    });
+
+    // Deve exibir o cabeçalho da fila sequencial
+    expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
+
+    // Verifica se os arquivos foram listados na fila
+    expect(screen.getAllByText('comprovante_01.pdf').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('comprovante_02.pdf')).toBeInTheDocument();
+
+    // Deve chamar o primeiro arquivo e carregar os dados sugeridos na tela
+    await waitFor(() => {
+      expect(financeiroIngestArquivo).toHaveBeenCalledWith(file1);
+    });
+
+    // Deve chamar o segundo arquivo na sequência
+    await waitFor(() => {
+      expect(financeiroIngestArquivo).toHaveBeenCalledWith(file2);
+    });
+
+    // O formulário deve estar com os dados do primeiro arquivo ativo (descrição é sempre o nome do arquivo)
+    const descInput = screen.getByLabelText(/Descrição/i) as HTMLInputElement;
+    expect(descInput.value).toBe('comprovante_01');
+
+    // Botão de salvar deve indicar o próximo arquivo da fila
+    const salvarBtn = await screen.findByRole('button', {
+      name: /(Salvar despesa|Criar regra) e ir para o próximo \(1\/2\)/i,
+    });
+    expect(salvarBtn).toBeInTheDocument();
+
+    // Ao clicar em salvar o 1º arquivo
+    fireEvent.click(salvarBtn);
+
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
+      expect(financeiroCriarDespesa).toHaveBeenCalledWith(
+        expect.objectContaining({
+          descricao: 'comprovante_01',
+        }),
+      );
+    });
+
+    // Após salvar o 1º, a tela deve avançar automaticamente para o 2º arquivo da fila
+    await waitFor(() => {
+      expect(screen.getAllByText(/comprovante_02\.pdf/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole('button', { name: /(Salvar despesa|Criar regra)/i })).toBeInTheDocument();
+    });
   });
 });

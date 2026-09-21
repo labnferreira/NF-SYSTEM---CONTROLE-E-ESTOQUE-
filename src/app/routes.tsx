@@ -312,7 +312,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/despesas/dashboard',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <FinanceiroDespesasDashboard />
+            <Navigate to="/app/financeiro/listagem?tab=dashboard" replace />
           </RequireRole>
         ),
       },
@@ -320,7 +320,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/despesas/dashbord',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/despesas/dashboard" replace />
+            <Navigate to="/app/financeiro/listagem?tab=dashboard" replace />
           </RequireRole>
         ),
       },
@@ -328,7 +328,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/dashboard',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/despesas/dashboard" replace />
+            <Navigate to="/app/financeiro/listagem?tab=dashboard" replace />
           </RequireRole>
         ),
       },

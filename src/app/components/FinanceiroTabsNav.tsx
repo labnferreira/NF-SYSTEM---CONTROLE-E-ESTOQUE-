@@ -5,14 +5,13 @@ type FinanceiroTabsNavProps = {
 };
 
 const tabs = [
-  { value: 'dashboard', label: 'Dashboard', to: '/app/financeiro/despesas/dashboard' },
   { value: 'despesas', label: 'Nova despesa', to: '/app/financeiro/despesas' },
-  { value: 'listagem', label: 'Listagem', to: '/app/financeiro/listagem' },
+  { value: 'listagem', label: 'Dados Detalhados', to: '/app/financeiro/listagem' },
   { value: 'configuracoes', label: 'Configurações', to: '/app/financeiro/configuracoes' },
 ] as const;
 
 export default function FinanceiroTabsNav({ value }: FinanceiroTabsNavProps) {
-  const normalizedValue = value === 'entrada' ? 'despesas' : value;
+  const normalizedValue = value === 'entrada' ? 'despesas' : value === 'dashboard' ? 'listagem' : value;
 
   return (
     <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">

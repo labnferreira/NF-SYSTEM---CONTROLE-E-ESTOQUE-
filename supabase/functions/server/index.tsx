@@ -3051,13 +3051,20 @@ const normalizeFinanceiroDate = (value: unknown) => {
   const text = String(value || "").trim();
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
-  const br = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  const br = text.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
   if (br) {
     const [, d, m, y] = br;
-    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    const fullYear = y.length === 2 ? (parseInt(y, 10) > 60 ? `19${y}` : `20${y}`) : y;
+    return `${fullYear}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
   }
   const isoMonth = text.match(/^(\d{4})-(\d{2})$/);
   if (isoMonth) return `${isoMonth[1]}-${isoMonth[2]}-01`;
+  const brSemAno = text.match(/^(\d{1,2})[\/\-\.](\d{1,2})$/);
+  if (brSemAno) {
+    const [, d, m] = brSemAno;
+    const currentYear = new Date().getFullYear();
+    return `${currentYear}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
   return null;
 };
 
@@ -3092,9 +3099,9 @@ const normalizeFinanceiroFormaPagamento = (value: unknown) => {
   if (normalized.includes("pix")) return "PIX";
   if (normalized.includes("boleto")) return "Boleto";
   if (normalized.includes("dinheiro")) return "Dinheiro";
+  if (normalized.includes("transfer") || normalized.includes("ted") || normalized.includes("doc")) return "Transferencia";
   if (normalized.includes("debito")) return "Cartao de Debito";
   if (normalized.includes("credito")) return "Cartao de Credito";
-  if (normalized.includes("transfer")) return "Transferencia";
   return text;
 };
 
@@ -3104,9 +3111,37 @@ const financeNormalizeText = (value: unknown) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
+const extractFinanceiroSpecialFileName = (fileName?: string | null) => {
+  if (!fileName) return { data: null, valor: null, descricao: null };
+  const base = String(fileName).replace(/\.[^.]+$/, "").trim();
+  const match =
+    base.match(
+      /^(?:.*?[_\s-])?(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    ) ||
+    base.match(
+      /^(?:.*?[_\s-])?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    ) ||
+    base.match(
+      /^(?:.*?[_\s-])?(\d{1,2})\/(\d{1,2})()\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    );
+  if (match) {
+    const [, d, m, y, valStr, desc] = match;
+    const currentYear = new Date().getFullYear();
+    const fullYear = y ? (y.length === 2 ? (parseInt(y, 10) > 60 ? `19${y}` : `20${y}`) : y) : String(currentYear);
+    const data = `${fullYear}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    const valor = parseFinanceiroNumber(valStr);
+    return {
+      data,
+      valor,
+      descricao: base,
+    };
+  }
+  return { data: null, valor: null, descricao: base };
+};
+
 const extractFinanceiroLabeledDate = (text: string, labels: string[]) => {
   for (const label of labels) {
-    const regex = new RegExp(`${label}[^\\d]{0,20}(\\d{1,2}[\\/\\-]\\d{1,2}[\\/\\-]\\d{4}|\\d{4}-\\d{2}-\\d{2})`, "i");
+    const regex = new RegExp(`${label}[^\\d\\r\\n]{0,35}(?:\\r?\\n\\s*)?(\\d{1,2}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{2,4}|\\d{4}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{1,2})`, "i");
     const match = text.match(regex);
     if (match?.[1]) {
       const normalized = normalizeFinanceiroDate(match[1]);
@@ -3117,16 +3152,24 @@ const extractFinanceiroLabeledDate = (text: string, labels: string[]) => {
 };
 
 const extractFinanceiroValue = (text: string) => {
-  const labeled = text.match(/(?:valor|total|valor total|total a pagar|valor pago)[^\d]{0,20}(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:[.,]\d{2}))/i);
-  if (labeled?.[1]) return parseFinanceiroNumber(labeled[1]);
-  const matches = [...text.matchAll(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+(?:[.,]\d{2}))/gi)]
+  const labeled = text.match(
+    /(?:valor\s*(?:da|de|do)?\s*transfer[eê]ncia|valor\s*transferido|valor\s*(?:da|de|do)?\s*pix|valor\s*(?:total)?\s*debitado|valor\s*(?:da|de|do)?\s*pagamento|valor\s*pago|valor\s*total|total\s*(?:a\s*pagar)?|valor\s*l[ií]quido|valor\s*(?:da|de|do)?\s*documento|valor\s*(?:da|de|do)?\s*ted|valor)[^\d\r\n]{0,35}(?:\r?\n\s*)?(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2})/i,
+  );
+  if (labeled?.[1]) {
+    const val = parseFinanceiroNumber(labeled[1]);
+    if (val !== null && val > 0) return val;
+  }
+  const matches = [...text.matchAll(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+\.\d{2})/gi)]
     .map((item) => parseFinanceiroNumber(item[1]))
-    .filter((item): item is number => item != null);
+    .filter((item): item is number => item != null && item > 0);
   if (matches.length === 0) return null;
   return matches.sort((a, b) => b - a)[0] ?? null;
 };
 
 const extractFinanceiroDescriptionFallback = (text: string, fileName?: string | null) => {
+  if (fileName) {
+    return String(fileName).replace(/\.[^.]+$/, "").trim();
+  }
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -3149,12 +3192,31 @@ const extractFinanceiroDescriptionFallback = (text: string, fileName?: string | 
 };
 
 const inferFinanceiroFromTextHeuristic = (text: string, fileName?: string | null): FinanceiroIngestResult => {
+  const fromFile = extractFinanceiroSpecialFileName(fileName);
   const normalized = financeNormalizeText(text);
   const dataTransacao =
-    extractFinanceiroLabeledDate(text, ["data da transacao", "data transacao", "emissao", "data"]) ||
-    normalizeFinanceiroDate(text.match(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/)?.[0] || "");
+    extractFinanceiroLabeledDate(text, [
+      "data da transferencia",
+      "data transferencia",
+      "data do debito",
+      "data de debito",
+      "data do pagamento",
+      "data de pagamento",
+      "data da operacao",
+      "data operacao",
+      "data da transacao",
+      "data transacao",
+      "data do pix",
+      "data e hora",
+      "liquidado em",
+      "realizado em",
+      "emissao",
+      "data",
+    ]) ||
+    fromFile.data ||
+    normalizeFinanceiroDate(text.match(/\b\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\b/)?.[0] || "");
   const vencimento = extractFinanceiroLabeledDate(text, ["vencimento", "vence em", "data de vencimento"]);
-  const dataPagamento = extractFinanceiroLabeledDate(text, ["pagamento", "data pagamento", "pago em"]);
+  const dataPagamento = extractFinanceiroLabeledDate(text, ["pagamento", "data pagamento", "pago em"]) || dataTransacao;
   const formaPagamento = normalizeFinanceiroFormaPagamento(
     normalized.includes("pix")
       ? "PIX"
@@ -3162,6 +3224,8 @@ const inferFinanceiroFromTextHeuristic = (text: string, fileName?: string | null
       ? "Boleto"
       : normalized.includes("dinheiro")
       ? "Dinheiro"
+      : (normalized.includes("transfer") || normalized.includes("ted") || normalized.includes("doc"))
+      ? "Transferencia"
       : normalized.includes("credito")
       ? "Cartao de Credito"
       : normalized.includes("debito")
@@ -3169,28 +3233,31 @@ const inferFinanceiroFromTextHeuristic = (text: string, fileName?: string | null
       : "",
   );
 
+  const valor = extractFinanceiroValue(text) || fromFile.valor;
+
   return {
     data_transacao: dataTransacao,
-    valor: extractFinanceiroValue(text),
+    valor,
     competencia: normalizeFinanceiroCompetencia("", dataTransacao || vencimento || dataPagamento || null),
     vencimento,
     data_pagamento: dataPagamento,
     forma_pagamento: formaPagamento,
-    descricao: extractFinanceiroDescriptionFallback(text, fileName),
+    descricao: fileName ? String(fileName).replace(/\.[^.]+$/, "").trim() : (fromFile.descricao || extractFinanceiroDescriptionFallback(text, fileName)),
   };
 };
 
-const normalizeFinanceiroIngestResult = (input: any, fallback: FinanceiroIngestResult = {}): FinanceiroIngestResult => {
+const normalizeFinanceiroIngestResult = (input: any, fallback: FinanceiroIngestResult = {}, fileName?: string | null): FinanceiroIngestResult => {
   const dataTransacao = normalizeFinanceiroDate(input?.data_transacao || input?.dataTransacao || fallback.data_transacao);
   const vencimento = normalizeFinanceiroDate(input?.vencimento || fallback.vencimento);
   const dataPagamento = normalizeFinanceiroDate(input?.data_pagamento || input?.dataPagamento || fallback.data_pagamento);
+  const fileCleanDesc = fileName ? String(fileName).replace(/\.[^.]+$/, "").trim() : null;
   return {
     data_transacao: dataTransacao,
     custo: emptyToNull(input?.custo ?? fallback.custo),
     fonte_financeira: emptyToNull(input?.fonte_financeira ?? input?.fonteFinanceira ?? fallback.fonte_financeira),
     unidade: emptyToNull(input?.unidade ?? fallback.unidade),
     tipo: emptyToNull(input?.tipo ?? fallback.tipo),
-    descricao: emptyToNull(input?.descricao ?? fallback.descricao),
+    descricao: fileCleanDesc || emptyToNull(input?.descricao ?? fallback.descricao),
     valor: parseFinanceiroNumber(input?.valor ?? fallback.valor),
     competencia: normalizeFinanceiroCompetencia(
       input?.competencia ?? fallback.competencia,
@@ -3294,7 +3361,11 @@ const extractFinanceiroWithOpenAi = async (input: {
 
   const rawContent = String(payload?.choices?.[0]?.message?.content || "").trim();
   const parsed = extractJsonObject(rawContent);
-  return normalizeFinanceiroIngestResult(parsed, input.texto ? inferFinanceiroFromTextHeuristic(input.texto, input.fileName) : {});
+  return normalizeFinanceiroIngestResult(
+    parsed,
+    inferFinanceiroFromTextHeuristic(input.texto || "", input.fileName),
+    input.fileName,
+  );
 };
 
 const FINANCEIRO_TEMPLATE: FinanceiroCatalogos = {
@@ -3767,6 +3838,9 @@ app.post("/server/financeiro/ingest/text", async (c) => {
     if (!hasUsefulFinanceiroIngestData(result)) {
       return c.json({ error: "Não foi possível extrair dados utilizáveis do texto informado." }, 422);
     }
+    if (body?.nome_arquivo) {
+      result.descricao = String(body.nome_arquivo).replace(/\.[^.]+$/, "").trim();
+    }
     return c.json(result);
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
@@ -3825,6 +3899,7 @@ app.post("/server/financeiro/ingest/image", async (c) => {
     if (!hasUsefulFinanceiroIngestData(result)) {
       return c.json({ error: "Não foi possível extrair dados utilizáveis da imagem enviada." }, 422);
     }
+    result.descricao = file.name.replace(/\.[^.]+$/, "").trim();
     return c.json(result);
   } catch (err) {
     return c.json({ error: `${err}` }, 500);

@@ -1,5 +1,5 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
-import { extrairTextoBrutoDoPdf } from '../services/pdfImport/PdfTextExtractor';
+import { extrairTextoBrutoDoPdf, renderizarPaginaPdfParaImagem } from '../services/pdfImport/PdfTextExtractor';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
 
@@ -392,44 +392,331 @@ export const financeiroExcluirRegraImportacao = async (id: string) => {
   }
 };
 
-export const financeiroIngestTexto = (texto: string) => requestJson<IngestResponse>('POST', '/ingest/text', { texto });
+export const financeiroIngestTexto = (texto: string, nomeArquivo?: string) =>
+  requestJson<IngestResponse>('POST', '/ingest/text', {
+    texto,
+    ...(nomeArquivo ? { nome_arquivo: nomeArquivo } : {}),
+  });
 
-const extrairDataHeuristica = (texto: string): string | null => {
-  const match = texto.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})\b/);
-  if (!match) {
-    const isoMatch = texto.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-    return isoMatch ? isoMatch[0] : null;
-  }
-  const dia = match[1].padStart(2, '0');
-  const mes = match[2].padStart(2, '0');
-  const ano = match[3];
-  return `${ano}-${mes}-${dia}`;
+const MESES_MAP: Record<string, string> = {
+  jan: '01', janeiro: '01',
+  fev: '02', fevereiro: '02',
+  mar: '03', marco: '03', março: '03',
+  abr: '04', abril: '04',
+  mai: '05', maio: '05',
+  jun: '06', junho: '06',
+  jul: '07', julho: '07',
+  ago: '08', agosto: '08',
+  set: '09', setembro: '09',
+  out: '10', outubro: '10',
+  nov: '11', novembro: '11',
+  dez: '12', dezembro: '12',
 };
 
-const extrairValorHeuristico = (texto: string): number | null => {
-  const match =
-    texto.match(/(?:R\$\s*|VALOR\s*[:=]?\s*|TOTAL\s*[:=]?\s*)([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})/i) ||
-    texto.match(/\b([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})\b/) ||
-    texto.match(/(?:R\$\s*)([0-9]+(?:\.[0-9]{2}))/i);
-  if (!match) return null;
-  const limpo = match[1].replace(/\./g, '').replace(',', '.');
-  const num = parseFloat(limpo);
+const formatarAnoCompleto = (anoStr: string): string => {
+  if (anoStr.length === 4) return anoStr;
+  const num = parseInt(anoStr, 10);
+  return num > 60 ? `19${anoStr.padStart(2, '0')}` : `20${anoStr.padStart(2, '0')}`;
+};
+
+const validarEFormatarData = (diaStr: string, mesStr: string, anoStr: string): string | null => {
+  const dia = parseInt(diaStr, 10);
+  let mes = parseInt(mesStr, 10);
+  if (isNaN(mes)) {
+    const mesNorm = mesStr.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const mesMapeado = MESES_MAP[mesNorm] || MESES_MAP[mesNorm.slice(0, 3)];
+    if (mesMapeado) {
+      mes = parseInt(mesMapeado, 10);
+    }
+  }
+  const ano = parseInt(formatarAnoCompleto(anoStr), 10);
+
+  if (dia >= 1 && dia <= 31 && mes >= 1 && mes <= 12 && ano >= 2000 && ano <= 2099) {
+    return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+  }
+  return null;
+};
+
+export const extrairDadosDeNomeArquivoEspecial = (
+  fileName: string,
+): { data: string | null; valor: number | null; descricao?: string | null } => {
+  if (!fileName) return { data: null, valor: null, descricao: null };
+
+  const nomeSemExt = fileName.replace(/\.[^.]+$/, '').trim();
+
+  // Padrão especificado: xx.xx - x,x...png (data depois o valor da despesa)
+  // Aceita formatos como:
+  // - "21.09 - 150,00.png"
+  // - "21.09 - 1.500,00.png"
+  // - "15.08 - 45,50.jpg"
+  // - "21.09 - 150.png"
+  // - "21.09 - 15,5.png"
+  // - "21.09 - 7,50.png"
+  // - "21.09-150,00.png"
+  // - "21.09 - 150,00 - Padaria Real.png"
+  // - "21.09 - 150,00 Padaria Real.png"
+  // - "21.09 - 150,00 (1).png"
+  // - "21.09.2026 - 350,00.png"
+  // - "Foto 21.09 - 150,00.png"
+  const matchPadrao =
+    nomeSemExt.match(
+      /^(?:.*?[_\s-])?(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    ) ||
+    nomeSemExt.match(
+      /^(?:.*?[_\s-])?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    ) ||
+    nomeSemExt.match(
+      /^(?:.*?[_\s-])?(\d{1,2})\/(\d{1,2})()\s*[-–—]\s*(?:R\$\s*)?([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{1,2}|[0-9]+,[0-9]{1,2}|[0-9]+(?:\.[0-9]{2})?|\d+)(?:(?:\s*[-–—]\s*|\s+)([a-zA-ZÀ-ÿ].*?))?(?:\s*\([0-9a-zA-Z\s]+\))?$/i,
+    );
+
+  if (matchPadrao) {
+    const diaStr = matchPadrao[1];
+    const mesStr = matchPadrao[2];
+    const anoStr = matchPadrao[3] || String(new Date().getFullYear());
+    const valorStr = matchPadrao[4];
+    const descricaoExtra = matchPadrao[5]?.trim();
+
+    const dataFormatada = validarEFormatarData(diaStr, mesStr, anoStr);
+    const valorFormatado = limparValorNumerico(valorStr);
+
+    return {
+      data: dataFormatada,
+      valor: valorFormatado,
+      descricao: nomeSemExt,
+    };
+  }
+
+  return { data: null, valor: null, descricao: nomeSemExt };
+};
+
+const extrairDataHeuristica = (texto: string, fileName?: string): string | null => {
+  const t = texto.replace(/\u00A0|\u202F|\u200B/g, ' ');
+
+  // 1. Procurar data vinculada a rótulos de alta prioridade (transferência, débito, pagamento, operação)
+  const labelsPrioritarias = [
+    '(?:data\\s*(?:da|de|do)?\\s*transfer[eê]ncia)',
+    '(?:data\\s*(?:da|de|do)?\\s*transa[cç][aã]o)',
+    '(?:data\\s*(?:da|de|do)?\\s*d[eé]bito)',
+    '(?:data\\s*(?:da|de|do)?\\s*pagamento|pago\\s*em)',
+    '(?:data\\s*(?:da|de|do)?\\s*opera[cç][aã]o)',
+    '(?:data\\s*(?:da|de|do)?\\s*envio)',
+    '(?:data\\s*(?:da|de|do)?\\s*pix)',
+    '(?:data\\s*e\\s*hora|data\\s*\\/\\s*hora)',
+    '(?:liquidado\\s*em|realizado\\s*em|efetuado\\s*em|processado\\s*em)',
+    '(?:emiss[aã]o|data\\s*de\\s*emiss[aã]o)',
+    '(?:data)',
+  ];
+
+  for (const label of labelsPrioritarias) {
+    // Padrão numérico após o label: DD/MM/AAAA, DD-MM-AAAA ou DD.MM.AAAA
+    const regexNum = new RegExp(
+      `${label}[^\\d\\r\\n]{0,35}(?:\\r?\\n\\s*)?(\\d{1,2})[\\/\\-\\.](\\d{1,2})[\\/\\-\\.](\\d{2,4})`,
+      'i',
+    );
+    const matchNum = t.match(regexNum);
+    if (matchNum) {
+      const dataValida = validarEFormatarData(matchNum[1], matchNum[2], matchNum[3]);
+      if (dataValida) return dataValida;
+    }
+
+    // Padrão textual após o label: "21 de setembro de 2026" ou "21 set 2026"
+    const regexTxt = new RegExp(
+      `${label}[^\\d\\r\\n]{0,35}(?:\\r?\\n\\s*)?(\\d{1,2})\\s*(?:de|\\/|\\-)?\\s*([a-zA-ZçÇ]{3,10})\\s*(?:de|\\/|\\-)?\\s*(\\d{2,4})`,
+      'i',
+    );
+    const matchTxt = t.match(regexTxt);
+    if (matchTxt) {
+      const dataValida = validarEFormatarData(matchTxt[1], matchTxt[2], matchTxt[3]);
+      if (dataValida) return dataValida;
+    }
+
+    // Padrão ISO após o label: YYYY-MM-DD
+    const regexIso = new RegExp(
+      `${label}[^\\d\\r\\n]{0,35}(?:\\r?\\n\\s*)?(\\d{4})[\\/\\-\\.](\\d{1,2})[\\/\\-\\.](\\d{1,2})`,
+      'i',
+    );
+    const matchIso = t.match(regexIso);
+    if (matchIso) {
+      const dataValida = validarEFormatarData(matchIso[3], matchIso[2], matchIso[1]);
+      if (dataValida) return dataValida;
+    }
+  }
+
+  // 2. Se o nome do arquivo seguir o padrão especial (ex: 21.09 - 150,00.png), extrair a data prioritariamente
+  if (fileName) {
+    const doNome = extrairDadosDeNomeArquivoEspecial(fileName);
+    if (doNome.data) return doNome.data;
+  }
+
+  // 3. Procurar padrão por extenso em qualquer lugar do documento (ex: "21 de setembro de 2026", "21 set 2026", "21-SET-2026")
+  const matchExtenso = t.match(/\b(\d{1,2})\s*(?:de|\/|\-)\s*([a-zA-ZçÇ]{3,10})\s*(?:de|\/|\-)\s*(\d{2,4})\b/i)
+    || t.match(/\b(\d{1,2})\s+([a-zA-ZçÇ]{3,10})\s+(\d{4})\b/i);
+  if (matchExtenso) {
+    const dataValida = validarEFormatarData(matchExtenso[1], matchExtenso[2], matchExtenso[3]);
+    if (dataValida) return dataValida;
+  }
+
+  // 4. Procurar padrão numérico em qualquer lugar do documento: DD/MM/AAAA, DD-MM-AAAA ou DD.MM.AAAA
+  const matchesDatasNumericas = t.matchAll(/\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\b/g);
+  for (const match of matchesDatasNumericas) {
+    const dataValida = validarEFormatarData(match[1], match[2], match[3]);
+    if (dataValida) return dataValida;
+  }
+
+  // 5. Procurar formato ISO em qualquer lugar: AAAA-MM-DD
+  const matchIsoGeral = t.match(/\b(\d{4})[\/\-\.](\d{2})[\/\-\.](\d{2})\b/);
+  if (matchIsoGeral) {
+    const dataValida = validarEFormatarData(matchIsoGeral[3], matchIsoGeral[2], matchIsoGeral[1]);
+    if (dataValida) return dataValida;
+  }
+
+  // 6. Fallback: procurar outros padrões de data no nome do arquivo (ex: "comprovante_21-09-2026.pdf")
+  if (fileName) {
+    const matchArquivo = fileName.match(/(?:^|[^\d])(\d{1,2})[\/\-\._](\d{1,2})[\/\-\._](\d{2,4})(?:[^\d]|$)/);
+    if (matchArquivo) {
+      const dataValida = validarEFormatarData(matchArquivo[1], matchArquivo[2], matchArquivo[3]);
+      if (dataValida) return dataValida;
+    }
+    const matchArquivoIso = fileName.match(/(?:^|[^\d])(\d{4})[\/\-\._](\d{1,2})[\/\-\._](\d{1,2})(?:[^\d]|$)/);
+    if (matchArquivoIso) {
+      const dataValida = validarEFormatarData(matchArquivoIso[3], matchArquivoIso[2], matchArquivoIso[1]);
+      if (dataValida) return dataValida;
+    }
+  }
+
+  return null;
+};
+
+const limparValorNumerico = (valorBruto: string): number | null => {
+  if (!valorBruto) return null;
+  const textoLimpo = valorBruto.trim().replace(/^R\$\s*/i, '');
+  let normalizado: string;
+
+  if (textoLimpo.includes(',') && textoLimpo.includes('.')) {
+    normalizado = textoLimpo.replace(/\./g, '').replace(',', '.');
+  } else if (textoLimpo.includes(',')) {
+    normalizado = textoLimpo.replace(',', '.');
+  } else {
+    normalizado = textoLimpo;
+  }
+
+  const num = parseFloat(normalizado.replace(/[^\d.-]/g, ''));
   return Number.isFinite(num) ? num : null;
 };
 
+const extrairValorHeuristico = (texto: string, fileName?: string): number | null => {
+  const t = texto.replace(/\u00A0|\u202F|\u200B/g, ' ');
+
+  // 1. Procurar valor associado a rótulos de transferência e pagamento prioritários
+  const labelsPrioritarias = [
+    '(?:valor\\s*(?:da|de|do)?\\s*transfer[eê]ncia)',
+    '(?:valor\\s*transferido)',
+    '(?:valor\\s*(?:da|de|do)?\\s*pix)',
+    '(?:valor\\s*(?:total)?\\s*debitado)',
+    '(?:valor\\s*(?:da|de|do)?\\s*pagamento|valor\\s*pago)',
+    '(?:valor\\s*total\\s*(?:a\\s*pagar)?)',
+    '(?:total\\s*(?:da|de|do)?\\s*transfer[eê]ncia)',
+    '(?:total\\s*(?:da|de|do)?\\s*pix)',
+    '(?:total\\s*(?:a\\s*pagar|debitado|pago))',
+    '(?:valor\\s*l[ií]quido)',
+    '(?:valor\\s*(?:da|de|do)?\\s*documento)',
+    '(?:valor\\s*(?:da|de|do)?\\s*ted)',
+    '(?:valor\\s*(?:da|de|do)?\\s*doc)',
+    '(?:valor\\s*(?:da|de|do)?\\s*opera[cç][aã]o)',
+    '(?:valor\\s*(?:da|de|do)?\\s*transa[cç][aã]o)',
+    '(?:valor\\s*recebido|valor\\s*creditado)',
+    '(?:valor\\s*principal|valor\\s*cobrado)',
+    '(?:valor\\s*(?:\\(r\\$\\)|r\\$|[:=]))',
+    '(?:valor)',
+    '(?:total)',
+  ];
+
+  for (const label of labelsPrioritarias) {
+    // Permite que o valor esteja na mesma linha ou na linha seguinte (\r?\n)
+    const regex = new RegExp(
+      `${label}[^\\d\\r\\n]{0,35}(?:\\r?\\n\\s*)?(?:R\\$\\s*)?([0-9]{1,3}(?:\\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}|[0-9]+\\.[0-9]{2})`,
+      'i',
+    );
+    const match = t.match(regex);
+    if (match?.[1]) {
+      const valor = limparValorNumerico(match[1]);
+      if (valor !== null && valor > 0) return valor;
+    }
+  }
+
+  // 2. Se o nome do arquivo seguir o padrão especial (xx.xx - x,x...png), extrair o valor com prioridade
+  if (fileName) {
+    const doNome = extrairDadosDeNomeArquivoEspecial(fileName);
+    if (doNome.valor !== null && doNome.valor > 0) return doNome.valor;
+  }
+
+  // 3. Procurar todos os valores explicitamente antecedidos por R$ no documento
+  const matchesComRS = [...t.matchAll(/(?:R\$\s*)([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2}|[0-9]+\.[0-9]{2})/gi)]
+    .map((m) => limparValorNumerico(m[1]))
+    .filter((v): v is number => v !== null && v > 0);
+
+  if (matchesComRS.length > 0) {
+    const sorted = matchesComRS.sort((a, b) => b - a);
+    return sorted[0];
+  }
+
+  // 4. Procurar padrão numérico decimal geral [0-9]*,[0-9]{2} que não seja tarifa zero
+  const matchesDecimais = [...t.matchAll(/\b([0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}|[0-9]+,[0-9]{2})\b/g)]
+    .map((m) => limparValorNumerico(m[1]))
+    .filter((v): v is number => v !== null && v > 0);
+
+  if (matchesDecimais.length > 0) {
+    const sorted = matchesDecimais.sort((a, b) => b - a);
+    return sorted[0];
+  }
+
+  // 5. Fallback: procurar outros números no nome do arquivo (ex: comprovante_1500,00.pdf ou TED_R$350,50.pdf)
+  if (fileName) {
+    const matchArquivo = fileName.match(/(?:R\$\s*|valor[_\-\s]*)([0-9]+(?:[\.,][0-9]{2}))/i)
+      || fileName.match(/\b([0-9]+(?:,[0-9]{2}))\b/);
+    if (matchArquivo?.[1]) {
+      const valor = limparValorNumerico(matchArquivo[1]);
+      if (valor !== null && valor > 0) return valor;
+    }
+  }
+
+  return null;
+};
+
 const extrairFormaPagamentoHeuristica = (texto: string): string | null => {
-  const t = texto.toLowerCase();
+  const t = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (t.includes('pix')) return 'PIX';
   if (t.includes('boleto')) return 'Boleto';
-  if (t.includes('cartao de credito') || t.includes('cartão de crédito') || t.includes('credito') || t.includes('crédito')) return 'Cartão de Crédito';
-  if (t.includes('cartao de debito') || t.includes('cartão de débito') || t.includes('debito') || t.includes('débito')) return 'Cartão de Débito';
-  if (t.includes('transferencia') || t.includes('transferência') || t.includes('ted') || t.includes('doc')) return 'Transferência';
-  if (t.includes('dinheiro') || t.includes('especie') || t.includes('espécie')) return 'Dinheiro';
+  if (
+    t.includes('transferencia') ||
+    t.includes('ted') ||
+    t.includes('doc') ||
+    t.includes('transferido') ||
+    t.includes('debito em conta') ||
+    t.includes('conta de debito')
+  ) {
+    return 'Transferência';
+  }
+  if (
+    t.includes('cartao de credito') ||
+    (t.includes('credito') && !t.includes('conta de credito') && !t.includes('credito em conta') && !t.includes('favorecido'))
+  ) {
+    return 'Cartão de Crédito';
+  }
+  if (
+    t.includes('cartao de debito') ||
+    (t.includes('debito') && !t.includes('conta de debito') && !t.includes('data do debito'))
+  ) {
+    return 'Cartão de Débito';
+  }
+  if (t.includes('dinheiro') || t.includes('especie')) return 'Dinheiro';
   return null;
 };
 
 const extrairVencimentoHeuristico = (texto: string): string | null => {
-  const match = texto.match(/(?:vencimento|vence\s*em|data\s*de\s*vencimento)\s*[:=]?\s*(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/i);
+  const match = texto.match(
+    /(?:vencimento|vence\s*em|data\s*de\s*vencimento|venc\.?)\s*[:=]?\s*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}|\d{1,2}\s*(?:de|\/|-)?\s*[a-zA-ZçÇ]{3,10}\s*(?:de|\/|-)?\s*\d{2,4})/i,
+  );
   if (match) {
     return extrairDataHeuristica(match[1]);
   }
@@ -437,21 +724,23 @@ const extrairVencimentoHeuristico = (texto: string): string | null => {
 };
 
 const extrairDescricaoHeuristica = (texto: string, fileName?: string): string => {
+  if (fileName) {
+    return fileName.replace(/\.[^.]+$/, '').trim();
+  }
   const linhas = texto.split('\n').map((l) => l.trim()).filter(Boolean);
   const linhaUtil = linhas.find(
     (l) =>
       l.length > 4 &&
       !/^(comprovante|extrato|banco|autentic|chave|sac|ouvidoria|data|valor|pagamento|recebimento|total)/i.test(l) &&
-      !/^\d{2}\/\d{2}\/\d{4}/.test(l),
+      !/^\d{2}[\/\-\.]\d{2}[\/\-\.]\d{2,4}/.test(l),
   );
   if (linhaUtil) return linhaUtil.slice(0, 100);
-  if (fileName) return fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
   return 'Despesa importada';
 };
 
 export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string): IngestResponse => {
-  const data = extrairDataHeuristica(texto);
-  const valor = extrairValorHeuristico(texto);
+  const data = extrairDataHeuristica(texto, fileName);
+  const valor = extrairValorHeuristico(texto, fileName);
   const vencimento = extrairVencimentoHeuristico(texto);
   const formaPagamento = extrairFormaPagamentoHeuristica(texto);
   const descricao = extrairDescricaoHeuristica(texto, fileName);
@@ -459,6 +748,7 @@ export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string)
 
   return {
     data_transacao: data,
+    data_pagamento: data,
     valor,
     competencia,
     vencimento,
@@ -488,6 +778,7 @@ const extrairTextoDeArquivo = async (file: File): Promise<string> => {
 };
 
 export const financeiroIngestArquivo = async (file: File): Promise<IngestResponse> => {
+  const fileNameClean = file.name.replace(/\.[^.]+$/, '').trim();
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
   const isText = file.type === 'text/plain' || file.type === 'text/csv' || /\.(txt|csv|ofx|ret)$/i.test(file.name);
   const isImage = String(file.type || '').startsWith('image/');
@@ -496,53 +787,126 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
     try {
       const extracao = await extrairTextoBrutoDoPdf(file);
       if (extracao.sucesso && extracao.textoBruto.trim()) {
+        const local = inferirDadosFinanceirosDeTexto(extracao.textoBruto, file.name);
         try {
-          const resultadoRemoto = await financeiroIngestTexto(extracao.textoBruto);
+          const resultadoRemoto = await financeiroIngestTexto(extracao.textoBruto, file.name);
           if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
-            return resultadoRemoto;
+            return {
+              ...resultadoRemoto,
+              data_transacao: resultadoRemoto.data_transacao || local.data_transacao,
+              data_pagamento: resultadoRemoto.data_pagamento || local.data_pagamento,
+              valor: resultadoRemoto.valor ?? local.valor,
+              forma_pagamento: resultadoRemoto.forma_pagamento || local.forma_pagamento,
+              competencia: resultadoRemoto.competencia || local.competencia,
+              vencimento: resultadoRemoto.vencimento || local.vencimento,
+              descricao: fileNameClean,
+            };
           }
         } catch {
           // Fallback para heurística local com o texto extraído do PDF
         }
-        return inferirDadosFinanceirosDeTexto(extracao.textoBruto, file.name);
+        return {
+          ...local,
+          descricao: fileNameClean,
+        };
+      } else {
+        // PDF escaneado / imagem: tenta renderizar página 1 para imagem e processar
+        try {
+          const imagemPdf = await renderizarPaginaPdfParaImagem(file, 1);
+          if (imagemPdf) {
+            const form = new FormData();
+            form.append('file', imagemPdf);
+            const resultadoImagem = await requestJson<IngestResponse>('POST', '/ingest/image', form);
+            if (resultadoImagem && Object.values(resultadoImagem).some((v) => v != null)) {
+              return {
+                ...resultadoImagem,
+                descricao: fileNameClean,
+              };
+            }
+          }
+        } catch (errImg) {
+          console.warn('[Financeiro] Falha ao ler PDF escaneado via imagem:', errImg);
+        }
       }
     } catch (err) {
       console.warn('[Financeiro] Falha na extração de texto do PDF, usando heurística de nome:', err);
     }
-    return inferirDadosFinanceirosDeTexto('', file.name);
+    const local = inferirDadosFinanceirosDeTexto('', file.name);
+    return {
+      ...local,
+      descricao: fileNameClean,
+    };
   }
 
   if (isText) {
     try {
       const texto = await extrairTextoDeArquivo(file);
       if (texto.trim()) {
+        const local = inferirDadosFinanceirosDeTexto(texto, file.name);
         try {
-          const resultadoRemoto = await financeiroIngestTexto(texto);
+          const resultadoRemoto = await financeiroIngestTexto(texto, file.name);
           if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
-            return resultadoRemoto;
+            return {
+              ...resultadoRemoto,
+              data_transacao: resultadoRemoto.data_transacao || local.data_transacao,
+              data_pagamento: resultadoRemoto.data_pagamento || local.data_pagamento,
+              valor: resultadoRemoto.valor ?? local.valor,
+              forma_pagamento: resultadoRemoto.forma_pagamento || local.forma_pagamento,
+              competencia: resultadoRemoto.competencia || local.competencia,
+              vencimento: resultadoRemoto.vencimento || local.vencimento,
+              descricao: fileNameClean,
+            };
           }
         } catch {
           // Fallback para heurística local
         }
-        return inferirDadosFinanceirosDeTexto(texto, file.name);
+        return {
+          ...local,
+          descricao: fileNameClean,
+        };
       }
     } catch {
       // ignore
     }
-    return inferirDadosFinanceirosDeTexto('', file.name);
+    const local = inferirDadosFinanceirosDeTexto('', file.name);
+    return {
+      ...local,
+      descricao: fileNameClean,
+    };
   }
 
   if (isImage) {
+    const local = inferirDadosFinanceirosDeTexto('', file.name);
     try {
       const form = new FormData();
       form.append('file', file);
-      return await requestJson<IngestResponse>('POST', '/ingest/image', form);
+      const resultadoRemoto = await requestJson<IngestResponse>('POST', '/ingest/image', form);
+      if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
+        return {
+          ...resultadoRemoto,
+          data_transacao: resultadoRemoto.data_transacao || local.data_transacao,
+          data_pagamento: resultadoRemoto.data_pagamento || local.data_pagamento,
+          valor: resultadoRemoto.valor ?? local.valor,
+          forma_pagamento: resultadoRemoto.forma_pagamento || local.forma_pagamento,
+          competencia: resultadoRemoto.competencia || local.competencia,
+          vencimento: resultadoRemoto.vencimento || local.vencimento,
+          descricao: fileNameClean,
+        };
+      }
     } catch {
-      return inferirDadosFinanceirosDeTexto('', file.name);
+      // fallback
     }
+    return {
+      ...local,
+      descricao: fileNameClean,
+    };
   }
 
-  return inferirDadosFinanceirosDeTexto('', file.name);
+  const local = inferirDadosFinanceirosDeTexto('', file.name);
+  return {
+    ...local,
+    descricao: fileNameClean,
+  };
 };
 
 // ==================== CAIXAS DIÁRIOS & EXCLUSÕES PERMANENTES ====================

@@ -47,11 +47,12 @@ describe('FinanceiroListagem', () => {
     // Não deve conter a aba "Início"
     expect(screen.queryByRole('link', { name: 'Início' })).not.toBeInTheDocument();
 
-    // Deve conter as abas Nova despesa, Listagem, Configurações
+    // Deve conter as abas Nova despesa, Dados Detalhados, Configurações
     const novaDespesaLink = screen.getByRole('link', { name: 'Nova despesa' });
     expect(novaDespesaLink).toBeInTheDocument();
     expect(novaDespesaLink).toHaveAttribute('href', '/app/financeiro/despesas');
-    expect(screen.getByRole('link', { name: 'Listagem' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dados Detalhados' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Configurações' })).toBeInTheDocument();
 
     // Deve exibir o botão "Exportar Planilha"

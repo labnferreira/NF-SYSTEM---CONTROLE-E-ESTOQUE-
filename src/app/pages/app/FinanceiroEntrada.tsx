@@ -1,6 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowLeft, CheckCircle2, Loader2, RefreshCw, Upload, Wallet } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Layers,
+  Loader2,
+  RefreshCw,
+  SkipForward,
+  Trash2,
+  Upload,
+  Wallet,
+} from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   FinanceiroCatalogos,
@@ -18,6 +31,16 @@ import { formatarErro } from '../../utils/formatarErro';
 import { listarUnidades } from '../../utils/unidadesApi';
 import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
 
+export interface FileQueueItem {
+  id: string;
+  file: File;
+  status: 'pending' | 'processing' | 'ready' | 'saved' | 'error' | 'skipped';
+  formState?: FinanceiroDespesaPayload;
+  regraAplicada?: string | null;
+  regraPendenteCriacao?: FinanceiroRegraImportacaoPayload | null;
+  error?: string;
+}
+
 const initialForm: FinanceiroDespesaPayload = {
   data_transacao: '',
   custo: '',
@@ -30,6 +53,14 @@ const initialForm: FinanceiroDespesaPayload = {
   vencimento: '',
   data_pagamento: '',
   forma_pagamento: '',
+};
+
+const defaultCatalogos: FinanceiroCatalogos = {
+  custo: [],
+  fonte_financeira: [],
+  unidade: [],
+  tipo: [],
+  forma_pagamento: [],
 };
 
 const getSuggestedValue = (value: unknown) => {
@@ -83,14 +114,123 @@ const formatCurrencyInput = (value: unknown) => {
   return currencyFormatter.format(parsed);
 };
 
+const encontrarRegraAplicavel = (
+  raw: Record<string, unknown>,
+  sourceText: string | undefined,
+  regras: FinanceiroRegraImportacao[],
+) => {
+  const base = normalizeText(
+    [
+      sourceText,
+      raw.descricao,
+      raw.tipo,
+      raw.custo,
+      raw.unidade,
+      raw.fonte_financeira,
+      raw.forma_pagamento,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+  if (!base) return null;
+  return (
+    regras.find((regra) => {
+      const palavra = normalizeText(regra.palavra_chave);
+      return palavra && base.includes(palavra);
+    }) || null
+  );
+};
+
+const regraPayloadFromSuggestion = (
+  raw: Record<string, unknown>,
+  sourceText: string | undefined,
+  regras: FinanceiroRegraImportacao[],
+): FinanceiroRegraImportacaoPayload | null => {
+  const descricaoNormalizada = String(getSuggestedValue(raw.descricao) || '').trim();
+  const nomeArquivo = sourceText ? String(sourceText).replace(/\.[^.]+$/, '').trim() : '';
+  const palavraChave = descricaoNormalizada || nomeArquivo;
+  if (!palavraChave) return null;
+  const regraExistente = encontrarRegraAplicavel(
+    {
+      descricao: palavraChave,
+      custo: getSuggestedValue(raw.custo),
+      unidade: getSuggestedValue(raw.unidade),
+      tipo: getSuggestedValue(raw.tipo),
+      fonte_financeira: getSuggestedValue(raw.fonte_financeira),
+      forma_pagamento: getSuggestedValue(raw.forma_pagamento),
+    },
+    sourceText,
+    regras,
+  );
+  if (regraExistente) return null;
+  return {
+    palavra_chave: palavraChave,
+    custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
+    fonte_financeira: String(getSuggestedValue(raw.fonte_financeira) || '').trim() || null,
+    unidade: String(getSuggestedValue(raw.unidade) || '').trim() || null,
+    tipo: String(getSuggestedValue(raw.tipo) || '').trim() || null,
+    forma_pagamento: String(getSuggestedValue(raw.forma_pagamento) || '').trim() || null,
+  };
+};
+
+const buildFormFromSuggestions = (
+  baseForm: FinanceiroDespesaPayload,
+  raw: Record<string, unknown>,
+  sourceText: string | undefined,
+  regras: FinanceiroRegraImportacao[],
+): {
+  form: FinanceiroDespesaPayload;
+  regraAplicada: string | null;
+  regraPendenteCriacao: FinanceiroRegraImportacaoPayload | null;
+} => {
+  const next: FinanceiroDespesaPayload = { ...baseForm };
+  const mapKeys: Array<keyof FinanceiroDespesaPayload> = [
+    'unidade',
+    'tipo',
+    'descricao',
+    'valor',
+    'competencia',
+    'custo',
+    'fonte_financeira',
+    'forma_pagamento',
+    'data_transacao',
+    'vencimento',
+    'data_pagamento',
+  ];
+  for (const key of mapKeys) {
+    const suggested = getSuggestedValue(raw[key]);
+    if (suggested === undefined || suggested === null || String(suggested).trim() === '') continue;
+    if (key === 'valor') {
+      next[key] = Number(suggested);
+      continue;
+    }
+    if (key === 'competencia') {
+      next[key] = toCompetenciaInput(suggested);
+      continue;
+    }
+    next[key] = String(suggested);
+  }
+
+  const regra = encontrarRegraAplicavel(raw, sourceText, regras);
+  let regraAplicadaText: string | null = null;
+  let pendenteCriacao: FinanceiroRegraImportacaoPayload | null = null;
+
+  if (regra) {
+    if (regra.custo) next.custo = regra.custo;
+    if (regra.fonte_financeira) next.fonte_financeira = regra.fonte_financeira;
+    if (regra.unidade) next.unidade = regra.unidade;
+    if (regra.tipo) next.tipo = regra.tipo;
+    if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
+    regraAplicadaText = `Regra aplicada automaticamente: ${regra.palavra_chave}`;
+  } else {
+    pendenteCriacao = regraPayloadFromSuggestion(raw, sourceText, regras);
+  }
+
+  return { form: next, regraAplicada: regraAplicadaText, regraPendenteCriacao: pendenteCriacao };
+};
+
 export default function FinanceiroEntrada() {
-  const [catalogos, setCatalogos] = useState<FinanceiroCatalogos>({
-    custo: [],
-    fonte_financeira: [],
-    unidade: [],
-    tipo: [],
-    forma_pagamento: [],
-  });
+  const [catalogos, setCatalogos] = useState<FinanceiroCatalogos>(defaultCatalogos);
   const [unidadesOptions, setUnidadesOptions] = useState<string[]>([]);
   const [regrasImportacao, setRegrasImportacao] = useState<FinanceiroRegraImportacao[]>([]);
   const [form, setForm] = useState<FinanceiroDespesaPayload>(initialForm);
@@ -104,6 +244,11 @@ export default function FinanceiroEntrada() {
   const [criandoRegra, setCriandoRegra] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
+
+  // Fila de arquivos para seleção e processamento sequencial
+  const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
+  const [currentQueueId, setCurrentQueueId] = useState<string | null>(null);
+  const isProcessingQueueRef = useRef(false);
 
   const handleSincronizarComprovantes = async () => {
     try {
@@ -120,7 +265,7 @@ export default function FinanceiroEntrada() {
 
   useEffect(() => {
     if (!success) return;
-    const timeoutId = window.setTimeout(() => setSuccess(null), 2500);
+    const timeoutId = window.setTimeout(() => setSuccess(null), 3000);
     return () => window.clearTimeout(timeoutId);
   }, [success]);
 
@@ -134,7 +279,7 @@ export default function FinanceiroEntrada() {
           financeiroListarRegrasImportacao(),
           listarUnidades(),
         ]);
-        setCatalogos(catalogosData);
+        setCatalogos(catalogosData || defaultCatalogos);
         setUnidadesOptions(
           sortValues((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
         );
@@ -152,89 +297,87 @@ export default function FinanceiroEntrada() {
     return String(form.data_transacao).slice(0, 7);
   }, [form.data_transacao]);
 
-  const encontrarRegraAplicavel = (raw: Record<string, unknown>, sourceText?: string) => {
-    const base = normalizeText(
-      [
-        sourceText,
-        raw.descricao,
-        raw.tipo,
-        raw.custo,
-        raw.unidade,
-        raw.fonte_financeira,
-        raw.forma_pagamento,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    );
-    if (!base) return null;
-    return (
-      regrasImportacao.find((regra) => {
-        const palavra = normalizeText(regra.palavra_chave);
-        return palavra && base.includes(palavra);
-      }) || null
-    );
-  };
+  // Processamento sequencial em fila ("entra 1 depois o outro")
+  useEffect(() => {
+    if (isProcessingQueueRef.current) return;
 
-  const regraPayloadFromSuggestion = (raw: Record<string, unknown>, sourceText?: string): FinanceiroRegraImportacaoPayload | null => {
-    const descricaoNormalizada = String(getSuggestedValue(raw.descricao) || '').trim();
-    const nomeArquivo = sourceText ? String(sourceText).replace(/\.[^.]+$/, '').trim() : '';
-    const palavraChave = descricaoNormalizada || nomeArquivo;
-    if (!palavraChave) return null;
-    const regraExistente = encontrarRegraAplicavel({ descricao: palavraChave, custo: getSuggestedValue(raw.custo), unidade: getSuggestedValue(raw.unidade), tipo: getSuggestedValue(raw.tipo), fonte_financeira: getSuggestedValue(raw.fonte_financeira), forma_pagamento: getSuggestedValue(raw.forma_pagamento) }, sourceText);
-    if (regraExistente) return null;
-    return {
-      palavra_chave: palavraChave,
-      custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
-      fonte_financeira: String(getSuggestedValue(raw.fonte_financeira) || '').trim() || null,
-      unidade: String(getSuggestedValue(raw.unidade) || '').trim() || null,
-      tipo: String(getSuggestedValue(raw.tipo) || '').trim() || null,
-      forma_pagamento: String(getSuggestedValue(raw.forma_pagamento) || '').trim() || null,
-    };
-  };
+    const nextPending = fileQueue.find((item) => item.status === 'pending');
+    if (!nextPending) return;
 
-  const applySuggestions = (raw: Record<string, unknown>, sourceText?: string) => {
-    const next: FinanceiroDespesaPayload = { ...form };
-    const mapKeys: Array<keyof FinanceiroDespesaPayload> = [
-      'unidade',
-      'tipo',
-      'descricao',
-      'valor',
-      'competencia',
-      'custo',
-      'fonte_financeira',
-      'forma_pagamento',
-      'data_transacao',
-      'vencimento',
-      'data_pagamento',
-    ];
-    for (const key of mapKeys) {
-      const suggested = getSuggestedValue(raw[key]);
-      if (suggested === undefined || suggested === null || String(suggested).trim() === '') continue;
-      if (key === 'valor') {
-        next[key] = Number(suggested);
-        continue;
+    isProcessingQueueRef.current = true;
+
+    // Marca o arquivo atual da fila como "processing"
+    setFileQueue((prev) =>
+      prev.map((item) => (item.id === nextPending.id ? { ...item, status: 'processing' } : item)),
+    );
+
+    // Se ainda não houver nenhum arquivo selecionado como ativo, define este
+    setCurrentQueueId((curr) => curr || nextPending.id);
+
+    (async () => {
+      try {
+        const data = await financeiroIngestArquivo(nextPending.file);
+        const fileNameDescription = nextPending.file.name.replace(/\.[^.]+$/, '').trim();
+        const rawData = {
+          ...(data as Record<string, unknown>),
+          descricao: fileNameDescription,
+        };
+
+        const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
+          buildFormFromSuggestions(initialForm, rawData, nextPending.file.name, regrasImportacao);
+        parsedForm.descricao = fileNameDescription;
+
+        setFileQueue((prev) =>
+          prev.map((item) =>
+            item.id === nextPending.id
+              ? {
+                  ...item,
+                  status: 'ready',
+                  formState: parsedForm,
+                  regraAplicada: rAplicada,
+                  regraPendenteCriacao: rPendente,
+                }
+              : item,
+          ),
+        );
+
+        // Se o usuário está atualmente posicionado neste arquivo, atualiza o formulário da tela
+        setCurrentQueueId((curr) => {
+          if (curr === nextPending.id) {
+            setForm(parsedForm);
+            setRegraAplicada(rAplicada);
+            setRegraPendenteCriacao(rPendente);
+          }
+          return curr;
+        });
+      } catch (err) {
+        const fallbackForm: FinanceiroDespesaPayload = {
+          ...initialForm,
+          descricao: nextPending.file.name.replace(/\.[^.]+$/, '').trim(),
+        };
+        setFileQueue((prev) =>
+          prev.map((item) =>
+            item.id === nextPending.id
+              ? {
+                  ...item,
+                  status: 'error',
+                  error: formatarErro(err),
+                  formState: fallbackForm,
+                }
+              : item,
+          ),
+        );
+        setCurrentQueueId((curr) => {
+          if (curr === nextPending.id) {
+            setForm(fallbackForm);
+          }
+          return curr;
+        });
+      } finally {
+        isProcessingQueueRef.current = false;
       }
-      if (key === 'competencia') {
-        next[key] = toCompetenciaInput(suggested);
-        continue;
-      }
-      next[key] = String(suggested);
-    }
-    const regra = encontrarRegraAplicavel(raw, sourceText);
-    if (regra) {
-      if (regra.custo) next.custo = regra.custo;
-      if (regra.fonte_financeira) next.fonte_financeira = regra.fonte_financeira;
-      if (regra.unidade) next.unidade = regra.unidade;
-      if (regra.tipo) next.tipo = regra.tipo;
-      if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
-      setRegraAplicada(`Regra aplicada automaticamente: ${regra.palavra_chave}`);
-      setRegraPendenteCriacao(null);
-    } else {
-      setRegraAplicada(null);
-      setRegraPendenteCriacao(regraPayloadFromSuggestion(raw, sourceText));
-    }
-    setForm(next);
-  };
+    })();
+  }, [fileQueue, regrasImportacao]);
 
   const onAnalyzeText = async () => {
     if (!textoLivre.trim()) return;
@@ -242,7 +385,12 @@ export default function FinanceiroEntrada() {
     setError(null);
     try {
       const data = await financeiroIngestTexto(textoLivre.trim());
-      applySuggestions(data as Record<string, unknown>, textoLivre.trim());
+      const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
+        buildFormFromSuggestions(form, data as Record<string, unknown>, textoLivre.trim(), regrasImportacao);
+      setForm(parsedForm);
+      setRegraAplicada(rAplicada);
+      setRegraPendenteCriacao(rPendente);
+      setCurrentQueueId(null);
     } catch (e) {
       setError(formatarErro(e));
     } finally {
@@ -250,31 +398,83 @@ export default function FinanceiroEntrada() {
     }
   };
 
-  const onUploadFile = async (file: File | null) => {
-    if (!file) return;
-    setLoading(true);
+  const onUploadFiles = (files: File[]) => {
+    if (!files || files.length === 0) return;
     setError(null);
-    try {
-      const data = await financeiroIngestArquivo(file);
-      const fileNameDescription = file.name.replace(/\.[^.]+$/, '').trim();
-      applySuggestions(
-        {
-          ...(data as Record<string, unknown>),
-          descricao: fileNameDescription || (data as Record<string, unknown>).descricao,
-        },
-        file.name,
-      );
-    } catch (e) {
-      setError(formatarErro(e));
-    } finally {
-      setLoading(false);
-    }
+
+    const newItems: FileQueueItem[] = files.map((file, idx) => ({
+      id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      status: 'pending',
+    }));
+
+    setFileQueue((prev) => {
+      const activePrev = prev.filter((item) => item.status !== 'saved');
+      return [...activePrev, ...newItems];
+    });
+
+    setCurrentQueueId((curr) => (curr ? curr : newItems[0].id));
   };
 
-  const onDropFile = async (event: React.DragEvent<HTMLLabelElement>) => {
+  const onDropFiles = async (event: React.DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setIsDragActive(false);
-    await onUploadFile(event.dataTransfer.files?.[0] || null);
+    const files = Array.from(event.dataTransfer.files || []);
+    if (files.length > 0) {
+      onUploadFiles(files);
+    }
+  };
+
+  const onSelectQueueItem = (itemId: string) => {
+    const target = fileQueue.find((it) => it.id === itemId);
+    if (!target) return;
+    setCurrentQueueId(target.id);
+    if (target.formState) {
+      const fileNameDescription = target.file.name.replace(/\.[^.]+$/, '').trim();
+      setForm({ ...target.formState, descricao: fileNameDescription });
+      setRegraAplicada(target.regraAplicada || null);
+      setRegraPendenteCriacao(target.regraPendenteCriacao || null);
+    }
+  };
+
+  const onSkipCurrentFile = () => {
+    if (!currentQueueId) return;
+    const updatedQueue = fileQueue.map((it) =>
+      it.id === currentQueueId ? { ...it, status: 'skipped' as const } : it,
+    );
+    setFileQueue(updatedQueue);
+
+    const currentIndex = updatedQueue.findIndex((it) => it.id === currentQueueId);
+    const nextItem =
+      updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
+      updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
+
+    if (nextItem) {
+      setCurrentQueueId(nextItem.id);
+      const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
+      if (nextItem.formState) {
+        setForm({ ...nextItem.formState, descricao: nextFileName });
+        setRegraAplicada(nextItem.regraAplicada || null);
+        setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
+      } else {
+        setForm({ ...initialForm, descricao: nextFileName });
+        setRegraAplicada(null);
+        setRegraPendenteCriacao(null);
+      }
+    } else {
+      setCurrentQueueId(null);
+      setForm(initialForm);
+      setRegraAplicada(null);
+      setRegraPendenteCriacao(null);
+    }
+  };
+
+  const onClearQueue = () => {
+    setFileQueue([]);
+    setCurrentQueueId(null);
+    setForm(initialForm);
+    setRegraAplicada(null);
+    setRegraPendenteCriacao(null);
   };
 
   const onSave = async () => {
@@ -282,8 +482,17 @@ export default function FinanceiroEntrada() {
     setError(null);
     setSuccess(null);
     try {
+      let descricaoFinal = String(form.descricao || '').trim();
+      if (currentQueueId) {
+        const itemAtual = fileQueue.find((it) => it.id === currentQueueId);
+        if (itemAtual?.file) {
+          descricaoFinal = itemAtual.file.name.replace(/\.[^.]+$/, '').trim();
+        }
+      }
+
       const payload: FinanceiroDespesaPayload = {
         ...form,
+        descricao: descricaoFinal || form.descricao,
         competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
       };
 
@@ -304,7 +513,6 @@ export default function FinanceiroEntrada() {
               a.palavra_chave.localeCompare(b.palavra_chave, 'pt-BR'),
             ),
           );
-          setSuccess(`Regra "${createdRule.palavra_chave}" criada automaticamente e despesa lançada.`);
         } catch (ruleError) {
           setError(formatarErro(ruleError));
           return;
@@ -314,11 +522,49 @@ export default function FinanceiroEntrada() {
       }
 
       await financeiroCriarDespesa(payload);
-      setForm(initialForm);
-      setTextoLivre('');
-      setRegraAplicada(null);
-      setRegraPendenteCriacao(null);
-      if (!success) setSuccess('Despesa lançada com sucesso.');
+
+      if (currentQueueId) {
+        const updatedQueue = fileQueue.map((it) =>
+          it.id === currentQueueId ? { ...it, status: 'saved' as const } : it,
+        );
+        setFileQueue(updatedQueue);
+
+        const currentIndex = updatedQueue.findIndex((it) => it.id === currentQueueId);
+        const currentFileName = fileQueue[currentIndex]?.file.name || 'Arquivo';
+
+        const nextItem =
+          updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
+          updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
+
+        if (nextItem) {
+          setCurrentQueueId(nextItem.id);
+          const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
+          if (nextItem.formState) {
+            setForm({ ...nextItem.formState, descricao: nextFileName });
+            setRegraAplicada(nextItem.regraAplicada || null);
+            setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
+          } else {
+            setForm({ ...initialForm, descricao: nextFileName });
+            setRegraAplicada(null);
+            setRegraPendenteCriacao(null);
+          }
+          setSuccess(`Despesa de "${currentFileName}" salva com sucesso! Próximo arquivo carregado.`);
+        } else {
+          setCurrentQueueId(null);
+          setForm(initialForm);
+          setTextoLivre('');
+          setRegraAplicada(null);
+          setRegraPendenteCriacao(null);
+          const totalSaved = updatedQueue.filter((it) => it.status === 'saved').length;
+          setSuccess(`Sucesso! Todas as ${totalSaved} despesas da fila foram lançadas.`);
+        }
+      } else {
+        setForm(initialForm);
+        setTextoLivre('');
+        setRegraAplicada(null);
+        setRegraPendenteCriacao(null);
+        setSuccess('Despesa lançada com sucesso.');
+      }
     } catch (e) {
       setError(formatarErro(e));
     } finally {
@@ -327,22 +573,34 @@ export default function FinanceiroEntrada() {
   };
 
   const setField = (key: keyof FinanceiroDespesaPayload, value: string) => {
-    setForm((prev) => ({
-      ...prev,
-      [key]: key === 'valor' ? parseCurrencyInput(value) : value,
-    }));
+    const nextVal = key === 'valor' ? parseCurrencyInput(value) : value;
+    setForm((prev) => {
+      const updated = { ...prev, [key]: nextVal };
+      if (currentQueueId) {
+        setFileQueue((q) =>
+          q.map((it) => (it.id === currentQueueId ? { ...it, formState: updated } : it)),
+        );
+      }
+      return updated;
+    });
   };
 
-  const renderSelect = (label: string, key: keyof FinanceiroDespesaPayload, options: string[]) => (
+  const renderSelect = (
+    label: string,
+    key: keyof FinanceiroDespesaPayload,
+    options: string[] = [],
+    id?: string,
+  ) => (
     <div className="space-y-1">
-      <label className="text-xs font-medium text-zinc-600">{label}</label>
+      <label htmlFor={id} className="text-xs font-medium text-zinc-600">{label}</label>
       <select
+        id={id}
         value={String(form[key] || '')}
         onChange={(e) => setField(key, e.target.value)}
         className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
       >
         <option value="">Selecione...</option>
-        {options.map((option) => (
+        {(options || []).map((option) => (
           <option key={option} value={option}>
             {option}
           </option>
@@ -350,6 +608,12 @@ export default function FinanceiroEntrada() {
       </select>
     </div>
   );
+
+  const totalFilesInQueue = fileQueue.length;
+  const savedFilesInQueue = fileQueue.filter((it) => it.status === 'saved').length;
+  const currentItemIndex = fileQueue.findIndex((it) => it.id === currentQueueId);
+  const currentItem = currentQueueId ? fileQueue[currentItemIndex] : null;
+  const progressPercent = totalFilesInQueue > 0 ? Math.round((savedFilesInQueue / totalFilesInQueue) * 100) : 0;
 
   return (
     <div className="space-y-6">
@@ -426,17 +690,168 @@ export default function FinanceiroEntrada() {
         </div>
       ) : null}
 
+      {/* FILA DE PROCESSAMENTO SEQUENCIAL DE ARQUIVOS */}
+      {totalFilesInQueue > 0 && (
+        <div className="rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 via-white to-blue-50/50 p-5 shadow-xs space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-zinc-900">
+                    Fila de Leitura Sequencial ({savedFilesInQueue} de {totalFilesInQueue} despesas salvas)
+                  </h3>
+                  {fileQueue.some((it) => it.status === 'processing') && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800 animate-pulse">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Lendo arquivo na ordem...
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Os arquivos são lidos um após o outro em sequência. Você pode conferir os dados de cada um e salvar para avançar.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClearQueue}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer"
+                title="Limpar todos os arquivos da fila"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Limpar fila</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Barra de progresso */}
+          <div className="w-full bg-zinc-200/80 rounded-full h-2 overflow-hidden">
+            <div
+              className="bg-indigo-600 h-2 rounded-full transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+
+          {/* Lista de pílulas dos arquivos */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
+            {fileQueue.map((item, idx) => {
+              const isCurrent = item.id === currentQueueId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectQueueItem(item.id)}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-all shrink-0 cursor-pointer ${
+                    isCurrent
+                      ? 'border-indigo-500 bg-indigo-50/90 text-indigo-950 ring-2 ring-indigo-400/40 shadow-2xs font-semibold'
+                      : item.status === 'saved'
+                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800'
+                      : item.status === 'processing'
+                      ? 'border-blue-300 bg-blue-50/70 text-blue-900 animate-pulse'
+                      : item.status === 'error'
+                      ? 'border-red-200 bg-red-50/60 text-red-800'
+                      : item.status === 'skipped'
+                      ? 'border-zinc-200 bg-zinc-100 text-zinc-500 line-through'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
+                  }`}
+                  title={`${item.file.name} - Clique para ver/editar`}
+                >
+                  <span className="text-[10px] font-bold opacity-60">#{idx + 1}</span>
+                  {item.status === 'saved' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : item.status === 'processing' ? (
+                    <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
+                  ) : item.status === 'error' ? (
+                    <AlertCircle className="w-3.5 h-3.5 text-red-500" />
+                  ) : item.status === 'ready' ? (
+                    <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                  ) : (
+                    <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                  )}
+                  <span className="max-w-[130px] truncate">{item.file.name}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/90 border border-black/5 font-semibold">
+                    {item.status === 'saved'
+                      ? 'Salvo'
+                      : item.status === 'processing'
+                      ? 'Lendo...'
+                      : item.status === 'ready'
+                      ? isCurrent
+                        ? 'Em edição'
+                        : 'Pronto'
+                      : item.status === 'skipped'
+                      ? 'Pulado'
+                      : item.status === 'error'
+                      ? 'Erro'
+                      : 'Na fila'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
         <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
-          <div className="text-sm font-semibold text-gray-900">Entrada manual</div>
+          <div className="flex items-center justify-between">
+            <div className="text-sm font-semibold text-gray-900">Entrada manual / Dados da despesa</div>
+            {loading && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-indigo-600 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Carregando catálogos...
+              </span>
+            )}
+          </div>
+
+          {/* Seletor ativo da fila */}
+          {currentItem && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs">
+              <div className="flex items-center gap-2 text-indigo-950 font-medium">
+                <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>
+                  Arquivo <strong className="font-bold">#{currentItemIndex + 1}</strong> de{' '}
+                  <strong>{totalFilesInQueue}</strong>:{' '}
+                  <span className="font-semibold text-zinc-900">{currentItem.file.name}</span>
+                </span>
+                {currentItem.status === 'processing' && (
+                  <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Extraindo dados...
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={onSkipCurrentFile}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
+                title="Pular este arquivo e ir para o próximo"
+              >
+                <SkipForward className="w-3 h-3 text-indigo-600" />
+                <span>Pular arquivo</span>
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Data da transação</label>
-              <input type="date" value={String(form.data_transacao || '')} onChange={(e) => setField('data_transacao', e.target.value)} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm" />
+              <label htmlFor="despesa-data-transacao" className="text-xs font-medium text-zinc-600">Data da transação</label>
+              <input
+                id="despesa-data-transacao"
+                type="date"
+                value={String(form.data_transacao || '')}
+                onChange={(e) => setField('data_transacao', e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Competência</label>
+              <label htmlFor="despesa-competencia" className="text-xs font-medium text-zinc-600">Competência</label>
               <input
+                id="despesa-competencia"
                 type="month"
                 value={toCompetenciaInput(form.competencia || competenciaSugerida || '')}
                 onChange={(e) => setField('competencia', e.target.value)}
@@ -444,8 +859,9 @@ export default function FinanceiroEntrada() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Valor</label>
+              <label htmlFor="despesa-valor" className="text-xs font-medium text-zinc-600">Valor</label>
               <input
+                id="despesa-valor"
                 inputMode="numeric"
                 value={formatCurrencyInput(form.valor)}
                 onChange={(e) => setField('valor', e.target.value)}
@@ -453,54 +869,75 @@ export default function FinanceiroEntrada() {
                 className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
               />
             </div>
-            {renderSelect('Unidade', 'unidade', unidadesOptions)}
-            {renderSelect('Tipo', 'tipo', catalogos.tipo)}
-            {renderSelect('Custo', 'custo', catalogos.custo)}
-            {renderSelect('Fonte financeira', 'fonte_financeira', catalogos.fonte_financeira)}
-            {renderSelect('Forma de pagamento', 'forma_pagamento', catalogos.forma_pagamento)}
+            {renderSelect('Unidade', 'unidade', unidadesOptions, 'despesa-unidade')}
+            {renderSelect('Tipo', 'tipo', catalogos?.tipo || [], 'despesa-tipo')}
+            {renderSelect('Custo', 'custo', catalogos?.custo || [], 'despesa-custo')}
+            {renderSelect('Fonte financeira', 'fonte_financeira', catalogos?.fonte_financeira || [], 'despesa-fonte')}
+            {renderSelect('Forma de pagamento', 'forma_pagamento', catalogos?.forma_pagamento || [], 'despesa-forma')}
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Vencimento</label>
-              <input type="date" value={String(form.vencimento || '')} onChange={(e) => setField('vencimento', e.target.value)} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm" />
+              <label htmlFor="despesa-vencimento" className="text-xs font-medium text-zinc-600">Vencimento</label>
+              <input
+                id="despesa-vencimento"
+                type="date"
+                value={String(form.vencimento || '')}
+                onChange={(e) => setField('vencimento', e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              />
             </div>
             <div className="space-y-1">
-              <label className="text-xs font-medium text-zinc-600">Data de pagamento</label>
-              <input type="date" value={String(form.data_pagamento || '')} onChange={(e) => setField('data_pagamento', e.target.value)} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm" />
+              <label htmlFor="despesa-pagamento" className="text-xs font-medium text-zinc-600">Data de pagamento</label>
+              <input
+                id="despesa-pagamento"
+                type="date"
+                value={String(form.data_pagamento || '')}
+                onChange={(e) => setField('data_pagamento', e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              />
             </div>
             <div className="space-y-1 md:col-span-2 lg:col-span-2">
-              <label className="text-xs font-medium text-zinc-600">Descrição</label>
-              <input value={String(form.descricao || '')} onChange={(e) => setField('descricao', e.target.value)} className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm" />
+              <label htmlFor="despesa-descricao" className="text-xs font-medium text-zinc-600">Descrição</label>
+              <input
+                id="despesa-descricao"
+                value={String(form.descricao || '')}
+                onChange={(e) => setField('descricao', e.target.value)}
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              />
             </div>
           </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={saving || criandoRegra}
-              className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all"
-            >
-              {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              {regraPendenteCriacao ? 'Criar regra e salvar despesa' : 'Salvar despesa'}
-            </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            {currentItem && (
+              <button
+                type="button"
+                onClick={onSkipCurrentFile}
+                className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+                <span>Pular e ir para o próximo</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={onSave}
+                disabled={saving || criandoRegra || currentItem?.status === 'processing'}
+                className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+              >
+                {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                {regraPendenteCriacao
+                  ? currentItem && currentItemIndex < totalFilesInQueue - 1
+                    ? `Criar regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                    : 'Criar regra e salvar despesa'
+                  : currentItem && currentItemIndex < totalFilesInQueue - 1
+                  ? `Salvar despesa e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                  : 'Salvar despesa'}
+              </button>
+            </div>
           </div>
         </div>
 
         <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
           <div className="text-sm font-semibold text-gray-900">Extração automática</div>
-          <textarea
-            value={textoLivre}
-            onChange={(e) => setTextoLivre(e.target.value)}
-            placeholder="Cole aqui o texto do comprovante, nota ou extrato..."
-            className="min-h-[160px] w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-          />
-          <button
-            type="button"
-            onClick={onAnalyzeText}
-            disabled={loading || !textoLivre.trim()}
-            className="w-full rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 transition-all"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin inline-block mr-2" /> : null}
-            Analisar texto
-          </button>
 
           <label
             onDragOver={(event) => {
@@ -516,22 +953,63 @@ export default function FinanceiroEntrada() {
               if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
               setIsDragActive(false);
             }}
-            onDrop={onDropFile}
-            className={`flex items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-4 text-sm font-medium cursor-pointer transition-all ${
+            onDrop={onDropFiles}
+            className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm font-medium cursor-pointer transition-all ${
               isDragActive
-                ? 'border-indigo-400 bg-indigo-50 text-indigo-700'
-                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+                ? 'border-indigo-500 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-300'
+                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 hover:border-zinc-400'
             }`}
           >
-            <Upload className="h-4 w-4" />
-            {isDragActive ? 'Solte o arquivo aqui' : 'Enviar PDF ou imagem'}
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <Upload className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="font-semibold text-zinc-900">
+                {isDragActive ? 'Solte os arquivos aqui' : 'Enviar PDFs ou imagens'}
+              </span>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Selecione 1 ou vários arquivos (leitura sequencial automática)
+              </p>
+              <p className="text-[11px] text-indigo-600 font-medium mt-1">
+                Nas fotos, pode nomear como: <span className="font-semibold underline">21.09 - 150,00.png</span> (data e valor automáticos)
+              </p>
+            </div>
             <input
               type="file"
               accept="application/pdf,image/*"
+              multiple
               className="hidden"
-              onChange={(e) => onUploadFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                const files = Array.from(e.target.files || []);
+                if (files.length > 0) {
+                  onUploadFiles(files);
+                }
+                e.target.value = '';
+              }}
             />
           </label>
+
+          <div className="relative flex py-2 items-center">
+            <div className="flex-grow border-t border-zinc-200"></div>
+            <span className="flex-shrink mx-2 text-xs font-semibold text-zinc-400 uppercase">ou colar texto</span>
+            <div className="flex-grow border-t border-zinc-200"></div>
+          </div>
+
+          <textarea
+            value={textoLivre}
+            onChange={(e) => setTextoLivre(e.target.value)}
+            placeholder="Cole aqui o texto do comprovante, nota ou extrato..."
+            className="min-h-[130px] w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+          />
+          <button
+            type="button"
+            onClick={onAnalyzeText}
+            disabled={loading || !textoLivre.trim()}
+            className="w-full rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 transition-all cursor-pointer"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin inline-block mr-2" /> : null}
+            Analisar texto
+          </button>
         </div>
       </div>
     </div>

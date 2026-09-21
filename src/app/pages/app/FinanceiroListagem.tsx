@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ArrowLeft, BarChart3, Download, Filter, Loader2, Pencil, Search, Table, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import FinanceiroDespesasDashboardView from '../../components/FinanceiroDespesasDashboardView';
@@ -110,7 +110,19 @@ export default function FinanceiroListagem() {
   const [modalExportarAberto, setModalExportarAberto] = useState(false);
   const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string }) | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const [modoVisao, setModoVisao] = useState<'tabela' | 'dashboard'>('tabela');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [modoVisao, setModoVisao] = useState<'tabela' | 'dashboard'>(
+    tabParam === 'dashboard' ? 'dashboard' : 'tabela',
+  );
+
+  useEffect(() => {
+    if (tabParam === 'dashboard') {
+      setModoVisao('dashboard');
+    } else if (tabParam === 'tabela') {
+      setModoVisao('tabela');
+    }
+  }, [tabParam]);
 
   const load = async () => {
     setLoading(true);
@@ -315,7 +327,7 @@ export default function FinanceiroListagem() {
           </Link>
           <div>
             <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
-            <p className="text-sm text-gray-500 mt-1">Listagem de despesas do Controle de Despesas</p>
+            <p className="text-sm text-gray-500 mt-1">Tabela detalhada de despesas e gráficos do Controle de Despesas</p>
           </div>
         </div>
       </div>
@@ -327,7 +339,14 @@ export default function FinanceiroListagem() {
         <div className="inline-flex rounded-2xl bg-slate-100 p-1 border border-slate-200 shadow-inner">
           <button
             type="button"
-            onClick={() => setModoVisao('tabela')}
+            onClick={() => {
+              setModoVisao('tabela');
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete('tab');
+                return next;
+              });
+            }}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
               modoVisao === 'tabela'
                 ? 'bg-white text-blue-900 shadow-sm'
@@ -339,7 +358,14 @@ export default function FinanceiroListagem() {
           </button>
           <button
             type="button"
-            onClick={() => setModoVisao('dashboard')}
+            onClick={() => {
+              setModoVisao('dashboard');
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.set('tab', 'dashboard');
+                return next;
+              });
+            }}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${
               modoVisao === 'dashboard'
                 ? 'bg-white text-blue-900 shadow-sm'

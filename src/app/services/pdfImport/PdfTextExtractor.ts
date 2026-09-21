@@ -290,3 +290,43 @@ export const extrairTextoBrutoDoPdf = async (
 };
 
 export const extrairTextoDePdf = extrairTextoBrutoDoPdf;
+
+export const renderizarPaginaPdfParaImagem = async (
+  fileOrBuffer: File | ArrayBuffer | Uint8Array,
+  numeroPagina = 1,
+): Promise<File | null> => {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  try {
+    let buffer: ArrayBuffer | Uint8Array;
+    if (fileOrBuffer instanceof File) {
+      buffer = await fileOrBuffer.arrayBuffer();
+    } else {
+      buffer = fileOrBuffer;
+    }
+    const doc = await carregarDocumento(buffer);
+    const totalPaginas = Number(doc?._pdfInfo?.numPages ?? doc?.numPages ?? 0) || 0;
+    if (totalPaginas <= 0) return null;
+    const pageIndex = Math.max(1, Math.min(numeroPagina, totalPaginas));
+    const page = await doc.getPage(pageIndex);
+    const viewport = page.getViewport({ scale: 2.0 });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    await page.render({ canvasContext: ctx, viewport } as any).promise;
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        if (!blob) return resolve(null);
+        const fileName = fileOrBuffer instanceof File ? fileOrBuffer.name.replace(/\.[^.]+$/, '') : 'pagina';
+        const imageFile = new File([blob], `${fileName}.png`, { type: 'image/png' });
+        resolve(imageFile);
+      }, 'image/png');
+    });
+  } catch (err) {
+    console.warn('[PdfTextExtractor] Falha ao renderizar PDF para imagem:', err);
+    return null;
+  }
+};
