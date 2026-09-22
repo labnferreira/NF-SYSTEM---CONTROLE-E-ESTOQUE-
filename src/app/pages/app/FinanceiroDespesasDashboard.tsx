@@ -11,6 +11,7 @@ import {
   financeiroListarDespesas,
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
+import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 
 export default function FinanceiroDespesasDashboard() {
   const navigate = useNavigate();
@@ -43,7 +44,7 @@ export default function FinanceiroDespesasDashboard() {
       const nomesUnidades = Array.isArray(unidadesData)
         ? unidadesData.map((u: any) => String(u?.nome || '')).filter(Boolean)
         : [];
-      setUnidadesOptions(Array.from(new Set(nomesUnidades)).sort((a, b) => a.localeCompare(b, 'pt-BR')));
+      setUnidadesOptions(deduplicarUnidades(nomesUnidades));
     } catch (err) {
       setError(String(err));
     } finally {

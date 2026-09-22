@@ -30,6 +30,7 @@ import {
   tiposSaoEquivalentes,
 } from '../utils/geradorPlanilhaDespesasModelo';
 import { listarUnidades } from '../utils/unidadesApi';
+import { deduplicarUnidades } from '../utils/unidadesOficiais';
 
 const DEFAULT_EMPTY_TIPOS: string[] = [];
 const DEFAULT_EMPTY_UNIDADES: string[] = [];
@@ -104,20 +105,10 @@ export default function ModalExportarPlanilhaDespesas({
 
   // Lista consolidada de todas as unidades
   const listaUnidadesGeral = useMemo(() => {
-    const set = new Set<string>();
-    todasUnidades.forEach((u) => {
-      const canon = obterNomeCanonicoUnidade(u) || u;
-      if (canon) set.add(canon);
-    });
-    despesas.forEach((d) => {
-      const canon = obterNomeCanonicoUnidade(d.unidade || '') || d.unidade;
-      if (canon) set.add(canon);
-    });
-
-    const padroes = ['Matriz', 'Cacimba de Areia', 'Catingueira', 'Condado', 'São Jose Sabuji', 'Vista Serrana'];
-    padroes.forEach((p) => set.add(p));
-
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return deduplicarUnidades([
+      ...todasUnidades,
+      ...despesas.map((d) => d.unidade),
+    ]);
   }, [todasUnidades, despesas]);
 
   // Etapa 2: Tipos selecionados

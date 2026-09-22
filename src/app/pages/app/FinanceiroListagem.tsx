@@ -14,6 +14,7 @@ import {
   financeiroListarDespesas,
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
+import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 
 const formatMoney = (value?: number | null) => {
   if (value == null || Number.isNaN(value)) return '—';
@@ -144,7 +145,7 @@ export default function FinanceiroListagem() {
         },
       );
       setUnidadesOptions(
-        sortValues((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
+        deduplicarUnidades((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
       );
     } catch (e) {
       setError(String(e));
@@ -174,7 +175,7 @@ export default function FinanceiroListagem() {
         if (filtros.dataInicio && dataTransacao && dataTransacao < filtros.dataInicio) return false;
         if (filtros.dataFim && dataTransacao && dataTransacao > filtros.dataFim) return false;
         if (filtros.dataInicio && !dataTransacao) return false;
-        if (filtros.unidade && String(item.unidade || '').trim() !== filtros.unidade) return false;
+        if (filtros.unidade && normalizarNomeUnidade(item.unidade, item.descricao) !== filtros.unidade) return false;
         if (filtros.tipo && String(item.tipo || '').trim() !== filtros.tipo) return false;
         if (filtros.custo && String(item.custo || '').trim() !== filtros.custo) return false;
         if (filtros.fonteFinanceira && String(item.fonte_financeira || '').trim() !== filtros.fonteFinanceira) return false;
@@ -295,7 +296,7 @@ export default function FinanceiroListagem() {
         data_transacao: edicao.data_transacao || null,
         custo: edicao.custo || null,
         fonte_financeira: edicao.fonte_financeira || null,
-        unidade: edicao.unidade || null,
+        unidade: edicao.unidade ? normalizarNomeUnidade(edicao.unidade, edicao.descricao) : null,
         tipo: edicao.tipo || null,
         descricao: edicao.descricao || null,
         valor: Number.isFinite(Number(edicao.valor)) ? Number(edicao.valor) : null,

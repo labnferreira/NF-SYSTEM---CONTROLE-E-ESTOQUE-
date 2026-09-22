@@ -38,6 +38,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { FinanceiroCatalogos, FinanceiroDespesa } from '../utils/financeiroApi';
+import { normalizarNomeUnidade, deduplicarUnidades } from '../utils/unidadesOficiais';
 
 interface FinanceiroDespesasDashboardViewProps {
   despesas: FinanceiroDespesa[];
@@ -179,11 +180,11 @@ export default function FinanceiroDespesasDashboardView({
   }, [catalogos, despesas]);
 
   const unidadesUnicas = useMemo(() => {
-    const set = new Set<string>();
-    if (unidadesOptions) unidadesOptions.forEach((u) => u && set.add(u.trim()));
-    if (catalogos?.unidade) catalogos.unidade.forEach((u) => u && set.add(u.trim()));
-    despesas.forEach((d) => d.unidade && set.add(d.unidade.trim()));
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return deduplicarUnidades([
+      ...(Array.isArray(unidadesOptions) ? unidadesOptions : []),
+      ...(catalogos?.unidade || []),
+      ...despesas.map((d) => d.unidade),
+    ]);
   }, [unidadesOptions, catalogos, despesas]);
 
   const custosUnicos = useMemo(() => {
@@ -211,7 +212,7 @@ export default function FinanceiroDespesasDashboardView({
       if (dataInicio && !data) return false;
 
       if (unidadeFiltro !== 'TODAS') {
-        const u = String(d.unidade || '').trim();
+        const u = normalizarNomeUnidade(d.unidade, d.descricao);
         if (u.toUpperCase() !== unidadeFiltro.toUpperCase()) return false;
       }
 
@@ -260,7 +261,7 @@ export default function FinanceiroDespesasDashboardView({
         maiorDespesa = d;
       }
 
-      const u = (d.unidade && d.unidade.trim()) || 'Não Informada';
+      const u = normalizarNomeUnidade(d.unidade, d.descricao);
       mapaUnidades.set(u, (mapaUnidades.get(u) || 0) + val);
 
       const t = (d.tipo && d.tipo.trim().toUpperCase()) || 'DIVERSOS';
@@ -383,7 +384,7 @@ export default function FinanceiroDespesasDashboardView({
   const dadosPorUnidade = useMemo(() => {
     const map = new Map<string, { total: number; qtd: number }>();
     despesasFiltradas.forEach((d) => {
-      const u = (d.unidade && d.unidade.trim()) || 'Matriz';
+      const u = normalizarNomeUnidade(d.unidade, d.descricao);
       const cur = map.get(u) || { total: 0, qtd: 0 };
       cur.total += Number(d.valor) || 0;
       cur.qtd += 1;
@@ -478,8 +479,8 @@ export default function FinanceiroDespesasDashboardView({
       let countComp = 0;
 
       despesas.forEach((d) => {
-        const u = normalizeText(d.unidade);
-        if (unidadeYoY !== 'TODAS' && u !== normalizeText(unidadeYoY)) {
+        const u = normalizarNomeUnidade(d.unidade, d.descricao);
+        if (unidadeYoY !== 'TODAS' && u.toUpperCase() !== unidadeYoY.toUpperCase()) {
           return;
         }
 

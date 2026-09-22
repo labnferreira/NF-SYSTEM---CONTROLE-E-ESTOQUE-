@@ -32,6 +32,7 @@ import {
 } from '../../utils/financeiroApi';
 import { formatarErro } from '../../utils/formatarErro';
 import { listarUnidades } from '../../utils/unidadesApi';
+import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
 
 export interface FileQueueItem {
@@ -191,7 +192,7 @@ const regraPayloadFromSuggestion = (
     palavra_chave: palavraChave,
     custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
     fonte_financeira: String(getSuggestedValue(raw.fonte_financeira) || '').trim() || null,
-    unidade: String(getSuggestedValue(raw.unidade) || '').trim() || null,
+    unidade: raw.unidade ? normalizarNomeUnidade(String(getSuggestedValue(raw.unidade) || '')) : null,
     tipo: String(getSuggestedValue(raw.tipo) || '').trim() || null,
     forma_pagamento: String(getSuggestedValue(raw.forma_pagamento) || '').trim() || null,
   };
@@ -224,6 +225,10 @@ const buildFormFromSuggestions = (
   for (const key of mapKeys) {
     const suggested = getSuggestedValue(raw[key]);
     if (suggested === undefined || suggested === null || String(suggested).trim() === '') continue;
+    if (key === 'unidade') {
+      next[key] = normalizarNomeUnidade(String(suggested), raw.descricao as string);
+      continue;
+    }
     if (key === 'valor') {
       next[key] = Number(suggested);
       continue;
@@ -306,7 +311,7 @@ export default function FinanceiroEntrada() {
         ]);
         setCatalogos(catalogosData || defaultCatalogos);
         setUnidadesOptions(
-          sortValues((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
+          deduplicarUnidades((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
         );
         setRegrasImportacao(Array.isArray(regrasData) ? regrasData : []);
       } catch (e) {
@@ -517,6 +522,7 @@ export default function FinanceiroEntrada() {
 
       const payload: FinanceiroDespesaPayload = {
         ...form,
+        unidade: form.unidade ? normalizarNomeUnidade(form.unidade, descricaoFinal || form.descricao) : null,
         descricao: descricaoFinal || form.descricao,
         competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
       };

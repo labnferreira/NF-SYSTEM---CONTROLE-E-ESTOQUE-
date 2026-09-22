@@ -54,6 +54,7 @@ import {
   sincronizarTodasContasPagasComDespesas,
 } from '../../services/contasPagarSupabaseService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
+import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 
 export default function FinanceiroArquivosDigitaisPagos() {
   const navigate = useNavigate();
@@ -169,12 +170,12 @@ export default function FinanceiroArquivosDigitaisPagos() {
     }
   }, [feedback]);
 
-  // Lista de unidades disponíveis
+  // Lista de unidades disponíveis estritamente deduplicadas
   const unidadesNomes = useMemo(() => {
-    const nomesDasUnidades = unidades.map((u) => u.nome);
-    const nomesDasContas = contas.map((c) => c.unidadeNome).filter(Boolean);
-    const combinados = Array.from(new Set([...nomesDasUnidades, ...nomesDasContas]));
-    return combinados.sort((a, b) => a.localeCompare(b));
+    return deduplicarUnidades([
+      ...unidades.map((u) => u.nome),
+      ...contas.map((c) => c.unidadeNome),
+    ]);
   }, [unidades, contas]);
 
   // Verifica se o usuário selecionou algum dos filtros

@@ -294,6 +294,85 @@ export const financeiroSalvarCatalogos = async (payload: FinanceiroCatalogos) =>
   }
 };
 
+export interface FinanceiroRenomearOpcaoResultado {
+  ok: boolean;
+  despesasAtualizadas: number;
+  regrasAtualizadas: number;
+  catalogos: FinanceiroCatalogos;
+}
+
+export const financeiroRenomearOpcaoCatalogo = async (params: {
+  key: FinanceiroCatalogoKey;
+  oldValue: string;
+  newValue: string;
+}): Promise<FinanceiroRenomearOpcaoResultado> => {
+  try {
+    const res = await requestJson<FinanceiroRenomearOpcaoResultado>('POST', '/catalogs/rename', params);
+    if (res?.catalogos) {
+      writeLocalCatalogos(res.catalogos);
+      writeLocalFlag(FINANCEIRO_LOCAL_CATALOGOS_OVERRIDE_KEY, false);
+    }
+    return res;
+  } catch (error) {
+    if (!isNotFoundError(error)) throw error;
+
+    const norm = (s?: string | null) =>
+      String(s || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+    const oldNorm = norm(params.oldValue);
+
+    // 1. Atualizar catálogo
+    const currentCatalogos = await financeiroListarCatalogos();
+    const currentList = currentCatalogos[params.key] || [];
+    const updatedList = currentList.map((item) => (norm(item) === oldNorm ? params.newValue : item));
+    const nextCatalogos: FinanceiroCatalogos = {
+      ...currentCatalogos,
+      [params.key]: sortUniqueStrings(updatedList),
+    };
+    await financeiroSalvarCatalogos(nextCatalogos);
+
+    // 2. Atualizar regras de importação
+    let regrasAtualizadas = 0;
+    try {
+      const regras = await financeiroListarRegrasImportacao();
+      for (const r of regras) {
+        if (norm((r as any)?.[params.key]) === oldNorm) {
+          await financeiroAtualizarRegraImportacao(r.id, {
+            ...r,
+            [params.key]: params.newValue,
+          });
+          regrasAtualizadas++;
+        }
+      }
+    } catch {}
+
+    // 3. Atualizar despesas
+    let despesasAtualizadas = 0;
+    try {
+      const despesas = await financeiroListarDespesas();
+      const despesasParaAtualizar = despesas.filter((d) => norm((d as any)?.[params.key]) === oldNorm);
+      for (const d of despesasParaAtualizar) {
+        await financeiroAtualizarDespesa(d.id, {
+          ...d,
+          [params.key]: params.newValue,
+        });
+        despesasAtualizadas++;
+      }
+    } catch {}
+
+    return {
+      ok: true,
+      despesasAtualizadas,
+      regrasAtualizadas,
+      catalogos: nextCatalogos,
+    };
+  }
+};
+
 export const financeiroCriarDespesa = (payload: FinanceiroDespesaPayload) =>
   requestJson<{ id: number }>('POST', '/expenses', payload);
 

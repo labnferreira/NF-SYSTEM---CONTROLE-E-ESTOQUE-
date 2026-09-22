@@ -59,6 +59,7 @@ import {
   sincronizarTodasContasPagasComDespesas,
 } from '../../services/contasPagarSupabaseService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
+import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 
 // Hook com fallback seguro caso o componente seja montado fora de um SidebarProvider (ex: testes)
 function useSafeSidebar() {
@@ -427,14 +428,10 @@ export default function FinanceiroContasPagar() {
   }, [feedback]);
 
   const unidadesNomes = useMemo(() => {
-    if (unidades.length > 0) return unidades.map((u) => u.nome);
-    // fallback caso a lista de unidades esteja vazia
-    const setU = new Set<string>();
-    contas.forEach((c) => setU.add(c.unidadeNome));
-    setU.add('UNIDADE MATRIZ');
-    setU.add('UNIDADE PATOS');
-    setU.add('UNIDADE CATOLÉ');
-    return Array.from(setU);
+    return deduplicarUnidades([
+      ...unidades.map((u) => u.nome),
+      ...contas.map((c) => c.unidadeNome),
+    ]);
   }, [unidades, contas]);
 
   // Persistir filtros no sessionStorage sempre que forem alterados

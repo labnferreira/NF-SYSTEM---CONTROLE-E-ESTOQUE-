@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Pencil, Plus, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   Dialog,
@@ -21,6 +21,7 @@ import {
   financeiroListarRegrasImportacao,
   financeiroSalvarCatalogos,
   financeiroAtualizarRegraImportacao,
+  financeiroRenomearOpcaoCatalogo,
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
 
@@ -85,6 +86,8 @@ export default function FinanceiroConfiguracoes() {
     key: FinanceiroCatalogoKey;
     original: string;
     value: string;
+    modo: 'renomear' | 'transferir';
+    destinoExistente: string;
   } | null>(null);
   const [regraEdicao, setRegraEdicao] = useState<(FinanceiroRegraImportacaoPayload & { id: string }) | null>(null);
 
@@ -152,19 +155,77 @@ export default function FinanceiroConfiguracoes() {
     await salvarCatalogos(nextCatalogos, `${option} removido de ${catalogoLabels[catalogoSelecionado]}.`);
   };
 
+  const opcoesParaTransferencia = useMemo(() => {
+    if (!catalogoEdicao) return [];
+    return (catalogos[catalogoEdicao.key] || []).filter((item) => item !== catalogoEdicao.original);
+  }, [catalogos, catalogoEdicao]);
+
+  const jaExisteNoCatalogo = useMemo(() => {
+    if (!catalogoEdicao || catalogoEdicao.modo !== 'renomear') return false;
+    const v = catalogoEdicao.value.trim().toLowerCase();
+    if (!v || v === catalogoEdicao.original.trim().toLowerCase()) return false;
+    return (catalogos[catalogoEdicao.key] || []).some((item) => item.toLowerCase() === v);
+  }, [catalogoEdicao, catalogos]);
+
   const salvarEdicaoCatalogo = async () => {
     if (!catalogoEdicao) return;
-    const nextValue = catalogoEdicao.value.trim();
+    const isTransfer = catalogoEdicao.modo === 'transferir';
+    const nextValue = isTransfer ? catalogoEdicao.destinoExistente.trim() : catalogoEdicao.value.trim();
     if (!nextValue) return;
-    const currentOptions = catalogos[catalogoEdicao.key] || [];
-    const nextCatalogos: FinanceiroCatalogos = {
-      ...catalogos,
-      [catalogoEdicao.key]: sortValues(
-        currentOptions.map((item) => (item === catalogoEdicao.original ? nextValue : item)),
-      ),
-    };
-    await salvarCatalogos(nextCatalogos, `${catalogoLabels[catalogoEdicao.key]} atualizada com sucesso.`);
-    setCatalogoEdicao(null);
+
+    if (nextValue === catalogoEdicao.original) {
+      setCatalogoEdicao(null);
+      return;
+    }
+
+    setSavingCatalogo(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await financeiroRenomearOpcaoCatalogo({
+        key: catalogoEdicao.key,
+        oldValue: catalogoEdicao.original,
+        newValue: nextValue,
+      });
+
+      if (res?.catalogos) {
+        setCatalogos(res.catalogos);
+      } else {
+        const currentOptions = catalogos[catalogoEdicao.key] || [];
+        const filtered = currentOptions.filter((item) => item !== catalogoEdicao.original);
+        if (!filtered.includes(nextValue)) {
+          filtered.push(nextValue);
+        }
+        setCatalogos({
+          ...catalogos,
+          [catalogoEdicao.key]: sortValues(filtered),
+        });
+      }
+
+      if (res?.regrasAtualizadas && res.regrasAtualizadas > 0) {
+        const atualizadas = await financeiroListarRegrasImportacao();
+        setRegras(Array.isArray(atualizadas) ? atualizadas : []);
+      }
+
+      const despesasTxt =
+        res?.despesasAtualizadas && res.despesasAtualizadas > 0
+          ? ` e ${res.despesasAtualizadas} despesa(s) vinculada(s) foram transferidas`
+          : '';
+      const regrasTxt =
+        res?.regrasAtualizadas && res.regrasAtualizadas > 0
+          ? ` e ${res.regrasAtualizadas} regra(s) de importação atualizada(s)`
+          : '';
+
+      const acaoTxt = isTransfer || jaExisteNoCatalogo ? 'transferido para' : 'alterado para';
+      setSuccess(
+        `"${catalogoEdicao.original}" ${acaoTxt} "${nextValue}" com sucesso${despesasTxt}${regrasTxt}.`,
+      );
+      setCatalogoEdicao(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSavingCatalogo(false);
+    }
   };
 
   const criarRegra = async () => {
@@ -384,6 +445,25 @@ export default function FinanceiroConfiguracoes() {
                                     key: catalogoSelecionado,
                                     original: option,
                                     value: option,
+                                    modo: 'transferir',
+                                    destinoExistente: '',
+                                  })
+                                }
+                                className="inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB]"
+                                title={`Transferir despesas de ${option} para outra opção existente`}
+                              >
+                                <ArrowRightLeft className="mr-2 h-4 w-4 text-[#2952F3]" />
+                                Transferir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCatalogoEdicao({
+                                    key: catalogoSelecionado,
+                                    original: option,
+                                    value: option,
+                                    modo: 'renomear',
+                                    destinoExistente: '',
                                   })
                                 }
                                 className="inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB]"
@@ -512,37 +592,147 @@ export default function FinanceiroConfiguracoes() {
       <Dialog open={Boolean(catalogoEdicao)} onOpenChange={(open) => (!open ? setCatalogoEdicao(null) : undefined)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Editar opção</DialogTitle>
+            <DialogTitle>
+              {catalogoEdicao?.modo === 'transferir' ? 'Transferir opções e despesas' : 'Editar ou transferir opção'}
+            </DialogTitle>
             <DialogDescription>
-              {catalogoEdicao ? `Atualize o valor de ${catalogoLabels[catalogoEdicao.key]}.` : 'Edite a opção selecionada.'}
+              {catalogoEdicao
+                ? `Gerencie a opção "${catalogoEdicao.original}" em ${catalogoLabels[catalogoEdicao.key]}.`
+                : 'Edite a opção selecionada.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <label className="text-sm font-medium text-[#344054]">Nome</label>
-            <input
-              value={catalogoEdicao?.value || ''}
-              onChange={(e) =>
-                setCatalogoEdicao((current) => (current ? { ...current, value: e.target.value } : current))
+
+          {/* Seletor de Modo: Renomear ou Transferir */}
+          <div className="flex rounded-xl bg-[#F2F4F7] p-1">
+            <button
+              type="button"
+              onClick={() =>
+                setCatalogoEdicao((current) => (current ? { ...current, modo: 'renomear' } : null))
               }
-              className={inputClassName}
-              placeholder="Digite o novo nome"
-            />
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                catalogoEdicao?.modo === 'renomear'
+                  ? 'bg-white text-[#101828] shadow-sm'
+                  : 'text-[#475467] hover:text-[#101828]'
+              }`}
+            >
+              Renomear (Novo nome)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setCatalogoEdicao((current) => (current ? { ...current, modo: 'transferir' } : null))
+              }
+              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                catalogoEdicao?.modo === 'transferir'
+                  ? 'bg-white text-[#2952F3] shadow-sm'
+                  : 'text-[#475467] hover:text-[#101828]'
+              }`}
+            >
+              Transferir para existente
+            </button>
           </div>
+
+          {catalogoEdicao?.modo === 'transferir' ? (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#475467]">Opção de Origem (atual)</label>
+                <div className="rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3.5 py-2.5 text-sm font-semibold text-[#101828]">
+                  {catalogoEdicao.original}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#344054]">
+                  Transferir todas as despesas para a opção já cadastrada:
+                </label>
+                <select
+                  value={catalogoEdicao.destinoExistente}
+                  onChange={(e) =>
+                    setCatalogoEdicao((current) =>
+                      current ? { ...current, destinoExistente: e.target.value } : current,
+                    )
+                  }
+                  className={selectClassName}
+                >
+                  <option value="">Selecione uma opção existente...</option>
+                  {opcoesParaTransferencia.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {catalogoEdicao.destinoExistente ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                  <span className="font-semibold">Confirmação da transferência:</span> Todas as despesas e regras de importação vinculadas a <strong className="font-bold text-amber-950">"{catalogoEdicao.original}"</strong> serão transferidas para <strong className="font-bold text-amber-950">"{catalogoEdicao.destinoExistente}"</strong>. A opção antiga <strong className="font-bold text-amber-950">"{catalogoEdicao.original}"</strong> será unificada e removida do catálogo.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-relaxed text-blue-800">
+                  Selecione acima a opção existente que passará a constar em todas as despesas de <strong>"{catalogoEdicao.original}"</strong>.
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-[#344054]">Novo nome</label>
+                <input
+                  value={catalogoEdicao?.value || ''}
+                  onChange={(e) =>
+                    setCatalogoEdicao((current) =>
+                      current ? { ...current, value: e.target.value } : current,
+                    )
+                  }
+                  className={inputClassName}
+                  placeholder="Digite o novo nome"
+                />
+              </div>
+
+              {jaExisteNoCatalogo ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                  <span className="font-semibold">Opção já cadastrada:</span> O nome <strong className="font-bold text-amber-950">"{catalogoEdicao?.value.trim()}"</strong> já existe em {catalogoEdicao ? catalogoLabels[catalogoEdicao.key] : ''}. Ao salvar, todas as despesas de <strong className="font-bold text-amber-950">"{catalogoEdicao?.original}"</strong> serão transferidas para ela e unificadas!
+                </div>
+              ) : (
+                catalogoEdicao && (
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-relaxed text-blue-800">
+                    <span className="font-semibold">Atualização em cascata:</span> Todas as despesas e regras de importação vinculadas a <strong className="font-semibold text-blue-950">"{catalogoEdicao.original}"</strong> serão automaticamente migradas para o novo nome.
+                  </div>
+                )
+              )}
+            </div>
+          )}
+
           <DialogFooter>
             <button
               type="button"
               onClick={() => setCatalogoEdicao(null)}
-              className="rounded-xl border border-[#D0D5DD] bg-white px-4 py-2.5 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB]"
+              disabled={savingCatalogo}
+              className="rounded-xl border border-[#D0D5DD] bg-white px-4 py-2.5 text-sm font-medium text-[#344054] transition hover:bg-[#F9FAFB] disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="button"
               onClick={() => void salvarEdicaoCatalogo()}
-              disabled={savingCatalogo || !catalogoEdicao?.value.trim()}
-              className="rounded-xl bg-[#2952F3] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1F46DE] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={
+                savingCatalogo ||
+                (catalogoEdicao?.modo === 'transferir'
+                  ? !catalogoEdicao.destinoExistente
+                  : !catalogoEdicao?.value.trim())
+              }
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2952F3] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1F46DE] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Salvar
+              {savingCatalogo ? (
+                <>
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  {catalogoEdicao?.modo === 'transferir' ? 'Transferindo...' : 'Salvando e migrando...'}
+                </>
+              ) : catalogoEdicao?.modo === 'transferir' || jaExisteNoCatalogo ? (
+                'Transferir e unificar'
+              ) : (
+                'Salvar e migrar'
+              )}
             </button>
           </DialogFooter>
         </DialogContent>

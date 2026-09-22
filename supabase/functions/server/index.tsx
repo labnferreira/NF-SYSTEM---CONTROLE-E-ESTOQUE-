@@ -2785,10 +2785,6 @@ app.get("/server/amostras/samples/discrepancies", async (c) => {
       return true;
     };
 
-    const map = new Map<string, { barcode: string; unit_id: string; sent_count: number; received_count: number }>();
-    for (const e of events) {
-      if (!inRange(e)) continue;
-      const u = String(e?.unit_id || "").trim();
     const unit_id = c.req.query("unit_id");
     const prefix = "amostras:event:";
     const items = await store.list({ prefix });
@@ -3427,13 +3423,96 @@ const loadFinanceiroRegrasImportacao = async (store: KvStore): Promise<Financeir
     );
 };
 
+const UNIDADES_OFICIAIS_LISTA = [
+  "Brejinho",
+  "Cacimba de Areia",
+  "Catingueira",
+  "Conceição",
+  "Condado",
+  "DETRAN",
+  "Jatobá",
+  "Matriz",
+  "PM Areia de Baraúna",
+  "PM Brejinho",
+  "PM Salgadinho",
+  "Rodoshoping",
+  "S. José de Espinharas",
+  "S. José do Sabugi",
+  "Santa Terezinha",
+  "São José do Egito",
+  "Serra Negra",
+  "Teixeira",
+  "Tuparetama",
+  "Vista Serrana",
+];
+
+const normalizarUnidadeOficialServer = (nomeRaw?: string | null, descRaw?: string | null): string => {
+  const raw = String(nomeRaw || "").trim();
+  const desc = String(descRaw || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const norm = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^(unidade|posto|laboratorio)\s+/g, "");
+
+  if (!norm && !desc) return "Matriz";
+  if (norm.includes("cacimba")) return "Cacimba de Areia";
+  if (norm.includes("catingueira")) return "Catingueira";
+  if (norm.includes("conceicao")) return "Conceição";
+  if (norm.includes("condado")) return "Condado";
+  if (norm.includes("detran")) return "DETRAN";
+  if (norm.includes("jatob")) return "Jatobá";
+  if (norm.includes("rodo") || norm.includes("shopping")) return "Rodoshoping";
+  if (norm.includes("salgadinho")) return "PM Salgadinho";
+  if (norm.includes("espinharas")) return "S. José de Espinharas";
+  if (norm.includes("sabugi")) return "S. José do Sabugi";
+  if (norm.includes("egito")) return "São José do Egito";
+  if (norm.includes("terezinha") || norm.includes("teresinha")) return "Santa Terezinha";
+  if (norm.includes("serra negra") || norm.includes("serranegra")) return "Serra Negra";
+  if (norm.includes("vista serrana") || norm.includes("vistaserrana") || (norm.includes("vista") && norm.includes("serrana")))
+    return "Vista Serrana";
+  if (norm.includes("pm brejinho")) return "PM Brejinho";
+  if (norm.includes("brejinho")) return "Brejinho";
+  if (norm.includes("barauna") || norm.includes("areia")) return "PM Areia de Baraúna";
+  if (norm.includes("teixeira") || norm.includes("desterro")) return "Teixeira";
+  if (norm.includes("tuparetama")) return "Tuparetama";
+  if (norm.includes("gertrudes")) return "Matriz";
+  if (
+    norm.includes("matriz") ||
+    norm.includes("patos") ||
+    norm.includes("nferreira") ||
+    norm.includes("multipel") ||
+    norm.includes("casa")
+  ) {
+    return "Matriz";
+  }
+
+  if (desc) {
+    if (desc.includes("cacimba")) return "Cacimba de Areia";
+    if (desc.includes("catingueira")) return "Catingueira";
+    if (desc.includes("conceicao")) return "Conceição";
+    if (desc.includes("condado")) return "Condado";
+    if (desc.includes("detran")) return "DETRAN";
+    if (desc.includes("jatoba")) return "Jatobá";
+    if (desc.includes("rodo")) return "Rodoshoping";
+    if (desc.includes("espinharas")) return "S. José de Espinharas";
+    if (desc.includes("sabugi")) return "S. José do Sabugi";
+    if (desc.includes("egito")) return "São José do Egito";
+    if (desc.includes("teixeira")) return "Teixeira";
+    if (desc.includes("terezinha")) return "Santa Terezinha";
+    if (desc.includes("brejinho")) return "Brejinho";
+    if (desc.includes("tuparetama")) return "Tuparetama";
+  }
+
+  const match = UNIDADES_OFICIAIS_LISTA.find(
+    (u) => u.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") === norm,
+  );
+  return match || "Matriz";
+};
+
 const sortUniqueStrings = (values: (string | null | undefined)[]) =>
   Array.from(new Set(values.map((v) => String(v || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
 
 const mergeFinanceiroCatalogos = (base: FinanceiroCatalogos, extras?: Partial<FinanceiroCatalogos>): FinanceiroCatalogos => ({
   custo: sortUniqueStrings([...(base?.custo || []), ...((extras?.custo || []) as string[])]),
   fonte_financeira: sortUniqueStrings([...(base?.fonte_financeira || []), ...((extras?.fonte_financeira || []) as string[])]),
-  unidade: sortUniqueStrings([...(base?.unidade || []), ...((extras?.unidade || []) as string[])]),
+  unidade: UNIDADES_OFICIAIS_LISTA,
   tipo: sortUniqueStrings([...(base?.tipo || []), ...((extras?.tipo || []) as string[])]),
   forma_pagamento: sortUniqueStrings([...(base?.forma_pagamento || []), ...((extras?.forma_pagamento || []) as string[])]),
 });
@@ -3515,26 +3594,28 @@ const ensureFinanceiroInitialized = async (store: KvStore, actor: any) => {
 const loadFinanceiroCatalogos = async (store: KvStore, actor: any): Promise<FinanceiroCatalogos> => {
   await ensureFinanceiroInitialized(store, actor);
   const saved = (await store.get(financeiroCatalogosKey())) || FINANCEIRO_TEMPLATE;
-  const unidades = await listUnidades(store);
-  return mergeFinanceiroCatalogos(saved, {
-    unidade: unidades.map((u: any) => String(u?.nome || "")),
-  });
+  return {
+    ...mergeFinanceiroCatalogos(saved),
+    unidade: UNIDADES_OFICIAIS_LISTA,
+  };
 };
 
 const saveFinanceiroCatalogos = async (store: KvStore, actor: any, patch: Partial<FinanceiroCatalogos>) => {
   const current = await loadFinanceiroCatalogos(store, actor);
-  const merged = mergeFinanceiroCatalogos(current, patch);
+  const patchClean = { ...patch };
+  delete patchClean.unidade;
+  const merged = mergeFinanceiroCatalogos(current, patchClean);
+  merged.unidade = UNIDADES_OFICIAIS_LISTA;
   await store.set(financeiroCatalogosKey(), merged);
   return merged;
 };
 
 const replaceFinanceiroCatalogos = async (store: KvStore, actor: any, payload: Partial<FinanceiroCatalogos>) => {
   await ensureFinanceiroInitialized(store, actor);
-  const unidades = await listUnidades(store);
   const normalized: FinanceiroCatalogos = {
     custo: sortUniqueStrings(payload?.custo || []),
     fonte_financeira: sortUniqueStrings(payload?.fonte_financeira || []),
-    unidade: sortUniqueStrings([...(payload?.unidade || []), ...unidades.map((u: any) => String(u?.nome || ""))]),
+    unidade: UNIDADES_OFICIAIS_LISTA,
     tipo: sortUniqueStrings(payload?.tipo || []),
     forma_pagamento: sortUniqueStrings(payload?.forma_pagamento || []),
   };
@@ -3625,6 +3706,93 @@ app.put("/server/financeiro/catalogs", async (c) => {
   }
 });
 
+app.post("/server/financeiro/catalogs/rename", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    await ensureFinanceiroInitialized(store, actor);
+    const body = await c.req.json();
+    const key = String(body?.key || "").trim() as "tipo" | "custo" | "fonte_financeira" | "forma_pagamento" | "unidade";
+    const oldValue = String(body?.oldValue || "").trim();
+    const newValue = String(body?.newValue || "").trim();
+
+    if (!key || !["tipo", "custo", "fonte_financeira", "forma_pagamento", "unidade"].includes(key)) {
+      return c.json({ error: "Campo de catálogo inválido." }, 400);
+    }
+    if (!oldValue || !newValue) {
+      return c.json({ error: "Valores antigo e novo são obrigatórios." }, 400);
+    }
+
+    const normCompare = (str?: string | null) =>
+      String(str || "")
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+
+    const oldNorm = normCompare(oldValue);
+
+    // 1. Atualizar despesas que possuem o valor antigo
+    const despesas = await loadFinanceiroDespesas(store);
+    const despesasParaAtualizar = despesas.filter((d: any) => {
+      return normCompare(d?.[key]) === oldNorm;
+    });
+
+    if (despesasParaAtualizar.length > 0) {
+      const now = new Date().toISOString();
+      const keysToUpdate: string[] = [];
+      const valuesToUpdate: any[] = [];
+      for (const d of despesasParaAtualizar) {
+        d[key] = key === "unidade" ? normalizarUnidadeOficialServer(newValue, d.descricao) : newValue;
+        d.updated_at = now;
+        keysToUpdate.push(financeiroExpenseKey(d.id));
+        valuesToUpdate.push(d);
+      }
+      const BATCH_SIZE = 100;
+      for (let i = 0; i < keysToUpdate.length; i += BATCH_SIZE) {
+        await store.mset(
+          keysToUpdate.slice(i, i + BATCH_SIZE),
+          valuesToUpdate.slice(i, i + BATCH_SIZE),
+        );
+      }
+    }
+
+    // 2. Atualizar regras de importação que referenciam o valor antigo
+    const regras = await loadFinanceiroRegrasImportacao(store);
+    let regrasAtualizadas = 0;
+    for (const r of regras) {
+      if (normCompare((r as any)?.[key]) === oldNorm) {
+        (r as any)[key] = key === "unidade" ? normalizarUnidadeOficialServer(newValue) : newValue;
+        (r as any).updated_at = new Date().toISOString();
+        await store.set(financeiroRegraImportacaoKey(r.id), r);
+        regrasAtualizadas++;
+      }
+    }
+
+    // 3. Atualizar o catálogo
+    const currentCatalogos = await loadFinanceiroCatalogos(store, actor);
+    if (key !== "unidade") {
+      const currentList = currentCatalogos[key] || [];
+      const updatedList = currentList.map((item) => {
+        return normCompare(item) === oldNorm ? newValue : item;
+      });
+      currentCatalogos[key] = sortUniqueStrings(updatedList);
+      await store.set(financeiroCatalogosKey(), currentCatalogos);
+    }
+
+    return c.json({
+      ok: true,
+      despesasAtualizadas: despesasParaAtualizar.length,
+      regrasAtualizadas,
+      catalogos: currentCatalogos,
+    });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
 app.get("/server/financeiro/expenses", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   if (!actor) return deny(c, "missing_principal");
@@ -3659,7 +3827,9 @@ app.post("/server/financeiro/expenses", async (c) => {
       data_transacao: normalized.value.data_transacao ?? null,
       custo: normalized.value.custo ?? null,
       fonte_financeira: normalized.value.fonte_financeira ?? null,
-      unidade: normalized.value.unidade ?? null,
+      unidade: normalized.value.unidade
+        ? normalizarUnidadeOficialServer(normalized.value.unidade, normalized.value.descricao)
+        : null,
       tipo: normalized.value.tipo ?? null,
       descricao: normalized.value.descricao ?? null,
       valor: normalized.value.valor ?? null,
@@ -3721,6 +3891,9 @@ app.put("/server/financeiro/expenses/:id", async (c) => {
       ...current,
       ...normalized.value,
       id,
+      unidade: normalized.value.unidade
+        ? normalizarUnidadeOficialServer(normalized.value.unidade, normalized.value.descricao || current?.descricao)
+        : current?.unidade ?? null,
       valor: normalized.value.valor == null ? current?.valor ?? null : normalized.value.valor,
       updated_at: new Date().toISOString(),
     };
@@ -3992,10 +4165,6 @@ app.post("/server/financeiro/caixas-diarios", async (c) => {
 
     await store.set(financeiroCaixaDiarioKey(id), payload);
     return c.json(payload, 201);
-  } catch (err) {
-    return c.json({ error: `${err}` }, 500);
-  }
-});
   } catch (err) {
     return c.json({ error: `${err}` }, 500);
   }
