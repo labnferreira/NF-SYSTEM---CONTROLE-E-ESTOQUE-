@@ -2785,28 +2785,29 @@ app.get("/server/amostras/samples/discrepancies", async (c) => {
       return true;
     };
 
-    const unit_id = c.req.query("unit_id");
-    const prefix = "amostras:event:";
-    const items = await store.list({ prefix });
-    const counts = new Map<string, { sent: number; received: number }>();
-    for (const item of items) {
-      if (!item.value) continue;
-      const event = item.value;
-      if (unit_id && event.unit_id !== unit_id) continue;
+    const counts = new Map<string, { unit_id: string; barcode: string; sent: number; received: number }>();
+    for (const event of events) {
+      if (!event) continue;
+      if (actorUnitId && String(event?.unit_id || "") !== actorUnitId) continue;
+      if (unitId && String(event?.unit_id || "") !== unitId) continue;
+      if (!inRange(event)) continue;
       if (event.barcode === "__BOX__") continue;
-      const key = `${event.unit_id || "unidade"}_${event.barcode}`;
-      const cur = counts.get(key) || { sent: 0, received: 0 };
+      const barcode = String(event.barcode || "").trim();
+      if (!barcode) continue;
+
+      const eventUnitId = String(event.unit_id || "unidade");
+      const key = `${eventUnitId}____${barcode}`;
+      const cur = counts.get(key) || { unit_id: eventUnitId, barcode, sent: 0, received: 0 };
       if (event.event_type === "sent") cur.sent += 1;
       if (event.event_type === "received") cur.received += 1;
       counts.set(key, cur);
     }
     const discrepancies = [];
-    for (const [key, cur] of counts.entries()) {
+    for (const cur of counts.values()) {
       if (cur.sent > cur.received) {
-        const [uId, barcode] = key.split("_");
         discrepancies.push({
-          unit_id: uId,
-          barcode,
+          unit_id: cur.unit_id,
+          barcode: cur.barcode,
           sent_count: cur.sent,
           received_count: cur.received,
           pending: cur.sent - cur.received,

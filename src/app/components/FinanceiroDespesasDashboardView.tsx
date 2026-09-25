@@ -435,7 +435,7 @@ export default function FinanceiroDespesasDashboardView({
       .slice(0, 5);
   }, [despesasFiltradas]);
 
-  // Lista de anos disponíveis no histórico de despesas para o comparativo YoY
+  // Lista de anos disponíveis no histórico de despesas para o comparativo anual
   const anosDisponiveis = useMemo(() => {
     const set = new Set<number>();
     despesas.forEach((d) => {
@@ -449,12 +449,12 @@ export default function FinanceiroDespesasDashboardView({
     return Array.from(set).sort((a, b) => b - a);
   }, [despesas]);
 
-  const [anoBaseYoY, setAnoBaseYoY] = useState<number>(() => anosDisponiveis[0] || new Date().getFullYear());
-  const [anoComparadoYoY, setAnoComparadoYoY] = useState<number>(() => anosDisponiveis[1] || (new Date().getFullYear() - 1));
-  const [unidadeYoY, setUnidadeYoY] = useState<string>('TODAS');
+  const [anoBaseComp, setAnoBaseComp] = useState<number>(() => anosDisponiveis[0] || new Date().getFullYear());
+  const [anoComparadoComp, setAnoComparadoComp] = useState<number>(() => anosDisponiveis[1] || (new Date().getFullYear() - 1));
+  const [unidadeComp, setUnidadeComp] = useState<string>('TODAS');
 
   // Dados mensais comparativos ano a ano
-  const dadosComparativoYoY = useMemo(() => {
+  const dadosComparativoAnual = useMemo(() => {
     const nomesMeses = [
       'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
       'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
@@ -480,7 +480,7 @@ export default function FinanceiroDespesasDashboardView({
 
       despesas.forEach((d) => {
         const u = normalizarNomeUnidade(d.unidade, d.descricao);
-        if (unidadeYoY !== 'TODAS' && u.toUpperCase() !== unidadeYoY.toUpperCase()) {
+        if (unidadeComp !== 'TODAS' && u.toUpperCase() !== unidadeComp.toUpperCase()) {
           return;
         }
 
@@ -489,10 +489,10 @@ export default function FinanceiroDespesasDashboardView({
 
         const val = Number(d.valor) || 0;
 
-        if (dt.startsWith(`${anoBaseYoY}-${mesStr}`)) {
+        if (dt.startsWith(`${anoBaseComp}-${mesStr}`)) {
           somaBase += val;
           countBase += 1;
-        } else if (dt.startsWith(`${anoComparadoYoY}-${mesStr}`)) {
+        } else if (dt.startsWith(`${anoComparadoComp}-${mesStr}`)) {
           somaComp += val;
           countComp += 1;
         }
@@ -515,8 +515,8 @@ export default function FinanceiroDespesasDashboardView({
         mesIndex: mesNum,
         mesNome: nomesMeses[i],
         mesCurto: nomesMesesCurtos[i],
-        [String(anoBaseYoY)]: Math.round(somaBase * 100) / 100,
-        [String(anoComparadoYoY)]: Math.round(somaComp * 100) / 100,
+        [String(anoBaseComp)]: Math.round(somaBase * 100) / 100,
+        [String(anoComparadoComp)]: Math.round(somaComp * 100) / 100,
         dif: Math.round(dif * 100) / 100,
         varPerc,
         countBase,
@@ -543,7 +543,7 @@ export default function FinanceiroDespesasDashboardView({
       mediaBase: Math.round((totalAnoBase / 12) * 100) / 100,
       mediaComp: Math.round((totalAnoComp / 12) * 100) / 100,
     };
-  }, [despesas, anoBaseYoY, anoComparadoYoY, unidadeYoY]);
+  }, [despesas, anoBaseComp, anoComparadoComp, unidadeComp]);
 
   // Formatação customizada para Tooltip do Recharts
   const CustomTooltipCurrency = ({ active, payload, label }: any) => {
@@ -1191,9 +1191,9 @@ export default function FinanceiroDespesasDashboardView({
         </div>
       </div>
 
-      {/* 7. Comparação Ano a Ano (YoY) */}
+      {/* 7. Comparação Ano a Ano */}
       <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 sm:p-8 shadow-sm space-y-6">
-        {/* Header da Seção YoY */}
+        {/* Header da Seção Comparativa */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-xs font-semibold mb-1">
@@ -1202,7 +1202,7 @@ export default function FinanceiroDespesasDashboardView({
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
               <ArrowRightLeft className="w-5 h-5 text-indigo-600" />
-              Comparativo de Despesas Ano a Ano (YoY)
+              Comparativo de Despesas Ano a Ano
             </h2>
             <p className="text-xs sm:text-sm text-slate-500">
               Compare a sazonalidade e o comportamento financeiro entre dois exercícios anuais completos.
@@ -1215,8 +1215,8 @@ export default function FinanceiroDespesasDashboardView({
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-600">Ano Principal:</span>
               <select
-                value={anoBaseYoY}
-                onChange={(e) => setAnoBaseYoY(Number(e.target.value))}
+                value={anoBaseComp}
+                onChange={(e) => setAnoBaseComp(Number(e.target.value))}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-700 outline-none focus:ring-2 focus:ring-blue-100"
               >
                 {anosDisponiveis.map((a) => (
@@ -1233,8 +1233,8 @@ export default function FinanceiroDespesasDashboardView({
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-600">Comparar com:</span>
               <select
-                value={anoComparadoYoY}
-                onChange={(e) => setAnoComparadoYoY(Number(e.target.value))}
+                value={anoComparadoComp}
+                onChange={(e) => setAnoComparadoComp(Number(e.target.value))}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-700 outline-none focus:ring-2 focus:ring-amber-100"
               >
                 {anosDisponiveis.map((a) => (
@@ -1249,13 +1249,13 @@ export default function FinanceiroDespesasDashboardView({
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-600">Unidade:</span>
               <select
-                value={unidadeYoY}
-                onChange={(e) => setUnidadeYoY(e.target.value)}
+                value={unidadeComp}
+                onChange={(e) => setUnidadeComp(e.target.value)}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-slate-200"
               >
                 <option value="TODAS">Todas as Unidades</option>
                 {unidadesUnicas.map((u) => (
-                  <option key={`yoy-${u}`} value={u}>
+                  <option key={`comp-unit-${u}`} value={u}>
                     {u}
                   </option>
                 ))}
@@ -1269,44 +1269,44 @@ export default function FinanceiroDespesasDashboardView({
           {/* Total Ano Base */}
           <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-blue-900 uppercase">Exercício {anoBaseYoY}</span>
+              <span className="text-xs font-bold text-blue-900 uppercase">Exercício {anoBaseComp}</span>
               <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
             </div>
             <div className="text-xl font-extrabold text-blue-950">
-              {formatMoney(dadosComparativoYoY.totalAnoBase)}
+              {formatMoney(dadosComparativoAnual.totalAnoBase)}
             </div>
-            <p className="text-xs text-blue-700">{dadosComparativoYoY.qtdAnoBase} lançamentos no ano</p>
+            <p className="text-xs text-blue-700">{dadosComparativoAnual.qtdAnoBase} lançamentos no ano</p>
           </div>
 
           {/* Total Ano Comparado */}
           <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-900 uppercase">Exercício {anoComparadoYoY}</span>
+              <span className="text-xs font-bold text-amber-900 uppercase">Exercício {anoComparadoComp}</span>
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
             </div>
             <div className="text-xl font-extrabold text-amber-950">
-              {formatMoney(dadosComparativoYoY.totalAnoComp)}
+              {formatMoney(dadosComparativoAnual.totalAnoComp)}
             </div>
-            <p className="text-xs text-amber-700">{dadosComparativoYoY.qtdAnoComp} lançamentos no ano</p>
+            <p className="text-xs text-amber-700">{dadosComparativoAnual.qtdAnoComp} lançamentos no ano</p>
           </div>
 
           {/* Variação Nominal e Percentual */}
           <div
             className={`rounded-2xl border p-4 space-y-1 ${
-              dadosComparativoYoY.difTotal > 0
+              dadosComparativoAnual.difTotal > 0
                 ? 'border-rose-200 bg-rose-50/50'
-                : dadosComparativoYoY.difTotal < 0
+                : dadosComparativoAnual.difTotal < 0
                 ? 'border-emerald-200 bg-emerald-50/50'
                 : 'border-slate-200 bg-slate-50/50'
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700 uppercase">Variação Anual (YoY)</span>
-              {dadosComparativoYoY.difTotal > 0 ? (
+              <span className="text-xs font-bold text-slate-700 uppercase">Variação Anual</span>
+              {dadosComparativoAnual.difTotal > 0 ? (
                 <span className="flex items-center text-xs font-bold text-rose-700">
                   <ArrowUpRight className="w-4 h-4" /> Aumento
                 </span>
-              ) : dadosComparativoYoY.difTotal < 0 ? (
+              ) : dadosComparativoAnual.difTotal < 0 ? (
                 <span className="flex items-center text-xs font-bold text-emerald-700">
                   <ArrowDownRight className="w-4 h-4" /> Economia
                 </span>
@@ -1316,27 +1316,27 @@ export default function FinanceiroDespesasDashboardView({
             </div>
             <div
               className={`text-xl font-extrabold ${
-                dadosComparativoYoY.difTotal > 0
+                dadosComparativoAnual.difTotal > 0
                   ? 'text-rose-950'
-                  : dadosComparativoYoY.difTotal < 0
+                  : dadosComparativoAnual.difTotal < 0
                   ? 'text-emerald-950'
                   : 'text-slate-900'
               }`}
             >
-              {dadosComparativoYoY.difTotal > 0 ? '+' : ''}
-              {formatMoney(dadosComparativoYoY.difTotal)}
+              {dadosComparativoAnual.difTotal > 0 ? '+' : ''}
+              {formatMoney(dadosComparativoAnual.difTotal)}
             </div>
             <p
               className={`text-xs font-bold ${
-                dadosComparativoYoY.difTotal > 0
+                dadosComparativoAnual.difTotal > 0
                   ? 'text-rose-700'
-                  : dadosComparativoYoY.difTotal < 0
+                  : dadosComparativoAnual.difTotal < 0
                   ? 'text-emerald-700'
                   : 'text-slate-500'
               }`}
             >
-              {dadosComparativoYoY.varPercTotal > 0 ? '+' : ''}
-              {dadosComparativoYoY.varPercTotal.toFixed(1).replace('.', ',')}% em relação a {anoComparadoYoY}
+              {dadosComparativoAnual.varPercTotal > 0 ? '+' : ''}
+              {dadosComparativoAnual.varPercTotal.toFixed(1).replace('.', ',')}% em relação a {anoComparadoComp}
             </p>
           </div>
 
@@ -1344,10 +1344,10 @@ export default function FinanceiroDespesasDashboardView({
           <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 space-y-1">
             <span className="text-xs font-bold text-indigo-900 uppercase">Média Mensal</span>
             <div className="text-lg font-extrabold text-indigo-950">
-              {formatMoney(dadosComparativoYoY.mediaBase)}
+              {formatMoney(dadosComparativoAnual.mediaBase)}
             </div>
             <p className="text-xs text-indigo-700">
-              vs {formatMoney(dadosComparativoYoY.mediaComp)} em {anoComparadoYoY}
+              vs {formatMoney(dadosComparativoAnual.mediaComp)} em {anoComparadoComp}
             </p>
           </div>
         </div>
@@ -1357,23 +1357,23 @@ export default function FinanceiroDespesasDashboardView({
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-indigo-600" />
-              Comparativo Mês a Mês: {anoBaseYoY} vs {anoComparadoYoY}
+              Comparativo Mês a Mês: {anoBaseComp} vs {anoComparadoComp}
             </h3>
             <div className="flex items-center gap-4 text-xs font-semibold">
               <span className="flex items-center gap-1.5 text-blue-700">
                 <span className="w-3 h-3 rounded-full bg-blue-600" />
-                {anoBaseYoY}
+                {anoBaseComp}
               </span>
               <span className="flex items-center gap-1.5 text-amber-700">
                 <span className="w-3 h-3 rounded-full bg-amber-500" />
-                {anoComparadoYoY}
+                {anoComparadoComp}
               </span>
             </div>
           </div>
 
           <div className="h-72 w-full pt-3">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={dadosComparativoYoY.meses} margin={{ top: 10, right: 10, left: 10, bottom: 5 }}>
+              <BarChart data={dadosComparativoAnual.meses} margin={{ top: 10, right: 10, left: 10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                 <XAxis dataKey="mesCurto" tickLine={false} axisLine={{ stroke: '#E2E8F0' }} tick={{ fill: '#64748B', fontSize: 11 }} />
                 <YAxis
@@ -1387,8 +1387,8 @@ export default function FinanceiroDespesasDashboardView({
                   labelFormatter={(label) => `Mês: ${label}`}
                   contentStyle={{ backgroundColor: '#FFFFFF', borderRadius: '16px', border: '1px solid #E2E8F0', boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)' }}
                 />
-                <Bar dataKey={String(anoBaseYoY)} fill="#2563EB" radius={[6, 6, 0, 0]} name={String(anoBaseYoY)} />
-                <Bar dataKey={String(anoComparadoYoY)} fill="#F59E0B" radius={[6, 6, 0, 0]} name={String(anoComparadoYoY)} />
+                <Bar dataKey={String(anoBaseComp)} fill="#2563EB" radius={[6, 6, 0, 0]} name={String(anoBaseComp)} />
+                <Bar dataKey={String(anoComparadoComp)} fill="#F59E0B" radius={[6, 6, 0, 0]} name={String(anoComparadoComp)} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -1400,16 +1400,16 @@ export default function FinanceiroDespesasDashboardView({
             <thead className="bg-slate-50">
               <tr>
                 <th className="px-4 py-2.5 text-left font-bold text-slate-700 uppercase">Mês</th>
-                <th className="px-4 py-2.5 text-right font-bold text-amber-700 uppercase">{anoComparadoYoY}</th>
-                <th className="px-4 py-2.5 text-right font-bold text-blue-700 uppercase">{anoBaseYoY}</th>
+                <th className="px-4 py-2.5 text-right font-bold text-amber-700 uppercase">{anoComparadoComp}</th>
+                <th className="px-4 py-2.5 text-right font-bold text-blue-700 uppercase">{anoBaseComp}</th>
                 <th className="px-4 py-2.5 text-right font-bold text-slate-700 uppercase">Diferença (R$)</th>
                 <th className="px-4 py-2.5 text-right font-bold text-slate-700 uppercase">Variação (%)</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-100">
-              {dadosComparativoYoY.meses.map((m) => {
-                const valBase = m[String(anoBaseYoY)] || 0;
-                const valComp = m[String(anoComparadoYoY)] || 0;
+              {dadosComparativoAnual.meses.map((m) => {
+                const valBase = Number(m[String(anoBaseComp)] ?? 0);
+                const valComp = Number(m[String(anoComparadoComp)] ?? 0);
                 return (
                   <tr key={m.mesNome} className="hover:bg-slate-50/60 transition">
                     <td className="px-4 py-2 font-semibold text-slate-900">{m.mesNome}</td>
@@ -1444,32 +1444,32 @@ export default function FinanceiroDespesasDashboardView({
             <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200">
               <tr>
                 <td className="px-4 py-3 text-slate-900 uppercase">Total Consolidado</td>
-                <td className="px-4 py-3 text-right text-amber-900">{formatMoney(dadosComparativoYoY.totalAnoComp)}</td>
-                <td className="px-4 py-3 text-right text-blue-950">{formatMoney(dadosComparativoYoY.totalAnoBase)}</td>
+                <td className="px-4 py-3 text-right text-amber-900">{formatMoney(dadosComparativoAnual.totalAnoComp)}</td>
+                <td className="px-4 py-3 text-right text-blue-950">{formatMoney(dadosComparativoAnual.totalAnoBase)}</td>
                 <td
                   className={`px-4 py-3 text-right ${
-                    dadosComparativoYoY.difTotal > 0
+                    dadosComparativoAnual.difTotal > 0
                       ? 'text-rose-700'
-                      : dadosComparativoYoY.difTotal < 0
+                      : dadosComparativoAnual.difTotal < 0
                       ? 'text-emerald-700'
                       : 'text-slate-600'
                   }`}
                 >
-                  {dadosComparativoYoY.difTotal > 0 ? '+' : ''}
-                  {formatMoney(dadosComparativoYoY.difTotal)}
+                  {dadosComparativoAnual.difTotal > 0 ? '+' : ''}
+                  {formatMoney(dadosComparativoAnual.difTotal)}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <span
                     className={`inline-block px-2.5 py-1 rounded-full text-xs ${
-                      dadosComparativoYoY.difTotal > 0
+                      dadosComparativoAnual.difTotal > 0
                         ? 'bg-rose-100 text-rose-800'
-                        : dadosComparativoYoY.difTotal < 0
+                        : dadosComparativoAnual.difTotal < 0
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-slate-200 text-slate-800'
                     }`}
                   >
-                    {dadosComparativoYoY.varPercTotal > 0 ? '+' : ''}
-                    {dadosComparativoYoY.varPercTotal.toFixed(1).replace('.', ',')}%
+                    {dadosComparativoAnual.varPercTotal > 0 ? '+' : ''}
+                    {dadosComparativoAnual.varPercTotal.toFixed(1).replace('.', ',')}%
                   </span>
                 </td>
               </tr>

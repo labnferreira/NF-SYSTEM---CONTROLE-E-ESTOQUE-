@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowLeft,
@@ -31,9 +31,12 @@ import {
   listarFaturamentosPrefeituras,
   criarFaturamentoPrefeitura,
   atualizarFaturamentoPrefeitura,
+  atualizarStatusFaturamentoPrefeitura,
   excluirFaturamentoPrefeitura,
   obterPrefeiturasCadastradas,
+  obterPrefeiturasCadastradasRemoto,
   adicionarPrefeitura,
+  FATURAMENTO_PREFEITURAS_UPDATED_EVENT,
 } from '../../utils/prefeiturasFaturamentoApi';
 import { formatarErro } from '../../utils/formatarErro';
 import {
@@ -68,6 +71,8 @@ export default function FinanceiroFaturamentoPrefeituras() {
   const [prefeiturasList, setPrefeiturasList] = useState<string[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [salvando, setSalvando] = useState<boolean>(false);
+  const [sincronizandoNuvem, setSincronizandoNuvem] = useState<boolean>(false);
+  const [alterandoStatusId, setAlterandoStatusId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -141,25 +146,128 @@ export default function FinanceiroFaturamentoPrefeituras() {
   // Modal de Confirmação de Exclusão
   const [itemParaExcluir, setItemParaExcluir] = useState<FaturamentoPrefeituraItem | null>(null);
 
-  const carregarDados = async () => {
-    setCarregando(true);
+  const isMountedRef = useRef<boolean>(true);
+
+  const carregarDados = async (silencioso = false) => {
+    if (!silencioso) setCarregando(true);
+    else setSincronizandoNuvem(true);
     try {
       const [itens, prefs] = await Promise.all([
         listarFaturamentosPrefeituras(),
-        Promise.resolve(obterPrefeiturasCadastradas()),
+        obterPrefeiturasCadastradasRemoto(),
       ]);
-      setFaturamentos(itens);
-      setPrefeiturasList(prefs);
+      if (isMountedRef.current) {
+        setFaturamentos(itens);
+        setPrefeiturasList(prefs);
+      }
     } catch (e) {
-      setErro(formatarErro(e));
+      if (!silencioso && isMountedRef.current) setErro(formatarErro(e));
     } finally {
-      setCarregando(false);
+      if (isMountedRef.current) {
+        if (!silencioso) setCarregando(false);
+        setSincronizandoNuvem(false);
+      }
     }
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
     carregarDados();
+
+    // Sincroniza quando a aba ganha foco novamente
+    const handleFocus = () => {
+      if (isMountedRef.current) carregarDados(true);
+    };
+    window.addEventListener('focus', handleFocus);
+
+    // Sincroniza se outra aba no mesmo navegador salvar
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        isMountedRef.current &&
+        (e.key === 'labstock_faturamento_prefeituras_items' ||
+          e.key === 'labstock_faturamento_prefeituras_lista')
+      ) {
+        carregarDados(true);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    // Sincroniza no evento customizado de atualização
+    const handleCustomUpdated = () => {
+      if (isMountedRef.current) carregarDados(true);
+    };
+    window.addEventListener(FATURAMENTO_PREFEITURAS_UPDATED_EVENT, handleCustomUpdated);
+
+    // BroadcastChannel para sincronização instantânea entre abas
+    let bc: BroadcastChannel | null = null;
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      try {
+        bc = new BroadcastChannel('faturamento_prefeituras_channel');
+        bc.onmessage = () => {
+          if (isMountedRef.current) carregarDados(true);
+        };
+      } catch {
+        // ignora se indisponível
+      }
+    }
+
+    // Polling periódico em background a cada 15s para capturar alterações de outros usuários
+    const intervalId = setInterval(() => {
+      if (isMountedRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        carregarDados(true);
+      }
+    }, 15000);
+
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(FATURAMENTO_PREFEITURAS_UPDATED_EVENT, handleCustomUpdated);
+      if (bc) bc.close();
+      clearInterval(intervalId);
+    };
   }, []);
+
+  // Altera status de lançamento com 1 clique diretamente na tabela
+  const handleMudarStatusRapido = async (id: string, novoStatus: string) => {
+    const item = faturamentos.find((x) => x.id === id);
+    if (!item) return;
+
+    if (novoStatus === 'PAGO') {
+      const temTodasInformacoes =
+        Number(item.valorPago) > 0 &&
+        Boolean(item.dataPagamento && item.dataPagamento.trim()) &&
+        Boolean(item.formaPagamento && item.formaPagamento.trim()) &&
+        Boolean(item.fonteFinanceira && item.fonteFinanceira.trim());
+
+      // Se não possui todas as informações de pagamento completas, abre o modal de edição para preenchimento obrigatório
+      if (!temTodasInformacoes) {
+        const valTot = Number(item.valorTotal) || Number(item.valorFaturamento) || 0;
+        handleEditarLancamento({
+          ...item,
+          status: 'PAGO',
+          valorPago: item.valorPago > 0 ? item.valorPago : valTot,
+          dataPagamento: item.dataPagamento || new Date().toISOString().split('T')[0],
+          formaPagamento: item.formaPagamento || 'TRANSFERÊNCIA',
+          fonteFinanceira: item.fonteFinanceira || 'SICREDI',
+        });
+        setErro('Para mudar o status para PAGO, é obrigatório preencher e confirmar todas as informações de pagamento.');
+        return;
+      }
+    }
+
+    try {
+      setAlterandoStatusId(id);
+      setErro(null);
+      const atualizado = await atualizarStatusFaturamentoPrefeitura(id, novoStatus);
+      setFaturamentos((prev) => prev.map((it) => (it.id === id ? atualizado : it)));
+      setFeedback(`Status da NF ${atualizado.numeroNotaFiscal || id} atualizado para "${novoStatus}" e sincronizado para todos os usuários.`);
+    } catch (err) {
+      setErro(formatarErro(err));
+    } finally {
+      setAlterandoStatusId(null);
+    }
+  };
 
   // Lista de anos disponíveis para filtro
   const anosDisponiveis = useMemo(() => {
@@ -339,13 +447,31 @@ export default function FinanceiroFaturamentoPrefeituras() {
     const valFat = Number(formItem.valorFaturamento.replace(',', '.')) || 0;
     const acresc = Number(formItem.acrescimosOuParcelas.replace(',', '.')) || 0;
     const valTotal = Math.round((valFat + acresc) * 100) / 100;
-    const valPago = Number(formItem.valorPago.replace(',', '.')) || 0;
-    const valPendente = Math.max(0, Math.round((valTotal - valPago) * 100) / 100);
+    let valPago = Number(formItem.valorPago.replace(',', '.')) || 0;
+    let valPendente = Math.max(0, Math.round((valTotal - valPago) * 100) / 100);
 
     let status = formItem.status;
-    if (valPago >= valTotal && valTotal > 0) {
+    if (status === 'PAGO') {
+      // Validação estrita: exige obrigatoriamente todas as informações de pagamento
+      if (valPago <= 0) {
+        setErro('Para alterar o status para PAGO, é obrigatório informar o Valor Pago (maior que zero).');
+        return;
+      }
+      if (!formItem.dataPagamento || !formItem.dataPagamento.trim()) {
+        setErro('Para alterar o status para PAGO, é obrigatório informar a Data de Pagamento.');
+        return;
+      }
+      if (!formItem.formaPagamento || !formItem.formaPagamento.trim()) {
+        setErro('Para alterar o status para PAGO, é obrigatório selecionar a Forma de Pagamento.');
+        return;
+      }
+      if (!formItem.fonteFinanceira || !formItem.fonteFinanceira.trim()) {
+        setErro('Para alterar o status para PAGO, é obrigatório selecionar a Fonte Financeira (Banco).');
+        return;
+      }
+    } else if (valPago >= valTotal && valTotal > 0) {
       status = 'PAGO';
-    } else if (formItem.vencimento) {
+    } else if (status === 'PENDENTE' && formItem.vencimento) {
       const hoje = new Date().toISOString().split('T')[0];
       if (formItem.vencimento < hoje && valPendente > 0) {
         status = 'VENCIDO';
@@ -519,6 +645,17 @@ export default function FinanceiroFaturamentoPrefeituras() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => carregarDados(false)}
+            disabled={carregando}
+            className="px-3.5 py-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
+            title="Sincronizar lançamentos com a nuvem e outros usuários"
+          >
+            <RefreshCw className={`w-4 h-4 text-blue-600 ${carregando || sincronizandoNuvem ? 'animate-spin' : ''}`} />
+            <span>{carregando || sincronizandoNuvem ? 'Sincronizando...' : 'Sincronizar'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setModalCadastrarPrefeitura(true)}
@@ -920,19 +1057,33 @@ export default function FinanceiroFaturamentoPrefeituras() {
                       <td className="py-2.5 px-2 text-center text-gray-600 whitespace-nowrap">{formatDate(item.vencimento)}</td>
                       <td className="py-2.5 px-2 text-center text-emerald-800 whitespace-nowrap">{formatDate(item.dataPagamento)}</td>
 
-                      {/* Status Badge */}
+                      {/* Status com Seletor Rápido Interativo (Sincronização em tempo real) */}
                       <td className="py-2.5 px-2 text-center whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wide uppercase ${
-                            isPago
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : isVencido
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {isPago ? 'PAGO' : isVencido ? 'VENCIDO' : 'PENDENTE'}
-                        </span>
+                        <div className="relative inline-flex items-center justify-center">
+                          <select
+                            value={statusUp}
+                            disabled={alterandoStatusId === item.id}
+                            onChange={(e) => handleMudarStatusRapido(item.id, e.target.value)}
+                            aria-label={`Alterar status da NF ${item.numeroNotaFiscal || item.id}`}
+                            className={`appearance-none cursor-pointer text-[9px] font-extrabold tracking-wider uppercase pl-2.5 pr-5 py-1 rounded-full border shadow-2xs transition-all focus:outline-none focus:ring-2 focus:ring-offset-1 ${
+                              isPago
+                                ? 'bg-emerald-100/90 text-emerald-800 border-emerald-300 hover:bg-emerald-200 focus:ring-emerald-400'
+                                : isVencido
+                                ? 'bg-rose-100/90 text-rose-800 border-rose-300 hover:bg-rose-200 focus:ring-rose-400'
+                                : 'bg-amber-100/90 text-amber-800 border-amber-300 hover:bg-amber-200 focus:ring-amber-400'
+                            } ${alterandoStatusId === item.id ? 'opacity-50 cursor-wait' : ''}`}
+                            title="Clique para alterar status e sincronizar com todos os usuários"
+                          >
+                            <option value="PENDENTE">PENDENTE</option>
+                            <option value="PAGO">PAGO</option>
+                            <option value="VENCIDO">VENCIDO</option>
+                          </select>
+                          {alterandoStatusId === item.id ? (
+                            <RefreshCw className="w-2.5 h-2.5 absolute right-1.5 top-1/2 -translate-y-1/2 animate-spin text-gray-600 pointer-events-none" />
+                          ) : (
+                            <ChevronDown className="w-2.5 h-2.5 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-current opacity-70" />
+                          )}
+                        </div>
                       </td>
 
                       {/* Forma & Fonte */}
@@ -1006,10 +1157,12 @@ export default function FinanceiroFaturamentoPrefeituras() {
           <form onSubmit={handleSalvarItem} className="space-y-4 py-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Prefeitura */}
+              {/* Prefeitura */}
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-gray-700 mb-1">Prefeitura / Órgão Público *</label>
+                <label htmlFor="form-item-prefeitura" className="block text-xs font-bold text-gray-700 mb-1">Prefeitura / Órgão Público *</label>
                 <div className="flex gap-2">
                   <select
+                    id="form-item-prefeitura"
                     value={formItem.prefeitura}
                     onChange={(e) => setFormItem((prev) => ({ ...prev, prefeitura: e.target.value }))}
                     className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
@@ -1034,8 +1187,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Período Inicial */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Período Inicial</label>
+                <label htmlFor="form-item-periodo-inicial" className="block text-xs font-bold text-gray-700 mb-1">Período Inicial</label>
                 <input
+                  id="form-item-periodo-inicial"
                   type="date"
                   value={formItem.periodoInicial}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, periodoInicial: e.target.value }))}
@@ -1045,8 +1199,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Período Final */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Período Final</label>
+                <label htmlFor="form-item-periodo-final" className="block text-xs font-bold text-gray-700 mb-1">Período Final</label>
                 <input
+                  id="form-item-periodo-final"
                   type="date"
                   value={formItem.periodoFinal}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, periodoFinal: e.target.value }))}
@@ -1056,8 +1211,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Número NF */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Nº Nota Fiscal</label>
+                <label htmlFor="form-item-numero-nf" className="block text-xs font-bold text-gray-700 mb-1">Nº Nota Fiscal</label>
                 <input
+                  id="form-item-numero-nf"
                   type="text"
                   value={formItem.numeroNotaFiscal}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, numeroNotaFiscal: e.target.value }))}
@@ -1068,8 +1224,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Data Emissão */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Emissão da NF</label>
+                <label htmlFor="form-item-data-emissao" className="block text-xs font-bold text-gray-700 mb-1">Data de Emissão da NF</label>
                 <input
+                  id="form-item-data-emissao"
                   type="date"
                   value={formItem.dataEmissao}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, dataEmissao: e.target.value }))}
@@ -1079,8 +1236,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Valor do Faturamento */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Valor do Faturamento (R$) *</label>
+                <label htmlFor="form-item-valor-faturamento" className="block text-xs font-bold text-gray-700 mb-1">Valor do Faturamento (R$) *</label>
                 <input
+                  id="form-item-valor-faturamento"
                   type="number"
                   step="0.01"
                   value={formItem.valorFaturamento}
@@ -1093,8 +1251,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
 
               {/* Acréscimos ou Parcelas */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Acréscimos ou Parcelas (R$)</label>
+                <label htmlFor="form-item-acrescimos" className="block text-xs font-bold text-gray-700 mb-1">Acréscimos ou Parcelas (R$)</label>
                 <input
+                  id="form-item-acrescimos"
                   type="number"
                   step="0.01"
                   value={formItem.acrescimosOuParcelas}
@@ -1104,47 +1263,31 @@ export default function FinanceiroFaturamentoPrefeituras() {
                 />
               </div>
 
-              {/* Valores Pagos */}
-              <div>
-                <label className="block text-xs font-bold text-emerald-800 mb-1">Valores Pagos (R$)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={formItem.valorPago}
-                  onChange={(e) => setFormItem((prev) => ({ ...prev, valorPago: e.target.value }))}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs font-bold text-emerald-900 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {/* Vencimento */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento</label>
-                <input
-                  type="date"
-                  value={formItem.vencimento}
-                  onChange={(e) => setFormItem((prev) => ({ ...prev, vencimento: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                />
-              </div>
-
-              {/* Data Pagamento */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Data de Pagamento</label>
-                <input
-                  type="date"
-                  value={formItem.dataPagamento}
-                  onChange={(e) => setFormItem((prev) => ({ ...prev, dataPagamento: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                />
-              </div>
-
               {/* Status */}
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Status de Pagamento</label>
+                <label htmlFor="form-item-status" className="block text-xs font-bold text-gray-700 mb-1">Status de Pagamento *</label>
                 <select
+                  id="form-item-status"
                   value={formItem.status}
-                  onChange={(e) => setFormItem((prev) => ({ ...prev, status: e.target.value }))}
+                  onChange={(e) => {
+                    const novoSt = e.target.value;
+                    setFormItem((prev) => {
+                      const updated = { ...prev, status: novoSt };
+                      if (novoSt === 'PAGO') {
+                        if (!updated.dataPagamento) {
+                          updated.dataPagamento = new Date().toISOString().split('T')[0];
+                        }
+                        if (!updated.valorPago || Number(updated.valorPago.replace(',', '.')) <= 0) {
+                          const valF = Number(updated.valorFaturamento.replace(',', '.')) || 0;
+                          const acr = Number(updated.acrescimosOuParcelas.replace(',', '.')) || 0;
+                          const vTot = Math.round((valF + acr) * 100) / 100;
+                          updated.valorPago = vTot > 0 ? String(vTot) : '';
+                          updated.valorPendente = '0';
+                        }
+                      }
+                      return updated;
+                    });
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 >
                   <option value="PENDENTE">PENDENTE</option>
@@ -1153,13 +1296,59 @@ export default function FinanceiroFaturamentoPrefeituras() {
                 </select>
               </div>
 
+              {/* Aviso em destaque quando status for PAGO mostrando o que precisa ser colocado */}
+              {formItem.status === 'PAGO' && (
+                <div className="sm:col-span-2 p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-emerald-950 text-xs shadow-xs space-y-1 animate-in fade-in">
+                  <div className="flex items-center gap-2 font-bold text-emerald-900">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Informações obrigatórias para confirmação do pagamento (PAGO):</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 pl-6">
+                    Preencha ou confirme os 4 campos abaixo destacados: <strong>Valores Pagos</strong>, <strong>Data de Pagamento</strong>, <strong>Forma de Pagamento</strong> e <strong>Banco / Fonte Financeira</strong>.
+                  </p>
+                </div>
+              )}
+
+              {/* Valores Pagos */}
+              <div className={formItem.status === 'PAGO' ? 'p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-300' : ''}>
+                <label htmlFor="form-item-valor-pago" className="block text-xs font-bold text-emerald-800 mb-1">
+                  Valores Pagos (R$) {formItem.status === 'PAGO' && <span className="text-red-500 font-extrabold">* (Obrigatório)</span>}
+                </label>
+                <input
+                  id="form-item-valor-pago"
+                  type="number"
+                  step="0.01"
+                  value={formItem.valorPago}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, valorPago: e.target.value }))}
+                  placeholder="0.00"
+                  className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-bold text-emerald-900 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {/* Data Pagamento */}
+              <div className={formItem.status === 'PAGO' ? 'p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-300' : ''}>
+                <label htmlFor="form-item-data-pagamento" className="block text-xs font-bold text-gray-700 mb-1">
+                  Data de Pagamento {formItem.status === 'PAGO' && <span className="text-red-500 font-extrabold">* (Obrigatório)</span>}
+                </label>
+                <input
+                  id="form-item-data-pagamento"
+                  type="date"
+                  value={formItem.dataPagamento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, dataPagamento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
               {/* Forma de Pagamento */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Forma de Pagamento</label>
+              <div className={formItem.status === 'PAGO' ? 'p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-300' : ''}>
+                <label htmlFor="form-item-forma-pagamento" className="block text-xs font-bold text-gray-700 mb-1">
+                  Forma de Pagamento {formItem.status === 'PAGO' && <span className="text-red-500 font-extrabold">* (Obrigatório)</span>}
+                </label>
                 <select
+                  id="form-item-forma-pagamento"
                   value={formItem.formaPagamento}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, formaPagamento: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 >
                   {FORMAS_PAGAMENTO_PADRAO.map((f) => (
                     <option key={f} value={f}>
@@ -1170,12 +1359,15 @@ export default function FinanceiroFaturamentoPrefeituras() {
               </div>
 
               {/* Fonte Financeira */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Fonte Financeira (Banco)</label>
+              <div className={formItem.status === 'PAGO' ? 'p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-300' : ''}>
+                <label htmlFor="form-item-fonte-financeira" className="block text-xs font-bold text-gray-700 mb-1">
+                  Fonte Financeira (Banco) {formItem.status === 'PAGO' && <span className="text-red-500 font-extrabold">* (Obrigatório)</span>}
+                </label>
                 <select
+                  id="form-item-fonte-financeira"
                   value={formItem.fonteFinanceira}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, fonteFinanceira: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 >
                   {FONTES_FINANCEIRAS_PADRAO.map((f) => (
                     <option key={f} value={f}>
@@ -1183,6 +1375,18 @@ export default function FinanceiroFaturamentoPrefeituras() {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Vencimento */}
+              <div>
+                <label htmlFor="form-item-vencimento" className="block text-xs font-bold text-gray-700 mb-1">Data de Vencimento</label>
+                <input
+                  id="form-item-vencimento"
+                  type="date"
+                  value={formItem.vencimento}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, vencimento: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
               </div>
             </div>
 

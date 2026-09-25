@@ -1220,7 +1220,7 @@ export const processarPlanilhaFaturamento = async (
   if (file instanceof File) {
     dataBuffer = await file.arrayBuffer();
   } else if (file instanceof Uint8Array) {
-    dataBuffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
+    dataBuffer = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
   } else {
     dataBuffer = file;
   }

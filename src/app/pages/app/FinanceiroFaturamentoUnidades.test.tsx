@@ -213,6 +213,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
           unidadeNome: 'Matriz',
           dataCaixa: '2025-01-10',
           dataRecebimento: '2025-01-10',
+          valorDinheiro: 0,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
           valorTotal: 5000,
           status: 'conferido',
           responsavel: 'Operador',
@@ -222,6 +227,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
           unidadeNome: 'UNIDADE MATRIZ',
           dataCaixa: '2025-01-12',
           dataRecebimento: '2025-01-12',
+          valorDinheiro: 0,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
           valorTotal: 3000,
           status: 'conferido',
           responsavel: 'Operador',
@@ -892,7 +902,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
   it('no modal de importação diária, exibe a unidade reconhecida e layout idêntico ao mensal mesmo quando o arquivo tem nome diferente (ex: SJ Espinharas.xls)', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockImplementation(async () => [
-      { id: 'u-1', nome: 'São José do Egito', slug: 'sao-jose-do-egito', cidade: 'São José do Egito' },
+      { id: 'u-1', nome: 'São José do Egito', slug: 'sao-jose-do-egito', cidade: 'São José do Egito', ativo: true },
     ]);
 
     vi.spyOn(planilhaParser, 'processarPlanilhaFaturamentoDiario').mockResolvedValue({
