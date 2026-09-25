@@ -4,6 +4,12 @@ import {
   obterChaveComissao,
   obterRegrasComissaoMes,
   salvarRegrasComissaoMes,
+  copiarRegrasComissaoMesAnterior,
+  avaliarComissaoHoje,
+  avaliarBonusMeta,
+  avaliarBonusFaturamento,
+  gerarFormulaExcelSe,
+  FAIXAS_BONUS_FATURAMENTO_PADRAO,
   REGRA_COMISSAO_PADRAO,
 } from './comissoesService';
 
@@ -107,5 +113,187 @@ describe('comissoesService', () => {
 
     expect(carregado[obterChaveComissao('Serra Negra', 'div-1')].portoSeguro).toBe(1500);
     expect(carregado[obterChaveComissao('Serra Negra', 'div-2')].bonusMetaPercentual).toBe(3.0);
+  });
+
+  it('avalia % Base Comissão com fórmula estilo Serra Negra =SE(...)', () => {
+    // Exemplo do usuário: SERRA NEGRA : COMISSÃO HOJE : =SE(B260>=10000;0,5%;SE(B260>=9000;0,5%;SE(B260>=8000;0,5%;0,5%)))
+    const regraSerraNegra = {
+      unidadeNome: 'Serra Negra',
+      comissaoHojeFormula: '=SE(B260>=10000;0,5%;SE(B260>=9000;0,5%;SE(B260>=8000;0,5%;0,5%)))',
+    };
+
+    const aval12k = avaliarComissaoHoje(12000, regraSerraNegra);
+    expect(aval12k.percentual).toBe(0.5);
+
+    const aval8500 = avaliarComissaoHoje(8500, regraSerraNegra);
+    expect(aval8500.percentual).toBe(0.5);
+
+    // Teste no cálculo completo com a assinatura de interface
+    const res = calcularComissaoUnidade(
+      'Serra Negra',
+      undefined,
+      'Geral',
+      9000,
+      12000,
+      true,
+      regraSerraNegra
+    );
+    expect(res.comissaoHojePercentual).toBe(0.5);
+    expect(res.comissaoHojeValor).toBe(60); // 12.000 * 0.5% = 60
+  });
+
+  it('avalia % Base Comissão com faixas escalonadas (7% a 10%)', () => {
+    const regraEscalonada = {
+      unidadeNome: 'Unidade Centro',
+      comissaoHojeFaixas: [
+        { faturamentoMin: 10000, percentual: 10 },
+        { faturamentoMin: 9000, percentual: 9 },
+        { faturamentoMin: 8000, percentual: 8 },
+        { faturamentoMin: 0, percentual: 7 },
+      ],
+    };
+
+    expect(avaliarComissaoHoje(15000, regraEscalonada).percentual).toBe(10);
+    expect(avaliarComissaoHoje(9500, regraEscalonada).percentual).toBe(9);
+    expect(avaliarComissaoHoje(8200, regraEscalonada).percentual).toBe(8);
+    expect(avaliarComissaoHoje(5000, regraEscalonada).percentual).toBe(7);
+  });
+
+  it('GAP 5: avalia Bônus de Faturamento pelas faixas escalonadas da planilha NFSYSTEM', () => {
+    const regraComFaixas = {
+      unidadeNome: 'Teste',
+      bonusFaturamentoFaixas: FAIXAS_BONUS_FATURAMENTO_PADRAO,
+    };
+
+    expect(avaliarBonusFaturamento(12000, true, regraComFaixas).valor).toBe(500); // >= 11000
+    expect(avaliarBonusFaturamento(10500, true, regraComFaixas).valor).toBe(400); // >= 10000
+    expect(avaliarBonusFaturamento(9200, true, regraComFaixas).valor).toBe(300); // >= 9000
+    expect(avaliarBonusFaturamento(8100, true, regraComFaixas).valor).toBe(200); // >= 8000
+    expect(avaliarBonusFaturamento(7500, true, regraComFaixas).valor).toBe(100); // >= 7000
+    expect(avaliarBonusFaturamento(6100, true, regraComFaixas).valor).toBe(50); // >= 6000
+    expect(avaliarBonusFaturamento(5000, true, regraComFaixas).valor).toBe(0); // < 6000
+  });
+
+  it('GAP 6: desativação explícita de Porto Seguro não força o piso de R$ 2.500', () => {
+    const res = calcularComissaoUnidade('Catingueira', undefined, 'Geral', 10000, 5000, false, {
+      unidadeNome: 'Catingueira',
+      desativarPortoSeguro: true,
+      portoSeguroValor: 0,
+      ajudaCustoValor: 150,
+    });
+
+    expect(res.portoSeguroValor).toBe(0);
+    expect(res.portoSeguroAtivo).toBe(false);
+    expect(res.ajudaCustoValor).toBe(150);
+    expect(res.salarioPrevisaoTotal).toBe(150);
+  });
+
+  it('GAPs 2, 3 e 4: calcula comissões especiais PASC, Médico e Prefeitura', () => {
+    const res = calcularComissaoUnidade('Matriz', undefined, 'Geral', 50000, 60000, true, {
+      unidadeNome: 'Matriz',
+      comissaoHojePercentual: 1, // 60.000 * 1% = 600
+      comissaoPascPercentual: 5,
+      comissaoPascBase: 4000, // 4000 * 5% = 200
+      comissaoMedicoPercentual: 5,
+      comissaoMedicoBase: 6000, // 6000 * 5% = 300
+      comissaoPrefeituraPercentual: 5,
+      comissaoPrefeituraBase: 8000, // 8000 * 5% = 400
+      ajudaCustoValor: 500,
+      desativarPortoSeguro: true,
+    });
+
+    expect(res.comissaoHojeValor).toBe(600);
+    expect(res.comissaoPascValor).toBe(200);
+    expect(res.comissaoMedicoValor).toBe(300);
+    expect(res.comissaoPrefeituraValor).toBe(400);
+    expect(res.ajudaCustoValor).toBe(500);
+    // Bônus meta (1% de 60000 = 600) + Ajuda (500) + Hoje (600) + PASC (200) + Médico (300) + Prefeitura (400) = 2600
+    expect(res.salarioPrevisaoTotal).toBe(2600);
+  });
+
+  it('GAP 11: copia regras de comissão do mês anterior com sucesso', async () => {
+    const regrasMes7 = {
+      [obterChaveComissao('Unidade Alpha')]: {
+        unidadeNome: 'Unidade Alpha',
+        portoSeguroValor: 1800,
+        bonusMetaPercentual: 2,
+        valorAjusteManual: 350, // ajuste avulso do mês 7
+      },
+    };
+
+    await salvarRegrasComissaoMes(2026, 7, regrasMes7);
+    const clonadas = await copiarRegrasComissaoMesAnterior(2026, 7, 2026, 8);
+
+    expect(clonadas[obterChaveComissao('Unidade Alpha')].portoSeguroValor).toBe(1800);
+    expect(clonadas[obterChaveComissao('Unidade Alpha')].bonusMetaPercentual).toBe(2);
+    // O ajuste manual temporário deve ter sido zerado na cópia
+    expect(clonadas[obterChaveComissao('Unidade Alpha')].valorAjusteManual).toBe(0);
+  });
+
+  it('constrói fórmula Excel =SE(...) dinâmica e avalia faixas de comissão (ex: >=10000 5%, >=8000 4%)', () => {
+    const faixas = [
+      { faturamentoMin: 10000, percentual: 5 },
+      { faturamentoMin: 8000, percentual: 4 },
+    ];
+    const formulaGerada = gerarFormulaExcelSe(faixas, 0);
+    expect(formulaGerada).toBe('=SE(Fat>=10000;5%;SE(Fat>=8000;4%;0%))');
+
+    const res12k = avaliarComissaoHoje(12000, { comissaoHojeFaixas: faixas });
+    expect(res12k.percentual).toBe(5);
+
+    const res8500 = avaliarComissaoHoje(8500, { comissaoHojeFaixas: faixas });
+    expect(res8500.percentual).toBe(4);
+
+    const res6k = avaliarComissaoHoje(6000, { comissaoHojeFaixas: faixas, comissaoHojePercentual: 0 });
+    expect(res6k.percentual).toBe(0);
+  });
+
+  it('avalia Bônus de Meta Batida com faixas dinâmicas idênticas a % Base Hoje', () => {
+    const regraComFaixasMeta = {
+      unidadeNome: 'Filial 1',
+      bonusMetaFaixas: [
+        { faturamentoMin: 10000, percentual: 5 },
+        { faturamentoMin: 8000, percentual: 4 },
+      ],
+      bonusMetaPercentual: 1, // padrão abaixo de 8k
+    };
+
+    // Bateu a meta com faturamento 11.000 -> faixa >= 10.000 (5%)
+    const aval11k = avaliarBonusMeta(11000, true, regraComFaixasMeta);
+    expect(aval11k.percentual).toBe(5);
+    expect(aval11k.valor).toBe(550); // 11000 * 5% = 550
+
+    // Bateu a meta com faturamento 8.500 -> faixa >= 8.000 (4%)
+    const aval8500 = avaliarBonusMeta(8500, true, regraComFaixasMeta);
+    expect(aval8500.percentual).toBe(4);
+    expect(aval8500.valor).toBe(340); // 8500 * 4% = 340
+  });
+
+  it('avalia faixas condicionais com operadores (ex: abaixo de 6000 ganha R$ 0, se passar de 10000 ganha R$ 400)', () => {
+    const faixas = [
+      { faturamentoMin: 6000, percentual: 0, operador: 'menor' as const },
+      { faturamentoMin: 10000, percentual: 400, operador: 'maior_igual' as const },
+      { faturamentoMin: 7000, percentual: 100, operador: 'maior_igual' as const },
+    ];
+
+    // Faturamento 5.000 (abaixo de 6000) -> ganha 0
+    const res5k = avaliarComissaoHoje(5000, { comissaoHojeFaixas: faixas, comissaoHojePercentual: 0 });
+    expect(res5k.valor).toBe(0);
+
+    // Faturamento 12.000 (passou de 10.000) -> ganha 400
+    const res12k = avaliarComissaoHoje(12000, { comissaoHojeFaixas: faixas, comissaoHojePercentual: 0 });
+    expect(res12k.valor).toBe(400);
+
+    // Faturamento 8.000 (passou de 7.000) -> ganha 100
+    const res8k = avaliarComissaoHoje(8000, { comissaoHojeFaixas: faixas, comissaoHojePercentual: 0 });
+    expect(res8k.valor).toBe(100);
+
+    // Faturamento 6.500 (não é <6k nem >=7k) -> cai no padrão 0
+    const res6500 = avaliarComissaoHoje(6500, { comissaoHojeFaixas: faixas, comissaoHojePercentual: 0 });
+    expect(res6500.valor).toBe(0);
+
+    // Fórmula gerada
+    const formula = gerarFormulaExcelSe(faixas, 0, false);
+    expect(formula).toBe('=SE(Fat<6000;0;SE(Fat>=10000;400;SE(Fat>=7000;100;0)))');
   });
 });
