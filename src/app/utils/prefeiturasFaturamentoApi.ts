@@ -1,4 +1,3 @@
-import initialData from '../data/prefeiturasFaturamentoData.json';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from './session';
 
@@ -81,12 +80,12 @@ export const obterPrefeiturasCadastradas = (): string[] => {
     const raw = localStorage.getItem(STORAGE_KEY_PREFEITURAS);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {
     // fallback
   }
-  return initialData.prefeituras || [];
+  return [];
 };
 
 /**
@@ -148,7 +147,6 @@ export const salvarPrefeiturasCadastradas = (lista: string[]): string[] => {
       body: JSON.stringify({
         key: supabaseKey,
         value: limpa,
-        updated_at: new Date().toISOString(),
       }),
     }).catch((err) => {
       console.warn('[FaturamentoPrefeituras] Erro ao sincronizar prefeituras no Supabase:', err);
@@ -173,6 +171,57 @@ export const adicionarPrefeitura = (nome: string): string[] => {
     return salvarPrefeiturasCadastradas(novaLista);
   }
   return lista;
+};
+
+/**
+ * Edita o nome de uma prefeitura existente na lista e sincroniza
+ * Também atualiza o nome em todos os faturamentos cadastrados para ela
+ */
+export const editarPrefeitura = async (nomeAntigo: string, nomeNovo: string): Promise<string[]> => {
+  const nomeAntigoTrim = nomeAntigo.trim();
+  const nomeNovoTrim = nomeNovo.trim();
+  if (!nomeNovoTrim || !nomeAntigoTrim) throw new Error('Nome inválido.');
+  if (nomeAntigoTrim.toLowerCase() === nomeNovoTrim.toLowerCase()) return obterPrefeiturasCadastradas();
+
+  const lista = obterPrefeiturasCadastradas();
+  // Verifica duplicidade
+  if (lista.some((p) => p.toLowerCase() === nomeNovoTrim.toLowerCase())) {
+    throw new Error(`Já existe uma prefeitura com o nome "${nomeNovoTrim}".`);
+  }
+
+  const novaLista = lista.map((p) =>
+    p.toLowerCase() === nomeAntigoTrim.toLowerCase() ? nomeNovoTrim : p
+  );
+  const listaAtualizada = salvarPrefeiturasCadastradas(novaLista);
+
+  // Atualiza nome nos faturamentos existentes
+  try {
+    const faturamentos = await listarFaturamentosPrefeituras();
+    const faturamentosAtualizados = faturamentos.map((f) =>
+      f.prefeitura.toLowerCase() === nomeAntigoTrim.toLowerCase()
+        ? { ...f, prefeitura: nomeNovoTrim, updatedAt: new Date().toISOString() }
+        : f
+    );
+    const algumAtualizado = faturamentosAtualizados.some(
+      (f, i) => f.prefeitura !== faturamentos[i].prefeitura
+    );
+    if (algumAtualizado) {
+      await salvarTodosFaturamentosPrefeituras(faturamentosAtualizados);
+    }
+  } catch (err) {
+    console.warn('[FaturamentoPrefeituras] Erro ao renomear prefeitura nos faturamentos:', err);
+  }
+
+  return listaAtualizada;
+};
+
+/**
+ * Exclui uma prefeitura da lista cadastrada e sincroniza
+ */
+export const excluirPrefeitura = (nome: string): string[] => {
+  const lista = obterPrefeiturasCadastradas();
+  const filtrada = lista.filter((p) => p.toLowerCase() !== nome.trim().toLowerCase());
+  return salvarPrefeiturasCadastradas(filtrada);
 };
 
 /**
@@ -224,16 +273,8 @@ export const listarFaturamentosPrefeituras = async (): Promise<FaturamentoPrefei
     return cacheLocal;
   }
 
-  // Se não houver nada no Supabase nem no storage local, inicializa com o dataset padrão
-  const itemsIniciais = (initialData.faturamentos || []) as FaturamentoPrefeituraItem[];
-  try {
-    localStorage.setItem(STORAGE_KEY_FATURAMENTOS, JSON.stringify(itemsIniciais));
-  } catch {}
-
-  // Semear no Supabase para que outros usuários já vejam os dados sincronizados
-  salvarTodosFaturamentosPrefeituras(itemsIniciais).catch(() => {});
-
-  return itemsIniciais;
+  // Sem dados no Supabase nem no cache local: tenant ainda não possui registros
+  return [];
 };
 
 /**
@@ -261,7 +302,6 @@ export const salvarTodosFaturamentosPrefeituras = async (items: FaturamentoPrefe
       body: JSON.stringify({
         key: supabaseKey,
         value: items,
-        updated_at: new Date().toISOString(),
       }),
     });
   } catch (err) {
