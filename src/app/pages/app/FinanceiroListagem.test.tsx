@@ -95,4 +95,48 @@ describe('FinanceiroListagem', () => {
 
     expect(screen.getByRole('heading', { name: 'Filtros' })).toBeInTheDocument();
   });
+
+  it('não exibe a listagem sem filtros e exibe o placeholder orientando filtrar', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Deve exibir o card de aviso para aplicar filtros
+    expect(screen.getByText('Aplique os filtros acima para exibir a listagem')).toBeInTheDocument();
+    expect(screen.getByText(/Nenhum filtro aplicado. Selecione os filtros acima/i)).toBeInTheDocument();
+
+    // A tabela com os cabeçalhos não deve estar presente
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('exibe a listagem assim que um filtro é aplicado', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Preenche um filtro (ex: descrição)
+    const inputDescricao = screen.getByPlaceholderText('Buscar por descrição');
+    fireEvent.change(inputDescricao, { target: { value: 'Material' } });
+
+    // A tabela deve aparecer
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.queryByText('Aplique os filtros acima para exibir a listagem')).not.toBeInTheDocument();
+    expect(screen.getByText(/Limpar Filtros/i)).toBeInTheDocument();
+  });
+
+  it('tab=dashboard funciona normalmente sem filtros', async () => {
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/listagem?tab=dashboard']}>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Deve carregar o dashboard sem exigir filtros
+    expect(screen.getByText('Dashboard Analítico de Despesas')).toBeInTheDocument();
+    expect(screen.queryByText('Aplique os filtros acima para exibir a listagem')).not.toBeInTheDocument();
+  });
 });

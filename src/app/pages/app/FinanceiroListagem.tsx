@@ -167,7 +167,23 @@ export default function FinanceiroListagem() {
     load();
   }, []);
 
+  const temFiltroAtivo = useMemo(() => {
+    return Boolean(
+      filtros.dataInicio ||
+      filtros.dataFim ||
+      filtros.unidade ||
+      filtros.tipo ||
+      filtros.custo ||
+      filtros.fonteFinanceira ||
+      filtros.descricao.trim()
+    );
+  }, [filtros]);
+
   const itemsFiltrados = useMemo(() => {
+    if (!temFiltroAtivo) {
+      return [];
+    }
+
     const descricaoFiltro = normalizeText(filtros.descricao);
     return [...items]
       .filter((item) => {
@@ -183,7 +199,7 @@ export default function FinanceiroListagem() {
         return true;
       })
       .sort((a, b) => String(b.data_transacao || '').localeCompare(String(a.data_transacao || '')));
-  }, [filtros, items]);
+  }, [filtros, items, temFiltroAtivo]);
 
   const total = useMemo(
     () => itemsFiltrados.reduce((sum, item) => sum + Number(item.valor || 0), 0),
@@ -495,16 +511,26 @@ export default function FinanceiroListagem() {
 
         <div className="flex flex-col gap-3 border-t border-[#EAECF0] pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-sm font-medium text-[#475467]">
-            {itemsFiltrados.length} registro(s) encontrados • Total {formatMoney(total)}
+            {temFiltroAtivo ? (
+              <span>
+                <strong>{itemsFiltrados.length}</strong> registro(s) encontrado(s) • Total <strong>{formatMoney(total)}</strong>
+              </span>
+            ) : (
+              <span className="text-gray-500">
+                Nenhum filtro aplicado. Selecione os filtros acima para consultar as despesas.
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={limparFiltros}
-              className="px-3 py-2 text-sm font-medium text-[#B54708] transition hover:text-[#93370D]"
-            >
-              Limpar Filtros
-            </button>
+            {temFiltroAtivo && (
+              <button
+                type="button"
+                onClick={limparFiltros}
+                className="px-3 py-2 text-sm font-medium text-[#B54708] transition hover:text-[#93370D] cursor-pointer"
+              >
+                Limpar Filtros
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setModalExportarAberto(true)}
@@ -517,7 +543,7 @@ export default function FinanceiroListagem() {
               type="button"
               onClick={load}
               disabled={loading}
-              className="inline-flex items-center justify-center rounded-xl bg-[#2952F3] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1F46DE] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center rounded-xl bg-[#2952F3] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1F46DE] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Atualizar
@@ -525,68 +551,84 @@ export default function FinanceiroListagem() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-zinc-200">
-            <thead className="bg-zinc-50">
-              <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Data</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Descrição</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Unidade</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Tipo</th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Valor</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-zinc-500 uppercase tracking-wider">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-zinc-200">
-              {itemsFiltrados.length === 0 ? (
+        {!temFiltroAtivo ? (
+          <div className="rounded-2xl border border-dashed border-gray-300 bg-gray-50/70 p-12 text-center shadow-xs">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
+              <Filter className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-bold text-gray-900">
+              Aplique os filtros acima para exibir a listagem
+            </h3>
+            <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+              Selecione uma data inicial/final, unidade, tipo, custo, fonte ou busque por descrição para visualizar os lançamentos de despesas.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-zinc-200">
+              <thead className="bg-zinc-50">
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-zinc-500">
-                    Nenhuma despesa encontrada.
-                  </td>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Data</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Descrição</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Unidade</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Tipo</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Valor</th>
+                  <th className="px-4 py-3 text-right text-xs font-medium text-zinc-500 uppercase tracking-wider">Ações</th>
                 </tr>
-              ) : (
-                itemsFiltrados.map((item) => (
-                  <tr key={item.id} className="hover:bg-zinc-50 transition-colors">
-                    <td className="px-4 py-3 text-sm text-zinc-600">{item.data_transacao || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-zinc-900 font-medium">
-                      <div>{item.descricao || '—'}</div>
-                      {(item.descricao?.includes('[Comprovante:') || item.descricao?.includes('Ref. Contas a Pagar')) && (
-                        <div className="mt-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
-                            📄 Comprovante Pago
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-zinc-600">{item.unidade || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-zinc-600">{item.tipo || '—'}</td>
-                    <td className="px-4 py-3 text-sm text-zinc-600">{formatMoney(item.valor)}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onEdit(item)}
-                          className="inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] transition"
-                        >
-                          <Pencil className="h-4 w-4 mr-2" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDelete(item.id)}
-                          className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition"
-                        >
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Excluir
-                        </button>
-                      </div>
+              </thead>
+              <tbody className="bg-white divide-y divide-zinc-200">
+                {itemsFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-zinc-500">
+                      <Search className="w-6 h-6 mx-auto mb-2 text-zinc-400" />
+                      <p className="font-semibold text-zinc-700">Nenhuma despesa encontrada com os filtros selecionados.</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">Ajuste os filtros acima para encontrar outros registros.</p>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  itemsFiltrados.map((item) => (
+                    <tr key={item.id} className="hover:bg-zinc-50 transition-colors">
+                      <td className="px-4 py-3 text-sm text-zinc-600">{item.data_transacao || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-zinc-900 font-medium">
+                        <div>{item.descricao || '—'}</div>
+                        {(item.descricao?.includes('[Comprovante:') || item.descricao?.includes('Ref. Contas a Pagar')) && (
+                          <div className="mt-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                              📄 Comprovante Pago
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-zinc-600">{item.unidade || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-zinc-600">{item.tipo || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-zinc-600">{formatMoney(item.valor)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onEdit(item)}
+                            className="inline-flex items-center justify-center rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] transition cursor-pointer"
+                          >
+                            <Pencil className="h-4 w-4 mr-2" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDelete(item.id)}
+                            className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            Excluir
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       )}
 

@@ -352,7 +352,7 @@ export default function AppLayout() {
         </header>
 
         <div className="min-h-[calc(100vh-77px)] bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-4 sm:p-6">
-          <div className="mx-auto max-w-7xl">
+          <div className="mx-auto max-w-7xl 2xl:max-w-[1700px] w-full">
             <Outlet />
           </div>
         </div>

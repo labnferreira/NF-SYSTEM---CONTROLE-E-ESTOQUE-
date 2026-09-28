@@ -971,6 +971,89 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // Status OK visível
     expect(screen.getByText('OK')).toBeInTheDocument();
   });
+
+  it('exibe no Quadro Esquemático de Metas e Faturamento Mensal o valor resultante da soma dos valores dos dias em Metas Diárias', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+    const mesStr = String(mes).padStart(2, '0');
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz' } as any,
+    ]);
+
+    // Lançamentos diários nas Metas Diárias para a Matriz:
+    // Dia 1: 1500,00 | Dia 2: 2500,00 -> Total = 4000,00
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `diario_${ano}_${mesStr}_01_matriz`,
+          ano,
+          mes,
+          dia: 1,
+          data: `${ano}-${mesStr}-01`,
+          unidadeNome: 'Matriz',
+          valorTotal: 1500,
+          valorDinheiro: 500,
+          valorPix: 1000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          importadoEm: new Date().toISOString(),
+        },
+        {
+          id: `diario_${ano}_${mesStr}_02_matriz`,
+          ano,
+          mes,
+          dia: 2,
+          data: `${ano}-${mesStr}-02`,
+          unidadeNome: 'Matriz',
+          valorTotal: 2500,
+          valorDinheiro: 1000,
+          valorPix: 1500,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+    });
+
+    // Se houvesse envelope mensal legado com outro valor (ex: 50.000), o diário deve prevalecer
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mesStr}_matriz`,
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 50000,
+          valorDinheiro: 10000,
+          valorPix: 40000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // O Quadro Esquemático deve exibir exatamente R$ 4.000,00 (soma dos dias 1 e 2 das Metas Diárias)
+    expect(await screen.findByText(/Quadro Esquemático de Metas e Faturamento Mensal/i)).toBeInTheDocument();
+    const valoresFaturados = await screen.findAllByText(/4\.000,00/);
+    expect(valoresFaturados.length).toBeGreaterThan(0);
+    expect(screen.getByText(/2d em Metas Diárias/i)).toBeInTheDocument();
+  });
 });
 
 

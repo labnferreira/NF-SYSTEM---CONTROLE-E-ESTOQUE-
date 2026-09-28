@@ -306,6 +306,7 @@ export default function FinanceiroFaturamentoUnidades() {
   const [popoverFormulaAberta, setPopoverFormulaAberta] = useState<{
     unidadeNome: string;
     divisaoNome?: string;
+    nomeColaborador?: string;
     faturamentoAtual: number;
     percentual: number;
     formula: string;
@@ -817,9 +818,28 @@ export default function FinanceiroFaturamentoUnidades() {
         const totalOutrosDiario = itensDiariosUnidade.reduce((acc, it) => acc + (it.valorOutros || 0), 0);
 
         if (temFaturamento) {
-          if (itemNovoAtual) {
-            // Se a unidade possui lançamento no envelope mensal (importado da planilha ou ajustado manualmente):
-            // O fechamento mensal da unidade é a base soberana do mês.
+          // O valor que aparece em Quadro Esquemático de Metas e Faturamento Mensal
+          // é soberanamente a soma dos valores dos dias em Metas Diárias
+          const temLancamentosDiarios = itensDiariosUnidade.length > 0 || totalDiarioUnidade > 0;
+
+          if (temLancamentosDiarios) {
+            faturamentoAtual = totalDiarioUnidade;
+            formasPagamento = {
+              dinheiro: totalDinheiroDiario,
+              pix: totalPixDiario,
+              debito: totalDebitoDiario,
+              credito: totalCreditoDiario,
+              outros: totalOutrosDiario,
+            };
+            temDetalhesFormas =
+              totalDiarioUnidade > 0 ||
+              totalDinheiroDiario > 0 ||
+              totalPixDiario > 0 ||
+              totalDebitoDiario > 0 ||
+              totalCreditoDiario > 0 ||
+              totalOutrosDiario > 0;
+          } else if (itemNovoAtual) {
+            // Fallback: se ainda não houver lançamentos diários registrados para a unidade neste mês
             faturamentoAtual = itemNovoAtual.valorTotal;
             formasPagamento = {
               dinheiro: itemNovoAtual.valorDinheiro || 0,
@@ -830,17 +850,15 @@ export default function FinanceiroFaturamentoUnidades() {
             };
             temDetalhesFormas = true;
           } else {
-            // Se a unidade ainda NÃO possui fechamento mensal neste mês,
-            // calcula soberanamente a partir dos lançamentos diários importados para a unidade no mês (100% desvinculado dos caixas de receita)
-            faturamentoAtual = totalDiarioUnidade;
+            faturamentoAtual = 0;
             formasPagamento = {
-              dinheiro: totalDinheiroDiario,
-              pix: totalPixDiario,
-              debito: totalDebitoDiario,
-              credito: totalCreditoDiario,
-              outros: totalOutrosDiario,
+              dinheiro: 0,
+              pix: 0,
+              debito: 0,
+              credito: 0,
+              outros: 0,
             };
-            temDetalhesFormas = totalDiarioUnidade > 0;
+            temDetalhesFormas = false;
           }
         }
 
@@ -2899,24 +2917,24 @@ export default function FinanceiroFaturamentoUnidades() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse table-auto">
                 <thead>
                   <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                    <th className="py-3.5 px-4">Unidade</th>
-                    <th className="py-3.5 px-4 text-center">Status Meta</th>
-                    <th className="py-3.5 px-4 text-right">Faturamento Atual</th>
-                    <th className="py-3.5 px-4 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
+                    <th className="py-2.5 px-3">Unidade</th>
+                    <th className="py-2.5 px-2 text-center">Status</th>
+                    <th className="py-2.5 px-3 text-right">Faturamento</th>
+                    <th className="py-2.5 px-3 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
                       Média Base
                     </th>
-                    <th className="py-3.5 px-4 text-center">% Aumento</th>
-                    <th className="py-3.5 px-4 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
+                    <th className="py-2.5 px-2 text-center">% Aumento</th>
+                    <th className="py-2.5 px-3 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
                       Meta Mensal
                     </th>
-                    <th className="py-3.5 px-4 text-right">Faltante / Excedente</th>
-                    <th className="py-3.5 px-4 text-center">% Atingido</th>
-                    <th className="py-3.5 px-4 text-center">Dias Úteis Rest.</th>
-                    <th className="py-3.5 px-4 text-right">Meta Diária Rest.</th>
-                    <th className="py-3.5 px-4 text-center">Ações</th>
+                    <th className="py-2.5 px-3 text-right" title="Faltante ou Excedente da Meta">Diferença</th>
+                    <th className="py-2.5 px-2 text-center">% Atingido</th>
+                    <th className="py-2.5 px-2 text-center" title="Dias Úteis Restantes">Dias Rest.</th>
+                    <th className="py-2.5 px-3 text-right" title="Meta Diária Restante">Meta Diária</th>
+                    <th className="py-2.5 px-2 text-center">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-xs">
@@ -2934,83 +2952,104 @@ export default function FinanceiroFaturamentoUnidades() {
                           className={`hover:bg-blue-50/40 transition ${!u.visivelNoFaturamento ? 'opacity-50 bg-gray-50/40' : ''
                             }`}
                         >
-                          <td className="py-3.5 px-4 font-bold text-gray-900 flex items-center gap-2">
-                            <Building2 className="w-4 h-4 text-gray-400 shrink-0" />
-                            <span>{u.unidade}</span>
-                            {u.isDivisao && (
-                              <span
-                                className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
-                                title={`Divisão de metas da unidade: ${u.divisaoNome}`}
-                              >
-                                <Users className="w-3 h-3 text-indigo-600" />
-                                <span>{u.divisaoNome}</span>
-                              </span>
-                            )}
-                            {u.isCadastradaInativa && (
-                              <span
-                                className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-medium"
-                                title="Esta unidade foi desativada no cadastro geral de unidades (/app/configuracoes/unidades), mas seus dados deste mês anterior permanecem registrados."
-                              >
-                                Desativada no Cadastro
-                              </span>
-                            )}
-                            {!u.visivelNoFaturamento && !u.isCadastradaInativa && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-gray-200 text-gray-600 font-normal">
-                                Inativa
-                              </span>
-                            )}
+                          <td className="py-2.5 px-3 font-bold text-gray-900">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                              <span className="truncate max-w-[130px] lg:max-w-none" title={u.unidade}>{u.unidade}</span>
+                              {u.isDivisao && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0"
+                                  title={`Divisão de metas da unidade: ${u.divisaoNome}`}
+                                >
+                                  <Users className="w-2.5 h-2.5 text-indigo-600" />
+                                  <span>{u.divisaoNome}</span>
+                                </span>
+                              )}
+                              {u.isCadastradaInativa && (
+                                <span
+                                  className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0"
+                                  title="Esta unidade foi desativada no cadastro geral de unidades (/app/configuracoes/unidades), mas seus dados deste mês anterior permanecem registrados."
+                                >
+                                  Desativada no Cadastro
+                                </span>
+                              )}
+                              {!u.visivelNoFaturamento && !u.isCadastradaInativa && (
+                                <span className="text-[9px] px-1 py-0.5 rounded-md bg-gray-200 text-gray-600 font-normal shrink-0">
+                                  Inativa
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          <td className="py-3.5 px-4 text-center">
+                          <td className="py-2.5 px-2 text-center whitespace-nowrap">
                             {!u.temMeta ? (
-                              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
                                 Sem Meta
                               </span>
                             ) : (
                               <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${u.metaBatida
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${u.metaBatida
                                     ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                     : 'bg-amber-100 text-amber-800 border border-amber-200'
                                   }`}
                               >
                                 {u.metaBatida ? (
                                   <>
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                     SIM
                                   </>
                                 ) : (
                                   <>
-                                    <XCircle className="w-3.5 h-3.5 text-amber-600" />
+                                    <XCircle className="w-3 h-3 text-amber-600" />
                                     NÃO
                                   </>
                                 )}
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-2.5 px-3 text-right">
                             {!u.temFaturamento ? (
                               <span className="text-gray-400 italic text-xs font-medium">Não fatura</span>
                             ) : (
                               <>
-                                <div className="font-extrabold text-gray-900">
+                                <div className="font-extrabold text-gray-900 whitespace-nowrap">
                                   {formatMoney(u.faturamentoAtual)}
                                 </div>
+                                {u.qtdDiasLancados > 0 && (
+                                  <div className="flex justify-end mt-0.5">
+                                    <span
+                                      className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
+                                      title={`Soma de ${u.qtdDiasLancados} dia(s) registrados em Metas Diárias`}
+                                    >
+                                      <CalendarDays className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                      <span>{u.qtdDiasLancados}d em Metas Diárias</span>
+                                    </span>
+                                  </div>
+                                )}
                                 {u.temDetalhesFormas && (
-                                  <div className="flex flex-wrap justify-end gap-1 mt-1 text-[10px] font-semibold text-gray-500">
-                                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-100" title="Dinheiro">
-                                      Din: {formatMoney(u.formasPagamento.dinheiro)}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-100" title="Pix">
-                                      Pix: {formatMoney(u.formasPagamento.pix)}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-100" title="Débito">
-                                      Déb: {formatMoney(u.formasPagamento.debito)}
-                                    </span>
-                                    <span className="px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-100" title="Crédito">
-                                      Créd: {formatMoney(u.formasPagamento.credito)}
-                                    </span>
+                                  <div className="flex flex-wrap justify-end gap-1 mt-1 text-[9px] font-semibold text-gray-500 max-w-[200px] ml-auto">
+                                    {u.formasPagamento.dinheiro > 0 && (
+                                      <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-100 whitespace-nowrap" title={`Dinheiro: ${formatMoney(u.formasPagamento.dinheiro)}`}>
+                                        Din: {formatMoney(u.formasPagamento.dinheiro)}
+                                      </span>
+                                    )}
+                                    {u.formasPagamento.pix > 0 && (
+                                      <span className="px-1 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100 whitespace-nowrap" title={`Pix: ${formatMoney(u.formasPagamento.pix)}`}>
+                                        Pix: {formatMoney(u.formasPagamento.pix)}
+                                      </span>
+                                    )}
+                                    {u.formasPagamento.debito > 0 && (
+                                      <span className="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 whitespace-nowrap" title={`Débito: ${formatMoney(u.formasPagamento.debito)}`}>
+                                        Déb: {formatMoney(u.formasPagamento.debito)}
+                                      </span>
+                                    )}
+                                    {u.formasPagamento.credito > 0 && (
+                                      <span className="px-1 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-100 whitespace-nowrap" title={`Crédito: ${formatMoney(u.formasPagamento.credito)}`}>
+                                        Créd: {formatMoney(u.formasPagamento.credito)}
+                                      </span>
+                                    )}
                                     {(u.formasPagamento.outros || 0) > 0 && (
-                                      <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-100" title="Outros Meios">
-                                        Outros: {formatMoney(u.formasPagamento.outros)}
+                                      <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-100 whitespace-nowrap" title={`Outros Meios: ${formatMoney(u.formasPagamento.outros)}`}>
+                                        Out: {formatMoney(u.formasPagamento.outros)}
                                       </span>
                                     )}
                                   </div>
@@ -3018,7 +3057,7 @@ export default function FinanceiroFaturamentoUnidades() {
                               </>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-right font-bold text-[#2952F3] bg-blue-50/40">
+                          <td className="py-2.5 px-3 text-right font-bold text-[#2952F3] bg-blue-50/40 whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
                             ) : (
@@ -3030,21 +3069,21 @@ export default function FinanceiroFaturamentoUnidades() {
                                     setUnidadeFiltroHistorico(u.unidade);
                                     setModalHistoricoReferenciaAberta(true);
                                   }}
-                                  className="p-1 rounded-lg text-blue-500 hover:text-blue-800 hover:bg-blue-100/80 transition cursor-pointer"
+                                  className="p-0.5 rounded text-blue-500 hover:text-blue-800 hover:bg-blue-100/80 transition cursor-pointer"
                                   title={`Ver faturamentos de referência de ${u.unidade} (M-1, M-2, M-3, Ano Ant)`}
                                   aria-label={`Ver faturamentos anteriores de ${u.unidade}`}
                                 >
-                                  <Info className="w-3.5 h-3.5" />
+                                  <Info className="w-3 h-3" />
                                 </button>
                               </div>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-center font-medium text-gray-600">
+                          <td className="py-2.5 px-2 text-center font-medium text-gray-600 whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
                             ) : u.pctAumento !== 0 ? (
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${u.pctAumento > 0
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${u.pctAumento > 0
                                     ? 'bg-blue-50 text-blue-700'
                                     : 'bg-orange-50 text-orange-700'
                                   }`}
@@ -3055,14 +3094,14 @@ export default function FinanceiroFaturamentoUnidades() {
                               <span className="text-gray-400">0%</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-right font-extrabold text-blue-800 bg-blue-50/20">
+                          <td className="py-2.5 px-3 text-right font-extrabold text-blue-800 bg-blue-50/20 whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400 italic text-xs font-normal">Sem meta</span>
                             ) : (
                               formatMoney(u.meta)
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-right font-semibold">
+                          <td className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
                             ) : (
@@ -3077,7 +3116,7 @@ export default function FinanceiroFaturamentoUnidades() {
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-center font-bold">
+                          <td className="py-2.5 px-2 text-center font-bold whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400 text-xs font-normal">—</span>
                             ) : (
@@ -3092,28 +3131,28 @@ export default function FinanceiroFaturamentoUnidades() {
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-center text-gray-600 font-medium">
+                          <td className="py-2.5 px-2 text-center text-gray-600 font-medium whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
                             ) : (
-                              `${u.diasRestantes} dias`
+                              `${u.diasRestantes}d`
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-right font-medium">
+                          <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
                             ) : u.metaBatida ? (
-                              <span className="text-emerald-600 font-bold text-[11px]">
+                              <span className="text-emerald-600 font-bold text-[10px]">
                                 ALCANÇADA
                               </span>
                             ) : (
-                              <span className="text-amber-700 font-bold">
-                                {formatMoney(u.mediaDiariaNecessaria)}/dia
+                              <span className="text-amber-700 font-bold text-xs">
+                                {formatMoney(u.mediaDiariaNecessaria)}<span className="text-[10px] font-normal text-gray-500">/d</span>
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
                               {dadosFaturamento.isNovoModeloMesAtual && (
                                 <button
                                   type="button"
@@ -3126,7 +3165,7 @@ export default function FinanceiroFaturamentoUnidades() {
                                       u.divisaoNome
                                     )
                                   }
-                                  className="p-1.5 rounded-xl bg-gray-100 hover:bg-emerald-600 hover:text-white text-gray-700 transition cursor-pointer shadow-2xs"
+                                  className="p-1 rounded-lg bg-gray-100 hover:bg-emerald-600 hover:text-white text-gray-700 transition cursor-pointer shadow-2xs"
                                   title="Editar faturamento e formas de pagamento da unidade"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
@@ -3150,7 +3189,7 @@ export default function FinanceiroFaturamentoUnidades() {
                                     mediaBase: u.mediaBase,
                                   })
                                 }
-                                className="px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[11px] transition cursor-pointer shadow-2xs"
+                                className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[10px] transition cursor-pointer shadow-2xs"
                                 title="Ajustar Meta / Dias Úteis"
                               >
                                 Meta
@@ -3165,14 +3204,14 @@ export default function FinanceiroFaturamentoUnidades() {
                 {unidadesFiltradas.length > 0 && (
                   <tfoot>
                     <tr className="bg-gray-100/90 font-extrabold text-xs text-gray-900 border-t-2 border-gray-300">
-                      <td className="py-4 px-4 uppercase tracking-wider">TOTAL GERAL</td>
-                      <td className="py-4 px-4 text-center text-emerald-800">
-                        {dadosFaturamento.qtdMetasBatidas} / {dadosFaturamento.totalUnidadesComMeta} batidas
+                      <td className="py-3 px-3 uppercase tracking-wider">TOTAL GERAL</td>
+                      <td className="py-3 px-2 text-center text-emerald-800 text-[11px] whitespace-nowrap">
+                        {dadosFaturamento.qtdMetasBatidas}/{dadosFaturamento.totalUnidadesComMeta} batidas
                       </td>
-                      <td className="py-4 px-4 text-right text-[#1E3A8A] text-sm">
+                      <td className="py-3 px-3 text-right text-[#1E3A8A] text-xs sm:text-sm whitespace-nowrap">
                         {formatMoney(dadosFaturamento.totalFaturadoGeral)}
                       </td>
-                      <td className="py-4 px-4 text-right font-bold text-[#2952F3] bg-blue-100/60">
+                      <td className="py-3 px-3 text-right font-bold text-[#2952F3] bg-blue-100/60 whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
                           <span>{formatMoney(dadosFaturamento.totalMediaBaseGeral)}</span>
                           <button
@@ -3181,19 +3220,19 @@ export default function FinanceiroFaturamentoUnidades() {
                               setUnidadeFiltroHistorico('');
                               setModalHistoricoReferenciaAberta(true);
                             }}
-                            className="p-1 rounded-lg text-blue-600 hover:text-blue-900 hover:bg-blue-200/60 transition cursor-pointer"
+                            className="p-0.5 rounded text-blue-600 hover:text-blue-900 hover:bg-blue-200/60 transition cursor-pointer"
                             title="Ver faturamentos anteriores de todas as unidades"
                             aria-label="Ver faturamentos anteriores de todas as unidades"
                           >
-                            <Info className="w-3.5 h-3.5" />
+                            <Info className="w-3 h-3" />
                           </button>
                         </div>
                       </td>
-                      <td className="py-4 px-4 text-center text-gray-400">-</td>
-                      <td className="py-4 px-4 text-right text-blue-900 font-extrabold text-sm bg-blue-100/40">
+                      <td className="py-3 px-2 text-center text-gray-400">-</td>
+                      <td className="py-3 px-3 text-right text-blue-900 font-extrabold text-xs sm:text-sm bg-blue-100/40 whitespace-nowrap">
                         {formatMoney(dadosFaturamento.totalMetaGeral)}
                       </td>
-                      <td className="py-4 px-4 text-right">
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
                         <span
                           className={
                             dadosFaturamento.totalFaturadoGeral >= dadosFaturamento.totalMetaGeral
@@ -3204,10 +3243,10 @@ export default function FinanceiroFaturamentoUnidades() {
                           {formatMoney(dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMetaGeral)}
                         </span>
                       </td>
-                      <td className="py-4 px-4 text-center text-emerald-700 font-extrabold">
+                      <td className="py-3 px-2 text-center text-emerald-700 font-extrabold whitespace-nowrap">
                         {formatPercent(dadosFaturamento.pctMetaGeral)}
                       </td>
-                      <td colSpan={3} className="py-4 px-4"></td>
+                      <td colSpan={3} className="py-3 px-3"></td>
                     </tr>
                   </tfoot>
                 )}
@@ -3860,24 +3899,24 @@ export default function FinanceiroFaturamentoUnidades() {
             {/* Tabela de Apuração de Comissões por Unidade */}
             <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[1250px]">
+                <table className="w-full text-left border-collapse table-auto">
                   <thead>
-                    <tr className="bg-gray-50 border-b border-gray-100 text-[11px] font-black uppercase tracking-wider text-gray-500">
-                      <th className="py-3.5 px-4">Unidade</th>
-                      <th className="py-3.5 px-2 text-center" title="Pacientes e Exames no mês (GAP 8)">Operacional</th>
-                      <th className="py-3.5 px-3 text-right">Faturamento</th>
-                      <th className="py-3.5 px-3 text-right">Meta</th>
-                      <th className="py-3.5 px-3 text-center">Status</th>
-                      <th className="py-3.5 px-3 text-center" title="Clique para inspecionar a fórmula/função da comissão">% Base Comissão</th>
-                      <th className="py-3.5 px-3 text-right">Comissão Hoje</th>
-                      <th className="py-3.5 px-3 text-right">Bônus Meta</th>
-                      <th className="py-3.5 px-3 text-right">Bônus Faixa Fat.</th>
-                      <th className="py-3.5 px-3 text-right">Porto Seguro</th>
-                      <th className="py-3.5 px-3 text-right">Ajuda Custo</th>
-                      <th className="py-3.5 px-3 text-right" title="PASC, Médico e Prefeitura">Especiais</th>
-                      <th className="py-3.5 px-3 text-right">Ajuste</th>
-                      <th className="py-3.5 px-4 text-right">Previsão Salário</th>
-                      <th className="py-3.5 px-4 text-center">Ações</th>
+                    <tr className="bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-wider text-gray-500">
+                      <th className="py-2.5 px-2.5">Unidade</th>
+                      <th className="py-2.5 px-1.5 text-center" title="Pacientes e Exames no mês (GAP 8)">Operac.</th>
+                      <th className="py-2.5 px-2 text-right">Faturamento</th>
+                      <th className="py-2.5 px-2 text-right">Meta</th>
+                      <th className="py-2.5 px-1.5 text-center">Status</th>
+                      <th className="py-2.5 px-1.5 text-center" title="Clique para inspecionar a fórmula/função da comissão">% Base</th>
+                      <th className="py-2.5 px-2 text-right" title="Comissão Apurada Hoje">Comissão</th>
+                      <th className="py-2.5 px-2 text-right">Bônus Meta</th>
+                      <th className="py-2.5 px-2 text-right" title="Bônus por Faixa de Faturamento">Bônus Faixa</th>
+                      <th className="py-2.5 px-2 text-right" title="Garantia de Porto Seguro">Porto Seg.</th>
+                      <th className="py-2.5 px-2 text-right" title="Ajuda de Custo">Aj. Custo</th>
+                      <th className="py-2.5 px-2 text-right" title="PASC, Médico e Prefeitura">Especiais</th>
+                      <th className="py-2.5 px-2 text-right">Ajuste</th>
+                      <th className="py-2.5 px-2.5 text-right" title="Previsão Salarial Total">Salário Total</th>
+                      <th className="py-2.5 px-1.5 text-center">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 text-xs">
@@ -3901,14 +3940,14 @@ export default function FinanceiroFaturamentoUnidades() {
                             className="hover:bg-blue-50/30 transition-colors group"
                           >
                             {/* Unidade e Divisão */}
-                            <td className="py-3.5 px-4">
+                            <td className="py-2.5 px-2.5">
                               <div className="flex flex-col">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-bold text-gray-900 group-hover:text-[#2952F3] transition">
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <span className="font-bold text-gray-900 group-hover:text-[#2952F3] transition text-xs whitespace-nowrap">
                                     {item.unidade}
                                   </span>
                                   {item.divisaoNome && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200">
+                                    <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
                                       {item.divisaoNome}
                                     </span>
                                   )}
@@ -3917,8 +3956,8 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Operacional: Pacientes & Exames (GAP 8) */}
-                            <td className="py-3.5 px-2 text-center">
-                              <div className="flex flex-col items-center text-[10px] text-gray-500">
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                              <div className="flex flex-col items-center text-[10px] text-gray-500 leading-tight">
                                 <span className="font-semibold text-gray-700">
                                   {(item as any).pacientesAtendidosMes ?? 0} pac.
                                 </span>
@@ -3929,23 +3968,17 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Faturamento Atual */}
-                            <td className="py-3.5 px-3 text-right font-bold text-gray-900">
+                            <td className="py-2.5 px-2 text-right font-bold text-gray-900 text-xs whitespace-nowrap">
                               {formatMoney(item.faturamentoAtual)}
                             </td>
 
                             {/* Meta e Progresso */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {item.meta > 0 ? (
-                                <div className="flex flex-col items-end">
-                                  <span className="font-semibold text-gray-700">
+                                <div className="flex flex-col items-end leading-tight">
+                                  <span className="font-semibold text-gray-700 text-xs">
                                     {formatMoney(item.meta)}
                                   </span>
-                                  <div className="w-16 bg-gray-100 rounded-full h-1.5 mt-1 overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full ${item.metaBatida ? 'bg-emerald-500' : 'bg-blue-500'}`}
-                                      style={{ width: `${Math.min(100, Math.round(calc.pctMeta * 100))}%` }}
-                                    />
-                                  </div>
                                   <span className="text-[10px] text-gray-400 mt-0.5">
                                     {formatPercent(calc.pctMeta)}
                                   </span>
@@ -3956,28 +3989,29 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Status da Meta */}
-                            <td className="py-3.5 px-3 text-center">
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
                               {calc.bateuMeta ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
                                   <span>Batida</span>
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-gray-100 text-gray-600 border border-gray-200">
-                                  <ShieldCheck className="w-3 h-3 text-blue-500" />
-                                  <span>Não Batida</span>
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-gray-100 text-gray-600 border border-gray-200">
+                                  <ShieldCheck className="w-2.5 h-2.5 text-blue-500" />
+                                  <span>Não Bat.</span>
                                 </span>
                               )}
                             </td>
 
                             {/* % BASE COMISSÃO (COM BOTÃO CLICÁVEL DE FUNÇÃO DA COMISSÃO) */}
-                            <td className="py-3.5 px-3 text-center">
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() =>
                                   setPopoverFormulaAberta({
                                     unidadeNome: item.unidade,
                                     divisaoNome: item.divisaoNome,
+                                    nomeColaborador: item.regra?.nomeColaborador,
                                     faturamentoAtual: item.faturamentoAtual,
                                     percentual: calc.comissaoHojePercentual,
                                     formula: calc.comissaoHojeFormula || `${calc.comissaoHojePercentual}%`,
@@ -3985,18 +4019,18 @@ export default function FinanceiroFaturamentoUnidades() {
                                     bateuMeta: calc.bateuMeta,
                                   })
                                 }
-                                className="group/btn inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition cursor-pointer text-[11px] font-black shadow-2xs"
+                                className="group/btn inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition cursor-pointer text-[10px] font-black shadow-2xs"
                                 title="Clique para ver detalhes da fórmula e funções de cálculo da comissão"
                               >
-                                <Target className="w-3 h-3 text-indigo-600 group-hover/btn:scale-110 transition-transform" />
+                                <Target className="w-2.5 h-2.5 text-indigo-600 group-hover/btn:scale-110 transition-transform" />
                                 <span>{calc.comissaoHojePercentual.toString().replace('.', ',')}%</span>
                               </button>
                             </td>
 
                             {/* Comissão Hoje (R$) */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.comissaoHojeValor > 0 ? (
-                                <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg border border-indigo-100">
+                                <span className="font-bold text-indigo-700 text-xs">
                                   {formatMoney(calc.comissaoHojeValor)}
                                 </span>
                               ) : (
@@ -4005,14 +4039,14 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Bônus Meta */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.bonusMetaValor > 0 ? (
-                                <div className="flex flex-col items-end">
-                                  <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-100">
+                                <div className="flex flex-col items-end leading-tight">
+                                  <span className="font-bold text-emerald-700 text-xs">
                                     {formatMoney(calc.bonusMetaValor)}
                                   </span>
-                                  <span className="text-[9px] text-emerald-600 font-bold mt-0.5">
-                                    {calc.regraAplicada.bonusMetaPercentual}% s/ fat.
+                                  <span className="text-[9px] text-emerald-600 font-bold">
+                                    {calc.regraAplicada.bonusMetaPercentual}%
                                   </span>
                                 </div>
                               ) : (
@@ -4021,14 +4055,14 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Bônus Faixa Faturamento */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.bonusFaturamentoValor > 0 ? (
-                                <div className="flex flex-col items-end">
-                                  <span className="font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-100">
+                                <div className="flex flex-col items-end leading-tight">
+                                  <span className="font-semibold text-amber-700 text-xs">
                                     {formatMoney(calc.bonusFaturamentoValor)}
                                   </span>
                                   {calc.bonusFaturamentoFaixaRotulo && (
-                                    <span className="text-[9px] text-amber-600 mt-0.5 max-w-[100px] truncate" title={calc.bonusFaturamentoFaixaRotulo}>
+                                    <span className="text-[9px] text-amber-600 max-w-[80px] truncate" title={calc.bonusFaturamentoFaixaRotulo}>
                                       {calc.bonusFaturamentoFaixaRotulo}
                                     </span>
                                   )}
@@ -4039,22 +4073,22 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Porto Seguro */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.portoSeguroAtivo ? (
-                                <span className="font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100">
+                                <span className="font-bold text-blue-700 text-xs">
                                   {formatMoney(calc.portoSeguroValor)}
                                 </span>
                               ) : item.regra.desativarPortoSeguro || item.regra.portoSeguroValor === 0 ? (
-                                <span className="text-[10px] text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100">Desat.</span>
+                                <span className="text-[9px] text-gray-400 bg-gray-50 px-1 py-0.5 rounded border border-gray-100">Desat.</span>
                               ) : (
                                 <span className="text-gray-300 font-semibold">—</span>
                               )}
                             </td>
 
                             {/* Ajuda de Custo */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.ajudaCustoValor > 0 ? (
-                                <span className="font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-lg border border-purple-100">
+                                <span className="font-semibold text-purple-700 text-xs">
                                   {formatMoney(calc.ajudaCustoValor)}
                                 </span>
                               ) : (
@@ -4063,20 +4097,22 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Especiais (PASC / Médico / Prefeitura) */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {somaEspeciais > 0 ? (
-                                <div className="flex flex-col items-end">
-                                  <span className="font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-lg border border-teal-100">
+                                <div className="flex flex-col items-end leading-tight">
+                                  <span className="font-semibold text-teal-700 text-xs">
                                     {formatMoney(somaEspeciais)}
                                   </span>
-                                  <span className="text-[9px] text-teal-600 mt-0.5">
+                                  <span className="text-[9px] text-teal-600" title={[
+                                    calc.comissaoPascValor > 0 ? `PASC ${formatMoney(calc.comissaoPascValor)}` : null,
+                                    calc.comissaoMedicoValor > 0 ? `Méd ${formatMoney(calc.comissaoMedicoValor)}` : null,
+                                    calc.comissaoPrefeituraValor > 0 ? `Pref ${formatMoney(calc.comissaoPrefeituraValor)}` : null,
+                                  ].filter(Boolean).join(' | ')}>
                                     {[
-                                      calc.comissaoPascValor > 0 ? `PASC ${formatMoney(calc.comissaoPascValor)}` : null,
-                                      calc.comissaoMedicoValor > 0 ? `Méd ${formatMoney(calc.comissaoMedicoValor)}` : null,
-                                      calc.comissaoPrefeituraValor > 0 ? `Pref ${formatMoney(calc.comissaoPrefeituraValor)}` : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(' | ')}
+                                      calc.comissaoPascValor > 0 ? `PASC` : null,
+                                      calc.comissaoMedicoValor > 0 ? `Méd` : null,
+                                      calc.comissaoPrefeituraValor > 0 ? `Pref` : null,
+                                    ].filter(Boolean).join('+')}
                                   </span>
                                 </div>
                               ) : (
@@ -4085,13 +4121,12 @@ export default function FinanceiroFaturamentoUnidades() {
                             </td>
 
                             {/* Ajuste Manual */}
-                            <td className="py-3.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {calc.valorAjusteManual !== 0 ? (
                                 <span
-                                  className={`font-semibold px-2 py-0.5 rounded-lg border ${calc.valorAjusteManual > 0
-                                      ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                                      : 'text-red-700 bg-red-50 border-red-100'
-                                    }`}
+                                  className={`font-semibold text-xs ${
+                                    calc.valorAjusteManual > 0 ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
                                 >
                                   {calc.valorAjusteManual > 0 ? `+${formatMoney(calc.valorAjusteManual)}` : formatMoney(calc.valorAjusteManual)}
                                 </span>
@@ -4100,23 +4135,22 @@ export default function FinanceiroFaturamentoUnidades() {
                               )}
                             </td>
 
-                            {/* Previsão Salarial Total (GAP 9 & Linha Salário Coluna P) */}
-                            <td className="py-3.5 px-4 text-right">
-                              <span className="text-sm font-black text-gray-900 group-hover:text-[#2952F3] transition">
+                            {/* Previsão Salarial Total */}
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                              <span className="text-xs sm:text-sm font-black text-gray-900 group-hover:text-[#2952F3] transition">
                                 {formatMoney(calc.salarioPrevisaoTotal)}
                               </span>
                             </td>
 
                             {/* Ações */}
-                            <td className="py-3.5 px-4 text-center">
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => handleAbrirModalComissao(item)}
-                                className="px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-[#2952F3] hover:text-white hover:border-[#2952F3] transition shadow-xs text-xs font-bold flex items-center gap-1.5 mx-auto cursor-pointer"
+                                className="p-1.5 rounded-lg bg-gray-50 hover:bg-[#2952F3] hover:text-white border border-gray-200 text-gray-600 transition shadow-2xs cursor-pointer inline-flex items-center justify-center mx-auto"
                                 title="Editar regras de comissão, colaborador e valores desta unidade"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
-                                <span>Editar</span>
                               </button>
                             </td>
                           </tr>
@@ -4129,40 +4163,40 @@ export default function FinanceiroFaturamentoUnidades() {
                   {comissoesFiltradas.length > 0 && (
                     <tfoot className="bg-gray-50/80 border-t-2 border-gray-200 font-black text-xs">
                       <tr>
-                        <td className="py-4 px-4 text-gray-900 uppercase">
-                          TOTAL ({comissoesFiltradas.length} itens)
+                        <td className="py-3 px-2.5 text-gray-900 uppercase whitespace-nowrap">
+                          TOTAL ({comissoesFiltradas.length})
                         </td>
-                        <td className="py-4 px-2 text-center text-gray-500">
+                        <td className="py-3 px-1.5 text-center text-gray-500 whitespace-nowrap text-[11px]">
                           {comissoesFiltradas.reduce((acc, it) => acc + (Number((it as any).pacientesAtendidosMes) || 0), 0)} pac
                         </td>
-                        <td className="py-4 px-3 text-right text-gray-900">
+                        <td className="py-3 px-2 text-right text-gray-900 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.faturamentoAtual, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-gray-700">
+                        <td className="py-3 px-2 text-right text-gray-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.meta, 0))}
                         </td>
-                        <td className="py-4 px-3 text-center text-emerald-700">
-                          {comissoesFiltradas.filter((it) => it.calc.bateuMeta).length} batidas
+                        <td className="py-3 px-1.5 text-center text-emerald-700 whitespace-nowrap text-[11px]">
+                          {comissoesFiltradas.filter((it) => it.calc.bateuMeta).length} bat.
                         </td>
-                        <td className="py-4 px-3 text-center text-indigo-700">
+                        <td className="py-3 px-1.5 text-center text-indigo-700 whitespace-nowrap">
                           —
                         </td>
-                        <td className="py-4 px-3 text-right text-indigo-700">
+                        <td className="py-3 px-2 text-right text-indigo-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.comissaoHojeValor, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-emerald-700">
+                        <td className="py-3 px-2 text-right text-emerald-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.bonusMetaValor, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-amber-700">
+                        <td className="py-3 px-2 text-right text-amber-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.bonusFaturamentoValor, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-blue-700">
+                        <td className="py-3 px-2 text-right text-blue-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.portoSeguroValor, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-purple-700">
+                        <td className="py-3 px-2 text-right text-purple-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.ajudaCustoValor, 0))}
                         </td>
-                        <td className="py-4 px-3 text-right text-teal-700">
+                        <td className="py-3 px-2 text-right text-teal-700 whitespace-nowrap">
                           {formatMoney(
                             comissoesFiltradas.reduce(
                               (acc, it) =>
@@ -4174,13 +4208,15 @@ export default function FinanceiroFaturamentoUnidades() {
                             )
                           )}
                         </td>
-                        <td className="py-4 px-3 text-right text-gray-700">
+                        <td className="py-3 px-2 text-right text-gray-700 whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.valorAjusteManual, 0))}
                         </td>
-                        <td className="py-4 px-4 text-right text-base text-[#2952F3]">
+                        <td className="py-3 px-2.5 text-right text-sm text-[#2952F3] whitespace-nowrap">
                           {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.salarioPrevisaoTotal, 0))}
                         </td>
-                        <td className="py-4 px-4"></td>
+                        <td className="py-3 px-1.5 text-center text-gray-400">
+                          —
+                        </td>
                       </tr>
                     </tfoot>
                   )}
