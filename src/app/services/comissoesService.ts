@@ -16,6 +16,47 @@ export interface FaixaBonusFaturamento {
   rotulo?: string; // ex: "acima de 6000", "acima de 11000"
 }
 
+export type CategoriaComissaoEspecial =
+  | 'plano_saude'
+  | 'prefeitura'
+  | 'ong'
+  | 'hospital'
+  | 'medico'
+  | 'outro';
+
+export const CATEGORIAS_COMISSAO_ESPECIAL: { id: CategoriaComissaoEspecial; rotulo: string }[] = [
+  { id: 'plano_saude', rotulo: 'Plano de Saúde' },
+  { id: 'prefeitura', rotulo: 'Prefeitura' },
+  { id: 'ong', rotulo: 'ONG' },
+  { id: 'hospital', rotulo: 'Hospital Parceiro' },
+  { id: 'medico', rotulo: 'Médico Parceiro' },
+  { id: 'outro', rotulo: 'Outro Contrato' },
+];
+
+export const PLANOS_SAUDE_PADRAO = [
+  'AMIL',
+  'BRADESCO SAÚDE',
+  'CASSI',
+  'GEAP',
+  'HAPVIDA',
+  'HSF',
+  'IPÊ SAÚDE',
+  'NOTREDAME INTERMÉDICA',
+  'PASC',
+  'POSTAL SAÚDE',
+  'SULAMÉRICA',
+  'UNIMED',
+] as const;
+
+export interface ItemComissaoEspecial {
+  id: string;
+  categoria: CategoriaComissaoEspecial;
+  nome: string; // Ex: 'PASC', 'UNIMED', 'Prefeitura de Patos', 'Hospital São Francisco'
+  percentual: number; // Ex: 5.0 (5%)
+  base: number; // Valor base em R$
+  valorCalculado?: number; // Preenchido no cálculo
+}
+
 export interface RegraComissaoUnidade {
   unidadeNome: string;
   divisaoId?: string;
@@ -49,13 +90,22 @@ export interface RegraComissaoUnidade {
   comissaoHojeFormula?: string; // ex: "=SE(B260>=10000;0,5%;SE(B260>=9000;0,5%;SE(B260>=8000;0,5%;0,5%)))"
   comissaoHojeFaixas?: FaixaEscalonadaComissao[];
 
-  // Comissões Especiais Corporativas
+  // Comissões Especiais Corporativas Dinâmicas (Planos de Saúde, Prefeituras, ONGs, Hospitais, Médicos)
+  comissoesEspeciais?: ItemComissaoEspecial[];
+
+  // Campos legados para retrocompatibilidade
   comissaoPascPercentual?: number; // Padrão: 5% (0.05)
   comissaoPascBase?: number; // Base informada ou faturamento específico
   comissaoMedicoPercentual?: number; // Padrão: 5% (0.05)
   comissaoMedicoBase?: number;
   comissaoPrefeituraPercentual?: number; // Padrão: 5% (0.05)
   comissaoPrefeituraBase?: number;
+
+  // Desconto de Toxicológicos
+  descontoToxicologicoAtivo?: boolean; // Permite ligar/desligar a dedução de toxicológicos nesta unidade
+  toxicologicoPrecoUnitario?: number; // Preço unitário do exame toxicológico (R$)
+  toxicologicoQuantidade?: number; // Quantidade de exames toxicológicos realizados no mês
+  toxicologicoValorTotal?: number; // Preço unitário * quantidade de toxicológicos
 
   // Ajustes e Observações
   valorAjusteManual?: number;
@@ -89,7 +139,11 @@ export interface ResultadoCalculoComissao {
   comissaoHojeValor: number;
   comissaoHojeFormula: string;
 
-  // Comissões Especiais (PASC, Médico, Prefeitura)
+  // Comissões Especiais Corporativas Dinâmicas
+  comissoesEspeciais: ItemComissaoEspecial[];
+  comissoesEspeciaisTotal: number;
+
+  // Comissões Especiais (PASC, Médico, Prefeitura) - Legados
   comissaoPascPercentual: number;
   comissaoPascBase: number;
   comissaoPascValor: number;
@@ -102,6 +156,13 @@ export interface ResultadoCalculoComissao {
   comissaoPrefeituraBase: number;
   comissaoPrefeituraValor: number;
 
+  // Desconto de Toxicológicos
+  descontoToxicologicoAtivo: boolean;
+  toxicologicoPrecoUnitario: number;
+  toxicologicoQuantidade: number;
+  toxicologicoValorTotal: number;
+  baseFaturamentoHoje: number; // Base apurada após dedução de toxicológicos quando ativo
+
   // Ajuda de Custo e Ajuste Manual
   ajudaCusto: number;
   ajudaCustoValor: number;
@@ -113,16 +174,44 @@ export interface ResultadoCalculoComissao {
   valorFinal: number;
   salarioPrevisaoTotal: number;
 
-  // Identificação do Colaborador
-  nomeColaborador?: string;
-  regraAplicada: RegraComissaoUnidade;
+  colaboradorId?: string; // ID do colaborador específico (quando a unidade é separada por colaboradores)
+  nomeColaborador?: string; // Nome do atendente / responsável pelo resumo salarial (ex: "CIDA", "LETÍCIA")
+  cargoColaborador?: string; // Cargo (ex: "Atendente", "Recepcionista")
+  regraAplicada?: RegraComissaoUnidade;
 }
+
+export interface ColaboradorComissaoConfig {
+  id: string; // ex: 'colab_1', 'colab_172948293'
+  nome: string; // Nome do colaborador
+  cargo?: string; // Cargo (ex: 'Atendente', 'Recepcionista')
+  ativo?: boolean; // Se está ativo na apuração (default: true)
+  regra?: RegraComissaoUnidade; // Regra individual pré-configurada
+}
+
+export interface UnidadeColaboradoresConfig {
+  unidadeNome: string;
+  divisaoId?: string;
+  separarPorColaboradores: boolean; // Se esta unidade/divisão opera com divisão por colaboradores
+  colaboradores: ColaboradorComissaoConfig[];
+}
+
+export type MapaConfiguracaoColaboradoresComissao = Record<string, UnidadeColaboradoresConfig>;
+
+export const obterChaveUnidadeColaborador = (unidadeNome: string, divisaoId?: string): string => {
+  const norm = (unidadeNome || '').trim().toLowerCase();
+  return divisaoId ? `${norm}__${divisaoId}` : norm;
+};
 
 export type MapaRegrasComissao = Record<string, RegraComissaoUnidade>;
 
-export const obterChaveComissao = (unidadeNome: string, divisaoId?: string): string => {
+export const obterChaveComissao = (
+  unidadeNome: string,
+  divisaoId?: string,
+  colaboradorId?: string
+): string => {
   const norm = (unidadeNome || '').trim().toLowerCase();
-  return divisaoId ? `${norm}__${divisaoId}` : norm;
+  const base = divisaoId ? `${norm}__${divisaoId}` : norm;
+  return colaboradorId ? `${base}__colab_${colaboradorId}` : base;
 };
 
 const obterStorageKey = (ano: number, mes: number): string => {
@@ -169,6 +258,10 @@ export const REGRA_COMISSAO_PADRAO: RegraComissaoUnidade = {
   comissaoPascPercentual: 5.0,
   comissaoMedicoPercentual: 5.0,
   comissaoPrefeituraPercentual: 5.0,
+  descontoToxicologicoAtivo: false,
+  toxicologicoPrecoUnitario: 0,
+  toxicologicoQuantidade: 0,
+  toxicologicoValorTotal: 0,
   valorAjusteManual: 0,
 };
 
@@ -441,15 +534,15 @@ export function calcularComissaoUnidade(
   const bateuMeta = meta > 0 ? faturamento >= (meta - 0.01) : Boolean(metaBatidaFlag);
   const pctMeta = meta > 0 ? faturamento / meta : 0;
 
-  // 1. Porto Seguro (GAP 6: Respeita desativação explícita ou valor 0)
+  // 1. Salário Base / Porto Seguro (são a mesma garantia mínima contratual)
+  const valorDeclarado = regra?.portoSeguroValor ?? regra?.portoSeguro ?? regra?.salarioBase;
   const isPortoSeguroDesativado =
     regra?.desativarPortoSeguro === true ||
-    regra?.portoSeguroValor === 0 ||
-    regra?.portoSeguro === 0;
+    valorDeclarado === 0;
 
   const portoSeguro = isPortoSeguroDesativado
     ? 0
-    : Number(regra?.portoSeguroValor ?? regra?.portoSeguro ?? REGRA_COMISSAO_PADRAO.portoSeguroValor);
+    : Number(valorDeclarado !== undefined && valorDeclarado !== null ? valorDeclarado : REGRA_COMISSAO_PADRAO.portoSeguroValor);
 
   // 2. Ajuda de Custo Fixa
   const ajudaCusto = Number(regra?.ajudaCustoValor ?? regra?.ajudaCusto ?? 0);
@@ -463,19 +556,42 @@ export function calcularComissaoUnidade(
   const bonusFatInfo = avaliarBonusFaturamento(faturamento, bateuMeta, regra);
   const bonusFaturamento = Math.round(bonusFatInfo.valor * 100) / 100;
 
-  // 5. COMISSÃO HOJE / Base Comissão (valores numéricos normais somados ao total ou percentual pessoal)
-  const comissaoHojeInfo = avaliarComissaoHoje(faturamento, regra);
+  // Desconto de Toxicológicos (se ativo e com valor para aquela unidade, a base "hoje" será o faturamento do mês menos o valor total de desconto toxicológico)
+  const descontoToxicologicoAtivo = Boolean(regra?.descontoToxicologicoAtivo);
+  const toxicologicoPrecoUnitario = Number(regra?.toxicologicoPrecoUnitario ?? 0);
+  const toxicologicoQuantidade = Number(regra?.toxicologicoQuantidade ?? 0);
+  const toxicologicoValorTotal =
+    regra?.toxicologicoValorTotal !== undefined && Number(regra.toxicologicoValorTotal) > 0
+      ? Number(regra.toxicologicoValorTotal)
+      : Math.round((toxicologicoPrecoUnitario * toxicologicoQuantidade) * 100) / 100;
+
+  const deduzirToxicologicos = descontoToxicologicoAtivo && toxicologicoValorTotal > 0;
+  const baseFaturamentoHoje = deduzirToxicologicos
+    ? Math.max(0, Math.round((faturamento - toxicologicoValorTotal) * 100) / 100)
+    : faturamento;
+
+  // 5. COMISSÃO HOJE / Base Comissão (aplicada sobre baseFaturamentoHoje quando desconto toxicológico ativo)
+  const comissaoHojeInfo = avaliarComissaoHoje(baseFaturamentoHoje, regra);
   const comissaoHojePercentual = comissaoHojeInfo.percentual;
   const temFaixasHoje = Array.isArray(regra?.comissaoHojeFaixas) && regra.comissaoHojeFaixas.length > 0;
   const comissaoHojeValor = temFaixasHoje
     ? Number(comissaoHojeInfo.valor ?? comissaoHojePercentual)
-    : (comissaoHojePercentual > 0 && faturamento > 0
-        ? Math.round(((faturamento * comissaoHojePercentual) / 100) * 100) / 100
+    : (comissaoHojePercentual > 0 && baseFaturamentoHoje > 0
+        ? Math.round(((baseFaturamentoHoje * comissaoHojePercentual) / 100) * 100) / 100
         : 0);
 
   // 6. COMISSÃO PASC (GAP 2)
   const comissaoPascPercentual = Number(regra?.comissaoPascPercentual ?? 0);
-  const comissaoPascBase = Number(regra?.comissaoPascBase ?? 0);
+  let comissaoPascBase = Number(regra?.comissaoPascBase ?? 0);
+  // Proteção: caso o valor tenha sido inserido sem vírgula/em centavos (ex: 955820 quando a base real é 9.558,20)
+  if (
+    comissaoPascBase > 0 &&
+    faturamento > 0 &&
+    comissaoPascBase > faturamento * 2.5 &&
+    (comissaoPascBase / 100) <= faturamento * 1.5
+  ) {
+    comissaoPascBase = Math.round((comissaoPascBase / 100) * 100) / 100;
+  }
   const comissaoPascValor =
     comissaoPascPercentual > 0 && comissaoPascBase > 0
       ? Math.round(((comissaoPascBase * comissaoPascPercentual) / 100) * 100) / 100
@@ -483,7 +599,15 @@ export function calcularComissaoUnidade(
 
   // 7. COMISSÃO MÉDICO (GAP 3)
   const comissaoMedicoPercentual = Number(regra?.comissaoMedicoPercentual ?? 0);
-  const comissaoMedicoBase = Number(regra?.comissaoMedicoBase ?? 0);
+  let comissaoMedicoBase = Number(regra?.comissaoMedicoBase ?? 0);
+  if (
+    comissaoMedicoBase > 0 &&
+    faturamento > 0 &&
+    comissaoMedicoBase > faturamento * 2.5 &&
+    (comissaoMedicoBase / 100) <= faturamento * 1.5
+  ) {
+    comissaoMedicoBase = Math.round((comissaoMedicoBase / 100) * 100) / 100;
+  }
   const comissaoMedicoValor =
     comissaoMedicoPercentual > 0 && comissaoMedicoBase > 0
       ? Math.round(((comissaoMedicoBase * comissaoMedicoPercentual) / 100) * 100) / 100
@@ -491,11 +615,80 @@ export function calcularComissaoUnidade(
 
   // 8. COMISSÃO PREFEITURA (GAP 4)
   const comissaoPrefeituraPercentual = Number(regra?.comissaoPrefeituraPercentual ?? 0);
-  const comissaoPrefeituraBase = Number(regra?.comissaoPrefeituraBase ?? 0);
+  let comissaoPrefeituraBase = Number(regra?.comissaoPrefeituraBase ?? 0);
+  if (
+    comissaoPrefeituraBase > 0 &&
+    faturamento > 0 &&
+    comissaoPrefeituraBase > faturamento * 2.5 &&
+    (comissaoPrefeituraBase / 100) <= faturamento * 1.5
+  ) {
+    comissaoPrefeituraBase = Math.round((comissaoPrefeituraBase / 100) * 100) / 100;
+  }
   const comissaoPrefeituraValor =
     comissaoPrefeituraPercentual > 0 && comissaoPrefeituraBase > 0
       ? Math.round(((comissaoPrefeituraBase * comissaoPrefeituraPercentual) / 100) * 100) / 100
       : 0;
+
+  // 8.1 COMISSÕES ESPECIAIS CORPORATIVAS DINÂMICAS (Planos de Saúde, Prefeituras, ONGs, Hospitais, Médicos)
+  let listaComissoesEspeciais: ItemComissaoEspecial[] = [];
+  let comissoesEspeciaisTotal = 0;
+
+  if (Array.isArray(regra?.comissoesEspeciais)) {
+    listaComissoesEspeciais = regra.comissoesEspeciais.map((item) => {
+      let b = Number(item.base ?? 0);
+      if (b > 0 && faturamento > 0 && b > faturamento * 2.5 && (b / 100) <= faturamento * 1.5) {
+        b = Math.round((b / 100) * 100) / 100;
+      }
+      const p = Number(item.percentual ?? 0);
+      const v = p > 0 && b > 0 ? Math.round(((b * p) / 100) * 100) / 100 : 0;
+      return {
+        ...item,
+        base: b,
+        percentual: p,
+        valorCalculado: v,
+      };
+    });
+    comissoesEspeciaisTotal = Math.round(
+      listaComissoesEspeciais.reduce((acc, it) => acc + (it.valorCalculado || 0), 0) * 100
+    ) / 100;
+  } else {
+    // Modo legado: constrói a lista a partir de PASC, Médico e Prefeitura
+    const legados: ItemComissaoEspecial[] = [];
+    if (comissaoPascBase > 0 || comissaoPascPercentual > 0) {
+      legados.push({
+        id: 'esp_pasc',
+        categoria: 'plano_saude',
+        nome: 'PASC',
+        percentual: comissaoPascPercentual,
+        base: comissaoPascBase,
+        valorCalculado: comissaoPascValor,
+      });
+    }
+    if (comissaoMedicoBase > 0 || comissaoMedicoPercentual > 0) {
+      legados.push({
+        id: 'esp_medico',
+        categoria: 'medico',
+        nome: 'Médico',
+        percentual: comissaoMedicoPercentual,
+        base: comissaoMedicoBase,
+        valorCalculado: comissaoMedicoValor,
+      });
+    }
+    if (comissaoPrefeituraBase > 0 || comissaoPrefeituraPercentual > 0) {
+      legados.push({
+        id: 'esp_prefeitura',
+        categoria: 'prefeitura',
+        nome: 'Prefeitura',
+        percentual: comissaoPrefeituraPercentual,
+        base: comissaoPrefeituraBase,
+        valorCalculado: comissaoPrefeituraValor,
+      });
+    }
+    listaComissoesEspeciais = legados;
+    comissoesEspeciaisTotal = Math.round(
+      (comissaoPascValor + comissaoMedicoValor + comissaoPrefeituraValor) * 100
+    ) / 100;
+  }
 
   // 9. Composição da Parte Variável & Regra do Porto Seguro
   const baseVariavel = bonusMeta + bonusFaturamento;
@@ -508,15 +701,15 @@ export function calcularComissaoUnidade(
   // 10. Ajuste Manual
   const valorAjusteManual = Number(regra?.valorAjusteManual ?? 0);
 
-  // 11. Remuneração Total / Salário Final (Soma completa das 7 linhas da planilha NFSYSTEM)
-  // Salário = Ajuda de Custo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Comissão Hoje + PASC + Médico + Prefeitura + Ajuste
+  // 11. Remuneração Total / Salário Final (Soma completa das linhas da planilha NFSYSTEM)
+  // Salário = Ajuda de Custo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Comissão Hoje + Comissões Especiais Corporativas + Ajuste
   const salarioPrevisaoTotal = Math.round(
     (baseFinal +
       ajudaCusto +
       comissaoHojeValor +
-      comissaoPascValor +
-      comissaoMedicoValor +
-      comissaoPrefeituraValor +
+      (regra?.comissoesEspeciais !== undefined
+        ? comissoesEspeciaisTotal
+        : (comissaoPascValor + comissaoMedicoValor + comissaoPrefeituraValor)) +
       valorAjusteManual) * 100
   ) / 100;
 
@@ -535,7 +728,7 @@ export function calcularComissaoUnidade(
     divisaoId,
     divisaoNome,
     nomeColaborador: regra?.nomeColaborador,
-    salarioBase: regra?.salarioBase,
+    salarioBase: portoSeguro,
     portoSeguro,
     portoSeguroValor: portoSeguro,
     desativarPortoSeguro: isPortoSeguroDesativado,
@@ -551,12 +744,17 @@ export function calcularComissaoUnidade(
     comissaoHojePercentual,
     comissaoHojeFormula: comissaoHojeInfo.formulaDesc,
     comissaoHojeFaixas: regra?.comissaoHojeFaixas,
+    comissoesEspeciais: listaComissoesEspeciais,
     comissaoPascPercentual,
     comissaoPascBase,
     comissaoMedicoPercentual,
     comissaoMedicoBase,
     comissaoPrefeituraPercentual,
     comissaoPrefeituraBase,
+    descontoToxicologicoAtivo,
+    toxicologicoPrecoUnitario,
+    toxicologicoQuantidade,
+    toxicologicoValorTotal,
     valorAjusteManual,
     observacao: regra?.observacao,
   };
@@ -579,6 +777,8 @@ export function calcularComissaoUnidade(
     comissaoHojePercentual,
     comissaoHojeValor,
     comissaoHojeFormula: comissaoHojeInfo.formulaDesc,
+    comissoesEspeciais: listaComissoesEspeciais,
+    comissoesEspeciaisTotal,
     comissaoPascPercentual,
     comissaoPascBase,
     comissaoPascValor,
@@ -588,6 +788,11 @@ export function calcularComissaoUnidade(
     comissaoPrefeituraPercentual,
     comissaoPrefeituraBase,
     comissaoPrefeituraValor,
+    descontoToxicologicoAtivo,
+    toxicologicoPrecoUnitario,
+    toxicologicoQuantidade,
+    toxicologicoValorTotal,
+    baseFaturamentoHoje,
     ajudaCusto,
     ajudaCustoValor: ajudaCusto,
     valorAjusteManual,
@@ -712,4 +917,93 @@ export const copiarRegrasComissaoMesAnterior = async (
   }
 
   return await salvarRegrasComissaoMes(anoDestino, mesDestino, regrasDestino);
+};
+
+const STORAGE_KEY_CONFIG_COLABORADORES = 'financeiro_comissoes_config_colaboradores';
+
+const obterSupabaseKeyColaboradores = (): string => {
+  const session = getSession();
+  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  return `tenant:${matrizSlug}:financeiro:comissoes_config_colaboradores`;
+};
+
+/**
+ * Carrega a configuração de colaboradores por unidade para o módulo de comissões
+ */
+export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConfiguracaoColaboradoresComissao> => {
+  let cacheLocal: MapaConfiguracaoColaboradoresComissao = {};
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const cacheLocalStr = localStorage.getItem(STORAGE_KEY_CONFIG_COLABORADORES);
+      if (cacheLocalStr) {
+        cacheLocal = JSON.parse(cacheLocalStr);
+      }
+    }
+  } catch (err) {
+    console.warn('Falha ao ler cache local de configuração de colaboradores:', err);
+  }
+
+  try {
+    const supabaseKey = obterSupabaseKeyColaboradores();
+    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const remoto: MapaConfiguracaoColaboradoresComissao =
+          typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        if (typeof window !== 'undefined' && window.localStorage) {
+          localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(remoto));
+        }
+        return remoto;
+      }
+    }
+  } catch (err) {
+    console.warn('Falha ao obter configuração de colaboradores remota, usando cache local:', err);
+  }
+
+  return cacheLocal || {};
+};
+
+/**
+ * Salva a configuração de colaboradores por unidade para o módulo de comissões
+ */
+export const salvarConfiguracaoColaboradoresComissao = async (
+  config: MapaConfiguracaoColaboradoresComissao
+): Promise<MapaConfiguracaoColaboradoresComissao> => {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(config));
+    } catch (err) {
+      console.warn('Falha ao salvar configuração de colaboradores no cache local:', err);
+    }
+  }
+
+  try {
+    const supabaseKey = obterSupabaseKeyColaboradores();
+    await fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        key: supabaseKey,
+        value: config,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+  } catch (err) {
+    console.warn('Falha ao sincronizar configuração de colaboradores no Supabase:', err);
+  }
+
+  return config;
 };

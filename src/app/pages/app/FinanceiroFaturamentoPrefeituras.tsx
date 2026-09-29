@@ -40,8 +40,14 @@ import {
   adicionarPrefeitura,
   editarPrefeitura,
   excluirPrefeitura,
+  obterVinculosPrefeiturasUnidades,
+  obterVinculosPrefeiturasUnidadesRemoto,
+  vincularPrefeituraAUnidade,
+  obterUnidadeVinculadaPrefeitura,
   FATURAMENTO_PREFEITURAS_UPDATED_EVENT,
+  PREFEITURAS_VINCULOS_UPDATED_EVENT,
 } from '../../utils/prefeiturasFaturamentoApi';
+import { UNIDADES_OFICIAIS } from '../../utils/unidadesOficiais';
 import { formatarErro } from '../../utils/formatarErro';
 import {
   Dialog,
@@ -112,6 +118,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
     periodoInicial: string;
     periodoFinal: string;
     numeroNotaFiscal: string;
+    descricaoNota: string;
     dataEmissao: string;
     valorFaturamento: string;
     acrescimosOuParcelas: string;
@@ -129,6 +136,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
     periodoInicial: '',
     periodoFinal: '',
     numeroNotaFiscal: '',
+    descricaoNota: '',
     dataEmissao: '',
     valorFaturamento: '',
     acrescimosOuParcelas: '0',
@@ -146,6 +154,10 @@ export default function FinanceiroFaturamentoPrefeituras() {
   // Modal de Gerenciamento de Prefeituras (cadastro, edição, exclusão)
   const [modalGerenciarPrefeituras, setModalGerenciarPrefeituras] = useState<boolean>(false);
   const [novoNomePrefeitura, setNovoNomePrefeitura] = useState<string>('');
+  const [novaPrefeituraUnidade, setNovaPrefeituraUnidade] = useState<string>('');
+  const [vinculosPrefeituras, setVinculosPrefeituras] = useState<Record<string, string>>(() =>
+    obterVinculosPrefeiturasUnidades()
+  );
   const [termoBuscaPrefeitura, setTermoBuscaPrefeitura] = useState<string>('');
   const [prefeituraEditando, setPrefeituraEditando] = useState<string | null>(null);
   const [prefeituraEditandoNome, setPrefeituraEditandoNome] = useState<string>('');
@@ -162,13 +174,15 @@ export default function FinanceiroFaturamentoPrefeituras() {
     if (!silencioso) setCarregando(true);
     else setSincronizandoNuvem(true);
     try {
-      const [itens, prefs] = await Promise.all([
+      const [itens, prefs, vincs] = await Promise.all([
         listarFaturamentosPrefeituras(),
         obterPrefeiturasCadastradasRemoto(),
+        obterVinculosPrefeiturasUnidadesRemoto(),
       ]);
       if (isMountedRef.current) {
         setFaturamentos(itens);
         setPrefeiturasList(prefs);
+        setVinculosPrefeituras(vincs);
       }
     } catch (e) {
       if (!silencioso && isMountedRef.current) setErro(formatarErro(e));
@@ -195,7 +209,8 @@ export default function FinanceiroFaturamentoPrefeituras() {
       if (
         isMountedRef.current &&
         (e.key === 'labstock_faturamento_prefeituras_items' ||
-          e.key === 'labstock_faturamento_prefeituras_lista')
+          e.key === 'labstock_faturamento_prefeituras_lista' ||
+          e.key === 'labstock_faturamento_prefeituras_vinculos_unidades')
       ) {
         carregarDados(true);
       }
@@ -207,6 +222,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
       if (isMountedRef.current) carregarDados(true);
     };
     window.addEventListener(FATURAMENTO_PREFEITURAS_UPDATED_EVENT, handleCustomUpdated);
+    window.addEventListener(PREFEITURAS_VINCULOS_UPDATED_EVENT, handleCustomUpdated);
 
     // BroadcastChannel para sincronização instantânea entre abas
     let bc: BroadcastChannel | null = null;
@@ -304,9 +320,10 @@ export default function FinanceiroFaturamentoPrefeituras() {
           const t = termoBusca.toLowerCase();
           const matchPref = item.prefeitura.toLowerCase().includes(t);
           const matchNF = item.numeroNotaFiscal.toLowerCase().includes(t);
+          const matchDesc = (item.descricaoNota || '').toLowerCase().includes(t);
           const matchFonte = (item.fonteFinanceira || '').toLowerCase().includes(t);
           const matchForma = (item.formaPagamento || '').toLowerCase().includes(t);
-          if (!matchPref && !matchNF && !matchFonte && !matchForma) return false;
+          if (!matchPref && !matchNF && !matchDesc && !matchFonte && !matchForma) return false;
         }
 
         // Filtro Prefeitura
@@ -406,6 +423,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
       periodoInicial: hojeStr,
       periodoFinal: hojeStr,
       numeroNotaFiscal: '',
+      descricaoNota: '',
       dataEmissao: hojeStr,
       valorFaturamento: '',
       acrescimosOuParcelas: '0',
@@ -430,6 +448,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
       periodoInicial: item.periodoInicial || '',
       periodoFinal: item.periodoFinal || '',
       numeroNotaFiscal: item.numeroNotaFiscal || '',
+      descricaoNota: item.descricaoNota || '',
       dataEmissao: item.dataEmissao || '',
       valorFaturamento: item.valorFaturamento ? String(item.valorFaturamento) : '',
       acrescimosOuParcelas: item.acrescimosOuParcelas ? String(item.acrescimosOuParcelas) : '0',
@@ -497,6 +516,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
           periodoInicial: formItem.periodoInicial,
           periodoFinal: formItem.periodoFinal,
           numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
+          descricaoNota: formItem.descricaoNota.trim(),
           dataEmissao: formItem.dataEmissao,
           valorFaturamento: valFat,
           acrescimosOuParcelas: acresc,
@@ -517,6 +537,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
           periodoInicial: formItem.periodoInicial,
           periodoFinal: formItem.periodoFinal,
           numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
+          descricaoNota: formItem.descricaoNota.trim(),
           dataEmissao: formItem.dataEmissao,
           valorFaturamento: valFat,
           acrescimosOuParcelas: acresc,
@@ -568,10 +589,30 @@ export default function FinanceiroFaturamentoPrefeituras() {
       return;
     }
     const listaAtualizada = adicionarPrefeitura(nome);
+    if (novaPrefeituraUnidade) {
+      const novosVincs = vincularPrefeituraAUnidade(nome, novaPrefeituraUnidade);
+      setVinculosPrefeituras(novosVincs);
+    }
     setPrefeiturasList(listaAtualizada);
     setNovoNomePrefeitura('');
+    setNovaPrefeituraUnidade('');
     setErroPrefeitura(null);
-    setFeedback(`Prefeitura "${nome}" adicionada com sucesso.`);
+    setFeedback(
+      novaPrefeituraUnidade
+        ? `Prefeitura "${nome}" cadastrada e vinculada à unidade "${novaPrefeituraUnidade}".`
+        : `Prefeitura "${nome}" adicionada com sucesso.`
+    );
+  };
+
+  // Alterar vínculo de prefeitura com unidade
+  const handleAlterarVinculoPrefeitura = (pref: string, unidade: string) => {
+    const atualizados = vincularPrefeituraAUnidade(pref, unidade || null);
+    setVinculosPrefeituras(atualizados);
+    setFeedback(
+      unidade
+        ? `Prefeitura "${pref}" vinculada à unidade "${unidade}". Os pagamentos deste mês incidirão na Comissão Prefeitura desta unidade.`
+        : `Vínculo da Prefeitura "${pref}" removido.`
+    );
   };
 
   // Iniciar edição de prefeitura
@@ -625,6 +666,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
       'Periodo Inicial',
       'Periodo Final',
       'Numero NF',
+      'Descricao da Nota',
       'Data Emissao',
       'Valor Faturamento',
       'Acrescimos/Parcelas',
@@ -643,6 +685,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
       i.periodoInicial || '',
       i.periodoFinal || '',
       `"${i.numeroNotaFiscal || ''}"`,
+      `"${(i.descricaoNota || '').replace(/"/g, '""')}"`,
       i.dataEmissao || '',
       i.valorFaturamento.toFixed(2),
       i.acrescimosOuParcelas.toFixed(2),
@@ -1087,11 +1130,28 @@ export default function FinanceiroFaturamentoPrefeituras() {
                   return (
                     <tr key={item.id} className="hover:bg-[#F9FBFF] transition group">
                       {/* Prefeitura */}
-                      <td className="py-2.5 px-3 font-bold text-gray-900 truncate max-w-[150px]" title={item.prefeitura}>
+                      <td className="py-2.5 px-3 font-bold text-gray-900 max-w-[170px]" title={item.prefeitura}>
                         <div className="flex items-center gap-1.5 truncate">
                           <Landmark className="w-3.5 h-3.5 text-[#2952F3] shrink-0" />
                           <span className="truncate">{item.prefeitura}</span>
                         </div>
+                        {(() => {
+                          const unidVinculada =
+                            vinculosPrefeituras[item.prefeitura] ||
+                            obterUnidadeVinculadaPrefeitura(item.prefeitura, vinculosPrefeituras);
+                          if (!unidVinculada) return null;
+                          return (
+                            <div className="mt-0.5">
+                              <span
+                                className="inline-flex items-center gap-1 text-[9px] font-black uppercase text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200"
+                                title={`Pagamentos desta prefeitura incidem na comissão da unidade ${unidVinculada}`}
+                              >
+                                <Building2 className="w-2.5 h-2.5 text-blue-600" />
+                                {unidVinculada}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Período Inicial / Período Final */}
@@ -1102,7 +1162,19 @@ export default function FinanceiroFaturamentoPrefeituras() {
                       </td>
 
                       {/* NF & Emissão */}
-                      <td className="py-2.5 px-2 font-semibold text-gray-900 whitespace-nowrap">{item.numeroNotaFiscal || '-'}</td>
+                      <td className="py-2.5 px-2 font-semibold text-gray-900 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span>{item.numeroNotaFiscal || '-'}</span>
+                          {item.descricaoNota && (
+                            <span
+                              className="text-[10px] text-gray-500 font-normal truncate max-w-[150px]"
+                              title={item.descricaoNota}
+                            >
+                              {item.descricaoNota}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-2.5 px-2 text-gray-600 whitespace-nowrap">{formatDate(item.dataEmissao)}</td>
 
                       {/* Valores */}
@@ -1291,6 +1363,21 @@ export default function FinanceiroFaturamentoPrefeituras() {
                   type="date"
                   value={formItem.dataEmissao}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, dataEmissao: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Descrição da Nota */}
+              <div className="sm:col-span-2">
+                <label htmlFor="form-item-descricao-nota" className="block text-xs font-bold text-gray-700 mb-1">
+                  Descrição da Nota
+                </label>
+                <input
+                  id="form-item-descricao-nota"
+                  type="text"
+                  value={formItem.descricaoNota}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, descricaoNota: e.target.value }))}
+                  placeholder="Ex.: Prestação de serviços de análises clínicas ambulatoriais ref. ao mês 08/2026"
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 />
               </div>
@@ -1486,8 +1573,8 @@ export default function FinanceiroFaturamentoPrefeituras() {
             </DialogDescription>
           </DialogHeader>
 
-          {/* FORMULÁRIO DE ADIÇÃO */}
-          <form onSubmit={handleSalvarNovaPrefeitura} className="shrink-0 pt-2">
+          {/* FORMULÁRIO DE ADIÇÃO COM VÍNCULO DE UNIDADE */}
+          <form onSubmit={handleSalvarNovaPrefeitura} className="shrink-0 pt-2 space-y-2">
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
@@ -1508,6 +1595,27 @@ export default function FinanceiroFaturamentoPrefeituras() {
                 <Plus className="w-3.5 h-3.5" />
                 Adicionar
               </button>
+            </div>
+
+            {/* Vínculo de Unidade na Criação */}
+            <div className="flex items-center gap-2 px-1">
+              <span className="text-[11px] font-bold text-gray-600 shrink-0 flex items-center gap-1">
+                <Landmark className="w-3 h-3 text-[#2952F3]" />
+                Vincular à Unidade:
+              </span>
+              <select
+                aria-label="Vincular à Unidade"
+                value={novaPrefeituraUnidade}
+                onChange={(e) => setNovaPrefeituraUnidade(e.target.value)}
+                className="flex-1 px-2.5 py-1.5 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+              >
+                <option value="">Sem vínculo (Nenhuma unidade)</option>
+                {UNIDADES_OFICIAIS.map((unid) => (
+                  <option key={unid} value={unid}>
+                    {unid}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {erroPrefeitura && (
@@ -1620,7 +1728,33 @@ export default function FinanceiroFaturamentoPrefeituras() {
                     ) : (
                       /* Modo visualização normal */
                       <>
-                        <span className="flex-1 min-w-0 text-xs font-semibold text-gray-800 truncate">{pref}</span>
+                        <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-gray-800 truncate">{pref}</span>
+
+                          {/* Seletor rápido de Unidade Vinculada */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <label className="text-[10px] text-gray-500 font-bold hidden sm:inline">Unidade:</label>
+                            <select
+                              aria-label={`Vincular unidade à prefeitura ${pref}`}
+                              value={vinculosPrefeituras[pref] || ''}
+                              onChange={(e) => handleAlterarVinculoPrefeitura(pref, e.target.value)}
+                              className={`text-[11px] font-bold px-2 py-1 rounded-lg border transition cursor-pointer outline-none ${
+                                vinculosPrefeituras[pref]
+                                  ? 'border-blue-300 bg-blue-50 text-blue-900 font-black'
+                                  : 'border-gray-200 bg-gray-50 text-gray-500 hover:border-gray-300'
+                              }`}
+                              title="Selecione a unidade que receberá a comissão sobre os pagamentos desta prefeitura"
+                            >
+                              <option value="">Sem vínculo</option>
+                              {UNIDADES_OFICIAIS.map((unid) => (
+                                <option key={unid} value={unid}>
+                                  {unid}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                           <button
                             type="button"

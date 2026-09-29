@@ -26,6 +26,7 @@ import FinanceiroEntrada from './pages/app/FinanceiroEntrada';
 import FinanceiroReceita from './pages/app/FinanceiroReceita';
 import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnidades';
 import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
+import FinanceiroFaturamentoPlanosSaude from './pages/app/FinanceiroFaturamentoPlanosSaude';
 import FinanceiroContasPagar from './pages/app/FinanceiroContasPagar';
 import FinanceiroArquivosDigitaisPagos from './pages/app/FinanceiroArquivosDigitaisPagos';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
@@ -257,6 +258,30 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <FinanceiroFaturamentoPrefeituras />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento/planos-saude',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoPlanosSaude />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento-planos-saude',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoPlanosSaude />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento-planos',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/faturamento-planos-saude" replace />
           </RequireRole>
         ),
       },

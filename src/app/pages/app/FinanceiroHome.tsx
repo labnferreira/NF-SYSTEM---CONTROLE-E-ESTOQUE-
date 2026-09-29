@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Building2,
@@ -22,8 +22,19 @@ type ModuloEmBreve =
   | null;
 
 export default function FinanceiroHome() {
-  const [visao, setVisao] = useState<'principal' | 'faturamento'>('principal');
+  const [searchParams] = useSearchParams();
+  const [visao, setVisao] = useState<'principal' | 'faturamento'>(() => {
+    const v = searchParams.get('visao') || searchParams.get('aba');
+    return v === 'faturamento' ? 'faturamento' : 'principal';
+  });
   const [moduloEmBreve, setModuloEmBreve] = useState<ModuloEmBreve>(null);
+
+  useEffect(() => {
+    const v = searchParams.get('visao') || searchParams.get('aba');
+    if (v === 'faturamento') {
+      setVisao('faturamento');
+    }
+  }, [searchParams]);
 
   const handleModuloClick = (modulo: ModuloEmBreve) => {
     setModuloEmBreve(modulo);
@@ -220,10 +231,9 @@ export default function FinanceiroHome() {
                   </div>
                 </Link>
 
-                {/* 3. Faturamento dos Planos de Saúde */}
-                <button
-                  type="button"
-                  onClick={() => handleModuloClick('faturamento_planos')}
+                {/* 3. Faturamento dos Planos de Saúde -> /app/financeiro/faturamento-planos-saude */}
+                <Link
+                  to="/app/financeiro/faturamento-planos-saude"
                   className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left sm:col-span-2 lg:col-span-1"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -240,10 +250,10 @@ export default function FinanceiroHome() {
                       Faturamento dos Planos de Saúde
                     </span>
                     <span className="text-xs text-blue-100/90 font-medium block mt-1">
-                      Guias TISS e operadoras de saúde
+                      Guias TISS, convênios e operadoras de saúde
                     </span>
                   </div>
-                </button>
+                </Link>
               </div>
             </>
           )}

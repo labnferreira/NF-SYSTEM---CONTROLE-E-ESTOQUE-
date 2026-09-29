@@ -296,4 +296,68 @@ describe('comissoesService', () => {
     const formula = gerarFormulaExcelSe(faixas, 0, false);
     expect(formula).toBe('=SE(Fat<6000;0;SE(Fat>=10000;400;SE(Fat>=7000;100;0)))');
   });
+
+  it('calcula rigorosamente 1% da Base PASC mesmo se digitado sem vírgula (955820 para base de R$ 9.558,20)', () => {
+    // Caso real da Matriz: Faturamento R$ 39.799,50 | Meta R$ 49.921,43 | Base PASC 955820 | 1%
+    const res = calcularComissaoUnidade('Matriz', undefined, 'Geral', 49921.43, 39799.5, false, {
+      unidadeNome: 'Matriz',
+      comissaoPascPercentual: 1,
+      comissaoPascBase: 955820, // Digitado sem vírgula
+      desativarPortoSeguro: true,
+    });
+
+    expect(res.comissaoPascPercentual).toBe(1);
+    expect(res.comissaoPascBase).toBe(9558.2);
+    // 1% de R$ 9.558,20 = R$ 95,58 (e NÃO R$ 9.558,20!)
+    expect(res.comissaoPascValor).toBe(95.58);
+    expect(res.salarioPrevisaoTotal).toBe(95.58);
+  });
+
+  it('aplica Desconto Toxicológico deduzindo do faturamento para formar a base ("Hoje") quando ativado', () => {
+    // Unidade com Faturamento de R$ 40.000, 10 exames toxicológicos a R$ 130 cada (= R$ 1.300 de desconto)
+    const regraAtiva = {
+      unidadeNome: 'Filial Toxicológico',
+      descontoToxicologicoAtivo: true,
+      toxicologicoPrecoUnitario: 130,
+      toxicologicoQuantidade: 10,
+      comissaoHojePercentual: 1, // 1%
+      desativarPortoSeguro: true,
+    };
+
+    const resComDesconto = calcularComissaoUnidade(
+      'Filial Toxicológico',
+      undefined,
+      undefined,
+      50000,
+      40000,
+      false,
+      regraAtiva
+    );
+
+    expect(resComDesconto.descontoToxicologicoAtivo).toBe(true);
+    expect(resComDesconto.toxicologicoValorTotal).toBe(1300);
+    // Base hoje = 40000 - 1300 = 38700
+    expect(resComDesconto.baseFaturamentoHoje).toBe(38700);
+    // 1% sobre 38.700 = R$ 387,00 (e não 400,00)
+    expect(resComDesconto.comissaoHojeValor).toBe(387);
+
+    // Se a função estiver desativada, a base mantém os 40.000 integrais
+    const regraDesativada = {
+      ...regraAtiva,
+      descontoToxicologicoAtivo: false,
+    };
+    const resSemDesconto = calcularComissaoUnidade(
+      'Filial Toxicológico',
+      undefined,
+      undefined,
+      50000,
+      40000,
+      false,
+      regraDesativada
+    );
+
+    expect(resSemDesconto.descontoToxicologicoAtivo).toBe(false);
+    expect(resSemDesconto.baseFaturamentoHoje).toBe(40000);
+    expect(resSemDesconto.comissaoHojeValor).toBe(400);
+  });
 });

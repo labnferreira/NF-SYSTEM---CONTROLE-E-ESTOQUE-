@@ -20,6 +20,7 @@ export interface FaturamentoPrefeituraItem {
   status: StatusPagamentoPrefeitura | string;
   formaPagamento: string;
   fonteFinanceira: string;
+  descricaoNota?: string;
   observacoes?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -27,7 +28,9 @@ export interface FaturamentoPrefeituraItem {
 
 export const STORAGE_KEY_FATURAMENTOS = 'labstock_faturamento_prefeituras_items';
 export const STORAGE_KEY_PREFEITURAS = 'labstock_faturamento_prefeituras_lista';
+export const STORAGE_KEY_PREFEITURAS_VINCULOS = 'labstock_faturamento_prefeituras_vinculos_unidades';
 export const FATURAMENTO_PREFEITURAS_UPDATED_EVENT = 'faturamento_prefeituras_updated';
+export const PREFEITURAS_VINCULOS_UPDATED_EVENT = 'prefeituras_vinculos_updated';
 const BROADCAST_CHANNEL_NAME = 'faturamento_prefeituras_channel';
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -48,6 +51,11 @@ export const obterSupabaseKeyItens = (): string => {
 export const obterSupabaseKeyListaPrefeituras = (): string => {
   const matriz = obterEscopoMatrizPrefeituras();
   return `tenant:${matriz}:financeiro:faturamento_prefeituras:lista`;
+};
+
+export const obterSupabaseKeyVinculosPrefeituras = (): string => {
+  const matriz = obterEscopoMatrizPrefeituras();
+  return `tenant:${matriz}:financeiro:faturamento_prefeituras:vinculos`;
 };
 
 /**
@@ -212,6 +220,20 @@ export const editarPrefeitura = async (nomeAntigo: string, nomeNovo: string): Pr
     console.warn('[FaturamentoPrefeituras] Erro ao renomear prefeitura nos faturamentos:', err);
   }
 
+  // Atualiza nome também no mapa de vínculos de unidades se existir
+  try {
+    const vinculos = obterVinculosPrefeiturasUnidades();
+    const chaveAntiga = Object.keys(vinculos).find((k) => k.toLowerCase() === nomeAntigoTrim.toLowerCase());
+    if (chaveAntiga) {
+      const unidadeVinculada = vinculos[chaveAntiga];
+      delete vinculos[chaveAntiga];
+      vinculos[nomeNovoTrim] = unidadeVinculada;
+      salvarVinculosPrefeiturasUnidades(vinculos);
+    }
+  } catch (err) {
+    console.warn('[FaturamentoPrefeituras] Erro ao atualizar vínculo após renomear prefeitura:', err);
+  }
+
   return listaAtualizada;
 };
 
@@ -220,8 +242,261 @@ export const editarPrefeitura = async (nomeAntigo: string, nomeNovo: string): Pr
  */
 export const excluirPrefeitura = (nome: string): string[] => {
   const lista = obterPrefeiturasCadastradas();
-  const filtrada = lista.filter((p) => p.toLowerCase() !== nome.trim().toLowerCase());
+  const nomeTrim = nome.trim().toLowerCase();
+  const filtrada = lista.filter((p) => p.toLowerCase() !== nomeTrim);
+
+  // Remove também dos vínculos
+  try {
+    const vinculos = obterVinculosPrefeiturasUnidades();
+    const chave = Object.keys(vinculos).find((k) => k.toLowerCase() === nomeTrim);
+    if (chave) {
+      delete vinculos[chave];
+      salvarVinculosPrefeiturasUnidades(vinculos);
+    }
+  } catch (err) {
+    console.warn('[FaturamentoPrefeituras] Erro ao remover vínculo na exclusão da prefeitura:', err);
+  }
+
   return salvarPrefeiturasCadastradas(filtrada);
+};
+
+/**
+ * Obtém o mapa de vínculos de prefeituras para unidades { [nomePrefeitura]: nomeUnidade }
+ */
+export const obterVinculosPrefeiturasUnidades = (): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PREFEITURAS_VINCULOS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return {};
+};
+
+/**
+ * Carrega o mapa de vínculos do Supabase e sincroniza no cache local
+ */
+export const obterVinculosPrefeiturasUnidadesRemoto = async (): Promise<Record<string, string>> => {
+  const cacheLocal = obterVinculosPrefeiturasUnidades();
+  try {
+    const supabaseKey = obterSupabaseKeyVinculosPrefeituras();
+    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const remoto: Record<string, string> =
+          typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        if (remoto && typeof remoto === 'object' && !Array.isArray(remoto)) {
+          try {
+            localStorage.setItem(STORAGE_KEY_PREFEITURAS_VINCULOS, JSON.stringify(remoto));
+          } catch {}
+          return remoto;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[FaturamentoPrefeituras] Erro ao carregar vínculos de prefeituras do Supabase:', err);
+  }
+  return cacheLocal;
+};
+
+/**
+ * Salva o mapa de vínculos de prefeituras localmente e no Supabase
+ */
+export const salvarVinculosPrefeiturasUnidades = (vinculos: Record<string, string>): Record<string, string> => {
+  const limpos: Record<string, string> = {};
+  for (const [pref, unid] of Object.entries(vinculos)) {
+    const p = (pref || '').trim();
+    const u = (unid || '').trim();
+    if (p && u) {
+      limpos[p] = u;
+    }
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY_PREFEITURAS_VINCULOS, JSON.stringify(limpos));
+  } catch {}
+
+  // Sincroniza em nuvem no Supabase
+  try {
+    const supabaseKey = obterSupabaseKeyVinculosPrefeituras();
+    fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        key: supabaseKey,
+        value: limpos,
+      }),
+    }).catch((err) => {
+      console.warn('[FaturamentoPrefeituras] Erro ao sincronizar vínculos no Supabase:', err);
+    });
+  } catch (err) {
+    console.warn('[FaturamentoPrefeituras] Erro ao disparar sincronização de vínculos no Supabase:', err);
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(PREFEITURAS_VINCULOS_UPDATED_EVENT, { detail: limpos }));
+      window.dispatchEvent(new CustomEvent(FATURAMENTO_PREFEITURAS_UPDATED_EVENT));
+    } catch {}
+  }
+
+  return limpos;
+};
+
+/**
+ * Vincula ou desvincula uma prefeitura a uma unidade da rede
+ */
+export const vincularPrefeituraAUnidade = (
+  prefeitura: string,
+  unidadeNome: string | null | undefined
+): Record<string, string> => {
+  const vinculos = { ...obterVinculosPrefeiturasUnidades() };
+  const pTrim = (prefeitura || '').trim();
+  if (!pTrim) return vinculos;
+
+  // Remove qualquer chave existente para essa prefeitura (busca case-insensitive)
+  const chavesParaRemover = Object.keys(vinculos).filter(
+    (k) => k.toLowerCase() === pTrim.toLowerCase()
+  );
+  for (const k of chavesParaRemover) {
+    delete vinculos[k];
+  }
+
+  if (unidadeNome && unidadeNome.trim()) {
+    vinculos[pTrim] = unidadeNome.trim();
+  }
+
+  return salvarVinculosPrefeiturasUnidades(vinculos);
+};
+
+/**
+ * Obtém a unidade vinculada a uma prefeitura (ou null se não vinculada)
+ */
+export const obterUnidadeVinculadaPrefeitura = (
+  prefeitura: string,
+  vinculos = obterVinculosPrefeiturasUnidades()
+): string | null => {
+  if (!prefeitura) return null;
+  const pTrim = prefeitura.trim().toLowerCase();
+  for (const [pref, unid] of Object.entries(vinculos)) {
+    if (pref.trim().toLowerCase() === pTrim && unid && unid.trim()) {
+      return unid.trim();
+    }
+  }
+  return null;
+};
+
+export interface ResumoPagamentosPrefeituraUnidadeMes {
+  unidadeNome: string;
+  ano: number;
+  mes: number;
+  totalPago: number;
+  prefeiturasVinculadas: string[];
+  prefeiturasDetalhadas: Array<{
+    prefeitura: string;
+    valorPago: number;
+    dataPagamento: string;
+    numeroNotaFiscal?: string;
+  }>;
+}
+
+/**
+ * Calcula a soma dos valores pagos no mês especificado para as prefeituras vinculadas a uma dada unidade
+ */
+export const calcularPagamentosPrefeiturasPorUnidadeMes = (
+  unidadeNome: string,
+  ano: number,
+  mes: number,
+  faturamentos: FaturamentoPrefeituraItem[],
+  vinculos = obterVinculosPrefeiturasUnidades()
+): ResumoPagamentosPrefeituraUnidadeMes => {
+  const normAlvo = (unidadeNome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  const prefeiturasVinculadas: string[] = [];
+  if (vinculos && typeof vinculos === 'object') {
+    Object.entries(vinculos).forEach(([pref, unid]) => {
+      if (!unid) return;
+      const n = unid
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+      if (n === normAlvo || n.includes(normAlvo) || normAlvo.includes(n)) {
+        prefeiturasVinculadas.push(pref);
+      }
+    });
+  }
+
+  const prefeiturasDetalhadas: ResumoPagamentosPrefeituraUnidadeMes['prefeiturasDetalhadas'] = [];
+  let totalPago = 0;
+
+  faturamentos.forEach((item) => {
+    const vPago = Number(item.valorPago) || 0;
+    if (vPago <= 0) return;
+
+    // Extrai data de pagamento (formato YYYY-MM-DD ou ISO)
+    const dtPgto = String(item.dataPagamento || '').trim().split('T')[0];
+    if (!dtPgto) return;
+    const partes = dtPgto.split('-');
+    if (partes.length < 2) return;
+    const anoPgto = parseInt(partes[0], 10);
+    const mesPgto = parseInt(partes[1], 10);
+
+    if (anoPgto !== ano || mesPgto !== mes) return;
+
+    // Verifica se a prefeitura desse item possui vínculo com a unidade alvo
+    const unidVinculada = obterUnidadeVinculadaPrefeitura(item.prefeitura, vinculos);
+    if (!unidVinculada) return;
+
+    const normVinculada = unidVinculada
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (
+      normVinculada === normAlvo ||
+      normVinculada.includes(normAlvo) ||
+      normAlvo.includes(normVinculada)
+    ) {
+      totalPago += vPago;
+      prefeiturasDetalhadas.push({
+        prefeitura: item.prefeitura,
+        valorPago: vPago,
+        dataPagamento: item.dataPagamento,
+        numeroNotaFiscal: item.numeroNotaFiscal,
+      });
+    }
+  });
+
+  return {
+    unidadeNome,
+    ano,
+    mes,
+    totalPago: Math.round(totalPago * 100) / 100,
+    prefeiturasVinculadas,
+    prefeiturasDetalhadas,
+  };
 };
 
 /**
