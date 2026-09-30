@@ -204,6 +204,57 @@ describe('CotacaoConfiguracoes (Ajustes da cotação e modificação de itens)',
     });
     expect(screen.getByText(/Luva de Procedimento Cirúrgico/i)).toBeInTheDocument();
   });
+
+  it('permite alternar a unidade de medida entre UN e CX na solicitação de cada item', async () => {
+    render(
+      <MemoryRouter initialEntries={['/cotacao/pdfs/pdf-teste-1']}>
+        <Routes>
+          <Route path="/cotacao/pdfs/:pdfId" element={<CotacaoConfiguracoes />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Prévia do PDF')).toBeInTheDocument();
+
+    // Abre o modal de modificar itens
+    const botaoModificar = screen.getByRole('button', { name: /Modificar itens da cotação/i });
+    fireEvent.click(botaoModificar);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+
+    // Verifica que o select de unidade da Seringa (inicialmente UN) está presente
+    const selectUnidadeSeringa = within(dialog).getByRole('combobox', {
+      name: /Unidade de medida de Seringa Descartável 10ml/i,
+    });
+    expect(selectUnidadeSeringa).toHaveValue('UN');
+
+    // Altera a unidade da Seringa para CX
+    fireEvent.change(selectUnidadeSeringa, { target: { value: 'CX' } });
+    expect(selectUnidadeSeringa).toHaveValue('CX');
+
+    // Verifica o select da Luva (inicialmente CX) e altera para UN
+    const selectUnidadeLuva = within(dialog).getByRole('combobox', {
+      name: /Unidade de medida de Luva de Procedimento Cirúrgico/i,
+    });
+    expect(selectUnidadeLuva).toHaveValue('CX');
+    fireEvent.change(selectUnidadeLuva, { target: { value: 'UN' } });
+    expect(selectUnidadeLuva).toHaveValue('UN');
+
+    // Salva as alterações
+    const botaoSalvar = within(dialog).getByRole('button', { name: /Salvar alterações/i });
+    fireEvent.click(botaoSalvar);
+
+    await waitFor(() => {
+      expect(atualizarCotacaoPdfBiblioteca).toHaveBeenCalledWith('pdf-teste-1', expect.any(Function));
+    });
+
+    // A prévia deve refletir as novas unidades de medida escolhidas
+    await waitFor(() => {
+      expect(screen.getByText(/15 CX - Seringa Descartável 10ml/i)).toBeInTheDocument();
+      expect(screen.getByText(/5 UN - Luva de Procedimento Cirúrgico/i)).toBeInTheDocument();
+    });
+  });
 });
 
 

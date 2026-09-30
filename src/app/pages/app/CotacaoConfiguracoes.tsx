@@ -45,6 +45,12 @@ const normalizarTextoBusca = (value: string) =>
     .toLowerCase()
     .trim();
 
+const normalizarUnidadeParaUnOuCx = (unidade?: string): 'UN' | 'CX' => {
+  const norm = String(unidade || '').trim().toUpperCase();
+  if (norm === 'CX' || norm === 'CAIXA') return 'CX';
+  return 'UN';
+};
+
 export default function CotacaoConfiguracoes() {
   const navigate = useNavigate();
   const { pdfId } = useParams();
@@ -192,6 +198,7 @@ export default function CotacaoConfiguracoes() {
       pdfItem.subgrupo.grupos.map((g) => ({
         ...g,
         quantidadeSolicitada: g.quantidadeSolicitada ?? 1,
+        unidade: normalizarUnidadeParaUnOuCx(g.unidade),
       })),
     );
     setModalModificarItensAberto(true);
@@ -206,6 +213,13 @@ export default function CotacaoConfiguracoes() {
     const val = Math.max(1, novaQtd || 1);
     setItensEdicao((prev) =>
       prev.map((item) => (item.id === grupoId ? { ...item, quantidadeSolicitada: val } : item)),
+    );
+  };
+
+  const alterarUnidadeItem = (grupoId: string, novaUnidade: string) => {
+    const unidNormalizada = normalizarUnidadeParaUnOuCx(novaUnidade);
+    setItensEdicao((prev) =>
+      prev.map((item) => (item.id === grupoId ? { ...item, unidade: unidNormalizada } : item)),
     );
   };
 
@@ -583,7 +597,22 @@ export default function CotacaoConfiguracoes() {
                               +
                             </button>
                           </div>
-                          <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade || 'UN'}</span>
+
+                          <div className="flex items-center gap-1">
+                            <label htmlFor={`unidade-select-${grupo.id}`} className="text-xs font-semibold text-gray-600">
+                              Unid:
+                            </label>
+                            <select
+                              id={`unidade-select-${grupo.id}`}
+                              aria-label={`Unidade de medida de ${grupo.nome}`}
+                              value={normalizarUnidadeParaUnOuCx(grupo.unidade)}
+                              onChange={(e) => alterarUnidadeItem(grupo.id, e.target.value)}
+                              className="rounded-xl border border-gray-200 bg-[#F8FAFC] px-2 py-1.5 text-xs font-bold text-gray-900 hover:bg-gray-100 focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20 outline-none cursor-pointer transition shadow-2xs"
+                            >
+                              <option value="UN">UN</option>
+                              <option value="CX">CX</option>
+                            </select>
+                          </div>
                         </div>
 
                         <button

@@ -107,6 +107,13 @@ export interface RegraComissaoUnidade {
   toxicologicoQuantidade?: number; // Quantidade de exames toxicológicos realizados no mês
   toxicologicoValorTotal?: number; // Preço unitário * quantidade de toxicológicos
 
+  // Supervisor de Vendas (comissão sobre faturamento das filiais menos a matriz)
+  supervisorVendasAtivo?: boolean;
+  supervisorPercentualBateuMeta?: number; // % caso a filial bata a meta (mutável)
+  supervisorPercentualNaoBateuMeta?: number; // % caso a filial NÃO bata a meta (mutável)
+  supervisorValorTotal?: number;
+  supervisorDetalhes?: ItemApuracaoUnidadeSupervisor[];
+
   // Ajustes e Observações
   valorAjusteManual?: number;
   observacao?: string;
@@ -163,6 +170,13 @@ export interface ResultadoCalculoComissao {
   toxicologicoValorTotal: number;
   baseFaturamentoHoje: number; // Base apurada após dedução de toxicológicos quando ativo
 
+  // Supervisor de Vendas
+  supervisorVendasAtivo: boolean;
+  supervisorPercentualBateuMeta: number;
+  supervisorPercentualNaoBateuMeta: number;
+  supervisorValorTotal: number;
+  supervisorDetalhes?: ItemApuracaoUnidadeSupervisor[];
+
   // Ajuda de Custo e Ajuste Manual
   ajudaCusto: number;
   ajudaCustoValor: number;
@@ -196,6 +210,84 @@ export interface UnidadeColaboradoresConfig {
 }
 
 export type MapaConfiguracaoColaboradoresComissao = Record<string, UnidadeColaboradoresConfig>;
+
+export const isUnidadeMatriz = (nome: string): boolean => {
+  const norm = (nome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  return norm === 'matriz' || norm.startsWith('matriz') || norm.includes('matriz');
+};
+
+export interface ItemApuracaoUnidadeSupervisor {
+  unidadeNome: string;
+  faturamento: number;
+  meta: number;
+  bateuMeta: boolean;
+  percentualAplicado: number;
+  valorComissao: number;
+}
+
+export interface ResultadoApuracaoSupervisorVendas {
+  itens: ItemApuracaoUnidadeSupervisor[];
+  totalFaturamento: number;
+  totalComissao: number;
+  qtdBatidas: number;
+  qtdNaoBatidas: number;
+}
+
+export function calcularApuracaoSupervisorVendas(
+  unidades: Array<{ unidade: string; meta: number; faturamentoAtual: number; metaBatida?: boolean; temMeta?: boolean }>,
+  percentualBateuMeta: number,
+  percentualNaoBateuMeta: number
+): ResultadoApuracaoSupervisorVendas {
+  const pBateu = Number(percentualBateuMeta) || 0;
+  const pNaoBateu = Number(percentualNaoBateuMeta) || 0;
+
+  // Filtra as unidades menos a matriz
+  const filiais = (unidades || []).filter((u) => !isUnidadeMatriz(u.unidade));
+
+  let totalFaturamento = 0;
+  let totalComissao = 0;
+  let qtdBatidas = 0;
+  let qtdNaoBatidas = 0;
+
+  const itens: ItemApuracaoUnidadeSupervisor[] = filiais.map((u) => {
+    const fat = Number(u.faturamentoAtual) || 0;
+    const m = Number(u.meta) || 0;
+    const bateu = m > 0 ? fat >= (m - 0.01) : Boolean(u.metaBatida);
+
+    if (bateu) {
+      qtdBatidas++;
+    } else {
+      qtdNaoBatidas++;
+    }
+
+    const pct = bateu ? pBateu : pNaoBateu;
+    const valor = Math.round(((fat * pct) / 100) * 100) / 100;
+
+    totalFaturamento += fat;
+    totalComissao += valor;
+
+    return {
+      unidadeNome: u.unidade,
+      faturamento: fat,
+      meta: m,
+      bateuMeta: bateu,
+      percentualAplicado: pct,
+      valorComissao: valor,
+    };
+  });
+
+  return {
+    itens,
+    totalFaturamento: Math.round(totalFaturamento * 100) / 100,
+    totalComissao: Math.round(totalComissao * 100) / 100,
+    qtdBatidas,
+    qtdNaoBatidas,
+  };
+}
 
 export const obterChaveUnidadeColaborador = (unidadeNome: string, divisaoId?: string): string => {
   const norm = (unidadeNome || '').trim().toLowerCase();
@@ -695,14 +787,18 @@ export function calcularComissaoUnidade(
   const foiPortoSeguro = portoSeguro > 0 && (!bateuMeta || portoSeguro > baseVariavel);
   const baseFinal = foiPortoSeguro ? portoSeguro : baseVariavel;
 
-  // Total Calculado Base (Porto Seguro/Bônus + Ajuda Custo + Comissão Hoje)
-  const totalCalculado = Math.round((baseFinal + ajudaCusto + comissaoHojeValor) * 100) / 100;
+  // Total Calculado Base (Porto Seguro/Bônus + Ajuda Custo + Comissão Hoje + Supervisor)
+  const supervisorValorTotal = regra?.supervisorVendasAtivo
+    ? Number(regra?.supervisorValorTotal ?? 0)
+    : 0;
+
+  const totalCalculado = Math.round((baseFinal + ajudaCusto + comissaoHojeValor + supervisorValorTotal) * 100) / 100;
 
   // 10. Ajuste Manual
   const valorAjusteManual = Number(regra?.valorAjusteManual ?? 0);
 
   // 11. Remuneração Total / Salário Final (Soma completa das linhas da planilha NFSYSTEM)
-  // Salário = Ajuda de Custo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Comissão Hoje + Comissões Especiais Corporativas + Ajuste
+  // Salário = Ajuda de Custo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Comissão Hoje + Comissões Especiais Corporativas + Supervisor + Ajuste
   const salarioPrevisaoTotal = Math.round(
     (baseFinal +
       ajudaCusto +
@@ -710,6 +806,7 @@ export function calcularComissaoUnidade(
       (regra?.comissoesEspeciais !== undefined
         ? comissoesEspeciaisTotal
         : (comissaoPascValor + comissaoMedicoValor + comissaoPrefeituraValor)) +
+      supervisorValorTotal +
       valorAjusteManual) * 100
   ) / 100;
 
@@ -793,6 +890,11 @@ export function calcularComissaoUnidade(
     toxicologicoQuantidade,
     toxicologicoValorTotal,
     baseFaturamentoHoje,
+    supervisorVendasAtivo: Boolean(regra?.supervisorVendasAtivo),
+    supervisorPercentualBateuMeta: Number(regra?.supervisorPercentualBateuMeta ?? 1.0),
+    supervisorPercentualNaoBateuMeta: Number(regra?.supervisorPercentualNaoBateuMeta ?? 0.5),
+    supervisorValorTotal,
+    supervisorDetalhes: regra?.supervisorDetalhes,
     ajudaCusto,
     ajudaCustoValor: ajudaCusto,
     valorAjusteManual,

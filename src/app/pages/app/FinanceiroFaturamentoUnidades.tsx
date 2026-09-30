@@ -130,6 +130,10 @@ import {
   ItemComissaoEspecial,
   CATEGORIAS_COMISSAO_ESPECIAL,
   PLANOS_SAUDE_PADRAO,
+  isUnidadeMatriz,
+  calcularApuracaoSupervisorVendas,
+  ItemApuracaoUnidadeSupervisor,
+  ResultadoApuracaoSupervisorVendas,
 } from '../../services/comissoesService';
 import {
   listarFaturamentosPrefeituras,
@@ -375,8 +379,11 @@ export default function FinanceiroFaturamentoUnidades() {
     descontoToxicologicoAtivo: boolean;
     toxicologicoPrecoUnitario: string;
     toxicologicoQuantidade: string;
+    supervisorVendasAtivo: boolean;
+    supervisorPercentualBateuMeta: string;
+    supervisorPercentualNaoBateuMeta: string;
     valorAjusteManual: string;
-    abaAtiva?: 'salario' | 'comissaoHoje' | 'bonus' | 'portoSeguro' | 'especiais' | 'toxicologico';
+    abaAtiva?: 'salario' | 'comissaoHoje' | 'bonus' | 'portoSeguro' | 'especiais' | 'toxicologico' | 'supervisor';
   } | null>(null);
   const [salvandoComissao, setSalvandoComissao] = useState<boolean>(false);
   const [faturamentosPrefeituras, setFaturamentosPrefeituras] = useState<FaturamentoPrefeituraItem[]>([]);
@@ -2271,6 +2278,7 @@ export default function FinanceiroFaturamentoUnidades() {
     let totalBonusFaturamentoGeral = 0;
     let totalComissaoHojeGeral = 0;
     let totalComissoesEspeciaisGeral = 0;
+    let totalSupervisorGeral = 0;
     let totalAjustesGeral = 0;
     let qtdUnidadesBonificadas = 0;
     let qtdPortoSeguroAtivo = 0;
@@ -2363,6 +2371,15 @@ export default function FinanceiroFaturamentoUnidades() {
               cargoColaborador: regraEncontrada.cargoColaborador || colab.cargo,
             };
             const regra = aplicarPrefeiturasNaRegra(regraBase);
+            if (regra.supervisorVendasAtivo) {
+              const apuracaoSup = calcularApuracaoSupervisorVendas(
+                dadosFaturamento.unidadesStats,
+                regra.supervisorPercentualBateuMeta ?? 1,
+                regra.supervisorPercentualNaoBateuMeta ?? 0.5
+              );
+              regra.supervisorValorTotal = apuracaoSup.totalComissao;
+              regra.supervisorDetalhes = apuracaoSup.itens;
+            }
             const bateuApurado = u.temMeta && u.meta > 0 ? u.faturamentoAtual >= (u.meta - 0.009) : Boolean(u.metaBatida);
             const calc: ResultadoCalculoComissao = calcularComissaoUnidade(
               u.unidade,
@@ -2384,6 +2401,7 @@ export default function FinanceiroFaturamentoUnidades() {
               calc.comissoesEspeciaisTotal !== undefined
                 ? calc.comissoesEspeciaisTotal
                 : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
+            totalSupervisorGeral += calc.supervisorValorTotal || 0;
             totalAjustesGeral += calc.valorAjusteManual;
 
             if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
@@ -2409,6 +2427,15 @@ export default function FinanceiroFaturamentoUnidades() {
           const chave = obterChaveComissao(u.unidade, u.divisaoId);
           const regraOriginal = localizarRegraComissao(regrasComissao, u.unidade, u.divisaoId);
           const regra = aplicarPrefeiturasNaRegra(regraOriginal);
+          if (regra.supervisorVendasAtivo) {
+            const apuracaoSup = calcularApuracaoSupervisorVendas(
+              dadosFaturamento.unidadesStats,
+              regra.supervisorPercentualBateuMeta ?? 1,
+              regra.supervisorPercentualNaoBateuMeta ?? 0.5
+            );
+            regra.supervisorValorTotal = apuracaoSup.totalComissao;
+            regra.supervisorDetalhes = apuracaoSup.itens;
+          }
           const bateuApurado = u.temMeta && u.meta > 0 ? u.faturamentoAtual >= (u.meta - 0.009) : Boolean(u.metaBatida);
           const calc: ResultadoCalculoComissao = calcularComissaoUnidade(
             u.unidade,
@@ -2430,6 +2457,7 @@ export default function FinanceiroFaturamentoUnidades() {
             calc.comissoesEspeciaisTotal !== undefined
               ? calc.comissoesEspeciaisTotal
               : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
+          totalSupervisorGeral += calc.supervisorValorTotal || 0;
           totalAjustesGeral += calc.valorAjusteManual;
 
           if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
@@ -2457,6 +2485,7 @@ export default function FinanceiroFaturamentoUnidades() {
       totalBonusFaturamentoGeral,
       totalComissaoHojeGeral,
       totalComissoesEspeciaisGeral,
+      totalSupervisorGeral,
       totalAjustesGeral,
       qtdUnidadesBonificadas,
       qtdPortoSeguroAtivo,
@@ -2524,9 +2553,7 @@ export default function FinanceiroFaturamentoUnidades() {
       bonusMetaFormula: item.regra.bonusMetaFormula || item.calc.bonusMetaFormula || '',
       bonusFaturamentoValor: String(item.regra.bonusFaturamentoValor ?? 0),
       bonusFaturamentoThreshold: String(item.regra.bonusFaturamentoThreshold ?? 0),
-      usarFaixasBonusFaturamento: Boolean(
-        item.regra.bonusFaturamentoFaixas && item.regra.bonusFaturamentoFaixas.length > 0
-      ),
+      usarFaixasBonusFaturamento: false,
       comissaoHojePercentual: String(item.regra.comissaoHojePercentual ?? 0),
       comissaoHojeFormula: item.regra.comissaoHojeFormula || item.calc.comissaoHojeFormula || '',
       comissaoHojeFaixas: Array.isArray(item.regra.comissaoHojeFaixas) ? [...item.regra.comissaoHojeFaixas] : [],
@@ -2630,6 +2657,9 @@ export default function FinanceiroFaturamentoUnidades() {
         ? garantirMascaraMoeda(item.regra.toxicologicoPrecoUnitario)
         : '0,00',
       toxicologicoQuantidade: String(item.regra.toxicologicoQuantidade ?? 0),
+      supervisorVendasAtivo: Boolean(item.regra.supervisorVendasAtivo),
+      supervisorPercentualBateuMeta: String(item.regra.supervisorPercentualBateuMeta ?? 1),
+      supervisorPercentualNaoBateuMeta: String(item.regra.supervisorPercentualNaoBateuMeta ?? 0.5),
       valorAjusteManual: String(item.regra.valorAjusteManual ?? 0),
       abaAtiva: 'portoSeguro',
     });
@@ -2743,6 +2773,9 @@ export default function FinanceiroFaturamentoUnidades() {
             (parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0)) *
             100
         ) / 100,
+        supervisorVendasAtivo: Boolean(modalComissaoAberta.supervisorVendasAtivo),
+        supervisorPercentualBateuMeta: converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
+        supervisorPercentualNaoBateuMeta: converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta),
         valorAjusteManual: converterStringParaNumero(modalComissaoAberta.valorAjusteManual),
       };
 
@@ -4839,6 +4872,17 @@ export default function FinanceiroFaturamentoUnidades() {
                                       {item.cargoColaborador && (
                                         <span className="text-purple-500 font-normal text-[9px]">({item.cargoColaborador})</span>
                                       )}
+                                    </span>
+                                  </div>
+                                )}
+                                {item.regra.supervisorVendasAtivo && (
+                                  <div className="flex items-center gap-1 mt-1">
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs"
+                                      title={`Supervisor de Vendas: + ${formatMoney(calc.supervisorValorTotal)} (${calc.supervisorPercentualBateuMeta}% se bater meta / ${calc.supervisorPercentualNaoBateuMeta}% se não bater meta das filiais)`}
+                                    >
+                                      <TrendingUp className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                      <span>Supervisor Filiais: +{formatMoney(calc.supervisorValorTotal)}</span>
                                     </span>
                                   </div>
                                 )}
@@ -7745,7 +7789,7 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
             </div>
 
-            {/* Abas de Navegação Interna do Modal (Sequência Linear 1 a 5) */}
+            {/* Abas de Navegação Interna do Modal (Sequência Linear 1 a 6) */}
             <div className="flex flex-wrap items-center gap-1.5 p-1 bg-gray-100 rounded-2xl">
               {[
                 { id: 'portoSeguro', label: '1. Porto Seguro & Ajuda' },
@@ -7753,6 +7797,7 @@ export default function FinanceiroFaturamentoUnidades() {
                 { id: 'comissaoHoje', label: '3. Com. Faturamento' },
                 { id: 'bonus', label: '4. Bônus Meta & Faixas' },
                 { id: 'especiais', label: '5. Especiais (PASC/Méd/Pref)' },
+                { id: 'supervisor', label: '6. Supervisor de Vendas' },
               ].map((tab) => {
                 const isActive =
                   ((modalComissaoAberta.abaAtiva === 'salario' ? 'portoSeguro' : modalComissaoAberta.abaAtiva) || 'portoSeguro') === tab.id;
@@ -8434,64 +8479,43 @@ export default function FinanceiroFaturamentoUnidades() {
                     </div>
                   </div>
 
-                  {/* Premiação progressiva por faturamento (6k a 11k) */}
-                  <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2 mt-2">
-                    <label className="font-bold text-amber-900 flex items-center gap-1.5 cursor-pointer">
+                  {/* Outros Bônus / Campanha */}
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1 text-xs">
+                        Outros Bônus / Campanha (R$)
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={modalComissaoAberta.usarFaixasBonusFaturamento}
+                        type="number"
+                        step="50"
+                        value={modalComissaoAberta.bonusFaturamentoValor}
                         onChange={(e) =>
                           setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, usarFaixasBonusFaturamento: e.target.checked } : null
+                            prev ? { ...prev, bonusFaturamentoValor: e.target.value } : null
                           )
                         }
-                        className="rounded text-amber-600 focus:ring-amber-500"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden font-bold"
+                        placeholder="0"
                       />
-                      <span>Adicionar Tabela de Faixas NFSYSTEM em R$ (6k a 11k)</span>
-                    </label>
-                    <p className="text-[11px] text-amber-800">
-                      Premiação fixa adicional por faturamento: ≥ 11k (R$ 500) | ≥ 10k (R$ 400) | ≥ 9k (R$ 300) | ≥ 8k (R$ 200) | ≥ 7k (R$ 100) | ≥ 6k (R$ 50).
-                    </p>
-                  </div>
-
-                  {!modalComissaoAberta.usarFaixasBonusFaturamento && (
-                    <div className="grid grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block font-bold text-gray-700 mb-1">
-                          Outros Bônus / Campanha (R$)
-                        </label>
-                        <input
-                          type="number"
-                          step="50"
-                          value={modalComissaoAberta.bonusFaturamentoValor}
-                          onChange={(e) =>
-                            setModalComissaoAberta((prev) =>
-                              prev ? { ...prev, bonusFaturamentoValor: e.target.value } : null
-                            )
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden font-bold"
-                          placeholder="0"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-bold text-gray-700 mb-1">
-                          Threshold / Faturamento Mínimo (R$)
-                        </label>
-                        <input
-                          type="number"
-                          step="500"
-                          value={modalComissaoAberta.bonusFaturamentoThreshold}
-                          onChange={(e) =>
-                            setModalComissaoAberta((prev) =>
-                              prev ? { ...prev, bonusFaturamentoThreshold: e.target.value } : null
-                            )
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden font-bold"
-                          placeholder="0"
-                        />
-                      </div>
                     </div>
-                  )}
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1 text-xs">
+                        Threshold / Faturamento Mínimo (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="500"
+                        value={modalComissaoAberta.bonusFaturamentoThreshold}
+                        onChange={(e) =>
+                          setModalComissaoAberta((prev) =>
+                            prev ? { ...prev, bonusFaturamentoThreshold: e.target.value } : null
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden font-bold"
+                        placeholder="0"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
