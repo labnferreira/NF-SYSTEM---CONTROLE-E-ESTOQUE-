@@ -61,7 +61,9 @@ export interface RegraComissaoUnidade {
   unidadeNome: string;
   divisaoId?: string;
   divisaoNome?: string;
+  colaboradorId?: string;
   nomeColaborador?: string; // Nome do atendente / responsável pelo resumo salarial (ex: "CIDA", "LETÍCIA")
+  cargoColaborador?: string;
   salarioBase?: number; // Salário base fixo contratual para contraste gerencial
 
   // Porto Seguro (Garantia mínima da parte variável)
@@ -124,17 +126,31 @@ export interface ResultadoCalculoComissao {
   metaBatida: boolean;
   pctMeta: number;
 
-  // Porto Seguro
+  // Salário Base Fixo (somado integralmente)
+  salarioBaseValor: number;
+  salarioBase: number;
+
+  // Porto Seguro / Garantia Mínima
   portoSeguroAtivo: boolean;
   foiPortoSeguro: boolean;
   portoSeguroValor: number;
   portoSeguro: number;
 
-  // Bônus Meta
-  bonusMeta: number;
-  bonusMetaValor: number;
-  bonusMetaPercentual: number;
+  // Bônus Meta (dividido em Bônus de Meta Padrão e Faixas Condicionais de Bônus de Meta)
+  bonusMeta: number; // Total somado (Padrão + Faixas)
+  bonusMetaValor: number; // Total somado (Padrão + Faixas)
+  bonusMetaPercentual: number; // Percentual somado
   bonusMetaFormula?: string;
+
+  // 1. Bônus de Meta Padrão (calculado sobre a Meta Estabelecida, sem desconto toxicológico)
+  bonusMetaPadraoValor: number;
+  bonusMetaPadraoPercentual: number;
+  bonusMetaPadraoBase: number;
+
+  // 2. Faixas Condicionais de Bônus de Meta (calculado sobre Faturamento com Desconto Toxicológico quando ativo)
+  bonusMetaFaixasValor: number;
+  bonusMetaFaixasPercentual: number;
+  bonusMetaFaixasBase: number;
 
   // Bônus Faturamento
   bonusFaturamento: number;
@@ -168,7 +184,9 @@ export interface ResultadoCalculoComissao {
   toxicologicoPrecoUnitario: number;
   toxicologicoQuantidade: number;
   toxicologicoValorTotal: number;
-  baseFaturamentoHoje: number; // Base apurada após dedução de toxicológicos quando ativo
+  baseFaturamentoHoje: number; // Faturamento considerado para Comissão por Faturamento (integral, sem desconto toxicológico)
+  baseFaturamentoBonusMeta?: number; // Base considerada para o Bônus de Meta Padrão (meta estabelecida, sem desconto toxicológico)
+  baseFaturamentoBonusMetaFaixas?: number; // Base considerada para as Faixas Condicionais de Bônus de Meta (com desconto toxicológico deduzido quando ativo)
 
   // Supervisor de Vendas
   supervisorVendasAtivo: boolean;
@@ -199,6 +217,8 @@ export interface ColaboradorComissaoConfig {
   nome: string; // Nome do colaborador
   cargo?: string; // Cargo (ex: 'Atendente', 'Recepcionista')
   ativo?: boolean; // Se está ativo na apuração (default: true)
+  divisaoId?: string; // ID da divisão/meta vinculada nesta unidade (ex: 'div_1', 'div_2')
+  divisaoNome?: string; // Nome da divisão/meta vinculada (ex: 'Recepção', 'Coleta')
   regra?: RegraComissaoUnidade; // Regra individual pré-configurada
 }
 
@@ -245,8 +265,10 @@ export function calcularApuracaoSupervisorVendas(
   const pBateu = Number(percentualBateuMeta) || 0;
   const pNaoBateu = Number(percentualNaoBateuMeta) || 0;
 
-  // Filtra as unidades menos a matriz
-  const filiais = (unidades || []).filter((u) => !isUnidadeMatriz(u.unidade));
+  // Filtra as unidades: exclui a matriz e inclui apenas as que possuem meta definida
+  const filiais = (unidades || []).filter(
+    (u) => !isUnidadeMatriz(u.unidade) && (u.temMeta === true || (Number(u.meta) || 0) > 0)
+  );
 
   let totalFaturamento = 0;
   let totalComissao = 0;
@@ -494,48 +516,153 @@ export function avaliarComissaoHoje(
 }
 
 /**
- * Avalia o Bônus de Meta (% sobre Faturamento quando bate a meta ou conforme faixas condicionais)
+ * Avalia o Bônus de Meta (% sobre a Meta Estabelecida quando bate a meta, se somando a Faixas Condicionais de Bônus de Meta).
+ * O Bônus de Meta Padrão é feito SEM os descontos de toxicológicos (calculado em cima da meta estabelecida).
+ * Apenas as Faixas Condicionais de Bônus de Meta são feitas com o desconto de toxicológicos (faturamento atual - total de toxicológicos).
  */
 export function avaliarBonusMeta(
   faturamento: number,
   bateuMeta: boolean,
-  regra?: Partial<RegraComissaoUnidade>
-): { percentual: number; valor: number; formulaDesc: string } {
+  regra?: Partial<RegraComissaoUnidade>,
+  meta?: number
+): {
+  percentual: number;
+  valor: number;
+  formulaDesc: string;
+  padraoValor: number;
+  padraoPercentual: number;
+  padraoBase: number;
+  faixasValor: number;
+  faixasPercentual: number;
+  faixasBase: number;
+  baseBonusMeta?: number;
+  baseBonusMetaFaixas?: number;
+  valorPadrao?: number;
+  valorFaixas?: number;
+} {
   const pctPadrao = Number(
     regra?.bonusMetaPercentual !== undefined ? regra.bonusMetaPercentual : REGRA_COMISSAO_PADRAO.bonusMetaPercentual
   );
 
   if (!regra || !bateuMeta || faturamento <= 0) {
-    return { percentual: pctPadrao, valor: 0, formulaDesc: '0%' };
+    return {
+      percentual: pctPadrao,
+      valor: 0,
+      formulaDesc: '0%',
+      padraoValor: 0,
+      padraoPercentual: pctPadrao,
+      padraoBase: (meta && meta > 0) ? meta : faturamento,
+      faixasValor: 0,
+      faixasPercentual: 0,
+      faixasBase: faturamento,
+      baseBonusMeta: (meta && meta > 0) ? meta : faturamento,
+      baseBonusMetaFaixas: faturamento,
+      valorPadrao: 0,
+      valorFaixas: 0,
+    };
   }
 
-  // Se tem faixas escalonadas configuradas para Bônus de Meta
-  if (Array.isArray(regra.bonusMetaFaixas) && regra.bonusMetaFaixas.length > 0) {
-    const ordenadas = [...regra.bonusMetaFaixas].sort((a, b) => b.faturamentoMin - a.faturamentoMin);
-    let pctApurado = pctPadrao;
-    for (const f of ordenadas) {
-      if (faturamento >= f.faturamentoMin) {
-        pctApurado = f.percentual;
+  // Verifica se o desconto de exames toxicológicos está ativo
+  const descontoToxicologicoAtivo = Boolean(regra.descontoToxicologicoAtivo);
+  let toxicologicoValorTotal = 0;
+  if (descontoToxicologicoAtivo) {
+    if (regra.toxicologicoValorTotal !== undefined && Number(regra.toxicologicoValorTotal) > 0) {
+      toxicologicoValorTotal = Number(regra.toxicologicoValorTotal);
+    } else {
+      const precoUnit = Number(regra.toxicologicoPrecoUnitario ?? 0);
+      const qtd = Number(regra.toxicologicoQuantidade ?? 0);
+      toxicologicoValorTotal = Math.round((precoUnit * qtd) * 100) / 100;
+    }
+  }
+
+  // 1. O Bônus de Meta Padrão é feito SEM os descontos do toxicológico (calculado sobre a meta estabelecida)
+  const baseBonusMetaPadrao = (meta && meta > 0) ? meta : faturamento;
+  const valorPadrao = pctPadrao > 0 ? Math.round(((baseBonusMetaPadrao * pctPadrao) / 100) * 100) / 100 : 0;
+
+  // 2. Apenas as Faixas Condicionais de Bônus de Meta são feitas com o desconto do toxicológico
+  const baseFaturamentoLiquidoToxicologico = Math.max(0, Math.round((faturamento - toxicologicoValorTotal) * 100) / 100);
+  const baseFaixas = (descontoToxicologicoAtivo && toxicologicoValorTotal > 0)
+    ? baseFaturamentoLiquidoToxicologico
+    : faturamento;
+
+  let valorFaixas = 0;
+  let pctFaixaApurado = 0;
+  const temFaixas = Array.isArray(regra.bonusMetaFaixas) && regra.bonusMetaFaixas.length > 0;
+
+  // Avalia Faixas Condicionais de Bônus de Meta (com suporte a 'se passar de' e 'se tiver abaixo de')
+  if (temFaixas && regra.bonusMetaFaixas) {
+    const faixasMenor = regra.bonusMetaFaixas
+      .filter((f) => f.operador === 'menor')
+      .sort((a, b) => a.faturamentoMin - b.faturamentoMin);
+    const faixasMaior = regra.bonusMetaFaixas
+      .filter((f) => f.operador !== 'menor')
+      .sort((a, b) => b.faturamentoMin - a.faturamentoMin);
+
+    let encontrouFaixa = false;
+
+    // 1. Verifica faixas 'menor que' (ex: se tiver abaixo de 8000 ganha 0% ou X%)
+    for (const f of faixasMenor) {
+      if (faturamento < f.faturamentoMin) {
+        pctFaixaApurado = f.percentual;
+        encontrouFaixa = true;
         break;
       }
     }
 
-    const valor = pctApurado > 0 ? Math.round(((faturamento * pctApurado) / 100) * 100) / 100 : 0;
-    const formulaMontada = gerarFormulaExcelSe(ordenadas, pctPadrao);
+    // 2. Se não caiu em nenhuma regra 'menor', verifica faixas 'maior ou igual' do maior para o menor
+    if (!encontrouFaixa) {
+      for (const f of faixasMaior) {
+        if (faturamento >= f.faturamentoMin) {
+          pctFaixaApurado = f.percentual;
+          encontrouFaixa = true;
+          break;
+        }
+      }
+    }
 
-    return {
-      percentual: pctApurado,
-      valor,
-      formulaDesc: regra.bonusMetaFormula?.trim() || formulaMontada,
-    };
+    if (pctFaixaApurado > 0) {
+      valorFaixas = Math.round(((baseFaixas * pctFaixaApurado) / 100) * 100) / 100;
+    }
   }
 
-  // Bônus padrão / direto ao bater a meta
-  const valor = pctPadrao > 0 ? Math.round(((faturamento * pctPadrao) / 100) * 100) / 100 : 0;
+  // O Bônus de Meta Padrão (calculado sobre a meta) se soma às Faixas Condicionais (calculadas sobre a base líquida de toxicológicos)
+  const valorTotal = Math.round((valorPadrao + valorFaixas) * 100) / 100;
+  const percentualTotal = pctPadrao + pctFaixaApurado;
+
+  let formulaDesc = '';
+  const sufixoFaixa = (descontoToxicologicoAtivo && toxicologicoValorTotal > 0)
+    ? `(s/ Fat Líq -${toxicologicoValorTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+    : '';
+
+  if (temFaixas) {
+    if (pctFaixaApurado > 0 && pctPadrao > 0) {
+      formulaDesc = `${pctPadrao.toString().replace('.', ',')}% s/ Meta + ${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim();
+    } else if (pctFaixaApurado > 0) {
+      formulaDesc = `${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim();
+    } else {
+      formulaDesc = `${pctPadrao.toString().replace('.', ',')}% s/ Meta`;
+    }
+    if (regra.bonusMetaFormula?.trim()) {
+      formulaDesc = regra.bonusMetaFormula.trim();
+    }
+  } else {
+    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta` : '—';
+  }
+
   return {
-    percentual: pctPadrao,
-    valor,
-    formulaDesc: pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Fat` : '—',
+    percentual: percentualTotal,
+    valor: valorTotal,
+    formulaDesc,
+    padraoValor: valorPadrao,
+    padraoPercentual: pctPadrao,
+    padraoBase: baseBonusMetaPadrao,
+    faixasValor: valorFaixas,
+    faixasPercentual: pctFaixaApurado,
+    faixasBase: baseFaixas,
+    baseBonusMeta: baseBonusMetaPadrao,
+    baseBonusMetaFaixas: baseFaixas,
+    valorPadrao,
+    valorFaixas,
   };
 }
 
@@ -626,21 +753,31 @@ export function calcularComissaoUnidade(
   const bateuMeta = meta > 0 ? faturamento >= (meta - 0.01) : Boolean(metaBatidaFlag);
   const pctMeta = meta > 0 ? faturamento / meta : 0;
 
-  // 1. Salário Base / Porto Seguro (são a mesma garantia mínima contratual)
-  const valorDeclarado = regra?.portoSeguroValor ?? regra?.portoSeguro ?? regra?.salarioBase;
-  const isPortoSeguroDesativado =
-    regra?.desativarPortoSeguro === true ||
-    valorDeclarado === 0;
+  // 1. Salário Base Fixo e Garantia de Porto Seguro
+  const salarioBase = Number(regra?.salarioBase ?? 0);
+  const salarioBaseValor = salarioBase;
 
-  const portoSeguro = isPortoSeguroDesativado
-    ? 0
-    : Number(valorDeclarado !== undefined && valorDeclarado !== null ? valorDeclarado : REGRA_COMISSAO_PADRAO.portoSeguroValor);
+  const isPortoSeguroDesativado = Boolean(regra?.desativarPortoSeguro);
+  let portoSeguroPiso = 0;
+  if (!isPortoSeguroDesativado) {
+    if (regra?.portoSeguroValor !== undefined && Number(regra.portoSeguroValor) > 0) {
+      if (salarioBase === 0 || Number(regra.portoSeguroValor) !== salarioBase) {
+        portoSeguroPiso = Number(regra.portoSeguroValor);
+      }
+    } else if (regra?.portoSeguro !== undefined && Number(regra.portoSeguro) > 0) {
+      if (salarioBase === 0 || Number(regra.portoSeguro) !== salarioBase) {
+        portoSeguroPiso = Number(regra.portoSeguro);
+      }
+    }
+  }
+
+  const portoSeguro = portoSeguroPiso;
 
   // 2. Ajuda de Custo Fixa
   const ajudaCusto = Number(regra?.ajudaCustoValor ?? regra?.ajudaCusto ?? 0);
 
-  // 3. Bônus de Meta (% sobre Faturamento quando bate a meta ou faixas condicionais)
-  const bonusMetaInfo = avaliarBonusMeta(faturamento, bateuMeta, regra);
+  // 3. Bônus de Meta (calculado sobre a meta estabelecida ao bater a meta, somando-se a faixas condicionais)
+  const bonusMetaInfo = avaliarBonusMeta(faturamento, bateuMeta, regra, meta);
   const bonusMetaPercentual = bonusMetaInfo.percentual;
   const bonusMeta = bonusMetaInfo.valor;
 
@@ -648,7 +785,7 @@ export function calcularComissaoUnidade(
   const bonusFatInfo = avaliarBonusFaturamento(faturamento, bateuMeta, regra);
   const bonusFaturamento = Math.round(bonusFatInfo.valor * 100) / 100;
 
-  // Desconto de Toxicológicos (se ativo e com valor para aquela unidade, a base "hoje" será o faturamento do mês menos o valor total de desconto toxicológico)
+  // Desconto de Toxicológicos (se ativo e com valor, incide exclusivamente nas Faixas Condicionais de Bônus de Meta - Aba 4)
   const descontoToxicologicoAtivo = Boolean(regra?.descontoToxicologicoAtivo);
   const toxicologicoPrecoUnitario = Number(regra?.toxicologicoPrecoUnitario ?? 0);
   const toxicologicoQuantidade = Number(regra?.toxicologicoQuantidade ?? 0);
@@ -658,11 +795,15 @@ export function calcularComissaoUnidade(
       : Math.round((toxicologicoPrecoUnitario * toxicologicoQuantidade) * 100) / 100;
 
   const deduzirToxicologicos = descontoToxicologicoAtivo && toxicologicoValorTotal > 0;
-  const baseFaturamentoHoje = deduzirToxicologicos
+  // Bônus de Meta Padrão: calculado em cima da meta estabelecida SEM desconto de toxicológicos
+  const baseFaturamentoBonusMeta = (meta && meta > 0) ? meta : faturamento;
+  // Apenas as Faixas Condicionais de Bônus de Meta são calculadas com o desconto toxicológico na base
+  const baseFaturamentoBonusMetaFaixas = deduzirToxicologicos
     ? Math.max(0, Math.round((faturamento - toxicologicoValorTotal) * 100) / 100)
     : faturamento;
 
-  // 5. COMISSÃO HOJE / Base Comissão (aplicada sobre baseFaturamentoHoje quando desconto toxicológico ativo)
+  // 5. COMISSÃO HOJE / Base Faturamento Integral (a comissão por faturamento da unidade não sofre dedução de toxicológicos)
+  const baseFaturamentoHoje = faturamento;
   const comissaoHojeInfo = avaliarComissaoHoje(baseFaturamentoHoje, regra);
   const comissaoHojePercentual = comissaoHojeInfo.percentual;
   const temFaixasHoje = Array.isArray(regra?.comissaoHojeFaixas) && regra.comissaoHojeFaixas.length > 0;
@@ -787,20 +928,23 @@ export function calcularComissaoUnidade(
   const foiPortoSeguro = portoSeguro > 0 && (!bateuMeta || portoSeguro > baseVariavel);
   const baseFinal = foiPortoSeguro ? portoSeguro : baseVariavel;
 
-  // Total Calculado Base (Porto Seguro/Bônus + Ajuda Custo + Comissão Hoje + Supervisor)
+  // Total Calculado Base (Salário Base + Porto Seguro/Bônus + Ajuda Custo + Comissão Hoje + Supervisor)
   const supervisorValorTotal = regra?.supervisorVendasAtivo
     ? Number(regra?.supervisorValorTotal ?? 0)
     : 0;
 
-  const totalCalculado = Math.round((baseFinal + ajudaCusto + comissaoHojeValor + supervisorValorTotal) * 100) / 100;
+  const totalCalculado = Math.round(
+    (salarioBaseValor + baseFinal + ajudaCusto + comissaoHojeValor + supervisorValorTotal) * 100
+  ) / 100;
 
   // 10. Ajuste Manual
   const valorAjusteManual = Number(regra?.valorAjusteManual ?? 0);
 
   // 11. Remuneração Total / Salário Final (Soma completa das linhas da planilha NFSYSTEM)
-  // Salário = Ajuda de Custo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Comissão Hoje + Comissões Especiais Corporativas + Supervisor + Ajuste
+  // Salário = Salário Base Fixo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Ajuda de Custo + Comissão Hoje + Comissões Especiais Corporativas + Supervisor + Ajuste
   const salarioPrevisaoTotal = Math.round(
-    (baseFinal +
+    (salarioBaseValor +
+      baseFinal +
       ajudaCusto +
       comissaoHojeValor +
       (regra?.comissoesEspeciais !== undefined
@@ -825,7 +969,8 @@ export function calcularComissaoUnidade(
     divisaoId,
     divisaoNome,
     nomeColaborador: regra?.nomeColaborador,
-    salarioBase: portoSeguro,
+    cargoColaborador: regra?.cargoColaborador,
+    salarioBase: salarioBaseValor,
     portoSeguro,
     portoSeguroValor: portoSeguro,
     desativarPortoSeguro: isPortoSeguroDesativado,
@@ -860,6 +1005,8 @@ export function calcularComissaoUnidade(
     bateuMeta,
     metaBatida: bateuMeta,
     pctMeta,
+    salarioBase: salarioBaseValor,
+    salarioBaseValor,
     portoSeguroAtivo: foiPortoSeguro,
     foiPortoSeguro,
     portoSeguroValor: portoSeguro,
@@ -868,6 +1015,12 @@ export function calcularComissaoUnidade(
     bonusMetaValor: bonusMeta,
     bonusMetaPercentual,
     bonusMetaFormula: bonusMetaInfo.formulaDesc,
+    bonusMetaPadraoValor: bonusMetaInfo.padraoValor,
+    bonusMetaPadraoPercentual: bonusMetaInfo.padraoPercentual,
+    bonusMetaPadraoBase: bonusMetaInfo.padraoBase,
+    bonusMetaFaixasValor: bonusMetaInfo.faixasValor,
+    bonusMetaFaixasPercentual: bonusMetaInfo.faixasPercentual,
+    bonusMetaFaixasBase: bonusMetaInfo.faixasBase,
     bonusFaturamento,
     bonusFaturamentoValor: bonusFaturamento,
     bonusFaturamentoFaixaRotulo: bonusFatInfo.rotulo,
@@ -890,6 +1043,8 @@ export function calcularComissaoUnidade(
     toxicologicoQuantidade,
     toxicologicoValorTotal,
     baseFaturamentoHoje,
+    baseFaturamentoBonusMeta,
+    baseFaturamentoBonusMetaFaixas,
     supervisorVendasAtivo: Boolean(regra?.supervisorVendasAtivo),
     supervisorPercentualBateuMeta: Number(regra?.supervisorPercentualBateuMeta ?? 1.0),
     supervisorPercentualNaoBateuMeta: Number(regra?.supervisorPercentualNaoBateuMeta ?? 0.5),

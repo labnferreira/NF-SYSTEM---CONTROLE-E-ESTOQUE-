@@ -11,6 +11,8 @@ import {
   gerarFormulaExcelSe,
   FAIXAS_BONUS_FATURAMENTO_PADRAO,
   REGRA_COMISSAO_PADRAO,
+  isUnidadeMatriz,
+  calcularApuracaoSupervisorVendas,
 } from './comissoesService';
 
 describe('comissoesService', () => {
@@ -20,10 +22,10 @@ describe('comissoesService', () => {
   });
 
   it('calcula comissão quando a meta é batida e o bônus supera o porto seguro', () => {
-    // Faturamento = 50.000, Meta = 40.000 (batida), Bônus Meta = 2% (1.000), Bônus Faturamento = 500
+    // Faturamento = 50.000, Meta = 40.000 (batida), Bônus Meta = 2% sobre a meta (800), Bônus Faturamento = 500
     // Porto Seguro = 800, Ajuda de Custo = 300
-    // Base Variável = 1.000 + 500 = 1.500 > Porto Seguro (800) -> Base = 1.500
-    // Total = 1.500 + 300 = 1.800
+    // Base Variável = 800 + 500 = 1.300 > Porto Seguro (800) -> Base = 1.300
+    // Total = 1.300 + 300 = 1.600
     const res = calcularComissaoUnidade(50000, 40000, true, {
       portoSeguro: 800,
       ajudaCusto: 300,
@@ -31,18 +33,18 @@ describe('comissoesService', () => {
       bonusFaturamentoValor: 500,
     });
 
-    expect(res.bonusMeta).toBe(1000);
+    expect(res.bonusMeta).toBe(800);
     expect(res.bonusFaturamento).toBe(500);
     expect(res.foiPortoSeguro).toBe(false);
     expect(res.ajudaCusto).toBe(300);
-    expect(res.totalCalculado).toBe(1800);
-    expect(res.totalRecebido).toBe(1800);
+    expect(res.totalCalculado).toBe(1600);
+    expect(res.totalRecebido).toBe(1600);
   });
 
   it('aciona o Porto Seguro quando a meta é batida mas o bônus variável é inferior ao piso', () => {
-    // Faturamento = 10.000, Meta = 8.000 (batida), Bônus Meta = 1% (100), Bônus Faturamento = 0
+    // Faturamento = 10.000, Meta = 8.000 (batida), Bônus Meta = 1% sobre a meta (80), Bônus Faturamento = 0
     // Porto Seguro = 1.200, Ajuda Custo = 200
-    // Base Variável = 100 < Porto Seguro (1.200) -> Base = 1.200
+    // Base Variável = 80 < Porto Seguro (1.200) -> Base = 1.200
     // Total = 1.200 + 200 = 1.400
     const res = calcularComissaoUnidade(10000, 8000, true, {
       portoSeguro: 1200,
@@ -51,7 +53,7 @@ describe('comissoesService', () => {
       bonusFaturamentoValor: 0,
     });
 
-    expect(res.bonusMeta).toBe(100);
+    expect(res.bonusMeta).toBe(80);
     expect(res.foiPortoSeguro).toBe(true);
     expect(res.totalCalculado).toBe(1400);
     expect(res.totalRecebido).toBe(1400);
@@ -207,8 +209,8 @@ describe('comissoesService', () => {
     expect(res.comissaoMedicoValor).toBe(300);
     expect(res.comissaoPrefeituraValor).toBe(400);
     expect(res.ajudaCustoValor).toBe(500);
-    // Bônus meta (1% de 60000 = 600) + Ajuda (500) + Hoje (600) + PASC (200) + Médico (300) + Prefeitura (400) = 2600
-    expect(res.salarioPrevisaoTotal).toBe(2600);
+    // Bônus meta (1% de 50000 da meta = 500) + Ajuda (500) + Hoje (600) + PASC (200) + Médico (300) + Prefeitura (400) = 2500
+    expect(res.salarioPrevisaoTotal).toBe(2500);
   });
 
   it('GAP 11: copia regras de comissão do mês anterior com sucesso', async () => {
@@ -255,18 +257,51 @@ describe('comissoesService', () => {
         { faturamentoMin: 10000, percentual: 5 },
         { faturamentoMin: 8000, percentual: 4 },
       ],
-      bonusMetaPercentual: 1, // padrão abaixo de 8k
+      bonusMetaPercentual: 1, // padrão sobre meta
     };
 
-    // Bateu a meta com faturamento 11.000 -> faixa >= 10.000 (5%)
-    const aval11k = avaliarBonusMeta(11000, true, regraComFaixasMeta);
-    expect(aval11k.percentual).toBe(5);
-    expect(aval11k.valor).toBe(550); // 11000 * 5% = 550
+    // Bateu a meta (meta = 9.000, faturamento = 11.000)
+    // Bônus padrão sobre meta: 9.000 * 1% = 90
+    // Faixa >= 10.000: 11.000 * 5% = 550
+    // Total somado: 90 + 550 = 640
+    const aval11k = avaliarBonusMeta(11000, true, regraComFaixasMeta, 9000);
+    expect(aval11k.percentual).toBe(6); // 1 + 5
+    expect(aval11k.valor).toBe(640);
 
-    // Bateu a meta com faturamento 8.500 -> faixa >= 8.000 (4%)
-    const aval8500 = avaliarBonusMeta(8500, true, regraComFaixasMeta);
-    expect(aval8500.percentual).toBe(4);
-    expect(aval8500.valor).toBe(340); // 8500 * 4% = 340
+    // Bateu a meta (meta = 7.000, faturamento = 8.500)
+    // Bônus padrão sobre meta: 7.000 * 1% = 70
+    // Faixa >= 8.000: 8.500 * 4% = 340
+    // Total somado: 70 + 340 = 410
+    const aval8500 = avaliarBonusMeta(8500, true, regraComFaixasMeta, 7000);
+    expect(aval8500.percentual).toBe(5); // 1 + 4
+    expect(aval8500.valor).toBe(410);
+  });
+
+  it('avalia Bônus de Meta com operador "se tiver abaixo de R$" somando-se à meta estabelecida', () => {
+    const regraComFaixaMenor = {
+      unidadeNome: 'Filial 2',
+      bonusMetaPercentual: 1.5, // 1.5% sobre meta estabelecida
+      bonusMetaFaixas: [
+        { faturamentoMin: 8000, percentual: 0.5, operador: 'menor' as const },
+        { faturamentoMin: 12000, percentual: 2.0, operador: 'maior_igual' as const },
+      ],
+    };
+
+    // Cenário 1: Meta 6.000, Faturamento 7.000 (bateu a meta, mas está abaixo de 8.000)
+    // Bônus padrão sobre meta: 6.000 * 1.5% = 90
+    // Faixa abaixo de 8.000: 7.000 * 0.5% = 35
+    // Total somado: 90 + 35 = 125
+    const avalAbaixo = avaliarBonusMeta(7000, true, regraComFaixaMenor, 6000);
+    expect(avalAbaixo.percentual).toBe(2.0); // 1.5 + 0.5
+    expect(avalAbaixo.valor).toBe(125);
+
+    // Cenário 2: Meta 10.000, Faturamento 15.000 (passou de 12.000)
+    // Bônus padrão sobre meta: 10.000 * 1.5% = 150
+    // Faixa >= 12.000: 15.000 * 2.0% = 300
+    // Total somado: 150 + 300 = 450
+    const avalAcima = avaliarBonusMeta(15000, true, regraComFaixaMenor, 10000);
+    expect(avalAcima.percentual).toBe(3.5); // 1.5 + 2.0
+    expect(avalAcima.valor).toBe(450);
   });
 
   it('avalia faixas condicionais com operadores (ex: abaixo de 6000 ganha R$ 0, se passar de 10000 ganha R$ 400)', () => {
@@ -313,14 +348,18 @@ describe('comissoesService', () => {
     expect(res.salarioPrevisaoTotal).toBe(95.58);
   });
 
-  it('aplica Desconto Toxicológico deduzindo do faturamento para formar a base ("Hoje") quando ativado', () => {
-    // Unidade com Faturamento de R$ 40.000, 10 exames toxicológicos a R$ 130 cada (= R$ 1.300 de desconto)
+  it('o Bônus de Meta Padrão é feito sem os descontos de toxicológicos e apenas as Faixas Condicionais são feitas com o desconto', () => {
+    // Unidade com Faturamento de R$ 40.000, Meta R$ 30.000 (bateu meta), 10 exames toxicológicos a R$ 130 cada (= R$ 1.300 de desconto)
     const regraAtiva = {
       unidadeNome: 'Filial Toxicológico',
       descontoToxicologicoAtivo: true,
       toxicologicoPrecoUnitario: 130,
       toxicologicoQuantidade: 10,
       comissaoHojePercentual: 1, // 1%
+      bonusMetaPercentual: 1, // 1%
+      bonusMetaFaixas: [
+        { faturamentoMin: 35000, percentual: 2, operador: 'maior_igual' as const },
+      ],
       desativarPortoSeguro: true,
     };
 
@@ -328,20 +367,26 @@ describe('comissoesService', () => {
       'Filial Toxicológico',
       undefined,
       undefined,
-      50000,
+      30000,
       40000,
-      false,
+      true,
       regraAtiva
     );
 
     expect(resComDesconto.descontoToxicologicoAtivo).toBe(true);
     expect(resComDesconto.toxicologicoValorTotal).toBe(1300);
-    // Base hoje = 40000 - 1300 = 38700
-    expect(resComDesconto.baseFaturamentoHoje).toBe(38700);
-    // 1% sobre 38.700 = R$ 387,00 (e não 400,00)
-    expect(resComDesconto.comissaoHojeValor).toBe(387);
+    // Comissão Hoje (Faturamento) permanece integral: 1% sobre 40.000 = R$ 400,00
+    expect(resComDesconto.baseFaturamentoHoje).toBe(40000);
+    expect(resComDesconto.comissaoHojeValor).toBe(400);
 
-    // Se a função estiver desativada, a base mantém os 40.000 integrais
+    // Bônus Padrão: 1% sobre a meta estabelecida (R$ 30.000) SEM desconto toxicológico = R$ 300,00
+    expect(resComDesconto.baseFaturamentoBonusMeta).toBe(30000);
+    // Faixa Condicional: 2% sobre base líquida de toxicológicos (40.000 - 1.300 = 38.700) = R$ 774,00
+    expect(resComDesconto.baseFaturamentoBonusMetaFaixas).toBe(38700);
+    // Total Bônus Meta = 300 + 774 = 1.074,00
+    expect(resComDesconto.bonusMeta).toBe(1074);
+
+    // Se a função estiver desativada:
     const regraDesativada = {
       ...regraAtiva,
       descontoToxicologicoAtivo: false,
@@ -350,14 +395,158 @@ describe('comissoesService', () => {
       'Filial Toxicológico',
       undefined,
       undefined,
-      50000,
+      30000,
       40000,
-      false,
+      true,
       regraDesativada
     );
 
     expect(resSemDesconto.descontoToxicologicoAtivo).toBe(false);
     expect(resSemDesconto.baseFaturamentoHoje).toBe(40000);
     expect(resSemDesconto.comissaoHojeValor).toBe(400);
+    // Sem desconto: Bônus padrão é sobre a meta (30.000 * 1% = 300) + faixa sobre faturamento (40.000 * 2% = 800) = 1.100
+    expect(resSemDesconto.bonusMeta).toBe(1100);
+  });
+
+  it('quando o desconto de Exames Toxicológicos está ativo, a multiplicação das Faixas Condicionais de Bônus Meta é feita com o faturamento atual menos o Total do Desconto de toxicológico', () => {
+    // Unidade com Meta R$ 30.000 e Faturamento R$ 40.000 (bateu a meta).
+    // Toxicológicos ativos: 10 testes x R$ 130 = R$ 1.300 de desconto.
+    // Faturamento líquido = 40.000 - 1.300 = 38.700.
+    // Bônus Meta Padrão: 0%.
+    // Faixas Condicionais: 2% se >= 30.000.
+    // Bônus Meta Faixa = 2% sobre 38.700 = R$ 774,00 (em vez de 2% de 40.000).
+    const regraComToxicologico = {
+      unidadeNome: 'Filial Toxicológico Bônus',
+      descontoToxicologicoAtivo: true,
+      toxicologicoPrecoUnitario: 130,
+      toxicologicoQuantidade: 10,
+      bonusMetaPercentual: 0,
+      bonusMetaFaixas: [
+        { faturamentoMin: 30000, percentual: 2, operador: 'maior_igual' as const },
+      ],
+      desativarPortoSeguro: true,
+    };
+
+    const res = calcularComissaoUnidade(
+      'Filial Toxicológico Bônus',
+      undefined,
+      undefined,
+      30000,
+      40000,
+      true,
+      regraComToxicologico
+    );
+
+    expect(res.descontoToxicologicoAtivo).toBe(true);
+    expect(res.toxicologicoValorTotal).toBe(1300);
+    // Base líquida para multiplicação das Faixas de Bônus Meta = 40.000 - 1.300 = 38.700
+    // Bônus Meta Faixas = 38.700 * 2% = 774
+    expect(res.baseFaturamentoBonusMetaFaixas).toBe(38700);
+    expect(res.bonusMeta).toBe(774);
+
+    // Se o desconto estiver desativado, a Faixa volta a ser calculada sobre o faturamento integral (40.000 * 2% = 800)
+    const resSemDesconto = calcularComissaoUnidade(
+      'Filial Toxicológico Bônus',
+      undefined,
+      undefined,
+      30000,
+      40000,
+      true,
+      { ...regraComToxicologico, descontoToxicologicoAtivo: false }
+    );
+    expect(resSemDesconto.bonusMeta).toBe(800); // 40.000 * 2% = 800
+  });
+
+  it('identifica a unidade Matriz corretamente com isUnidadeMatriz', () => {
+    expect(isUnidadeMatriz('Matriz')).toBe(true);
+    expect(isUnidadeMatriz('MATRIZ')).toBe(true);
+    expect(isUnidadeMatriz('matriz central')).toBe(true);
+    expect(isUnidadeMatriz('Mátriz')).toBe(true);
+    expect(isUnidadeMatriz('Cacimba de Areia')).toBe(false);
+    expect(isUnidadeMatriz('Serra Negra')).toBe(false);
+    expect(isUnidadeMatriz('Patos Centro')).toBe(false);
+  });
+
+  it('calcula apuração do Supervisor de Vendas excluindo a matriz e aplicando porcentagens distintas para quem bateu e não bateu meta', () => {
+    const unidades = [
+      { unidade: 'Matriz', meta: 50000, faturamentoAtual: 60000 }, // deve ser ignorada!
+      { unidade: 'Filial A', meta: 20000, faturamentoAtual: 25000 }, // bateu (25.000 >= 20.000)
+      { unidade: 'Filial B', meta: 30000, faturamentoAtual: 20000 }, // não bateu (20.000 < 30.000)
+      { unidade: 'Filial C', meta: 10000, faturamentoAtual: 10000 }, // bateu (10.000 >= 10.000)
+    ];
+
+    // % bateu = 1.5%, % não bateu = 0.5%
+    const apuracao = calcularApuracaoSupervisorVendas(unidades, 1.5, 0.5);
+
+    expect(apuracao.itens.length).toBe(3); // exclui Matriz
+    expect(apuracao.qtdBatidas).toBe(2); // Filial A e C
+    expect(apuracao.qtdNaoBatidas).toBe(1); // Filial B
+    expect(apuracao.totalFaturamento).toBe(55000); // 25k + 20k + 10k
+
+    // Filial A: 25.000 * 1.5% = 375
+    // Filial B: 20.000 * 0.5% = 100
+    // Filial C: 10.000 * 1.5% = 150
+    // Total comissão = 375 + 100 + 150 = 625
+    expect(apuracao.totalComissao).toBe(625);
+
+    const filialA = apuracao.itens.find((i) => i.unidadeNome === 'Filial A')!;
+    expect(filialA.bateuMeta).toBe(true);
+    expect(filialA.percentualAplicado).toBe(1.5);
+    expect(filialA.valorComissao).toBe(375);
+
+    const filialB = apuracao.itens.find((i) => i.unidadeNome === 'Filial B')!;
+    expect(filialB.bateuMeta).toBe(false);
+    expect(filialB.percentualAplicado).toBe(0.5);
+    expect(filialB.valorComissao).toBe(100);
+  });
+
+  it('calcularComissaoUnidade soma a comissão de Supervisor de Vendas no total salarial quando ativo', () => {
+    const res = calcularComissaoUnidade('Supervisor Geral', undefined, undefined, 40000, 45000, true, {
+      unidadeNome: 'Supervisor Geral',
+      portoSeguroValor: 2000,
+      ajudaCustoValor: 500,
+      bonusMetaPercentual: 1, // 40.000 (meta) * 1% = 400
+      supervisorVendasAtivo: true,
+      supervisorValorTotal: 850, // comissão calculada sobre as filiais
+      desativarPortoSeguro: true,
+    });
+
+    expect(res.supervisorVendasAtivo).toBe(true);
+    expect(res.supervisorValorTotal).toBe(850);
+    // Bônus meta (400) + Ajuda (500) + Supervisor (850) = 1750
+    expect(res.salarioPrevisaoTotal).toBe(1750);
+  });
+
+  it('soma integralmente Salário Base (500) + Faixas Faturamento (500) + Bônus Padrão (310,11) + Faixas Bônus Meta (1171,70) = 2481,81', () => {
+    // Exemplo real do usuário:
+    // Meta = 15.505,25 | Faturamento = 15.749,00 | Toxicológico = 4.032,00 (56 un)
+    // Base líquida para faixas = 11.717,00
+    // 1. Salário Base = R$ 500,00
+    // 2. Comissão Hoje (Faixas de Faturamento > 11000) = R$ 500,00
+    // 3. Bônus Meta Padrão: 2% s/ meta (15.505,25) = R$ 310,11
+    // 4. Faixas Bônus Meta: 10% s/ base líquida (11.717,00) = R$ 1.171,70
+    // Total Salarial = 500 + 500 + 310,11 + 1171,70 = R$ 2.481,81
+    const res = calcularComissaoUnidade('Unidade Teste', undefined, undefined, 15505.25, 15749.00, true, {
+      unidadeNome: 'Unidade Teste',
+      salarioBase: 500,
+      portoSeguro: 500, // mesmo que esteja cadastrado como 500
+      comissaoHojeFaixas: [
+        { faturamentoMin: 11000, percentual: 500, operador: 'maior_igual' },
+      ],
+      bonusMetaPercentual: 2,
+      bonusMetaFaixas: [
+        { faturamentoMin: 11000, percentual: 10, operador: 'maior_igual' },
+      ],
+      descontoToxicologicoAtivo: true,
+      toxicologicoQuantidade: 56,
+      toxicologicoPrecoUnitario: 72,
+      toxicologicoValorTotal: 4032,
+    });
+
+    expect(res.salarioBaseValor).toBe(500);
+    expect(res.comissaoHojeValor).toBe(500);
+    expect(res.bonusMetaPadraoValor).toBe(310.11);
+    expect(res.bonusMetaFaixasValor).toBe(1171.70);
+    expect(res.salarioPrevisaoTotal).toBe(2481.81);
   });
 });

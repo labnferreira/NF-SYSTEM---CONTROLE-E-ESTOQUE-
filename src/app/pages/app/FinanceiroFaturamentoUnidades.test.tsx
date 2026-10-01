@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import FinanceiroFaturamentoUnidades from './FinanceiroFaturamentoUnidades';
 import * as financeiroApi from '../../utils/financeiroApi';
@@ -11,7 +11,9 @@ import * as prefeiturasApi from '../../utils/prefeiturasFaturamentoApi';
 
 describe('FinanceiroFaturamentoUnidades', () => {
   beforeEach(() => {
+    cleanup();
     vi.restoreAllMocks();
+    localStorage.clear();
   });
   it('renderiza o cabeçalho, KPIs e o quadro esquemático de metas das unidades', async () => {
     const agora = new Date();
@@ -1396,14 +1398,17 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     await waitFor(() => {
       expect(spySalvarColab).toHaveBeenCalled();
+      expect(screen.queryByRole('heading', { name: /Configuração de Colaboradores em Comissões/i })).toBeNull();
     });
   });
 
   it('ao salvar as Regras de Remuneração e Comissões, os novos valores atualizam imediatamente a tabela de Apuração de Comissões & Bonificações', async () => {
+    localStorage.clear();
     const agora = new Date();
     const ano = agora.getFullYear();
     const mes = agora.getMonth() + 1;
 
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'salvarRegrasComissaoMes').mockImplementation(async (a, m, regras) => regras);
 
@@ -1445,8 +1450,9 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // Aguarda carregar a tabela de Apuração de Comissões & Bonificações
     expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
 
-    // Localiza a linha da Matriz
-    const linhaMatriz = (await screen.findByText(/^Matriz$/i)).closest('tr')!;
+    // Localiza a linha da Matriz na tabela de comissões
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
     const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
     fireEvent.click(btnEditar);
 
@@ -1474,7 +1480,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.queryByText(/^Regras de Remuneração e Comissões$/i)).toBeNull();
     });
 
-    const linhaAtualizada = (await screen.findByText(/^Matriz$/i)).closest('tr')!;
+    const todasLinhasMatrizFim = await screen.findAllByText(/^Matriz$/i);
+    const linhaAtualizada = todasLinhasMatrizFim[todasLinhasMatrizFim.length - 1].closest('tr')!;
     expect(within(linhaAtualizada).getByText(/350,00/)).toBeInTheDocument();
   });
 
@@ -1523,8 +1530,9 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // Aguarda carregar a tabela de Apuração de Comissões & Bonificações
     expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
 
-    // Localiza a linha da Matriz e abre o modal
-    const linhaMatriz = (await screen.findByText(/^Matriz$/i)).closest('tr')!;
+    // Localiza a linha da Matriz na tabela de comissões e abre o modal
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
     const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
     fireEvent.click(btnEditar);
 
@@ -1557,16 +1565,21 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
 
     // A linha da Matriz deve refletir o Porto Seguro / Salário Base de R$ 2.800,00 (na coluna Porto Seg. e no Salário Total)
-    const linhaAtualizada = (await screen.findByText(/^Matriz$/i)).closest('tr')!;
-    const elementos2800 = within(linhaAtualizada).getAllByText(/2\.800,00/);
-    expect(elementos2800.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => {
+      const todasLinhasMatrizFim = screen.getAllByText(/^Matriz$/i);
+      const linhaAtualizada = todasLinhasMatrizFim[todasLinhasMatrizFim.length - 1].closest('tr')!;
+      const elementos2800 = within(linhaAtualizada).getAllByText(/2\.800,00/);
+      expect(elementos2800.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   it('permite configurar e ativar Desconto Toxicológico deduzindo do faturamento para formar a base ("Hoje") da comissão', async () => {
+    localStorage.clear();
     const agora = new Date();
     const ano = agora.getFullYear();
     const mes = agora.getMonth() + 1;
 
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'salvarRegrasComissaoMes').mockImplementation(async (a, m, regras) => regras);
 
@@ -1608,7 +1621,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
 
     // Abre o modal de Regras de Remuneração e Comissões da Matriz
-    const linhaMatriz = (await screen.findByText(/^Matriz$/i)).closest('tr')!;
+    const todasLinhasMatrizInicio = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatrizInicio[todasLinhasMatrizInicio.length - 1].closest('tr')!;
     const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
     fireEvent.click(btnEditar);
 
@@ -1655,9 +1669,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
 
     // Confirma que a tabela de comissões exibe o badge do desconto toxicológico na linha da Matriz
-    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
-    const linhaComissaoMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
-    expect(within(linhaComissaoMatriz).getByText(/1\.300,00/i)).toBeInTheDocument();
+    await waitFor(async () => {
+      const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+      const linhaComissaoMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
+      expect(within(linhaComissaoMatriz).getByText(/1\.300,00/i)).toBeInTheDocument();
+    });
   }, 15000);
 
   it('permite adicionar e remover comissões especiais corporativas com base em planos de saúde, prefeituras, ONGs e hospitais parceiros', async () => {
@@ -1859,6 +1875,336 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
 
     expect(spySalvar).toHaveBeenCalled();
+  }, 30000);
+
+  it('na aba 6. Supervisor de Vendas, calcula comissões sobre filiais excluindo a matriz, com porcentagens mutáveis para meta batida ou não', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz', ativo: true } as any,
+      { id: 'u2', nome: 'Cacimba de Areia', slug: 'cacimba-de-areia', ativo: true } as any,
+      { id: 'u3', nome: 'Serra Negra', slug: 'serra-negra', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
+    const spySalvarRegras = vi.spyOn(comissoesService, 'salvarRegrasComissaoMes').mockImplementation(async (a, m, regras) => regras);
+
+    // Faturamento com Matriz e 2 Filiais
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mes}_mtz`,
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 50000,
+          valorDinheiro: 25000,
+          valorPix: 25000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          metaPlanilha: 40000,
+          importadoEm: new Date().toISOString(),
+        },
+        {
+          id: `fat_${ano}_${mes}_filial1`,
+          ano,
+          mes,
+          unidadeNome: 'Cacimba de Areia',
+          valorTotal: 20000, // bateu meta (20k >= 15k)
+          valorDinheiro: 10000,
+          valorPix: 10000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          metaPlanilha: 15000,
+          importadoEm: new Date().toISOString(),
+        },
+        {
+          id: `fat_${ano}_${mes}_filial2`,
+          ano,
+          mes,
+          unidadeNome: 'Serra Negra',
+          valorTotal: 10000, // não bateu meta (10k < 20k)
+          valorDinheiro: 5000,
+          valorPix: 5000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          metaPlanilha: 20000,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Clica na aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    // Aguarda carregar a apuração de comissões
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    // Localiza a linha da Matriz para editar as regras
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
+    const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
+    fireEvent.click(btnEditar);
+
+    // Confirma abertura do modal
+    const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
+    expect(modalRegras).toBeInTheDocument();
+
+    // Clica na aba "6. Supervisor de Vendas"
+    const tabSupervisor = await within(modalRegras).findByRole('button', { name: /6\. Supervisor de Vendas/i });
+    fireEvent.click(tabSupervisor);
+
+    // Verifica cabeçalho da aba
+    expect(await within(modalRegras).findByText(/Comissão de Supervisor de Vendas/i)).toBeInTheDocument();
+    expect(within(modalRegras).getByText(/Todas as Filiais \(Menos Matriz\)/i)).toBeInTheDocument();
+
+    // Ativa o switch de Supervisor de Vendas pelo label acessível
+    const switchAtivar = within(modalRegras).getByLabelText(/Ativar Regra de Supervisor de Vendas/i);
+    fireEvent.click(switchAtivar);
+
+    // Deve exibir o demonstrativo das filiais (Cacimba de Areia e Serra Negra)
+    expect(await within(modalRegras).findByText(/Demonstrativo por Unidade Filial/i)).toBeInTheDocument();
+    expect(within(modalRegras).getByText('Cacimba de Areia')).toBeInTheDocument();
+    expect(within(modalRegras).getByText('Serra Negra')).toBeInTheDocument();
+
+    // Altera a % de quem bate a meta para 2.0%
+    const inputBateu = within(modalRegras).getByPlaceholderText('1.0');
+    fireEvent.change(inputBateu, { target: { value: '2.0' } });
+
+    // Altera a % de quem não bate a meta para 1.0%
+    const inputNaoBateu = within(modalRegras).getByPlaceholderText('0.5');
+    fireEvent.change(inputNaoBateu, { target: { value: '1.0' } });
+
+    // Cacimba de Areia: 20.000 * 2% = 400
+    // Serra Negra: 10.000 * 1% = 100
+    // Total supervisor = 500
+    expect(await within(modalRegras).findAllByText(/500,00/)).toBeDefined();
+
+    // Clica em Salvar Regras da Unidade diretamente na aba 6
+    const btnSalvar = within(modalRegras).getByRole('button', { name: /Salvar Regras da Unidade/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/^Regras de Remuneração e Comissões$/i)).toBeNull();
+    });
+
+    expect(spySalvarRegras).toHaveBeenCalledWith(
+      ano,
+      mes,
+      expect.objectContaining({
+        matriz: expect.objectContaining({
+          supervisorVendasAtivo: true,
+          supervisorPercentualBateuMeta: 2,
+          supervisorPercentualNaoBateuMeta: 1,
+        }),
+      })
+    );
+  }, 30000);
+
+  it('na aba 4. Bônus Meta & Faixas, suporta operador "se tiver abaixo de R$" e exibe cálculo do bônus padrão sobre a meta estabelecida', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
+    const spySalvarRegras = vi.spyOn(comissoesService, 'salvarRegrasComissaoMes').mockImplementation(async (a, m, regras) => regras);
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mes}_mtz_bonus`,
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 50000,
+          valorDinheiro: 25000,
+          valorPix: 25000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          metaPlanilha: 40000, // meta 40k, faturamento 50k (bateu meta)
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Clica na aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
+    const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
+    fireEvent.click(btnEditar);
+
+    const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
+    expect(modalRegras).toBeInTheDocument();
+
+    // Clica na aba 4. Bônus
+    const tabBonus = await within(modalRegras).findByRole('button', { name: /4\. Bônus/i });
+    fireEvent.click(tabBonus);
+
+    // Verifica que informa sobre o cálculo sobre a meta estabelecida
+    expect(await within(modalRegras).findByText(/Bônus de Meta Batida \(Meta Estabelecida & Faixas\)/i)).toBeInTheDocument();
+    expect(within(modalRegras).getByText(/Bônus de Meta Padrão \(% sobre a meta estabelecida ao bater a meta\)/i)).toBeInTheDocument();
+
+    // Clica em "Adicionar Faixa Condicional"
+    const btnAddFaixa = within(modalRegras).getByRole('button', { name: /Adicionar Faixa Condicional/i });
+    fireEvent.click(btnAddFaixa);
+
+    // Verifica presença do select de operador com a opção "Se tiver abaixo de R$"
+    const selectOperador = within(modalRegras).getByDisplayValue(/Se passar de R\$/i);
+    expect(selectOperador).toBeInTheDocument();
+    expect(within(modalRegras).getByRole('option', { name: /Se tiver abaixo de R\$/i })).toBeInTheDocument();
+
+    // Altera o operador para 'menor' (Se tiver abaixo de R$)
+    fireEvent.change(selectOperador, { target: { value: 'menor' } });
+
+    // Avança para a Aba 5 e salva
+    const btnAvancar = within(modalRegras).getByRole('button', { name: /Avançar para 5\. Especiais/i });
+    fireEvent.click(btnAvancar);
+
+    const btnSalvar = within(modalRegras).getByRole('button', { name: /Salvar Regras da Unidade/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/^Regras de Remuneração e Comissões$/i)).toBeNull();
+    });
+
+    expect(spySalvarRegras).toHaveBeenCalledWith(
+      ano,
+      mes,
+      expect.objectContaining({
+        matriz: expect.objectContaining({
+          bonusMetaFaixas: expect.arrayContaining([
+            expect.objectContaining({
+              operador: 'menor',
+            }),
+          ]),
+        }),
+      })
+    );
+  }, 30000);
+
+  it('em Configuração de Colaboradores em Comissões, permite vincular cada colaborador à divisão de meta correta quando a unidade tiver múltiplas divisões', async () => {
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    const spySalvarColab = vi
+      .spyOn(comissoesService, 'salvarConfiguracaoColaboradoresComissao')
+      .mockImplementation(async (cfg) => cfg);
+
+    // Catingueira configurada com 2 divisões de meta
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({
+      catingueira: {
+        unidadeNome: 'Catingueira',
+        temFaturamento: true,
+        temMeta: true,
+        visivelNoFaturamento: true,
+        qtdDivisoes: 2,
+        divisoes: [
+          { id: 'div_1', nome: 'Recepção', temMeta: true, temFaturamento: true },
+          { id: 'div_2', nome: 'Coleta', temMeta: true, temFaturamento: true },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Clica na aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    // Clica no botão Separar por Colaboradores
+    const btnSeparar = await screen.findByRole('button', { name: /Separar por Colaboradores/i });
+    fireEvent.click(btnSeparar);
+
+    // O modal deve estar aberto com o título "Configuração de Colaboradores em Comissões"
+    expect(await screen.findByRole('heading', { name: /Configuração de Colaboradores em Comissões/i })).toBeInTheDocument();
+
+    // Localiza o card de Catingueira no modal
+    const cardUnidade = (await screen.findByText(/^Catingueira$/i)).closest('div[class*="rounded-2xl border"]')!;
+    expect(within(cardUnidade).getByText(/2 Metas Divididas/i)).toBeInTheDocument();
+
+    // Clica no botão "Fazer Divisão"
+    const btnFazerDivisao = within(cardUnidade).getByRole('button', { name: /Fazer Divisão/i });
+    fireEvent.click(btnFazerDivisao);
+
+    // Confirma que os selects de meta foram renderizados para os colaboradores
+    await waitFor(() => {
+      const selectsMeta = within(cardUnidade).getAllByRole('combobox');
+      expect(selectsMeta.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Salva a configuração de colaboradores
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Colaboradores/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Configuração de Colaboradores em Comissões/i })).toBeNull();
+    });
+
+    expect(spySalvarColab).toHaveBeenCalled();
+
+    // Na tabela de comissões, verifica que as duas divisões de Catingueira aparecem desmembradas
+    await waitFor(() => {
+      const linhasUnidade = screen.getAllByText(/^Catingueira$/i);
+      expect(linhasUnidade.length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/Recepção/i)).toBeInTheDocument();
+      expect(screen.getByText(/Coleta/i)).toBeInTheDocument();
+    });
   }, 30000);
 });
 
