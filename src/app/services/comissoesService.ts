@@ -75,8 +75,9 @@ export interface RegraComissaoUnidade {
   ajudaCusto?: number;
   ajudaCustoValor?: number;
 
-  // Bônus de Meta (aplicado ao bater a meta de faturamento ou por faixas condicionais)
-  bonusMetaPercentual?: number; // ex: 1.0 (1%), 2.0 (2%)
+  // Bônus de Meta (aplicado ao bater a meta ou não bater a meta, com faixas condicionais)
+  bonusMetaPercentual?: number; // ex: 1.0 (1%), 2.0 (2%) ao BATER a meta
+  bonusMetaPercentualNaoBateuMeta?: number; // ex: 0.5 (0.5%), 0 (0%) ao NÃO BATER a meta
   bonusMetaFaixas?: FaixaEscalonadaComissao[]; // Faixas: ex: >= 10000 ganha 5%, >= 8000 ganha 4%
   bonusMetaFormula?: string;
   bonusMetaRegraTipo?: 'fixo' | 'escalonado' | 'formula';
@@ -146,6 +147,7 @@ export interface ResultadoCalculoComissao {
   bonusMetaPadraoValor: number;
   bonusMetaPadraoPercentual: number;
   bonusMetaPadraoBase: number;
+  bonusMetaPadraoCondicao?: 'bateu' | 'nao_bateu';
 
   // 2. Faixas Condicionais de Bônus de Meta (calculado sobre Faturamento com Desconto Toxicológico quando ativo)
   bonusMetaFaixasValor: number;
@@ -367,6 +369,7 @@ export const REGRA_COMISSAO_PADRAO: RegraComissaoUnidade = {
   ajudaCusto: 0,
   ajudaCustoValor: 0,
   bonusMetaPercentual: 1.0,
+  bonusMetaPercentualNaoBateuMeta: 0,
   bonusFaturamentoValor: 0,
   comissaoHojePercentual: 0,
   comissaoPascPercentual: 5.0,
@@ -539,26 +542,31 @@ export function avaliarBonusMeta(
   baseBonusMetaFaixas?: number;
   valorPadrao?: number;
   valorFaixas?: number;
+  condicaoAplicada?: 'bateu' | 'nao_bateu';
 } {
-  const pctPadrao = Number(
+  const pctBateu = Number(
     regra?.bonusMetaPercentual !== undefined ? regra.bonusMetaPercentual : REGRA_COMISSAO_PADRAO.bonusMetaPercentual
   );
+  const pctNaoBateu = Number(regra?.bonusMetaPercentualNaoBateuMeta ?? 0);
+  const pctPadrao = bateuMeta ? pctBateu : pctNaoBateu;
+  const baseBonusMetaPadrao = (meta && meta > 0) ? meta : faturamento;
 
-  if (!regra || !bateuMeta || faturamento <= 0) {
+  if (!regra || faturamento <= 0) {
     return {
-      percentual: pctPadrao,
+      percentual: pctBateu,
       valor: 0,
       formulaDesc: '0%',
       padraoValor: 0,
-      padraoPercentual: pctPadrao,
-      padraoBase: (meta && meta > 0) ? meta : faturamento,
+      padraoPercentual: pctBateu,
+      padraoBase: baseBonusMetaPadrao,
       faixasValor: 0,
       faixasPercentual: 0,
       faixasBase: faturamento,
-      baseBonusMeta: (meta && meta > 0) ? meta : faturamento,
+      baseBonusMeta: baseBonusMetaPadrao,
       baseBonusMetaFaixas: faturamento,
       valorPadrao: 0,
       valorFaixas: 0,
+      condicaoAplicada: bateuMeta ? 'bateu' : 'nao_bateu',
     };
   }
 
@@ -576,10 +584,10 @@ export function avaliarBonusMeta(
   }
 
   // 1. O Bônus de Meta Padrão é feito SEM os descontos do toxicológico (calculado sobre a meta estabelecida)
-  const baseBonusMetaPadrao = (meta && meta > 0) ? meta : faturamento;
+  // Aplica pctBateu se bateuMeta ou pctNaoBateu se !bateuMeta
   const valorPadrao = pctPadrao > 0 ? Math.round(((baseBonusMetaPadrao * pctPadrao) / 100) * 100) / 100 : 0;
 
-  // 2. Apenas as Faixas Condicionais de Bônus de Meta são feitas com o desconto do toxicológico
+  // 2. As Faixas Condicionais de Bônus de Meta são calculadas sobre o faturamento alcançado mesmo se não bater a meta mensal (sofrem desconto toxicológico)
   const baseFaturamentoLiquidoToxicologico = Math.max(0, Math.round((faturamento - toxicologicoValorTotal) * 100) / 100);
   const baseFaixas = (descontoToxicologicoAtivo && toxicologicoValorTotal > 0)
     ? baseFaturamentoLiquidoToxicologico
@@ -635,16 +643,23 @@ export function avaliarBonusMeta(
     : '';
 
   if (temFaixas) {
-    if (pctFaixaApurado > 0 && pctPadrao > 0) {
-      formulaDesc = `${pctPadrao.toString().replace('.', ',')}% s/ Meta + ${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim();
-    } else if (pctFaixaApurado > 0) {
-      formulaDesc = `${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim();
+    const descFaixa = pctFaixaApurado > 0 ? `${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim() : '';
+    const descPadrao = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta${!bateuMeta ? ' (Não Bateu)' : ''}` : '';
+
+    if (descPadrao && descFaixa) {
+      formulaDesc = `${descPadrao} + ${descFaixa}`;
+    } else if (descFaixa) {
+      formulaDesc = descFaixa;
+    } else if (descPadrao) {
+      formulaDesc = descPadrao;
     } else {
-      formulaDesc = `${pctPadrao.toString().replace('.', ',')}% s/ Meta`;
+      formulaDesc = '0%';
     }
     if (regra.bonusMetaFormula?.trim()) {
       formulaDesc = regra.bonusMetaFormula.trim();
     }
+  } else if (!bateuMeta) {
+    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta (Não Bateu)` : '0%';
   } else {
     formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta` : '—';
   }
@@ -663,6 +678,7 @@ export function avaliarBonusMeta(
     baseBonusMetaFaixas: baseFaixas,
     valorPadrao,
     valorFaixas,
+    condicaoAplicada: bateuMeta ? 'bateu' : 'nao_bateu',
   };
 }
 
@@ -977,6 +993,7 @@ export function calcularComissaoUnidade(
     ajudaCusto,
     ajudaCustoValor: ajudaCusto,
     bonusMetaPercentual,
+    bonusMetaPercentualNaoBateuMeta: regra?.bonusMetaPercentualNaoBateuMeta,
     bonusMetaFaixas: regra?.bonusMetaFaixas,
     bonusMetaFormula: bonusMetaInfo.formulaDesc,
     bonusMetaRegraTipo: regra?.bonusMetaRegraTipo,
@@ -1018,6 +1035,7 @@ export function calcularComissaoUnidade(
     bonusMetaPadraoValor: bonusMetaInfo.padraoValor,
     bonusMetaPadraoPercentual: bonusMetaInfo.padraoPercentual,
     bonusMetaPadraoBase: bonusMetaInfo.padraoBase,
+    bonusMetaPadraoCondicao: bonusMetaInfo.condicaoAplicada,
     bonusMetaFaixasValor: bonusMetaInfo.faixasValor,
     bonusMetaFaixasPercentual: bonusMetaInfo.faixasPercentual,
     bonusMetaFaixasBase: bonusMetaInfo.faixasBase,

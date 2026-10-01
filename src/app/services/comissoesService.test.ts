@@ -549,4 +549,75 @@ describe('comissoesService', () => {
     expect(res.bonusMetaFaixasValor).toBe(1171.70);
     expect(res.salarioPrevisaoTotal).toBe(2481.81);
   });
+
+  it('Bônus de Meta Padrão com faixa condicional: se bater meta ganha X% e se não bater ganha Y%', () => {
+    // Meta: 20.000 | Se bater: 2% (400) | Se não bater: 0.5% (100)
+    const regraCondicional = {
+      bonusMetaPercentual: 2, // 2% ao bater
+      bonusMetaPercentualNaoBateuMeta: 0.5, // 0.5% se não bater
+    };
+
+    // Caso 1: Bateu a meta (fat 22.000 >= meta 20.000)
+    const resBateu = avaliarBonusMeta(22000, true, regraCondicional, 20000);
+    expect(resBateu.padraoPercentual).toBe(2);
+    expect(resBateu.padraoValor).toBe(400); // 20.000 * 2% = 400
+    expect(resBateu.condicaoAplicada).toBe('bateu');
+
+    // Caso 2: Não bateu a meta (fat 18.000 < meta 20.000) sem faixas de faturamento
+    const resNaoBateu = avaliarBonusMeta(18000, false, regraCondicional, 20000);
+    expect(resNaoBateu.padraoPercentual).toBe(0.5);
+    expect(resNaoBateu.padraoValor).toBe(100); // 20.000 * 0.5% = 100
+    expect(resNaoBateu.condicaoAplicada).toBe('nao_bateu');
+    expect(resNaoBateu.faixasValor).toBe(0);
+
+    // Caso 3: Não bateu a meta e não tem percentual configurado para não bateu (default 0)
+    const resSemNaoBateu = avaliarBonusMeta(18000, false, { bonusMetaPercentual: 2 }, 20000);
+    expect(resSemNaoBateu.padraoPercentual).toBe(0);
+    expect(resSemNaoBateu.padraoValor).toBe(0);
+  });
+
+  it('as Faixas Condicionais de Bônus de Meta são calculadas mesmo se a unidade NÃO bater a meta mensal', () => {
+    // Meta: 25.000 | Faturamento: 22.000 (não bateu a meta)
+    // Regra:
+    // 1. Bônus Padrão: 2% se bater, 0.5% se não bater (25.000 * 0.5% = 125)
+    // 2. Faixas Condicionais: >= 20.000 ganha 4% s/ faturamento (22.000 * 4% = 880)
+    // Total esperado: 125 + 880 = 1005
+    const regraComFaixas = {
+      unidadeNome: 'Filial Litoral',
+      bonusMetaPercentual: 2,
+      bonusMetaPercentualNaoBateuMeta: 0.5,
+      bonusMetaFaixas: [
+        { faturamentoMin: 20000, percentual: 4, operador: 'maior_igual' as const },
+      ],
+    };
+
+    const res = avaliarBonusMeta(22000, false, regraComFaixas, 25000);
+    expect(res.padraoPercentual).toBe(0.5);
+    expect(res.padraoValor).toBe(125);
+    expect(res.faixasPercentual).toBe(4);
+    expect(res.faixasValor).toBe(880);
+    expect(res.valor).toBe(1005);
+    expect(res.percentual).toBe(4.5);
+  });
+
+  it('calcularComissaoUnidade calcula corretamente quando unidade NÃO bate a meta mas possui percentual de não bateu meta', () => {
+    // Meta: 30.000 | Faturamento: 25.000 (não bateu)
+    // Se bater: 2% (600) | Se não bater: 1% (300)
+    // Ajuda de Custo: 200 | Salário Base: 1000
+    const res = calcularComissaoUnidade('Filial Interior', undefined, undefined, 30000, 25000, false, {
+      unidadeNome: 'Filial Interior',
+      salarioBase: 1000,
+      desativarPortoSeguro: true,
+      ajudaCustoValor: 200,
+      bonusMetaPercentual: 2,
+      bonusMetaPercentualNaoBateuMeta: 1, // 1% s/ 30.000 = 300
+    });
+
+    expect(res.bateuMeta).toBe(false);
+    expect(res.bonusMetaPadraoValor).toBe(300);
+    expect(res.bonusMetaPadraoPercentual).toBe(1);
+    expect(res.bonusMetaPadraoCondicao).toBe('nao_bateu');
+    // Salário Total: Salário Base (1000) + Bônus Meta (300) + Ajuda (200) = 1500
+    expect(res.salarioPrevisaoTotal).toBe(1500);
+  });
 });

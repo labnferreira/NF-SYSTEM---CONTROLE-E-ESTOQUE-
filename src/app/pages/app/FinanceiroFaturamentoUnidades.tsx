@@ -361,6 +361,7 @@ export default function FinanceiroFaturamentoUnidades() {
     portoSeguro: string;
     ajudaCusto: string;
     bonusMetaPercentual: string;
+    bonusMetaPercentualNaoBateuMeta: string;
     bonusMetaFaixas: FaixaEscalonadaComissao[];
     bonusMetaFormula: string;
     bonusFaturamentoValor: string;
@@ -2631,6 +2632,7 @@ export default function FinanceiroFaturamentoUnidades() {
       portoSeguro: String(valorGarantia),
       ajudaCusto: String(item.regra.ajudaCustoValor ?? item.regra.ajudaCusto ?? 0),
       bonusMetaPercentual: String(item.regra.bonusMetaPercentual ?? 1),
+      bonusMetaPercentualNaoBateuMeta: String(item.regra.bonusMetaPercentualNaoBateuMeta ?? 0),
       bonusMetaFaixas: Array.isArray(item.regra.bonusMetaFaixas) ? [...item.regra.bonusMetaFaixas] : [],
       bonusMetaFormula: item.regra.bonusMetaFormula || item.calc.bonusMetaFormula || '',
       bonusFaturamentoValor: String(item.regra.bonusFaturamentoValor ?? 0),
@@ -2783,6 +2785,7 @@ export default function FinanceiroFaturamentoUnidades() {
           0;
       const valorAjudaCusto = converterStringParaNumero(modalComissaoAberta.ajudaCusto);
       const valorBonusMeta = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentual);
+      const valorBonusMetaNaoBateu = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta);
       const valorBonusFat = converterStringParaNumero(modalComissaoAberta.bonusFaturamentoValor);
       const thresholdBonusFat = converterStringParaNumero(modalComissaoAberta.bonusFaturamentoThreshold);
       const pctHoje = converterStringParaNumero(modalComissaoAberta.comissaoHojePercentual);
@@ -2821,6 +2824,7 @@ export default function FinanceiroFaturamentoUnidades() {
         ajudaCusto: valorAjudaCusto,
         ajudaCustoValor: valorAjudaCusto,
         bonusMetaPercentual: valorBonusMeta,
+        bonusMetaPercentualNaoBateuMeta: valorBonusMetaNaoBateu,
         bonusMetaFaixas: modalComissaoAberta.bonusMetaFaixas.length > 0 ? modalComissaoAberta.bonusMetaFaixas : undefined,
         bonusMetaFormula: modalComissaoAberta.bonusMetaFormula.trim() || undefined,
         bonusFaturamentoValor: valorBonusFat,
@@ -5096,14 +5100,29 @@ export default function FinanceiroFaturamentoUnidades() {
                             <td className="py-2.5 px-2 text-right whitespace-nowrap">
                               {(calc.bonusMetaPadraoValor ?? 0) > 0 ? (
                                 <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-bold text-emerald-700 text-xs">
+                                  <span className={`font-bold text-xs ${
+                                    calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
+                                      ? 'text-amber-800'
+                                      : 'text-emerald-700'
+                                  }`}>
                                     {formatMoney(calc.bonusMetaPadraoValor)}
                                   </span>
                                   <span
-                                    className="text-[9px] text-emerald-600 font-bold"
-                                    title={`Calculado sobre a Meta Estabelecida de ${formatMoney(calc.bonusMetaPadraoBase ?? item.meta)}`}
+                                    className={`text-[9px] font-bold ${
+                                      calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
+                                        ? 'text-amber-700'
+                                        : 'text-emerald-600'
+                                    }`}
+                                    title={`Calculado sobre a Meta Estabelecida de ${formatMoney(calc.bonusMetaPadraoBase ?? item.meta)} (${
+                                      calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta ? 'Faixa: Meta Não Batida' : 'Faixa: Meta Batida'
+                                    })`}
                                   >
                                     {calc.bonusMetaPadraoPercentual ?? calc.regraAplicada?.bonusMetaPercentual ?? 1}% s/ Meta
+                                    {(calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta) && (
+                                      <span className="text-[8px] font-extrabold uppercase text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 ml-0.5">
+                                        não bateu
+                                      </span>
+                                    )}
                                   </span>
                                 </div>
                               ) : (
@@ -8603,15 +8622,15 @@ export default function FinanceiroFaturamentoUnidades() {
                       </span>
                     </div>
                     <p className="text-[11px] text-emerald-800">
-                      Ao bater a meta, a unidade pode receber <strong>duas comissões divididas</strong>:
+                      A unidade conta com <strong>duas modalidades de comissão independentes</strong>:
                       <br />
-                      <strong>1. Bônus de Meta Padrão:</strong> Percentual fixo calculado diretamente sobre o valor da <strong>meta estabelecida</strong> (sem dedução de toxicológicos).
+                      <strong>1. Bônus de Meta Padrão:</strong> Percentual com faixa condicional calculado sobre a <strong>meta estabelecida</strong> (se bater a meta ganha X% e se não bater ganha X%, sem dedução de toxicológicos).
                       <br />
-                      <strong>2. Faixas Condicionais de Bônus de Meta:</strong> Percentual variável apurado sobre o faturamento alcançado (com desconto toxicológico se ativo).
+                      <strong>2. Faixas Condicionais de Bônus de Meta:</strong> Percentual variável apurado sobre o faturamento alcançado (com desconto toxicológico se ativo), <strong>concedido mesmo se não bater a meta mensal</strong>.
                     </p>
                   </div>
 
-                  {/* DIVISÃO 1: BÔNUS DE META PADRÃO (% SOBRE A META ESTABELECIDA) */}
+                  {/* DIVISÃO 1: BÔNUS DE META PADRÃO (% SOBRE A META ESTABELECIDA COM FAIXA CONDICIONAL) */}
                   <div className="p-3.5 bg-emerald-50/40 rounded-2xl border border-emerald-200 space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -8621,46 +8640,113 @@ export default function FinanceiroFaturamentoUnidades() {
                             1. Bônus de Meta Padrão (% sobre a meta estabelecida ao bater a meta)
                           </span>
                           <span className="text-[11px] text-emerald-700">
-                            Fixo sobre a meta estabelecida da unidade ao bater a meta. <strong>Não sofre desconto toxicológico.</strong>
+                            Faixa condicional sobre a meta estabelecida: ganha um % se bater e outro % se não bater a meta. <strong>Não sofre desconto toxicológico.</strong>
                           </span>
                         </div>
                       </div>
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-md border border-emerald-300">
-                        Fixo s/ Meta
+                        Faixa Condicional s/ Meta
                       </span>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-white rounded-xl border border-emerald-100 shadow-2xs">
-                      <div>
-                        <span className="font-bold text-gray-800 text-xs block">
-                          Percentual do Bônus de Meta Padrão
-                        </span>
-                        <span className="text-[11px] text-gray-500">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {/* Faixa 1: Se BATER a Meta */}
+                      <div className={`p-3 rounded-xl border transition shadow-2xs ${
+                        modalComissaoAberta.metaBatida
+                          ? 'bg-emerald-50/60 border-emerald-300 ring-1 ring-emerald-300'
+                          : 'bg-white border-emerald-100'
+                      }`}>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-100/80 px-2 py-0.5 rounded-md border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                            Se BATER a meta (&gt;= 100%)
+                          </span>
+                          {modalComissaoAberta.metaBatida && (
+                            <span className="text-[9px] font-black uppercase text-emerald-700 bg-white px-1.5 py-0.5 rounded border border-emerald-300">
+                              Ativa no Mês
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-gray-600 mb-2">
                           {modalComissaoAberta.meta > 0 ? (
                             <>
-                              Para esta unidade: {modalComissaoAberta.bonusMetaPercentual || '0'}% sobre a Meta de {formatMoney(modalComissaoAberta.meta)} = <strong className="text-emerald-800">{formatMoney(modalComissaoAberta.meta * (parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0) / 100)}</strong> ao bater a meta.
+                              Ganha <strong>{modalComissaoAberta.bonusMetaPercentual || '0'}%</strong> s/ Meta de {formatMoney(modalComissaoAberta.meta)} ={' '}
+                              <strong className="text-emerald-800">
+                                {formatMoney(
+                                  (modalComissaoAberta.meta * (parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0)) / 100
+                                )}
+                              </strong>
                             </>
                           ) : (
-                            'Informe o percentual fixo pago sobre o valor da meta alcançada.'
+                            '% pago sobre a meta ao atingi-la.'
                           )}
-                        </span>
+                        </p>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={modalComissaoAberta.bonusMetaPercentual}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const formula = gerarFormulaExcelSe(modalComissaoAberta.bonusMetaFaixas, parseFloat(val) || 0);
+                              setModalComissaoAberta((prev) =>
+                                prev ? { ...prev, bonusMetaPercentual: val, bonusMetaFormula: formula } : null
+                              );
+                            }}
+                            className="w-full px-3 py-1.5 pr-8 rounded-xl border border-emerald-300 font-bold bg-white text-gray-900 text-right focus:outline-hidden focus:ring-1 focus:ring-emerald-500 text-xs"
+                            placeholder="1.0"
+                          />
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 font-bold text-emerald-600 text-xs">%</span>
+                        </div>
                       </div>
-                      <div className="relative w-28 shrink-0">
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={modalComissaoAberta.bonusMetaPercentual}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const formula = gerarFormulaExcelSe(modalComissaoAberta.bonusMetaFaixas, parseFloat(val) || 0);
-                            setModalComissaoAberta((prev) =>
-                              prev ? { ...prev, bonusMetaPercentual: val, bonusMetaFormula: formula } : null
-                            );
-                          }}
-                          className="w-full px-2.5 py-1.5 pr-7 rounded-xl border border-emerald-300 font-bold bg-white text-gray-900 text-right focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
-                          placeholder="1.0"
-                        />
-                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 font-bold text-emerald-600 text-xs">%</span>
+
+                      {/* Faixa 2: Se NÃO BATER a Meta */}
+                      <div className={`p-3 rounded-xl border transition shadow-2xs ${
+                        !modalComissaoAberta.metaBatida
+                          ? 'bg-amber-50/60 border-amber-300 ring-1 ring-amber-300'
+                          : 'bg-white border-amber-100'
+                      }`}>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 bg-amber-100/80 px-2 py-0.5 rounded-md border border-amber-200">
+                            <AlertCircle className="w-3 h-3 text-amber-700" />
+                            Se NÃO BATER a meta (&lt; 100%)
+                          </span>
+                          {!modalComissaoAberta.metaBatida && (
+                            <span className="text-[9px] font-black uppercase text-amber-700 bg-white px-1.5 py-0.5 rounded border border-amber-300">
+                              Ativa no Mês
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-gray-600 mb-2">
+                          {modalComissaoAberta.meta > 0 ? (
+                            <>
+                              Ganha <strong>{modalComissaoAberta.bonusMetaPercentualNaoBateuMeta || '0'}%</strong> s/ Meta de {formatMoney(modalComissaoAberta.meta)} ={' '}
+                              <strong className="text-amber-800">
+                                {formatMoney(
+                                  (modalComissaoAberta.meta * (parseFloat(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta) || 0)) / 100
+                                )}
+                              </strong>
+                            </>
+                          ) : (
+                            '% pago sobre a meta caso não seja atingida (ou 0% se nenhum).'
+                          )}
+                        </p>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={modalComissaoAberta.bonusMetaPercentualNaoBateuMeta}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setModalComissaoAberta((prev) =>
+                                prev ? { ...prev, bonusMetaPercentualNaoBateuMeta: val } : null
+                              );
+                            }}
+                            className="w-full px-3 py-1.5 pr-8 rounded-xl border border-amber-300 font-bold bg-white text-gray-900 text-right focus:outline-hidden focus:ring-1 focus:ring-amber-500 text-xs"
+                            placeholder="0.0"
+                          />
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 font-bold text-amber-600 text-xs">%</span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -8675,7 +8761,7 @@ export default function FinanceiroFaturamentoUnidades() {
                             2. Faixas Condicionais de Bônus de Meta (Escalonamento por Faturamento)
                           </span>
                           <span className="text-[11px] text-teal-700">
-                            Apurado sobre o faturamento alcançado ao bater a meta (deduzido de exames toxicológicos se ativo).
+                            Apurado sobre o faturamento alcançado, <strong>mesmo se não bater a meta mensal</strong> (deduzido de exames toxicológicos se ativo).
                           </span>
                         </div>
                       </div>
@@ -9656,6 +9742,7 @@ export default function FinanceiroFaturamentoUnidades() {
                 : converterStringParaNumero(modalComissaoAberta.salarioBase || modalComissaoAberta.portoSeguro);
               const ac = converterStringParaNumero(modalComissaoAberta.ajudaCusto);
               const bmp = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentual);
+              const bmpNaoBateu = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta);
               const ob = converterStringParaNumero(modalComissaoAberta.bonusFaturamentoValor);
               const th = converterStringParaNumero(modalComissaoAberta.bonusFaturamentoThreshold);
               const aj = converterStringParaNumero(modalComissaoAberta.valorAjusteManual);
@@ -9695,6 +9782,7 @@ export default function FinanceiroFaturamentoUnidades() {
                   desativarPortoSeguro: modalComissaoAberta.desativarPortoSeguro,
                   ajudaCustoValor: ac,
                   bonusMetaPercentual: bmp,
+                  bonusMetaPercentualNaoBateuMeta: bmpNaoBateu,
                   bonusMetaFaixas: modalComissaoAberta.bonusMetaFaixas,
                   bonusMetaFormula: modalComissaoAberta.bonusMetaFormula.trim() || undefined,
                   bonusFaturamentoValor: ob,
