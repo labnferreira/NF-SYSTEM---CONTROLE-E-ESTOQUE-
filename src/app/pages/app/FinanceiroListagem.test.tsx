@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FinanceiroListagem from './FinanceiroListagem';
@@ -138,5 +138,77 @@ describe('FinanceiroListagem', () => {
     // Deve carregar o dashboard sem exigir filtros
     expect(screen.getByText('Dashboard Analítico de Despesas')).toBeInTheDocument();
     expect(screen.queryByText('Aplique os filtros acima para exibir a listagem')).not.toBeInTheDocument();
+  });
+
+  it('unifica registros iguais (mesma data, mesma descrição exatamente igual e mesmo valor) em um só na tabela detalhada', async () => {
+    const { financeiroListarDespesas, financeiroExcluirDespesa } = await import('../../utils/financeiroApi');
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 101,
+        data_transacao: '2026-10-02',
+        descricao: 'Papel A4 Sulfite',
+        valor: 150.00,
+        unidade: 'Matriz',
+        tipo: 'Administrativo',
+      },
+      {
+        id: 102,
+        data_transacao: '2026-10-02',
+        descricao: 'Papel A4 Sulfite',
+        valor: 150.00,
+        unidade: 'Matriz',
+        tipo: 'Administrativo',
+      },
+      {
+        id: 103,
+        data_transacao: '2026-10-02',
+        descricao: 'Cartucho Toner',
+        valor: 200.00,
+        unidade: 'Matriz',
+        tipo: 'TI',
+      },
+    ]);
+
+    // Simula janela de confirmação de exclusão
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Aplica filtro por data de início para carregar os itens na tabela detalhada
+    const inputsDate = document.querySelectorAll('input[type="date"]');
+    fireEvent.change(inputsDate[0], { target: { value: '2026-10-01' } });
+
+    // A tabela detalhada deve exibir apenas 2 linhas de dados (os dois itens iguais viraram um só)
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+
+    // Deve exibir Papel A4 Sulfite apenas UMA vez como linha
+    const elementosDescricao = screen.getAllByText('Papel A4 Sulfite');
+    expect(elementosDescricao).toHaveLength(1);
+
+    // Deve exibir o badge indicando 2x unificados
+    expect(screen.getByText('2x unificados')).toBeInTheDocument();
+
+    // No resumo superior deve indicar registros exibidos e duplicata unificada
+    expect(screen.getByText(/registro\(s\) exibido\(s\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 duplicata\(s\) idêntica\(s\) unificada\(s\)/i)).toBeInTheDocument();
+
+    // O total deve somar cada item unificado uma única vez (150 + 200 = 350)
+    expect(screen.getByText(/R\$\s*350,00/i)).toBeInTheDocument();
+
+    // Ao clicar em Excluir no item unificado, deve excluir ambos os IDs (101 e 102)
+    const linhaPapel = screen.getByText('Papel A4 Sulfite').closest('tr');
+    expect(linhaPapel).not.toBeNull();
+    const btnExcluirPapel = within(linhaPapel!).getByRole('button', { name: /Excluir/i });
+    fireEvent.click(btnExcluirPapel);
+
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('2 lançamentos idênticos unificados serão excluídos')
+    );
+    expect(financeiroExcluirDespesa).toHaveBeenCalledWith(101);
+    expect(financeiroExcluirDespesa).toHaveBeenCalledWith(102);
   });
 });

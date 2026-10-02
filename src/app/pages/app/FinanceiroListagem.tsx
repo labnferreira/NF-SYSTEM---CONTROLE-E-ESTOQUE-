@@ -109,7 +109,7 @@ export default function FinanceiroListagem() {
   const [error, setError] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [modalExportarAberto, setModalExportarAberto] = useState(false);
-  const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string }) | null>(null);
+  const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string; idsAgrupados?: number[] }) | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
@@ -185,7 +185,7 @@ export default function FinanceiroListagem() {
     }
 
     const descricaoFiltro = normalizeText(filtros.descricao);
-    return [...items]
+    const filtrados = [...items]
       .filter((item) => {
         const dataTransacao = String(item.data_transacao || '').trim();
         if (filtros.dataInicio && dataTransacao && dataTransacao < filtros.dataInicio) return false;
@@ -198,13 +198,58 @@ export default function FinanceiroListagem() {
         if (descricaoFiltro && !normalizeText(item.descricao).includes(descricaoFiltro)) return false;
         return true;
       })
-      .sort((a, b) => String(b.data_transacao || '').localeCompare(String(a.data_transacao || '')));
+      .sort((a, b) => {
+        const compData = String(b.data_transacao || '').localeCompare(String(a.data_transacao || ''));
+        if (compData !== 0) return compData;
+        return String(a.descricao || '').localeCompare(String(b.descricao || ''), 'pt-BR');
+      });
+
+    // Unifica itens iguais (mesma descrição, exatamente igual, mesmo valor e mesma data viram um só)
+    const mapaUnificados = new Map<
+      string,
+      FinanceiroDespesa & { idsAgrupados: number[]; quantidadeIguais: number }
+    >();
+
+    for (const item of filtrados) {
+      const dataChave = String(item.data_transacao || '').trim();
+      const descChave = String(item.descricao || '').trim();
+      const valorNum = Number(item.valor || 0);
+      const valorChave = Number.isFinite(valorNum) ? valorNum.toFixed(2) : '0.00';
+      const chave = `${dataChave}___${descChave}___${valorChave}`;
+
+      const existente = mapaUnificados.get(chave);
+      if (!existente) {
+        mapaUnificados.set(chave, {
+          ...item,
+          idsAgrupados: [item.id],
+          quantidadeIguais: 1,
+        });
+      } else {
+        existente.idsAgrupados.push(item.id);
+        existente.quantidadeIguais += 1;
+        // Preserva campos complementares caso o primeiro estivesse com algum campo nulo/vazio
+        if (!existente.unidade && item.unidade) existente.unidade = item.unidade;
+        if (!existente.tipo && item.tipo) existente.tipo = item.tipo;
+        if (!existente.custo && item.custo) existente.custo = item.custo;
+        if (!existente.fonte_financeira && item.fonte_financeira) existente.fonte_financeira = item.fonte_financeira;
+        if (!existente.forma_pagamento && item.forma_pagamento) existente.forma_pagamento = item.forma_pagamento;
+        if (!existente.competencia && item.competencia) existente.competencia = item.competencia;
+      }
+    }
+
+    return Array.from(mapaUnificados.values());
   }, [filtros, items, temFiltroAtivo]);
 
   const total = useMemo(
     () => itemsFiltrados.reduce((sum, item) => sum + Number(item.valor || 0), 0),
     [itemsFiltrados],
   );
+
+  const totalRegistrosOriginais = useMemo(() => {
+    return itemsFiltrados.reduce((acc, item) => acc + (item.quantidadeIguais || 1), 0);
+  }, [itemsFiltrados]);
+
+  const totalDuplicadosUnificados = totalRegistrosOriginais - itemsFiltrados.length;
 
   const atualizarFiltro = (key: keyof FinanceiroFiltros, value: string) => {
     setFiltros((current) => ({ ...current, [key]: value }));
@@ -261,20 +306,26 @@ export default function FinanceiroListagem() {
     URL.revokeObjectURL(url);
   };
 
-  const onDelete = async (id: number) => {
-    const ok = confirm('Deseja excluir esta despesa?');
+  const onDelete = async (item: FinanceiroDespesa & { idsAgrupados?: number[] }) => {
+    const ids = item.idsAgrupados && item.idsAgrupados.length > 0 ? item.idsAgrupados : [item.id];
+    const ok = confirm(
+      ids.length > 1
+        ? `Deseja excluir esta despesa? (${ids.length} lançamentos idênticos unificados serão excluídos)`
+        : 'Deseja excluir esta despesa?'
+    );
     if (!ok) return;
     try {
-      await financeiroExcluirDespesa(id);
+      await Promise.all(ids.map((id) => financeiroExcluirDespesa(id)));
       await load();
     } catch (e) {
       setError(String(e));
     }
   };
 
-  const onEdit = (item: FinanceiroDespesa) => {
+  const onEdit = (item: FinanceiroDespesa & { idsAgrupados?: number[] }) => {
     setEdicao({
       id: item.id,
+      idsAgrupados: item.idsAgrupados,
       data_transacao: item.data_transacao || '',
       custo: item.custo || '',
       fonte_financeira: item.fonte_financeira || '',
@@ -321,7 +372,8 @@ export default function FinanceiroListagem() {
         data_pagamento: edicao.data_pagamento || null,
         forma_pagamento: edicao.forma_pagamento || null,
       };
-      await financeiroAtualizarDespesa(edicao.id, payload);
+      const ids = edicao.idsAgrupados && edicao.idsAgrupados.length > 0 ? edicao.idsAgrupados : [edicao.id];
+      await Promise.all(ids.map((id) => financeiroAtualizarDespesa(id, payload)));
       setEdicao(null);
       await load();
     } catch (e) {
@@ -510,11 +562,21 @@ export default function FinanceiroListagem() {
         </div>
 
         <div className="flex flex-col gap-3 border-t border-[#EAECF0] pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-sm font-medium text-[#475467]">
+          <div className="text-sm font-medium text-[#475467] flex items-center gap-2 flex-wrap">
             {temFiltroAtivo ? (
-              <span>
-                <strong>{itemsFiltrados.length}</strong> registro(s) encontrado(s) • Total <strong>{formatMoney(total)}</strong>
-              </span>
+              <>
+                <span>
+                  <strong>{itemsFiltrados.length}</strong> registro(s) exibido(s) • Total <strong>{formatMoney(total)}</strong>
+                </span>
+                {totalDuplicadosUnificados > 0 && (
+                  <span
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs"
+                    title={`${totalDuplicadosUnificados} lançamento(s) com mesma data, descrição e valor unificado(s) em um só`}
+                  >
+                    {totalDuplicadosUnificados} duplicata(s) idêntica(s) unificada(s)
+                  </span>
+                )}
+              </>
             ) : (
               <span className="text-gray-500">
                 Nenhum filtro aplicado. Selecione os filtros acima para consultar as despesas.
@@ -590,7 +652,17 @@ export default function FinanceiroListagem() {
                     <tr key={item.id} className="hover:bg-zinc-50 transition-colors">
                       <td className="px-4 py-3 text-sm text-zinc-600">{item.data_transacao || '—'}</td>
                       <td className="px-4 py-3 text-sm text-zinc-900 font-medium">
-                        <div>{item.descricao || '—'}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>{item.descricao || '—'}</span>
+                          {item.quantidadeIguais > 1 && (
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs"
+                              title={`${item.quantidadeIguais} lançamentos com mesma data, descrição e valor unificados`}
+                            >
+                              {item.quantidadeIguais}x unificados
+                            </span>
+                          )}
+                        </div>
                         {(item.descricao?.includes('[Comprovante:') || item.descricao?.includes('Ref. Contas a Pagar')) && (
                           <div className="mt-1">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
@@ -614,7 +686,7 @@ export default function FinanceiroListagem() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => onDelete(item.id)}
+                            onClick={() => onDelete(item)}
                             className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition cursor-pointer"
                           >
                             <Trash2 className="h-4 w-4 mr-2" />

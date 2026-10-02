@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import {
   processarPlanilhaFaturamentoDiario,
   converterLinhasParaItensFaturamentoDiario,
+  parseDataExcelOuString,
 } from './planilhaFaturamentoParser';
 
 describe('planilhaFaturamentoParser - Faturamento Diário', () => {
@@ -162,6 +163,61 @@ describe('planilhaFaturamentoParser - Faturamento Diário', () => {
     expect(itens[0].valorTotal).toBe(92.00);
     expect(itens[0].valorDinheiro).toBe(92.00);
     expect(itens[0].nomeArquivoOrigem).toBe('SJ Espinharas.xls');
+  });
+
+  it('interpreta corretamente 30/10 sem passar para o outro mês mesmo quando mesPadrao for Novembro', () => {
+    // 1. Formato "30/10" sem ano (mesPadrao = 11 Novembro)
+    const resDiaMes = parseDataExcelOuString('30/10', 2026, 11);
+    expect(resDiaMes).not.toBeNull();
+    expect(resDiaMes?.dia).toBe(30);
+    expect(resDiaMes?.mes).toBe(10); // Deve ser Outubro, NÃO Novembro!
+    expect(resDiaMes?.ano).toBe(2026);
+    expect(resDiaMes?.dataIso).toBe('2026-10-30');
+
+    // 2. Formato "30/10/26" com ano de 2 dígitos
+    const resBr2 = parseDataExcelOuString('30/10/26', 2026, 11);
+    expect(resBr2).not.toBeNull();
+    expect(resBr2?.dia).toBe(30);
+    expect(resBr2?.mes).toBe(10);
+    expect(resBr2?.ano).toBe(2026);
+    expect(resBr2?.dataIso).toBe('2026-10-30');
+
+    // 3. Formato "30/10/2026"
+    const resBr4 = parseDataExcelOuString('30/10/2026', 2026, 11);
+    expect(resBr4).not.toBeNull();
+    expect(resBr4?.dia).toBe(30);
+    expect(resBr4?.mes).toBe(10);
+    expect(resBr4?.dataIso).toBe('2026-10-30');
+
+    // 4. Formato "30-10-2026"
+    const resHifen = parseDataExcelOuString('30-10-2026', 2026, 11);
+    expect(resHifen).not.toBeNull();
+    expect(resHifen?.mes).toBe(10);
+    expect(resHifen?.dia).toBe(30);
+  });
+
+  it('converterLinhasParaItensFaturamentoDiario extrai ano e mês de linha.data e não herda mês incorreto', () => {
+    const linhas = [
+      {
+        data: '2026-10-30',
+        dia: 30,
+        unidadeOriginal: 'Matriz',
+        unidadeIdentificada: 'Matriz',
+        unidadeNome: 'Matriz',
+        unidadeReconhecida: true,
+        valorTotal: 5000,
+        valorDinheiro: 2000,
+        valorPix: 3000,
+      },
+    ];
+
+    // Passa mes=11 (Novembro) por engano
+    const itens = converterLinhasParaItensFaturamentoDiario(linhas, 2026, 11, 'caixas.xlsx');
+    expect(itens.length).toBe(1);
+    expect(itens[0].data).toBe('2026-10-30');
+    expect(itens[0].dia).toBe(30);
+    expect(itens[0].mes).toBe(10); // Deve ser estritamente 10 (Outubro)!
+    expect(itens[0].ano).toBe(2026);
   });
 });
 

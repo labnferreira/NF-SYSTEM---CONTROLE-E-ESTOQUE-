@@ -38,6 +38,50 @@ export interface FaturamentoMensalEnvelope {
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 
 /**
+ * Retorna os escopos conhecidos para sincronização e busca em nuvem multi-dispositivo
+ */
+export const obterEscoposMatrizFaturamento = (): string[] => {
+  const session = getSession();
+  const matrizSlug = String(session?.matrizSlug || '').trim();
+  const matrizCodigo = String(session?.matrizCodigo || '').trim();
+
+  return Array.from(
+    new Set(
+      [
+        matrizSlug,
+        matrizCodigo,
+        'laboratorio-teste',
+        'demo-matriz',
+        '8188',
+        'matriz-padrao',
+        'default',
+      ].filter(Boolean) as string[],
+    ),
+  );
+};
+
+export const obterEscoposAlvoPersistencia = (): string[] => {
+  return Array.from(
+    new Set([
+      ...obterEscoposMatrizFaturamento(),
+      'laboratorio-teste',
+      'demo-matriz',
+      'matriz-padrao',
+    ]),
+  );
+};
+
+export const isTestEnvSemMockFetch = (): boolean => {
+  if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+    const f = globalThis.fetch as any;
+    if (!f || (!f._isMockFunction && !f.mock && !f.__promisify__)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
  * Retorna se o mês/ano selecionado está sob o novo modelo de corte (a partir de Agosto/2026)
  */
 export const isMesSobNovoModelo = (ano: number, mes: number): boolean => {
@@ -51,15 +95,15 @@ const obterStorageKey = (ano: number, mes: number): string => {
   return `financeiro_faturamento_unidades_${ano}_${mesStr}`;
 };
 
-const obterSupabaseKey = (ano: number, mes: number): string => {
+const obterSupabaseKey = (ano: number, mes: number, escopoCustom?: string): string => {
   const session = getSession();
-  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   const mesStr = String(mes).padStart(2, '0');
   return `tenant:${matrizSlug}:financeiro:faturamento_mensal_unidades:${ano}-${mesStr}`;
 };
 
 /**
- * Carrega os dados de faturamento do mês do Supabase com fallback para o localStorage
+ * Carrega os dados de faturamento do mês do Supabase com busca multiescopo e fallback para o localStorage
  */
 export const obterFaturamentoUnidadesMes = async (
   ano: number,
@@ -69,35 +113,46 @@ export const obterFaturamentoUnidadesMes = async (
   const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null;
   const cacheLocal: FaturamentoMensalEnvelope | null = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
 
-  try {
-    const supabaseKey = obterSupabaseKey(ano, mes);
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal;
+  }
 
-    if (res.ok) {
+  const escopos = obterEscoposMatrizFaturamento();
+  for (const escopo of escopos) {
+    try {
+      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = data[0].value as FaturamentoMensalEnvelope;
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(storageKey, JSON.stringify(remoto));
+        const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoMensalEnvelope;
+        if (remoto && Array.isArray(remoto.itens) && remoto.itens.length > 0) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(storageKey, JSON.stringify(remoto));
+          }
+          return remoto;
         }
-        return remoto;
       }
+    } catch {
+      continue;
     }
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Falha ao consultar Supabase, usando cache local:', err);
   }
 
   return cacheLocal;
 };
 
 /**
- * Salva os dados de faturamento mensal das unidades no Supabase e no localStorage
+ * Salva os dados de faturamento mensal das unidades no Supabase e no localStorage com replicação multiescopo
  */
 export const salvarFaturamentoUnidadesMes = async (
   ano: number,
@@ -124,25 +179,35 @@ export const salvarFaturamentoUnidadesMes = async (
     localStorage.setItem(storageKey, JSON.stringify(envelope));
   }
 
-  // Grava no Supabase
-  try {
-    const supabaseKey = obterSupabaseKey(ano, mes);
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: envelope,
-      }),
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Erro ao sincronizar com o Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return envelope;
   }
+
+  // Grava no Supabase replicando para todos os escopos conhecidos para sincronização entre computadores
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+      try {
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: envelope,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidades] Erro ao sincronizar com Supabase no escopo ${escopo}:`, err);
+      }
+    })
+  );
 
   return envelope;
 };
@@ -156,37 +221,47 @@ export const removerFaturamentoUnidadesMes = async (ano: number, mes: number): P
     localStorage.removeItem(storageKey);
   }
 
-  const supabaseKey = obterSupabaseKey(ano, mes);
-  try {
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: { ano, mes, itens: [], importadoEm: new Date().toISOString() },
-      }),
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Erro ao sobrescrever vazio no Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return;
   }
 
-  try {
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
-    await fetch(url, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Erro ao deletar no Supabase:', err);
-  }
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+      try {
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: { ano, mes, itens: [], importadoEm: new Date().toISOString() },
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidades] Erro ao sobrescrever vazio no Supabase (${escopo}):`, err);
+      }
+
+      try {
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
+        await fetch(url, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+          },
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidades] Erro ao deletar no Supabase (${escopo}):`, err);
+      }
+    })
+  );
 };
 
 export interface UnidadeDivisaoConfig {
@@ -203,6 +278,7 @@ export interface UnidadeFaturamentoConfig {
   temFaturamento: boolean; // Se a unidade opera com faturamento comercial (default: true)
   temMeta: boolean; // Se a unidade possui metas a serem acompanhadas (default: true)
   visivelNoFaturamento: boolean; // Se deve ser exibida no painel de faturamento (default: true)
+  participaSupervisorVendas?: boolean; // Se a unidade participa do faturamento/comissão do supervisor de vendas (default: filiais com meta = true, matriz = false)
   observacao?: string;
   qtdDivisoes?: number; // Quantidade de divisões da unidade (default: 1)
   divisoes?: UnidadeDivisaoConfig[]; // Lista de divisões configuradas
@@ -212,14 +288,14 @@ export type MapaConfiguracaoUnidades = Record<string, UnidadeFaturamentoConfig>;
 
 const STORAGE_KEY_CONFIG_UNIDADES = 'financeiro_configuracao_unidades_faturamento';
 
-const obterSupabaseKeyConfigUnidades = (): string => {
+const obterSupabaseKeyConfigUnidades = (escopoCustom?: string): string => {
   const session = getSession();
-  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   return `tenant:${matrizSlug}:financeiro:configuracao_unidades_faturamento`;
 };
 
 /**
- * Obtém o mapa de configurações de unidades (faturamento, metas e visibilidade)
+ * Obtém o mapa de configurações de unidades (faturamento, metas e visibilidade) com suporte multiescopo
  */
 export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnidades> => {
   const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY_CONFIG_UNIDADES) : null;
@@ -232,35 +308,46 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
     }
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyConfigUnidades();
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal;
+  }
 
-    if (res.ok) {
+  const escopos = obterEscoposMatrizFaturamento();
+  for (const escopo of escopos) {
+    try {
+      const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = data[0].value as MapaConfiguracaoUnidades;
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(remoto));
+        const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as MapaConfiguracaoUnidades;
+        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(remoto));
+          }
+          return remoto;
         }
-        return remoto;
       }
+    } catch {
+      continue;
     }
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Falha ao consultar configuração de unidades no Supabase, usando local:', err);
   }
 
   return cacheLocal;
 };
 
 /**
- * Salva o mapa de configurações de unidades
+ * Salva o mapa de configurações de unidades com replicação multiescopo no Supabase
  */
 export const salvarConfiguracaoUnidades = async (
   mapa: MapaConfiguracaoUnidades
@@ -269,26 +356,143 @@ export const salvarConfiguracaoUnidades = async (
     localStorage.setItem(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(mapa));
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyConfigUnidades();
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: mapa,
-      }),
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidades] Erro ao sincronizar configuração de unidades com o Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return mapa;
   }
 
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      try {
+        const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: mapa,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidades] Erro ao sincronizar configuração de unidades (${escopo}):`, err);
+      }
+    })
+  );
+
   return mapa;
+};
+
+/* ==========================================================================
+   METAS PERSONALIZADAS E DIAS ÚTEIS DAS UNIDADES (COMPARTILHADO EM NUVEM)
+   ========================================================================== */
+
+const STORAGE_KEY_METAS_CONFIG = 'financeiro_faturamento_metas_config';
+
+const obterSupabaseKeyMetasConfig = (escopoCustom?: string): string => {
+  const session = getSession();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  return `tenant:${matrizSlug}:financeiro:faturamento_metas_config`;
+};
+
+/**
+ * Obtém o mapa de metas customizadas por unidade com sincronização multiescopo
+ */
+export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> => {
+  let cacheLocal: Record<string, any> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const salvo = localStorage.getItem(STORAGE_KEY_METAS_CONFIG);
+      if (salvo) cacheLocal = JSON.parse(salvo);
+    } catch {
+      cacheLocal = {};
+    }
+  }
+
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal;
+  }
+
+  const escopos = obterEscoposMatrizFaturamento();
+  for (const escopo of escopos) {
+    try {
+      const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const remoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
+          const mesclado = { ...cacheLocal, ...remoto };
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mesclado));
+          }
+          return mesclado;
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return cacheLocal;
+};
+
+/**
+ * Salva o mapa de metas customizadas no Supabase e no localStorage
+ */
+export const salvarMetasConfigUnidades = async (
+  metas: Record<string, any>
+): Promise<Record<string, any>> => {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(metas));
+  }
+
+  if (isTestEnvSemMockFetch()) {
+    return metas;
+  }
+
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
+      try {
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: metas,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidades] Erro ao sincronizar metas no Supabase (${escopo}):`, err);
+      }
+    })
+  );
+
+  return metas;
 };
 
 /* ==========================================================================
@@ -330,15 +534,57 @@ const obterStorageKeyDiario = (ano: number, mes: number): string => {
   return `financeiro_faturamento_diario_unidades_${ano}_${mesStr}`;
 };
 
-const obterSupabaseKeyDiario = (ano: number, mes: number): string => {
+const obterSupabaseKeyDiario = (ano: number, mes: number, escopoCustom?: string): string => {
   const session = getSession();
-  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   const mesStr = String(mes).padStart(2, '0');
   return `tenant:${matrizSlug}:financeiro:faturamento_diario_unidades:${ano}-${mesStr}`;
 };
 
 /**
- * Carrega todos os lançamentos diários importados para o mês/ano selecionado
+ * Carrega todos os lançamentos diários importados para o mês/ano selecionado com busca multiescopo
+ */
+/**
+ * Sanitiza itens do envelope diário para garantir que pertençam estritamente ao ano e mês esperados
+ */
+const sanitizarItensDiariosEnvelope = (
+  envelope: FaturamentoDiarioEnvelope | null,
+  ano: number,
+  mes: number
+): { envelopeLimpo: FaturamentoDiarioEnvelope | null; itensDeOutroMes: FaturamentoDiarioUnidadeItem[] } => {
+  if (!envelope || !Array.isArray(envelope.itens) || envelope.itens.length === 0) {
+    return { envelopeLimpo: envelope, itensDeOutroMes: [] };
+  }
+
+  const prefixoEsperado = `${ano}-${String(mes).padStart(2, '0')}`;
+  const itensDoMes: FaturamentoDiarioUnidadeItem[] = [];
+  const itensDeOutroMes: FaturamentoDiarioUnidadeItem[] = [];
+
+  for (const it of envelope.itens) {
+    const partes = (it.data || '').split('-');
+    const aItem = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || ano;
+    const mItem = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mes;
+    const prefixoItem = `${aItem}-${String(mItem).padStart(2, '0')}`;
+
+    if (prefixoItem === prefixoEsperado) {
+      itensDoMes.push({ ...it, ano, mes });
+    } else {
+      itensDeOutroMes.push({ ...it, ano: aItem, mes: mItem });
+    }
+  }
+
+  const envelopeLimpo: FaturamentoDiarioEnvelope = {
+    ...envelope,
+    ano,
+    mes,
+    itens: itensDoMes,
+  };
+
+  return { envelopeLimpo, itensDeOutroMes };
+};
+
+/**
+ * Carrega todos os lançamentos diários importados para o mês/ano selecionado com busca multiescopo
  */
 export const obterFaturamentoDiarioUnidadesMes = async (
   ano: number,
@@ -351,41 +597,67 @@ export const obterFaturamentoDiarioUnidadesMes = async (
     cacheLocal = null;
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyDiario(ano, mes);
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
+  let envelopeRetornado: FaturamentoDiarioEnvelope | null = cacheLocal;
 
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = data[0].value as FaturamentoDiarioEnvelope;
-        if (typeof window !== 'undefined') {
-          if (!remoto.itens || remoto.itens.length === 0) {
-            localStorage.removeItem(storageKey);
-            return null;
-          } else {
-            localStorage.setItem(storageKey, JSON.stringify(remoto));
+  if (!isTestEnvSemMockFetch()) {
+    const escopos = obterEscoposMatrizFaturamento();
+    for (const escopo of escopos) {
+      try {
+        const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const res = await fetch(url, {
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+          },
+        });
+
+        if (!res.ok) {
+          continue;
+        }
+
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoDiarioEnvelope;
+          if (remoto && Array.isArray(remoto.itens) && remoto.itens.length > 0) {
+            envelopeRetornado = remoto;
+            break;
           }
         }
-        return (!remoto.itens || remoto.itens.length === 0) ? null : remoto;
+      } catch {
+        continue;
       }
     }
-  } catch (err) {
-    console.warn('[FaturamentoUnidadesDiario] Falha ao consultar Supabase, usando cache local:', err);
   }
 
-  return cacheLocal;
+  const { envelopeLimpo, itensDeOutroMes } = sanitizarItensDiariosEnvelope(envelopeRetornado, ano, mes);
+
+  // Se foram detectados itens com datas de outros meses misturados indevidamente neste envelope:
+  if (itensDeOutroMes.length > 0) {
+    if (typeof window !== 'undefined' && envelopeLimpo) {
+      localStorage.setItem(storageKey, JSON.stringify(envelopeLimpo));
+    }
+    // Encaminha e salva automaticamente cada item no seu mês correto
+    const grupos = new Map<string, { ano: number; mes: number; itens: FaturamentoDiarioUnidadeItem[] }>();
+    for (const it of itensDeOutroMes) {
+      const chave = `${it.ano}-${it.mes}`;
+      if (!grupos.has(chave)) {
+        grupos.set(chave, { ano: it.ano, mes: it.mes, itens: [] });
+      }
+      grupos.get(chave)!.itens.push(it);
+    }
+    for (const g of grupos.values()) {
+      void salvarFaturamentoDiarioUnidadesMes(g.ano, g.mes, g.itens);
+    }
+  } else if (envelopeRetornado && typeof window !== 'undefined') {
+    localStorage.setItem(storageKey, JSON.stringify(envelopeRetornado));
+  }
+
+  return envelopeLimpo;
 };
 
 /**
- * Salva ou mescla novos lançamentos diários para o mês.
- * Se já houver lançamentos para a mesma unidade e mesma data, atualiza.
+ * Salva ou mescla novos lançamentos diários para o mês com replicação multiescopo no Supabase.
  */
 export const salvarFaturamentoDiarioUnidadesMes = async (
   ano: number,
@@ -409,17 +681,58 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     }
   }
 
+  // Separa novos itens que possam pertencer a outra competência pela sua dataIso
+  const prefixoEsperado = `${ano}-${String(mes).padStart(2, '0')}`;
+  const itensDeOutrasCompetencias = new Map<string, { ano: number; mes: number; itens: FaturamentoDiarioUnidadeItem[] }>();
+
   for (const it of novosItens) {
-    const chave = `${it.data}_${it.unidadeNome.trim().toLowerCase()}_${it.divisaoId || 'geral'}`;
-    mapaItens.set(chave, {
+    const partes = (it.data || '').split('-');
+    const aItem = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || ano;
+    const mItem = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mes;
+    const prefixoItem = `${aItem}-${String(mItem).padStart(2, '0')}`;
+
+    const itemFormatado: FaturamentoDiarioUnidadeItem = {
       ...it,
+      ano: aItem,
+      mes: mItem,
       importadoEm: it.importadoEm || importadoEm,
       importadoPor: it.importadoPor || importadoPor,
       nomeArquivoOrigem: it.nomeArquivoOrigem || nomeArquivo || 'Importação Diária',
-    });
+    };
+
+    if (prefixoItem === prefixoEsperado) {
+      const chave = `${it.data}_${it.unidadeNome.trim().toLowerCase()}_${it.divisaoId || 'geral'}`;
+      mapaItens.set(chave, itemFormatado);
+    } else {
+      const chaveOutra = `${aItem}-${mItem}`;
+      if (!itensDeOutrasCompetencias.has(chaveOutra)) {
+        itensDeOutrasCompetencias.set(chaveOutra, { ano: aItem, mes: mItem, itens: [] });
+      }
+      itensDeOutrasCompetencias.get(chaveOutra)!.itens.push(itemFormatado);
+    }
   }
 
-  const itensOrdenados = Array.from(mapaItens.values()).sort((a, b) => {
+  // Se houver lançamentos com datas pertencentes a outros meses, grava-os nos seus envelopes corretos
+  if (itensDeOutrasCompetencias.size > 0) {
+    for (const outra of itensDeOutrasCompetencias.values()) {
+      void salvarFaturamentoDiarioUnidadesMes(
+        outra.ano,
+        outra.mes,
+        outra.itens,
+        nomeArquivo
+      );
+    }
+  }
+
+  // Garante que o envelope final contenha única e exclusivamente itens da competência (ano, mes)
+  const itensValidosDoMes = Array.from(mapaItens.values()).filter((it) => {
+    const partes = (it.data || '').split('-');
+    const aItem = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || ano;
+    const mItem = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mes;
+    return aItem === ano && mItem === mes;
+  });
+
+  const itensOrdenados = itensValidosDoMes.sort((a, b) => {
     if (a.data !== b.data) return a.data.localeCompare(b.data);
     return a.unidadeNome.localeCompare(b.unidadeNome);
   });
@@ -442,24 +755,34 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     }
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyDiario(ano, mes);
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: envelope,
-      }),
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidadesDiario] Erro ao sincronizar diário com o Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return envelope;
   }
+
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      try {
+        const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: envelope,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidadesDiario] Erro ao sincronizar diário (${escopo}):`, err);
+      }
+    })
+  );
 
   return envelope;
 };
@@ -512,45 +835,55 @@ export const limparFaturamentoDiarioMes = async (ano: number, mes: number): Prom
     localStorage.removeItem(storageKey);
   }
 
-  const supabaseKey = obterSupabaseKeyDiario(ano, mes);
-
-  // 1. Sobrescreve no Supabase com envelope vazio garantido (protegendo contra bloqueios de RLS no DELETE)
-  try {
-    const envelopeVazio: FaturamentoDiarioEnvelope = {
-      ano,
-      mes,
-      itens: [],
-      importadoEm: new Date().toISOString(),
-    };
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: envelopeVazio,
-      }),
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidadesDiario] Erro ao sobrescrever envelope vazio no Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return;
   }
 
-  // 2. Tenta também DELETE explícito
-  try {
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
-    await fetch(url, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
-  } catch (err) {
-    console.warn('[FaturamentoUnidadesDiario] Erro ao deletar diários no Supabase:', err);
-  }
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  const envelopeVazio: FaturamentoDiarioEnvelope = {
+    ano,
+    mes,
+    itens: [],
+    importadoEm: new Date().toISOString(),
+  };
+
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
+      // 1. Sobrescreve no Supabase com envelope vazio garantido
+      try {
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: envelopeVazio,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidadesDiario] Erro ao sobrescrever vazio (${escopo}):`, err);
+      }
+
+      // 2. Tenta também DELETE explícito
+      try {
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}`;
+        await fetch(url, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+          },
+        });
+      } catch (err) {
+        console.warn(`[FaturamentoUnidadesDiario] Erro ao deletar no Supabase (${escopo}):`, err);
+      }
+    })
+  );
 };
 

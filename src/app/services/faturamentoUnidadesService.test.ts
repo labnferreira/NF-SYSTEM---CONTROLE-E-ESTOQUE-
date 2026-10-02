@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as faturamentoService from './faturamentoUnidadesService';
 import {
   obterFaturamentoDiarioUnidadesMes,
   salvarFaturamentoDiarioUnidadesMes,
@@ -142,6 +143,79 @@ describe('faturamentoUnidadesService - Faturamento Diário', () => {
     expect(div2).toBeDefined();
     expect(div2?.valorTotal).toBe(450);
     expect(div2?.divisaoNome).toBe('Atendente Leticia');
+  });
+
+  it('retorna escopos multiescopo incluindo aliases conhecidos para sincronização entre computadores', () => {
+    const escopos = faturamentoService.obterEscoposMatrizFaturamento();
+    expect(escopos).toContain('laboratorio-teste');
+    expect(escopos).toContain('demo-matriz');
+    expect(escopos).toContain('matriz-padrao');
+
+    const persistencia = faturamentoService.obterEscoposAlvoPersistencia();
+    expect(persistencia).toContain('laboratorio-teste');
+    expect(persistencia).toContain('demo-matriz');
+    expect(persistencia).toContain('matriz-padrao');
+  });
+
+  it('salva e recupera metas personalizadas das unidades no localStorage com suporte a nuvem', async () => {
+    const metasTeste = {
+      'matriz_2026_8': {
+        unidadeNome: 'Matriz',
+        ano: 2026,
+        mes: 8,
+        metaManual: 50000,
+        pctAumentoManual: 10,
+        diasUteisManual: 22,
+      },
+      'cacimba_de_areia_2026_8': {
+        unidadeNome: 'Cacimba de Areia',
+        ano: 2026,
+        mes: 8,
+        metaManual: 15000,
+        pctAumentoManual: 5,
+        diasUteisManual: 22,
+      },
+    };
+
+    await faturamentoService.salvarMetasConfigUnidades(metasTeste);
+    const carregadas = await faturamentoService.obterMetasConfigUnidades();
+
+    expect(carregadas['matriz_2026_8']).toBeDefined();
+    expect(carregadas['matriz_2026_8'].metaManual).toBe(50000);
+    expect(carregadas['cacimba_de_areia_2026_8'].metaManual).toBe(15000);
+  });
+
+  it('impede que lançamentos de 30/10 fiquem salvos em outro mês (ex: Novembro) e garante roteamento para Outubro', async () => {
+    const item30Out: FaturamentoDiarioUnidadeItem = {
+      id: 'fatdia_2026-10-30_matriz',
+      ano: 2026,
+      mes: 10,
+      dia: 30,
+      data: '2026-10-30',
+      unidadeNome: 'Matriz',
+      valorTotal: 3450.50,
+      valorPix: 2000,
+      valorDinheiro: 1450.50,
+      valorDebito: 0,
+      valorCredito: 0,
+      valorOutros: 0,
+    };
+
+    // Tenta salvar por engano chamando a função com mês 11 (Novembro)
+    await salvarFaturamentoDiarioUnidadesMes(2026, 11, [item30Out]);
+
+    // O mês de Novembro (11) não deve conter o lançamento de 30/10
+    const envNovembro = await obterFaturamentoDiarioUnidadesMes(2026, 11);
+    expect(envNovembro?.itens.some((it) => it.data === '2026-10-30')).toBeFalsy();
+
+    // O mês de Outubro (10) deve ter recebido o lançamento no dia 30
+    const envOutubro = await obterFaturamentoDiarioUnidadesMes(2026, 10);
+    expect(envOutubro).not.toBeNull();
+    const itemEncontrado = envOutubro?.itens.find((it) => it.data === '2026-10-30');
+    expect(itemEncontrado).toBeDefined();
+    expect(itemEncontrado?.valorTotal).toBe(3450.50);
+    expect(itemEncontrado?.mes).toBe(10);
+    expect(itemEncontrado?.dia).toBe(30);
   });
 });
 

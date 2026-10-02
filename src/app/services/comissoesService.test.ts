@@ -76,7 +76,7 @@ describe('comissoesService', () => {
     expect(res.totalRecebido).toBe(1250);
   });
 
-  it('respeita valor de ajuste manual informado pelo gestor', () => {
+  it('garante que o ajuste manual foi desativado e o total recebido é soberanamente a remuneração calculada', () => {
     const res = calcularComissaoUnidade(50000, 40000, true, {
       portoSeguro: 1000,
       ajudaCusto: 0,
@@ -85,7 +85,8 @@ describe('comissoesService', () => {
     });
 
     expect(res.totalCalculado).toBe(1000); // 500 bônus < 1000 porto seguro
-    expect(res.totalRecebido).toBe(2500); // ajuste manual prevalece
+    expect(res.totalRecebido).toBe(1000); // ajuste manual desativado permanentemente, totalRecebido segue totalCalculado
+    expect(res.valorAjusteManual).toBe(0);
   });
 
   it('salva e recupera regras de comissões por mês no localStorage com fallback', async () => {
@@ -498,6 +499,21 @@ describe('comissoesService', () => {
     expect(filialB.bateuMeta).toBe(false);
     expect(filialB.percentualAplicado).toBe(0.5);
     expect(filialB.valorComissao).toBe(100);
+  });
+
+  it('respeita a flag participaSupervisorVendas permitindo excluir filial ou incluir unidade personalizada', () => {
+    const unidades = [
+      { unidade: 'Matriz', meta: 50000, faturamentoAtual: 60000, participaSupervisorVendas: false },
+      { unidade: 'Filial A', meta: 20000, faturamentoAtual: 25000, participaSupervisorVendas: true },
+      { unidade: 'Filial B', meta: 30000, faturamentoAtual: 20000, participaSupervisorVendas: false }, // gestor desativou na aba de correção
+    ];
+
+    const apuracao = calcularApuracaoSupervisorVendas(unidades, 1.0, 0.5);
+
+    expect(apuracao.itens.length).toBe(1); // Apenas Filial A
+    expect(apuracao.itens[0].unidadeNome).toBe('Filial A');
+    expect(apuracao.totalFaturamento).toBe(25000);
+    expect(apuracao.totalComissao).toBe(250); // 25.000 * 1.0% = 250
   });
 
   it('calcularComissaoUnidade soma a comissão de Supervisor de Vendas no total salarial quando ativo', () => {

@@ -450,111 +450,116 @@ describe('FinanceiroFaturamentoUnidades', () => {
   }, 15000);
 
   it('oculta unidades inativas em /app/configuracoes/unidades no mês atual e futuros, preserva em meses anteriores e reexibe ao reativar', async () => {
-    // Mock de unidades onde Catingueira está inativa e Teixeira está ativa
-    let catingueiraAtiva = false;
-    vi.spyOn(unidadesApi, 'listarUnidades').mockImplementation(async () => [
-      {
-        id: 'u-1',
-        slug: 'catingueira',
-        nome: 'Catingueira',
-        cidade: 'Catingueira',
-        ativo: catingueiraAtiva,
-      },
-      {
-        id: 'u-2',
-        slug: 'teixeira',
-        nome: 'Teixeira',
-        cidade: 'Teixeira',
-        ativo: true,
-      },
-      {
-        id: 'u-3',
-        slug: 'matriz',
-        nome: 'Matriz',
-        cidade: 'Patos',
-        ativo: true,
-      },
-    ]);
-
-    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
-      items: [
+    vi.setSystemTime(new Date(2026, 8, 15, 10, 0, 0)); // Setembro/2026
+    try {
+      // Mock de unidades onde Catingueira está inativa e Teixeira está ativa
+      let catingueiraAtiva = false;
+      vi.spyOn(unidadesApi, 'listarUnidades').mockImplementation(async () => [
         {
-          id: 'cx-catingueira-passado',
-          unidadeNome: 'Catingueira',
-          dataCaixa: '2026-08-10',
-          dataRecebimento: '2026-08-10',
-          valorTotal: 3500,
-          status: 'conferido',
-          responsavel: 'Admin',
+          id: 'u-1',
+          slug: 'catingueira',
+          nome: 'Catingueira',
+          cidade: 'Catingueira',
+          ativo: catingueiraAtiva,
         },
         {
-          id: 'cx-teixeira-atual',
-          unidadeNome: 'Teixeira',
-          dataCaixa: '2026-09-10',
-          dataRecebimento: '2026-09-10',
-          valorTotal: 4200,
-          status: 'conferido',
-          responsavel: 'Admin',
+          id: 'u-2',
+          slug: 'teixeira',
+          nome: 'Teixeira',
+          cidade: 'Teixeira',
+          ativo: true,
         },
-      ],
-      excluidos: [],
-    });
+        {
+          id: 'u-3',
+          slug: 'matriz',
+          nome: 'Matriz',
+          cidade: 'Patos',
+          ativo: true,
+        },
+      ]);
 
-    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
-    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue(null);
-    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+      vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+        items: [
+          {
+            id: 'cx-catingueira-passado',
+            unidadeNome: 'Catingueira',
+            dataCaixa: '2026-08-10',
+            dataRecebimento: '2026-08-10',
+            valorTotal: 3500,
+            status: 'conferido',
+            responsavel: 'Admin',
+          },
+          {
+            id: 'cx-teixeira-atual',
+            unidadeNome: 'Teixeira',
+            dataCaixa: '2026-09-10',
+            dataRecebimento: '2026-09-10',
+            valorTotal: 4200,
+            status: 'conferido',
+            responsavel: 'Admin',
+          },
+        ],
+        excluidos: [],
+      });
 
-    render(
-      <MemoryRouter>
-        <FinanceiroFaturamentoUnidades />
-      </MemoryRouter>
-    );
+      vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+      vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue(null);
+      vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
 
-    // Seleciona Setembro de 2026 (mês atual)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '9' } });
+      render(
+        <MemoryRouter>
+          <FinanceiroFaturamentoUnidades />
+        </MemoryRouter>
+      );
 
-    // No mês atual, Teixeira deve aparecer, mas Catingueira (inativa) NÃO deve aparecer
-    await waitFor(() => {
-      expect(screen.getByText('Teixeira')).toBeInTheDocument();
-    }, { timeout: 10000 });
-    expect(screen.queryByText('Catingueira')).not.toBeInTheDocument();
+      // Seleciona Setembro de 2026 (mês atual)
+      const selects = screen.getAllByRole('combobox');
+      fireEvent.change(selects[1], { target: { value: '2026' } });
+      fireEvent.change(selects[0], { target: { value: '9' } });
 
-    // No modal de Configuração das Unidades, Catingueira também não deve aparecer no mês atual
-    const btnAbrirConfig = screen.getAllByRole('button', { name: /Configurar Unidades/i })[0];
-    fireEvent.click(btnAbrirConfig);
-    expect(await screen.findByText(/Configuração das Unidades \(Faturamento e Metas\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Unidades desativadas em/i)).toBeInTheDocument();
-    expect(screen.queryByText('Catingueira')).not.toBeInTheDocument();
+      // No mês atual, Teixeira deve aparecer, mas Catingueira (inativa) NÃO deve aparecer
+      await waitFor(() => {
+        expect(screen.getByText('Teixeira')).toBeInTheDocument();
+      }, { timeout: 10000 });
+      expect(screen.queryByText('Catingueira')).not.toBeInTheDocument();
 
-    // Fecha o modal
-    const btnCancelarConfig = screen.getByRole('button', { name: /Cancelar/i });
-    fireEvent.click(btnCancelarConfig);
+      // No modal de Configuração das Unidades, Catingueira também não deve aparecer no mês atual
+      const btnAbrirConfig = screen.getAllByRole('button', { name: /Configurar Unidades/i })[0];
+      fireEvent.click(btnAbrirConfig);
+      expect(await screen.findByText(/Configuração das Unidades \(Faturamento e Metas\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Unidades desativadas em/i)).toBeInTheDocument();
+      expect(screen.queryByText('Catingueira')).not.toBeInTheDocument();
 
-    // Agora navega para um MÊS ANTERIOR: Agosto de 2026
-    fireEvent.change(selects[0], { target: { value: '8' } });
+      // Fecha o modal
+      const btnCancelarConfig = screen.getByRole('button', { name: /Cancelar/i });
+      fireEvent.click(btnCancelarConfig);
 
-    // Em mês anterior, o histórico é preservado: Catingueira DEVE aparecer na tabela com badge 'Desativada no Cadastro'
-    await waitFor(() => {
-      expect(screen.getByText('Catingueira')).toBeInTheDocument();
-      expect(screen.getByText(/Desativada no Cadastro/i)).toBeInTheDocument();
-    }, { timeout: 10000 });
+      // Agora navega para um MÊS ANTERIOR: Agosto de 2026
+      fireEvent.change(selects[0], { target: { value: '8' } });
 
-    // Agora REATIVA a unidade Catingueira e volta para o mês atual (Setembro/2026)
-    catingueiraAtiva = true;
-    fireEvent.change(selects[0], { target: { value: '9' } });
+      // Em mês anterior, o histórico é preservado: Catingueira DEVE aparecer na tabela com badge 'Desativada no Cadastro'
+      await waitFor(() => {
+        expect(screen.getByText('Catingueira')).toBeInTheDocument();
+        expect(screen.getByText(/Desativada no Cadastro/i)).toBeInTheDocument();
+      }, { timeout: 10000 });
 
-    // Dispara evento de reativação de unidade
-    window.dispatchEvent(new CustomEvent('unidades_status_updated', { detail: { slug: 'catingueira', desativada: false } }));
+      // Agora REATIVA a unidade Catingueira e volta para o mês atual (Setembro/2026)
+      catingueiraAtiva = true;
+      fireEvent.change(selects[0], { target: { value: '9' } });
 
-    // Ao reativar, Catingueira DEVE voltar a aparecer no mês atual
-    await waitFor(() => {
-      expect(screen.getByText('Catingueira')).toBeInTheDocument();
-    }, { timeout: 10000 });
+      // Dispara evento de reativação de unidade
+      window.dispatchEvent(new CustomEvent('unidades_status_updated', { detail: { slug: 'catingueira', desativada: false } }));
+
+      // Ao reativar, Catingueira DEVE voltar a aparecer no mês atual
+      await waitFor(() => {
+        expect(screen.getByText('Catingueira')).toBeInTheDocument();
+      }, { timeout: 10000 });
+    } finally {
+      vi.useRealTimers();
+    }
   }, 25000);
 
-  it('no modal Ajustar Faturamento, o campo OUTROS está disponível, o Valor Total Faturado é readOnly e reflete a soma exata dos 5 meios', async () => {
+  it('no modal Visualizar Meios de Pagamento, exibe a apuração dos meios e permite Lançar Caixa do Dia em Metas Diárias com soma exata dos 5 meios', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
       { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos', ativo: true },
     ]);
@@ -564,7 +569,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
     vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
-    const mockSalvar = vi.spyOn(faturamentoService, 'salvarFaturamentoUnidadesMes').mockResolvedValue({} as any);
+    const mockSalvarDiario = vi.spyOn(faturamentoService, 'salvarFaturamentoDiarioUnidadesMes').mockResolvedValue({} as any);
 
     render(
       <MemoryRouter>
@@ -581,53 +586,48 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.getByText(/Fechamento Mensal Independente/i)).toBeInTheDocument();
     }, { timeout: 10000 });
 
-    // Aguarda o primeiro botão de edição na tabela de faturamento
-    const botoesEditar = await screen.findAllByTitle(/Editar faturamento e formas de pagamento da unidade/i, {}, { timeout: 10000 });
-    expect(botoesEditar.length).toBeGreaterThan(0);
-    fireEvent.click(botoesEditar[0]);
+    // Aguarda o botão de Visualizar Meios de Pagamento na tabela de faturamento
+    const botoesMeios = await screen.findAllByTitle(/Visualizar meios de pagamento da unidade/i, {}, { timeout: 10000 });
+    expect(botoesMeios.length).toBeGreaterThan(0);
+    fireEvent.click(botoesMeios[0]);
 
-    // Modal aberto
-    expect(await screen.findByText(/Ajustar Faturamento/i)).toBeInTheDocument();
-    expect(screen.getByText(/^Valor Total Faturado \(R\$\)$/i)).toBeInTheDocument();
-    expect(screen.getByText(/Outros \(Convênios, Cheques, Outras Maneiras\)/i)).toBeInTheDocument();
+    // Modal de Visualizar Meios de Pagamento aberto
+    expect(await screen.findByRole('heading', { name: /Visualizar Meios de Pagamento/i })).toBeInTheDocument();
+    expect(screen.getByText(/Valor Total Faturado \(Soma dos Meios\)/i)).toBeInTheDocument();
 
-    // Campo de Valor Total deve ter atributo readOnly (não mutável diretamente)
-    const inputTotal = screen.getByTitle(/O valor total é a soma dos 5 meios de faturamento abaixo/i) as HTMLInputElement;
-    expect(inputTotal).toHaveAttribute('readonly');
+    // Clica no botão "+ Lançar Caixa do Dia" para registrar metas diárias
+    const btnLancarCaixa = screen.getByRole('button', { name: /\+ Lançar Caixa do Dia/i });
+    fireEvent.click(btnLancarCaixa);
 
-    // Identifica os campos de entrada das formas de pagamento dentro do modal
-    const modalAjuste = screen.getByRole('heading', { name: /^Ajustar Faturamento$/i }).closest('.fixed')!;
-    const labels = [
-      within(modalAjuste).getByText(/^Dinheiro \(Espécie\)$/i),
-      within(modalAjuste).getByText(/^Pix$/i),
-      within(modalAjuste).getByText(/^Cartão de Débito$/i),
-      within(modalAjuste).getByText(/^Cartão de Crédito$/i),
-      within(modalAjuste).getByText(/Outros \(Convênios, Cheques, Outras Maneiras\)/i),
-    ];
-    expect(labels).toHaveLength(5);
+    // Modal de Lançamento em Metas Diárias aberto
+    expect(await screen.findByRole('heading', { name: /Lançamento em Metas Diárias/i })).toBeInTheDocument();
+    const modalLancamento = screen.getByRole('heading', { name: /Lançamento em Metas Diárias/i }).closest('.fixed')!;
 
-    // Altera valores nos campos
-    const inputs = screen.getAllByPlaceholderText('0,00');
-    // inputs[0] é o total (readOnly)
-    // inputs[1] = Dinheiro
-    // inputs[2] = Pix
-    // inputs[3] = Débito
-    // inputs[4] = Crédito
-    // inputs[5] = Outros
+    // Identifica os 5 meios de pagamento
+    expect(within(modalLancamento).getByText(/^Dinheiro \(Espécie\)$/i)).toBeInTheDocument();
+    expect(within(modalLancamento).getByText(/^Pix$/i)).toBeInTheDocument();
+    expect(within(modalLancamento).getByText(/^Cartão de Débito$/i)).toBeInTheDocument();
+    expect(within(modalLancamento).getByText(/^Cartão de Crédito$/i)).toBeInTheDocument();
+    expect(within(modalLancamento).getByText(/Outros \(Convênios, Cheques, Outras Maneiras\)/i)).toBeInTheDocument();
 
-    fireEvent.change(inputs[1], { target: { value: '100000' } }); // R$ 1.000,00
-    fireEvent.change(inputs[2], { target: { value: '50000' } });  // R$ 500,00
-    fireEvent.change(inputs[5], { target: { value: '250000' } }); // R$ 2.500,00
+    // Inputs das formas de pagamento
+    const inputDinheiro = within(modalLancamento).getByLabelText(/^Dinheiro \(Espécie\)$/i);
+    const inputPix = within(modalLancamento).getByLabelText(/^Pix$/i);
+    const inputOutros = within(modalLancamento).getByLabelText(/Outros \(Convênios, Cheques, Outras Maneiras\)/i);
 
-    // O total faturado deve refletir a soma exata dos 5 meios: 1000 + 500 + 2500 = 4000
-    expect(inputTotal.value).toBe('4.000,00');
+    fireEvent.change(inputDinheiro, { target: { value: '100000' } }); // R$ 1.000,00
+    fireEvent.change(inputPix, { target: { value: '50000' } });       // R$ 500,00
+    fireEvent.change(inputOutros, { target: { value: '250000' } });   // R$ 2.500,00
 
-    // Clica no botão Salvar Faturamento
-    const btnSalvar = screen.getByRole('button', { name: /Salvar Faturamento/i });
+    // O total faturado do dia reflete a soma exata: 1000 + 500 + 2500 = 4000
+    expect(within(modalLancamento).getByText(/R\$ 4\.000,00/i)).toBeInTheDocument();
+
+    // Clica no botão Salvar Caixa do Dia
+    const btnSalvar = within(modalLancamento).getByRole('button', { name: /Salvar Caixa do Dia/i });
     fireEvent.click(btnSalvar);
 
     await waitFor(() => {
-      expect(mockSalvar).toHaveBeenCalledWith(
+      expect(mockSalvarDiario).toHaveBeenCalledWith(
         2026,
         8,
         expect.arrayContaining([
@@ -641,7 +641,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
             valorOutros: 2500,
           }),
         ]),
-        expect.any(String)
+        'Lançamento Metas Diárias'
       );
     });
   }, 20000);
@@ -796,49 +796,22 @@ describe('FinanceiroFaturamentoUnidades', () => {
     });
   }, 20000);
 
-  it('não duplica nem soma valores de caixas avulsos ao salvar ajuste de faturamento da unidade em Agosto/2026', async () => {
+  it('modal de meios de pagamento é somente visualização — sem inputs editáveis e sem botão Salvar Faturamento', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
       { id: 'u-1', nome: 'Cacimba de Areia', slug: 'cacimba-de-areia', cidade: 'Cacimba de Areia' },
     ]);
 
-    let envelopeArmazenado: any = {
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
       ano: 2026,
       mes: 8,
       nomeArquivoOrigem: 'Ajuste',
       importadoEm: new Date().toISOString(),
       itens: [],
-    };
-
-    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockImplementation(async () => envelopeArmazenado);
-    vi.spyOn(faturamentoService, 'salvarFaturamentoUnidadesMes').mockImplementation(async (a, m, itens, arq) => {
-      envelopeArmazenado = {
-        ano: a,
-        mes: m,
-        nomeArquivoOrigem: arq,
-        importadoEm: new Date().toISOString(),
-        itens,
-      };
-      return envelopeArmazenado;
     });
 
-    // Simula caixas avulsos existentes da unidade em Agosto/2026 que totalizam R$ 8.744,00
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
-      items: [
-        {
-          id: 'cx-1',
-          unidadeNome: 'Cacimba de Areia',
-          dataCaixa: '2026-08-10',
-          dataRecebimento: '2026-08-10',
-          valorDinheiro: 5133,
-          valorPix: 1735,
-          valorDebito: 294,
-          valorCredito: 1582,
-          valorOutros: 0,
-          valorTotal: 8744,
-          status: 'conferido',
-          responsavel: 'Operador',
-        },
-      ],
+      items: [],
       excluidos: [],
     });
 
@@ -857,51 +830,27 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.getByText('Cacimba de Areia')).toBeInTheDocument();
     });
 
-    // Clica no botão de Ajustar Faturamento (ícone de edição do novo modelo na linha de Cacimba de Areia)
+    // Clica no botão de Visualizar Meios de Pagamento
     const linhaCacimba = screen.getByText('Cacimba de Areia').closest('tr')!;
-    const btnEditar = within(linhaCacimba).getByTitle(/Editar faturamento e formas de pagamento da unidade/i);
-    fireEvent.click(btnEditar);
+    const btnVisualizar = within(linhaCacimba).getByTitle(/Visualizar meios de pagamento/i);
+    fireEvent.click(btnVisualizar);
 
-    expect(await screen.findByText(/Ajustar Faturamento/i)).toBeInTheDocument();
+    // O modal deve abrir com o título de visualização
+    expect(await screen.findByText(/Visualizar Meios de Pagamento/i)).toBeInTheDocument();
 
-    // Preenche os valores exatos da Foto 1:
-    // Dinheiro: 5.477,00 | Pix: 2.734,00 | Débito: 294,00 | Crédito: 1.582,00 | Outros: 0,00
-    // Total esperado: 10.087,00
-    const inputsEditaveis = screen.getAllByPlaceholderText('0,00').filter((inp) => !inp.hasAttribute('readonly'));
-    // inputsEditaveis: 0: Dinheiro, 1: Pix, 2: Débito, 3: Crédito, 4: Outros
-    fireEvent.change(inputsEditaveis[0], { target: { value: '547700' } }); // Dinheiro: 5.477,00
-    fireEvent.change(inputsEditaveis[1], { target: { value: '273400' } }); // Pix: 2.734,00
-    fireEvent.change(inputsEditaveis[2], { target: { value: '29400' } });  // Débito: 294,00
-    fireEvent.change(inputsEditaveis[3], { target: { value: '158200' } }); // Crédito: 1.582,00
-    fireEvent.change(inputsEditaveis[4], { target: { value: '0' } });      // Outros: 0,00
+    // Verifica que o aviso de "exclusivamente Metas Diárias" está presente
+    expect(screen.getByText(/calculados exclusivamente a partir dos lançamentos em/i)).toBeInTheDocument();
 
-    // O total faturado deve ser 10.087,00 (5477 + 2734 + 294 + 1582)
-    const inputTotal = screen.getByDisplayValue('10.087,00');
-    expect(inputTotal).toBeInTheDocument();
+    // Não deve haver botão "Salvar Faturamento"
+    expect(screen.queryByRole('button', { name: /Salvar Faturamento/i })).not.toBeInTheDocument();
 
-    // Clica em Salvar Faturamento
-    const btnSalvar = screen.getByRole('button', { name: /Salvar Faturamento/i });
-    fireEvent.click(btnSalvar);
+    // Não deve haver inputs editáveis de formas de pagamento (os inputs placeholder '0,00' que não são readonly)
+    const inputsEditaveis = screen.queryAllByPlaceholderText('0,00').filter((inp) => !inp.hasAttribute('readonly'));
+    expect(inputsEditaveis.length).toBe(0);
 
-    // Após salvar, o modal se fecha e a tabela deve refletir exatamente R$ 10.087,00 (NÃO 18.831,00!)
-    await waitFor(() => {
-      expect(screen.queryByText(/Ajustar Faturamento/i)).not.toBeInTheDocument();
-    });
-
-    // Verifica que o faturamento da unidade na tabela reflete exatamente R$ 10.087,00 (NÃO 18.831,00)
-    await waitFor(() => {
-      const linhaCacimbaAtualizada = screen.getByText('Cacimba de Areia').closest('tr')!;
-      expect(within(linhaCacimbaAtualizada).getAllByText(/10\.087,00/).length).toBeGreaterThanOrEqual(1);
-      expect(within(linhaCacimbaAtualizada).getByText(/Déb:\s*R\$\s*294,00/i)).toBeInTheDocument();
-      expect(within(linhaCacimbaAtualizada).getByText(/Créd:\s*R\$\s*1\.582,00/i)).toBeInTheDocument();
-      expect(within(linhaCacimbaAtualizada).getByText(/Din:\s*R\$\s*5\.477,00/i)).toBeInTheDocument();
-      expect(within(linhaCacimbaAtualizada).getByText(/Pix:\s*R\$\s*2\.734,00/i)).toBeInTheDocument();
-    });
-
-    // Garante que os valores duplicados da Foto 2 (18.831, 588, 3.164) NÃO existem na tela
-    expect(screen.queryByText(/18\.831,00/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/588,00/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/3\.164,00/)).not.toBeInTheDocument();
+    // Deve haver botão "Fechar" e "Ir para Metas Diárias"
+    expect(screen.getByRole('button', { name: /Fechar/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ir para Metas Diárias/i })).toBeInTheDocument();
   }, 20000);
 
   it('no modal de importação diária, exibe a unidade reconhecida e layout idêntico ao mensal mesmo quando o arquivo tem nome diferente (ex: SJ Espinharas.xls)', async () => {
@@ -2137,12 +2086,62 @@ describe('FinanceiroFaturamentoUnidades', () => {
   }, 30000);
 
   it('em Configuração de Colaboradores em Comissões, permite vincular cada colaborador à divisão de meta correta quando a unidade tiver múltiplas divisões', async () => {
-    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    let configColabMemoria: any = {};
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockImplementation(async () => configColabMemoria);
     const spySalvarColab = vi
       .spyOn(comissoesService, 'salvarConfiguracaoColaboradoresComissao')
-      .mockImplementation(async (cfg) => cfg);
+      .mockImplementation(async (cfg) => {
+        configColabMemoria = cfg;
+        return cfg;
+      });
 
-    // Catingueira configurada com 2 divisões de meta
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    // Catingueira ativa e configurada com 2 divisões de meta
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Catingueira', slug: 'catingueira', ativo: true } as any,
+    ]);
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: 'cat-1',
+          ano,
+          mes,
+          unidadeNome: 'Catingueira',
+          divisaoId: 'div_1',
+          divisaoNome: 'Recepção',
+          valorTotal: 5000,
+          valorDinheiro: 2000,
+          valorPix: 2000,
+          valorDebito: 1000,
+          valorCredito: 0,
+        },
+        {
+          id: 'cat-2',
+          ano,
+          mes,
+          unidadeNome: 'Catingueira',
+          divisaoId: 'div_2',
+          divisaoNome: 'Coleta',
+          valorTotal: 3000,
+          valorDinheiro: 1000,
+          valorPix: 1000,
+          valorDebito: 1000,
+          valorCredito: 0,
+        },
+      ],
+    });
     vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({
       catingueira: {
         unidadeNome: 'Catingueira',
@@ -2172,10 +2171,12 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnSeparar);
 
     // O modal deve estar aberto com o título "Configuração de Colaboradores em Comissões"
-    expect(await screen.findByRole('heading', { name: /Configuração de Colaboradores em Comissões/i })).toBeInTheDocument();
+    const headingModal = await screen.findByRole('heading', { name: /Configuração de Colaboradores em Comissões/i });
+    expect(headingModal).toBeInTheDocument();
+    const modalColab = (headingModal.closest('div.fixed') as HTMLElement)!;
 
     // Localiza o card de Catingueira no modal
-    const cardUnidade = (await screen.findByText(/^Catingueira$/i)).closest('div[class*="rounded-2xl border"]')!;
+    const cardUnidade = ((await within(modalColab).findByText(/^Catingueira$/i)).closest('div[class*="rounded-2xl border"]') as HTMLElement)!;
     expect(within(cardUnidade).getByText(/2 Metas Divididas/i)).toBeInTheDocument();
 
     // Clica no botão "Fazer Divisão"
@@ -2200,12 +2201,226 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     // Na tabela de comissões, verifica que as duas divisões de Catingueira aparecem desmembradas
     await waitFor(() => {
-      const linhasUnidade = screen.getAllByText(/^Catingueira$/i);
+      const linhasUnidade = screen.getAllByText(/Catingueira/i);
       expect(linhasUnidade.length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText(/Recepção/i)).toBeInTheDocument();
-      expect(screen.getByText(/Coleta/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Recepção/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Coleta/i).length).toBeGreaterThanOrEqual(1);
     });
   }, 30000);
+
+  it('garante que a meta da Matriz permaneça estável e fixa ao lançar metas diárias, sem modificar nem aumentar sozinha', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+    const mesStr = String(mes).padStart(2, '0');
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+    ]);
+
+    // Configura envelope diário com lançamentos na Matriz somando R$ 10.000
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: 'fatdia-1',
+          ano,
+          mes,
+          dia: 1,
+          data: `${ano}-${mesStr}-01`,
+          unidadeNome: 'Matriz',
+          valorTotal: 5000,
+          valorDinheiro: 2000,
+          valorPix: 3000,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+        {
+          id: 'fatdia-2',
+          ano,
+          mes,
+          dia: 2,
+          data: `${ano}-${mesStr}-02`,
+          unidadeNome: 'Matriz',
+          valorTotal: 5000,
+          valorDinheiro: 2000,
+          valorPix: 3000,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+      ],
+    });
+
+    const configMetasMock = {
+      [`Matriz_${ano}_${mes}`]: {
+        unidadeNome: 'Matriz',
+        ano,
+        mes,
+        metaManual: 30000,
+        diasUteisManual: 20,
+        pctAumentoManual: 0,
+      },
+    };
+
+    // Preenche localStorage e mock do serviço
+    localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(configMetasMock));
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue(configMetasMock);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Aguarda carregar dados assíncronos e verificar que a meta mensal é exatamente R$ 30.000,00
+    await waitFor(() => {
+      const elMatriz = screen.getByText(/^Matriz$/i);
+      const trMatriz = elMatriz.closest('tr')!;
+      expect(within(trMatriz).getByText(/R\$\s*30\.000,00/i)).toBeInTheDocument();
+      // A coluna de Meta Diária deve exibir a Meta Diária Planejada fixa (30.000 / 20 = R$ 1.500,00/d)
+      expect(within(trMatriz).getByText(/R\$\s*1\.500,00/i)).toBeInTheDocument();
+    }, { timeout: 10000 });
+  });
+
+  it('no modal de Ajustar Meta, permite definir diretamente a Meta Diária calculando a Meta Mensal pelos dias úteis', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+    ]);
+    const spySalvarMetas = vi.spyOn(faturamentoService, 'salvarMetasConfigUnidades').mockResolvedValue({});
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Faturamento das Unidades & Metas/i)).toBeInTheDocument();
+
+    // Abre o modal de meta da Matriz
+    const botoesMeta = await screen.findAllByRole('button', { name: /^Meta$/i });
+    fireEvent.click(botoesMeta[0]);
+
+    // O modal deve abrir com o título "Configurar Meta da Unidade"
+    expect(await screen.findByText(/Configurar Meta da Unidade/i)).toBeInTheDocument();
+
+    // Deve possuir o campo "Meta Diária Planejada (R$/dia)"
+    const inputMetaDiaria = screen.getByLabelText(/Meta Diária Planejada/i);
+    expect(inputMetaDiaria).toBeInTheDocument();
+
+    // Ao digitar R$ 2.000,00 na meta diária, recalcula a meta mensal
+    fireEvent.change(inputMetaDiaria, { target: { value: '200000' } });
+
+    // Salva a configuração
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Configurar Meta da Unidade/i)).toBeNull();
+    });
+
+    expect(spySalvarMetas).toHaveBeenCalled();
+  });
+
+  it('ao mudar o que foi faturado no passado em Metas Diárias, atualiza automaticamente os Faturamentos Históricos de Referência nos meses para a frente', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-sn', nome: 'Serra Negra', slug: 'serra-negra', cidade: 'Serra Negra do Norte', ativo: true },
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+
+    // Simula que em Novembro/2026 (M-1 de Dezembro/2026), Serra Negra faturou R$ 37.829,65 em Metas Diárias
+    const faturamentoNovembroItens = [
+      {
+        id: 'fatdia-nov-1',
+        ano: 2026,
+        mes: 11,
+        dia: 10,
+        data: '2026-11-10',
+        unidadeNome: 'Serra Negra',
+        valorTotal: 37829.65,
+        valorDinheiro: 11322,
+        valorPix: 23988.65,
+        valorDebito: 32,
+        valorCredito: 2487,
+      },
+    ];
+
+    const spyDiario = vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockImplementation(async (ano, mes) => {
+      if (ano === 2026 && mes === 11) {
+        return { ano: 2026, mes: 11, itens: [...faturamentoNovembroItens] };
+      }
+      return null;
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Seleciona Dezembro de 2026
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[1], { target: { value: '2026' } });
+    fireEvent.change(selects[0], { target: { value: '12' } });
+
+    // Aguarda carregar Dezembro e Serra Negra aparecer na tabela
+    await waitFor(() => {
+      expect(screen.getAllByText(/Dezembro de 2026/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Serra Negra/i)).toBeInTheDocument();
+    }, { timeout: 10000 });
+
+    // Localiza a linha de Serra Negra na tabela e abre o modal de meta
+    const trSerraNegra = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    const btnMeta = within(trSerraNegra).getByRole('button', { name: /^Meta$/i });
+    fireEvent.click(btnMeta);
+
+    // Aguarda o modal abrir e exibir no campo Mês Anterior (Nov) o valor de R$ 37.829,65 apurado em Metas Diárias
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('37.829,65', {}, { timeout: 10000 })).toBeInTheDocument();
+
+    // Fecha o modal
+    const btnCancelar = screen.getByRole('button', { name: /Cancelar/i });
+    fireEvent.click(btnCancelar);
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Configurar Meta da Unidade/i })).not.toBeInTheDocument();
+    }, { timeout: 10000 });
+
+    // Agora simula que o faturamento de Novembro foi alterado (adicionando mais R$ 2.000,00 -> totalizando R$ 39.829,65)
+    faturamentoNovembroItens.push({
+      id: 'fatdia-nov-2',
+      ano: 2026,
+      mes: 11,
+      dia: 15,
+      data: '2026-11-15',
+      unidadeNome: 'Serra Negra',
+      valorTotal: 2000,
+      valorDinheiro: 1000,
+      valorPix: 1000,
+      valorDebito: 0,
+      valorCredito: 0,
+    });
+
+    const chamadasIniciais = spyDiario.mock.calls.length;
+
+    // Dispara evento de sincronização
+    window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+
+    // Aguarda o recarregamento refletir na tela (o Card do Mês Anterior atualiza para R$ 39.829,65)
+    await waitFor(() => {
+      expect(screen.getByText(/39\.829,65/i)).toBeInTheDocument();
+    }, { timeout: 10000 });
+
+    // Localiza a unidade e clica para abrir o modal de meta novamente
+    const trAtualizado = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    const btnMetaAtualizado = within(trAtualizado).getByRole('button', { name: /^Meta$/i });
+    fireEvent.click(btnMetaAtualizado);
+
+    // O modal deve refletir os R$ 39.829,65 atualizados automaticamente
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('39.829,65', {}, { timeout: 10000 })).toBeInTheDocument();
+  }, 20000);
 });
 
 

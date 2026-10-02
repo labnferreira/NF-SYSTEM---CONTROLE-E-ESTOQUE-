@@ -1,5 +1,10 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from '../utils/session';
+import {
+  obterEscoposMatrizFaturamento,
+  obterEscoposAlvoPersistencia,
+  isTestEnvSemMockFetch,
+} from './faturamentoUnidadesService';
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 
@@ -217,10 +222,13 @@ export interface ResultadoCalculoComissao {
 export interface ColaboradorComissaoConfig {
   id: string; // ex: 'colab_1', 'colab_172948293'
   nome: string; // Nome do colaborador
-  cargo?: string; // Cargo (ex: 'Atendente', 'Recepcionista')
+  cargo?: string; // Cargo (ex: 'Atendente', 'Recepcionista', 'Supervisor de Vendas')
+  tipoFuncao?: 'atendente' | 'supervisor'; // Atendente (comissão da unidade) ou Supervisor de Vendas (comissão sobre filiais)
   ativo?: boolean; // Se está ativo na apuração (default: true)
   divisaoId?: string; // ID da divisão/meta vinculada nesta unidade (ex: 'div_1', 'div_2')
   divisaoNome?: string; // Nome da divisão/meta vinculada (ex: 'Recepção', 'Coleta')
+  supervisorPercentualBateuMeta?: number; // % caso a filial bata a meta (padrão: 1.0)
+  supervisorPercentualNaoBateuMeta?: number; // % caso a filial NÃO bata a meta (padrão: 0.5)
   regra?: RegraComissaoUnidade; // Regra individual pré-configurada
 }
 
@@ -260,17 +268,28 @@ export interface ResultadoApuracaoSupervisorVendas {
 }
 
 export function calcularApuracaoSupervisorVendas(
-  unidades: Array<{ unidade: string; meta: number; faturamentoAtual: number; metaBatida?: boolean; temMeta?: boolean }>,
+  unidades: Array<{
+    unidade: string;
+    meta: number;
+    faturamentoAtual: number;
+    metaBatida?: boolean;
+    temMeta?: boolean;
+    participaSupervisorVendas?: boolean;
+  }>,
   percentualBateuMeta: number,
   percentualNaoBateuMeta: number
 ): ResultadoApuracaoSupervisorVendas {
   const pBateu = Number(percentualBateuMeta) || 0;
   const pNaoBateu = Number(percentualNaoBateuMeta) || 0;
 
-  // Filtra as unidades: exclui a matriz e inclui apenas as que possuem meta definida
-  const filiais = (unidades || []).filter(
-    (u) => !isUnidadeMatriz(u.unidade) && (u.temMeta === true || (Number(u.meta) || 0) > 0)
-  );
+  // Filtra as unidades: se participaSupervisorVendas estiver definido, respeita-o.
+  // Caso contrário, exclui a matriz e inclui apenas as filiais com meta.
+  const filiais = (unidades || []).filter((u) => {
+    if (u.participaSupervisorVendas !== undefined) {
+      return u.participaSupervisorVendas;
+    }
+    return !isUnidadeMatriz(u.unidade) && (u.temMeta === true || (Number(u.meta) || 0) > 0);
+  });
 
   let totalFaturamento = 0;
   let totalComissao = 0;
@@ -335,9 +354,9 @@ const obterStorageKey = (ano: number, mes: number): string => {
   return `financeiro_comissoes_unidades_${ano}_${mesStr}`;
 };
 
-const obterSupabaseKey = (ano: number, mes: number): string => {
+const obterSupabaseKey = (ano: number, mes: number, escopoCustom?: string): string => {
   const session = getSession();
-  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   const mesStr = String(mes).padStart(2, '0');
   return `tenant:${matrizSlug}:financeiro:comissoes_unidades:${ano}-${mesStr}`;
 };
@@ -379,7 +398,7 @@ export const REGRA_COMISSAO_PADRAO: RegraComissaoUnidade = {
   toxicologicoPrecoUnitario: 0,
   toxicologicoQuantidade: 0,
   toxicologicoValorTotal: 0,
-  valorAjusteManual: 0,
+
 };
 
 /**
@@ -953,11 +972,11 @@ export function calcularComissaoUnidade(
     (salarioBaseValor + baseFinal + ajudaCusto + comissaoHojeValor + supervisorValorTotal) * 100
   ) / 100;
 
-  // 10. Ajuste Manual
-  const valorAjusteManual = Number(regra?.valorAjusteManual ?? 0);
+  // 10. Ajuste Manual — REMOVIDO: campo zerado permanentemente (não afeta mais a remuneração)
+  const valorAjusteManual = 0;
 
   // 11. Remuneração Total / Salário Final (Soma completa das linhas da planilha NFSYSTEM)
-  // Salário = Salário Base Fixo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Ajuda de Custo + Comissão Hoje + Comissões Especiais Corporativas + Supervisor + Ajuste
+  // Salário = Salário Base Fixo + max(Porto Seguro, Bônus Meta + Bônus Fat) + Ajuda de Custo + Comissão Hoje + Comissões Especiais Corporativas + Supervisor
   const salarioPrevisaoTotal = Math.round(
     (salarioBaseValor +
       baseFinal +
@@ -966,17 +985,10 @@ export function calcularComissaoUnidade(
       (regra?.comissoesEspeciais !== undefined
         ? comissoesEspeciaisTotal
         : (comissaoPascValor + comissaoMedicoValor + comissaoPrefeituraValor)) +
-      supervisorValorTotal +
-      valorAjusteManual) * 100
+      supervisorValorTotal) * 100
   ) / 100;
 
-  const isModoInterface = typeof arg0 === 'string';
-  const totalRecebido =
-    !isModoInterface && regra?.valorAjusteManual !== undefined && regra?.valorAjusteManual !== null && !isNaN(regra.valorAjusteManual)
-      ? Number(regra.valorAjusteManual)
-      : isModoInterface
-        ? salarioPrevisaoTotal
-        : Math.round((totalCalculado + valorAjusteManual) * 100) / 100;
+  const totalRecebido = salarioPrevisaoTotal;
 
   const valorFinal = totalRecebido;
 
@@ -1014,7 +1026,7 @@ export function calcularComissaoUnidade(
     toxicologicoPrecoUnitario,
     toxicologicoQuantidade,
     toxicologicoValorTotal,
-    valorAjusteManual,
+    valorAjusteManual: 0,
     observacao: regra?.observacao,
   };
 
@@ -1100,36 +1112,47 @@ export const obterRegrasComissaoMes = async (
     console.warn('Falha ao ler cache local de comissões:', err);
   }
 
-  try {
-    const supabaseKey = obterSupabaseKey(ano, mes);
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal || {};
+  }
 
-    if (res.ok) {
+  const escopos = obterEscoposMatrizFaturamento();
+  for (const escopo of escopos) {
+    try {
+      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0 && data[0].value) {
         const remoto: MapaRegrasComissao =
           typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (typeof window !== 'undefined' && window.localStorage) {
-          localStorage.setItem(storageKey, JSON.stringify(remoto));
+        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            localStorage.setItem(storageKey, JSON.stringify(remoto));
+          }
+          return remoto;
         }
-        return remoto;
       }
+    } catch {
+      continue;
     }
-  } catch (err) {
-    console.warn('Falha ao obter comissões remotas, usando cache local:', err);
   }
 
   return cacheLocal || {};
 };
 
 /**
- * Salva o mapa de regras de comissão para o mês com sincronização em nuvem e localStorage
+ * Salva o mapa de regras de comissão para o mês com sincronização em nuvem multiescopo e localStorage
  */
 export const salvarRegrasComissaoMes = async (
   ano: number,
@@ -1145,25 +1168,34 @@ export const salvarRegrasComissaoMes = async (
     }
   }
 
-  try {
-    const supabaseKey = obterSupabaseKey(ano, mes);
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: mapa,
-        updated_at: new Date().toISOString(),
-      }),
-    });
-  } catch (err) {
-    console.warn('Falha ao sincronizar comissões no Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return mapa;
   }
+
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      try {
+        const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: mapa,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`Falha ao sincronizar comissões no Supabase (${escopo}):`, err);
+      }
+    })
+  );
 
   return mapa;
 };
@@ -1182,12 +1214,12 @@ export const copiarRegrasComissaoMesAnterior = async (
     throw new Error('Nenhuma regra encontrada no mês de origem para cópia.');
   }
 
-  // Clona as regras para o mês destino zerando ajustes manuais temporários
+  // Clona as regras para o mês destino
   const regrasDestino: MapaRegrasComissao = {};
   for (const [chave, regra] of Object.entries(regrasOrigem)) {
     regrasDestino[chave] = {
       ...regra,
-      valorAjusteManual: 0, // zera o ajuste avulso do mês anterior
+      valorAjusteManual: 0,
     };
   }
 
@@ -1196,14 +1228,14 @@ export const copiarRegrasComissaoMesAnterior = async (
 
 const STORAGE_KEY_CONFIG_COLABORADORES = 'financeiro_comissoes_config_colaboradores';
 
-const obterSupabaseKeyColaboradores = (): string => {
+const obterSupabaseKeyColaboradores = (escopoCustom?: string): string => {
   const session = getSession();
-  const matrizSlug = String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  const matrizSlug = escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   return `tenant:${matrizSlug}:financeiro:comissoes_config_colaboradores`;
 };
 
 /**
- * Carrega a configuração de colaboradores por unidade para o módulo de comissões
+ * Carrega a configuração de colaboradores por unidade para o módulo de comissões com busca multiescopo
  */
 export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConfiguracaoColaboradoresComissao> => {
   let cacheLocal: MapaConfiguracaoColaboradoresComissao = {};
@@ -1218,36 +1250,47 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
     console.warn('Falha ao ler cache local de configuração de colaboradores:', err);
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyColaboradores();
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-    const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-      },
-    });
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal || {};
+  }
 
-    if (res.ok) {
+  const escopos = obterEscoposMatrizFaturamento();
+  for (const escopo of escopos) {
+    try {
+      const supabaseKey = obterSupabaseKeyColaboradores(escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
         const remoto: MapaConfiguracaoColaboradoresComissao =
           typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (typeof window !== 'undefined' && window.localStorage) {
-          localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(remoto));
+        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(remoto));
+          }
+          return remoto;
         }
-        return remoto;
       }
+    } catch {
+      continue;
     }
-  } catch (err) {
-    console.warn('Falha ao obter configuração de colaboradores remota, usando cache local:', err);
   }
 
   return cacheLocal || {};
 };
 
 /**
- * Salva a configuração de colaboradores por unidade para o módulo de comissões
+ * Salva a configuração de colaboradores por unidade para o módulo de comissões com replicação multiescopo
  */
 export const salvarConfiguracaoColaboradoresComissao = async (
   config: MapaConfiguracaoColaboradoresComissao
@@ -1260,25 +1303,34 @@ export const salvarConfiguracaoColaboradoresComissao = async (
     }
   }
 
-  try {
-    const supabaseKey = obterSupabaseKeyColaboradores();
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${publicAnonKey}`,
-        apikey: publicAnonKey,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-      },
-      body: JSON.stringify({
-        key: supabaseKey,
-        value: config,
-        updated_at: new Date().toISOString(),
-      }),
-    });
-  } catch (err) {
-    console.warn('Falha ao sincronizar configuração de colaboradores no Supabase:', err);
+  if (isTestEnvSemMockFetch()) {
+    return config;
   }
+
+  const escoposAlvo = obterEscoposAlvoPersistencia();
+  await Promise.allSettled(
+    escoposAlvo.map(async (escopo) => {
+      try {
+        const supabaseKey = obterSupabaseKeyColaboradores(escopo);
+        await fetch(SUPABASE_REST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({
+            key: supabaseKey,
+            value: config,
+            updated_at: new Date().toISOString(),
+          }),
+        });
+      } catch (err) {
+        console.warn(`Falha ao sincronizar configuração de colaboradores no Supabase (${escopo}):`, err);
+      }
+    })
+  );
 
   return config;
 };

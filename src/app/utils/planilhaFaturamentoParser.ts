@@ -590,11 +590,28 @@ const processarRelatorioMovimentoDiario = (
     const row = grid[r] || [];
     const rowStr = row.map((c) => String(c || '').trim()).join(' ');
 
-    const matchPeriodo = rowStr.match(/per[ií]odo\s+(?:de\s+)?(\d{2})\/(\d{2})\/(\d{4})\s+a\s+(\d{2})\/(\d{2})\/(\d{4})/i);
+    const matchPeriodo = rowStr.match(/per[ií]odo\s+(?:de\s+)?(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(?:a|at[eé]|à)\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
     if (matchPeriodo) {
-      periodoDetectado = `${matchPeriodo[1]}/${matchPeriodo[2]}/${matchPeriodo[3]} a ${matchPeriodo[4]}/${matchPeriodo[5]}/${matchPeriodo[6]}`;
+      let a1 = parseInt(matchPeriodo[3], 10);
+      if (a1 < 100) a1 += 2000;
+      let a2 = parseInt(matchPeriodo[6], 10);
+      if (a2 < 100) a2 += 2000;
+      periodoDetectado = `${matchPeriodo[1].padStart(2, '0')}/${matchPeriodo[2].padStart(2, '0')}/${a1} a ${matchPeriodo[4].padStart(2, '0')}/${matchPeriodo[5].padStart(2, '0')}/${a2}`;
       mesDetectado = parseInt(matchPeriodo[2], 10);
-      anoDetectado = parseInt(matchPeriodo[3], 10);
+      anoDetectado = a1;
+      break;
+    }
+
+    const matchDataAvulsa = rowStr.match(/(?:per[ií]odo|data(?:\s+do\s+movimento|\s+movimento|\s+caixa)?|movimento(?:\s+do\s+dia)?)\s*[:=]?\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
+    if (matchDataAvulsa) {
+      let a = parseInt(matchDataAvulsa[3], 10);
+      if (a < 100) a += 2000;
+      const d = matchDataAvulsa[1].padStart(2, '0');
+      const m = matchDataAvulsa[2].padStart(2, '0');
+      periodoDetectado = `${d}/${m}/${a} a ${d}/${m}/${a}`;
+      mesDetectado = parseInt(m, 10);
+      anoDetectado = a;
+      break;
     }
   }
 
@@ -1538,9 +1555,20 @@ export const parseDataExcelOuString = (
 ): { dataIso: string; dia: number; mes: number; ano: number } | null => {
   if (val === undefined || val === null || val === '') return null;
 
-  // Se for número serial de data do Excel (ex: ~45000 a 50000 para anos 2023-2036)
+  // Se já for objeto Date nativo
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const a = val.getFullYear();
+    const m = val.getMonth() + 1;
+    const d = val.getDate();
+    const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return { dataIso, dia: d, mes: m, ano: a };
+  }
+
+  // Se for número serial de data do Excel (ex: ~30000 a 60000 para anos 1982-2064)
   if (typeof val === 'number' && val > 30000 && val < 60000) {
-    const dataObj = new Date((val - (25567 + 2)) * 86400 * 1000);
+    // Usamos Math.floor no serial inteiro para evitar que horas perto do fim do dia mudem o dia/mês
+    const serialDiaInteiro = Math.floor(val);
+    const dataObj = new Date((serialDiaInteiro - 25569) * 86400 * 1000);
     const a = dataObj.getUTCFullYear();
     const m = dataObj.getUTCMonth() + 1;
     const d = dataObj.getUTCDate();
@@ -1550,7 +1578,7 @@ export const parseDataExcelOuString = (
 
   const str = String(val).trim();
 
-  // Formato YYYY-MM-DD
+  // Formato YYYY-MM-DD (com ou sem horário posterior)
   const matchIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (matchIso) {
     const a = parseInt(matchIso[1], 10);
@@ -1560,21 +1588,47 @@ export const parseDataExcelOuString = (
     return { dataIso, dia: d, mes: m, ano: a };
   }
 
-  // Formato DD/MM/AAAA
-  const matchBr = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (matchBr) {
-    const d = parseInt(matchBr[1], 10);
-    const m = parseInt(matchBr[2], 10);
-    const a = parseInt(matchBr[3], 10);
+  // Formato DD/MM/AAAA ou DD-MM-AAAA ou DD.MM.AAAA (com 4 dígitos para o ano)
+  const matchBr4 = str.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{4})/);
+  if (matchBr4) {
+    const d = parseInt(matchBr4[1], 10);
+    const m = parseInt(matchBr4[2], 10);
+    const a = parseInt(matchBr4[3], 10);
     const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     return { dataIso, dia: d, mes: m, ano: a };
   }
 
-  // Formato apenas dia número (1 a 31) se anoPadrao e mesPadrao forem fornecidos
-  const numDia = parseInt(str, 10);
-  if (!isNaN(numDia) && numDia >= 1 && numDia <= 31 && anoPadrao && mesPadrao) {
-    const dataIso = `${anoPadrao}-${String(mesPadrao).padStart(2, '0')}-${String(numDia).padStart(2, '0')}`;
-    return { dataIso, dia: numDia, mes: mesPadrao, ano: anoPadrao };
+  // Formato DD/MM/AA ou DD-MM-AA (com 2 dígitos para o ano, ex: 30/10/26)
+  const matchBr2 = str.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{2})(?!\d)/);
+  if (matchBr2) {
+    const d = parseInt(matchBr2[1], 10);
+    const m = parseInt(matchBr2[2], 10);
+    let a = parseInt(matchBr2[3], 10);
+    if (a < 100) a += 2000;
+    const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return { dataIso, dia: d, mes: m, ano: a };
+  }
+
+  // Formato DD/MM ou DD-MM (sem ano especificado, ex: "30/10")
+  const matchDiaMes = str.match(/^(\d{1,2})[\/\.-](\d{1,2})$/);
+  if (matchDiaMes) {
+    const d = parseInt(matchDiaMes[1], 10);
+    const m = parseInt(matchDiaMes[2], 10);
+    const a = anoPadrao || new Date().getFullYear();
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+      const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return { dataIso, dia: d, mes: m, ano: a };
+    }
+  }
+
+  // Formato exclusivamente dia número (ex: "30" ou "Dia 30") se anoPadrao e mesPadrao forem fornecidos
+  const matchApenasDia = str.match(/^(?:dia\s*)?(\d{1,2})$/i);
+  if (matchApenasDia && anoPadrao && mesPadrao) {
+    const numDia = parseInt(matchApenasDia[1], 10);
+    if (numDia >= 1 && numDia <= 31) {
+      const dataIso = `${anoPadrao}-${String(mesPadrao).padStart(2, '0')}-${String(numDia).padStart(2, '0')}`;
+      return { dataIso, dia: numDia, mes: mesPadrao, ano: anoPadrao };
+    }
   }
 
   return null;
@@ -1968,6 +2022,18 @@ export const converterLinhasParaItensFaturamentoDiario = (
     const chave = `${linha.data}_${normalizarTexto(nomeCanonico)}`;
     const existente = mapa.get(chave);
 
+    // Extrai ano, mês e dia reais diretamente de linha.data (ex: "2026-10-30")
+    let anoItem = ano;
+    let mesItem = mes;
+    let diaItem = linha.dia;
+
+    if (linha.data && /^\d{4}-\d{2}-\d{2}$/.test(linha.data)) {
+      const [aStr, mStr, dStr] = linha.data.split('-');
+      anoItem = parseInt(aStr, 10);
+      mesItem = parseInt(mStr, 10);
+      diaItem = parseInt(dStr, 10);
+    }
+
     if (existente) {
       existente.valorTotal = Math.round((existente.valorTotal + (linha.valorTotal || 0)) * 100) / 100;
       existente.valorDinheiro = Math.round((existente.valorDinheiro + (linha.valorDinheiro || 0)) * 100) / 100;
@@ -1978,9 +2044,9 @@ export const converterLinhasParaItensFaturamentoDiario = (
     } else {
       mapa.set(chave, {
         id: `fatdia_${linha.data}_${normalizarTexto(nomeCanonico)}`,
-        ano,
-        mes,
-        dia: linha.dia,
+        ano: anoItem,
+        mes: mesItem,
+        dia: diaItem,
         data: linha.data,
         unidadeNome: nomeCanonico,
         valorTotal: linha.valorTotal,
