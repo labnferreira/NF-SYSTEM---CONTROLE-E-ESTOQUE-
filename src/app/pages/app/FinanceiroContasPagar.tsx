@@ -61,6 +61,7 @@ import {
 } from '../../services/contasPagarSupabaseService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { deduplicarUnidades } from '../../utils/unidadesOficiais';
+import { extrairDadosDoNomeArquivoConta } from '../../utils/contasPagarNomeParser';
 
 // Hook com fallback seguro caso o componente seja montado fora de um SidebarProvider (ex: testes)
 function useSafeSidebar() {
@@ -248,6 +249,7 @@ export default function FinanceiroContasPagar() {
   const [arquivoContaFile, setArquivoContaFile] = useState<File | null>(null);
   const [arquivoComprovanteFile, setArquivoComprovanteFile] = useState<File | null>(null);
   const [previewComprovanteUrl, setPreviewComprovanteUrl] = useState<string | null>(null);
+  const [camposDetectadosArquivo, setCamposDetectadosArquivo] = useState<string[]>([]);
   const [isDraggingConta, setIsDraggingConta] = useState(false);
   const [isDraggingComprovante, setIsDraggingComprovante] = useState(false);
   const [isDraggingEdicaoConta, setIsDraggingEdicaoConta] = useState(false);
@@ -342,11 +344,44 @@ export default function FinanceiroContasPagar() {
     }
 
     setArquivoContaFile(fileParaUsar);
-    setFormNovaConta((prev) => ({ ...prev, arquivoNome: fileParaUsar.name }));
-    setFeedback(`Arquivo "${fileParaUsar.name}" anexado com sucesso!`);
+
+    // Extração automática de Data, Unidade, Valor e Tipo a partir do nome do arquivo
+    const dadosExtraidos = extrairDadosDoNomeArquivoConta(
+      fileParaUsar.name,
+      unidadesNomes,
+      tiposConta,
+      Number(anoAtualStr)
+    );
+
+    setCamposDetectadosArquivo(dadosExtraidos.detectados);
+
+    setFormNovaConta((prev) => {
+      let novaData = prev.dataVencimento;
+      if (dadosExtraidos.dataVencimento) {
+        novaData = dadosExtraidos.dataVencimento < dataMinimaPermitida
+          ? dataMinimaPermitida
+          : dadosExtraidos.dataVencimento;
+      }
+
+      return {
+        ...prev,
+        arquivoNome: fileParaUsar.name,
+        dataVencimento: novaData,
+        unidadeNome: dadosExtraidos.unidadeNome || prev.unidadeNome,
+        tipoConta: dadosExtraidos.tipoConta || prev.tipoConta,
+        valor: dadosExtraidos.valor || prev.valor,
+      };
+    });
+
+    if (dadosExtraidos.detectados.length > 0) {
+      setFeedback(`Arquivo "${fileParaUsar.name}" anexado! Identificado no nome: ${dadosExtraidos.detectados.join(', ')}.`);
+    } else {
+      setFeedback(`Arquivo "${fileParaUsar.name}" anexado com sucesso!`);
+    }
+
     setTimeout(() => {
-      setFeedback((prev) => (prev?.includes('anexado com sucesso') ? null : prev));
-    }, 2500);
+      setFeedback((prev) => (prev?.includes('anexado') ? null : prev));
+    }, 3500);
   };
 
   // Processar arquivo de comprovante vindo de upload, drag&drop ou Ctrl+V
@@ -569,6 +604,7 @@ export default function FinanceiroContasPagar() {
   const handleAbrirNovaConta = () => {
     setErro(null);
     setIsDraggingConta(false);
+    setCamposDetectadosArquivo([]);
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
     setFormNovaConta((prev) => ({
@@ -2023,6 +2059,28 @@ export default function FinanceiroContasPagar() {
               </div>
             )}
 
+            {camposDetectadosArquivo.length > 0 && (
+              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5 shadow-2xs">
+                <Sparkles className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                <div className="flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-emerald-950">Preenchimento Automático pelo Nome do Arquivo</span>
+                    <button
+                      type="button"
+                      onClick={() => setCamposDetectadosArquivo([])}
+                      className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                      title="Fechar aviso"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 mt-0.5">
+                    Campos identificados: <strong>{camposDetectadosArquivo.join(', ')}</strong>. Confira os valores antes de salvar.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
@@ -2148,6 +2206,7 @@ export default function FinanceiroContasPagar() {
                       type="button"
                       onClick={() => {
                         setArquivoContaFile(null);
+                        setCamposDetectadosArquivo([]);
                         setFormNovaConta((prev) => ({ ...prev, arquivoNome: '' }));
                       }}
                       className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-white/80 transition cursor-pointer"

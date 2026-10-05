@@ -105,7 +105,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Submete
     const btnSalvar = screen.getByRole('button', { name: /Cadastrar e Salvar na Nuvem/i });
-    fireEvent.click(btnSalvar);
+    fireEvent.submit(btnSalvar.closest('form')!);
 
     await waitFor(() => {
       expect(screen.getByText(/salva na nuvem Supabase com segurança/i)).toBeInTheDocument();
@@ -250,7 +250,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Clica em Salvar Alterações
     const btnSalvar = screen.getByRole('button', { name: /Salvar Alterações/i });
-    fireEvent.click(btnSalvar);
+    fireEvent.submit(btnSalvar.closest('form')!);
 
     await waitFor(() => {
       expect(screen.getByText(/atualizada com sucesso na nuvem/i)).toBeInTheDocument();
@@ -522,7 +522,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Tenta submeter mesmo assim
     const btnSalvar = screen.getByRole('button', { name: /Cadastrar e Salvar na Nuvem/i });
-    fireEvent.click(btnSalvar);
+    fireEvent.submit(btnSalvar.closest('form')!);
 
     expect(
       screen.getAllByText(/Não é permitido cadastrar contas de meses anteriores/i)[0]
@@ -533,7 +533,7 @@ describe('FinanceiroContasPagar', () => {
     fireEvent.change(inputVencimento, { target: { value: dataValidaMesAtual } });
 
     // Submete novamente
-    fireEvent.click(btnSalvar);
+    fireEvent.submit(btnSalvar.closest('form')!);
 
     await waitFor(() => {
       expect(screen.getByText(/salva na nuvem Supabase com segurança/i)).toBeInTheDocument();
@@ -577,7 +577,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Submete edição
     const btnSalvarEdicao = screen.getByRole('button', { name: /Salvar Alterações/i });
-    fireEvent.click(btnSalvarEdicao);
+    fireEvent.submit(btnSalvarEdicao.closest('form')!);
 
     expect(
       screen.getAllByText(/Não é permitido colocar contas com vencimento em meses anteriores/i)[0]
@@ -646,6 +646,44 @@ describe('FinanceiroContasPagar', () => {
     await waitFor(() => {
       expect(screen.getByText('print_boleto.png')).toBeInTheDocument();
     });
+  });
+
+  it('preenche automaticamente Unidade, Tipo, Vencimento e Valor a partir do nome do arquivo da conta', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(screen.getByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i).closest('label');
+    expect(dropZone).toBeInTheDocument();
+
+    // Nome no padrão oficial com Data MM.DD, Tipo, Unidade e Valor
+    const fakeFile = new File(['pdf doc'], '10.20 - ENERGIA ELETRICA - UNIDADE PATOS - R$ 789,50.pdf', { type: 'application/pdf' });
+
+    fireEvent.dragOver(dropZone!);
+    fireEvent.drop(dropZone!, {
+      dataTransfer: {
+        files: [fakeFile],
+      },
+    });
+
+    // Deve exibir o card de campos identificados
+    await waitFor(() => {
+      expect(screen.getByText(/Preenchimento Automático pelo Nome do Arquivo/i)).toBeInTheDocument();
+    });
+
+    // Verifica se os inputs foram preenchidos
+    const inputValor = screen.getByPlaceholderText('0,00') as HTMLInputElement;
+    expect(inputValor.value).toBe('789.50');
+
+    const inputVencimento = screen.getByTestId('input-vencimento-nova-conta') as HTMLInputElement;
+    expect(inputVencimento.value).toContain('10-20');
   });
 });
 
