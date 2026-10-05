@@ -593,7 +593,11 @@ export default function FinanceiroFaturamentoUnidades() {
       if (!isMountedRef.current || idReq !== requisicaoAtualRef.current) return;
       setUnidadesList(resUnidades || []);
       setConfigUnidades(cfgUnidades || {});
-      setRegrasComissao((prev) => ({ ...(cfgComissoes || {}), ...(prev || {}) }));
+      if (cfgComissoes && Object.keys(cfgComissoes).length > 0) {
+        setRegrasComissao(cfgComissoes);
+      } else if (!cfgComissoes) {
+        setRegrasComissao({});
+      }
       if (cfgColabs) {
         setConfigColaboradores(cfgColabs);
       }
@@ -604,7 +608,15 @@ export default function FinanceiroFaturamentoUnidades() {
         setVinculosPrefeituras(vincsPrefeituras);
       }
       if (cfgMetasRemotas && typeof cfgMetasRemotas === 'object' && Object.keys(cfgMetasRemotas).length > 0) {
-        setMetasCustomizadas((prev) => ({ ...prev, ...cfgMetasRemotas }));
+        setMetasCustomizadas((prev) => {
+          const consolidado = { ...prev, ...cfgMetasRemotas };
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(consolidado));
+            }
+          } catch {}
+          return consolidado;
+        });
       }
       setFaturamentoMensalEnvelope(envelopeAtual);
       setFaturamentoMesAnt1Envelope(envMesAnt1);
@@ -680,7 +692,7 @@ export default function FinanceiroFaturamentoUnidades() {
     });
   }, [anoSelecionado, mesSelecionado]);
 
-  // Sincronização em tempo real multi-dispositivo (BroadcastChannel, foco da janela, storage e polling no Supabase)
+  // Sincronização em tempo real multi-dispositivo (BroadcastChannel, foco da janela, storage, visibilitychange e polling ativo no Supabase)
   useEffect(() => {
     let channel: BroadcastChannel | null = null;
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -702,23 +714,31 @@ export default function FinanceiroFaturamentoUnidades() {
       }
     };
 
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && isMountedRef.current) {
+        void carregarDados();
+      }
+    };
+
     window.addEventListener('focus', recarregarStatus);
     window.addEventListener('unidades_status_updated', recarregarStatus);
     window.addEventListener('storage', recarregarStatus);
     window.addEventListener('faturamento_remoto_atualizado', recarregarStatus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
-    // Polling a cada 25 segundos para manter atualizado quando outro computador salvar dados no Supabase via Vercel
+    // Polling ativo a cada 5 segundos para sincronizar em tempo real quando outro computador salvar dados no Supabase via Vercel
     const intervalo = setInterval(() => {
       if (isMountedRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void carregarDados();
       }
-    }, 25000);
+    }, 5000);
 
     return () => {
       window.removeEventListener('focus', recarregarStatus);
       window.removeEventListener('unidades_status_updated', recarregarStatus);
       window.removeEventListener('storage', recarregarStatus);
       window.removeEventListener('faturamento_remoto_atualizado', recarregarStatus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       clearInterval(intervalo);
       if (channel) {
         try {

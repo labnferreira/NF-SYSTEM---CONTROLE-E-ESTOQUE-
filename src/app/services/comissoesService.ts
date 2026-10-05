@@ -1120,11 +1120,14 @@ export const obterRegrasComissaoMes = async (
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${publicAnonKey}`,
           apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
 
@@ -1177,7 +1180,7 @@ export const salvarRegrasComissaoMes = async (
     escoposAlvo.map(async (escopo) => {
       try {
         const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -1188,9 +1191,11 @@ export const salvarRegrasComissaoMes = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: mapa,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`Falha ao sincronizar comissões no Supabase (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`Falha ao sincronizar comissões no Supabase (${escopo}):`, err);
       }
@@ -1258,11 +1263,14 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyColaboradores(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${publicAnonKey}`,
           apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
 
@@ -1312,7 +1320,7 @@ export const salvarConfiguracaoColaboradoresComissao = async (
     escoposAlvo.map(async (escopo) => {
       try {
         const supabaseKey = obterSupabaseKeyColaboradores(escopo);
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -1323,9 +1331,11 @@ export const salvarConfiguracaoColaboradoresComissao = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: config,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`Falha ao sincronizar configuração de colaboradores no Supabase (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`Falha ao sincronizar configuração de colaboradores no Supabase (${escopo}):`, err);
       }

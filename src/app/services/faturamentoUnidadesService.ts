@@ -121,11 +121,14 @@ export const obterFaturamentoUnidadesMes = async (
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${publicAnonKey}`,
           apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
 
@@ -136,7 +139,7 @@ export const obterFaturamentoUnidadesMes = async (
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
         const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoMensalEnvelope;
-        if (remoto && Array.isArray(remoto.itens) && remoto.itens.length > 0) {
+        if (remoto && Array.isArray(remoto.itens)) {
           if (typeof window !== 'undefined') {
             localStorage.setItem(storageKey, JSON.stringify(remoto));
           }
@@ -189,7 +192,7 @@ export const salvarFaturamentoUnidadesMes = async (
     escoposAlvo.map(async (escopo) => {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
       try {
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -200,9 +203,11 @@ export const salvarFaturamentoUnidadesMes = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: envelope,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`[FaturamentoUnidades] Falha ao sincronizar Supabase (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`[FaturamentoUnidades] Erro ao sincronizar com Supabase no escopo ${escopo}:`, err);
       }
@@ -241,7 +246,6 @@ export const removerFaturamentoUnidadesMes = async (ano: number, mes: number): P
           body: JSON.stringify({
             key: supabaseKey,
             value: { ano, mes, itens: [], importadoEm: new Date().toISOString() },
-            updated_at: new Date().toISOString(),
           }),
         });
       } catch (err) {
@@ -316,11 +320,14 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${publicAnonKey}`,
           apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
 
@@ -365,7 +372,7 @@ export const salvarConfiguracaoUnidades = async (
     escoposAlvo.map(async (escopo) => {
       try {
         const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -376,9 +383,11 @@ export const salvarConfiguracaoUnidades = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: mapa,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`[FaturamentoUnidades] Falha ao sincronizar configuração (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`[FaturamentoUnidades] Erro ao sincronizar configuração de unidades (${escopo}):`, err);
       }
@@ -422,11 +431,14 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
       const res = await fetch(url, {
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${publicAnonKey}`,
           apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
 
@@ -472,7 +484,7 @@ export const salvarMetasConfigUnidades = async (
     escoposAlvo.map(async (escopo) => {
       const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
       try {
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -483,9 +495,11 @@ export const salvarMetasConfigUnidades = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: metas,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`[FaturamentoUnidades] Falha ao sincronizar metas no Supabase (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`[FaturamentoUnidades] Erro ao sincronizar metas no Supabase (${escopo}):`, err);
       }
@@ -604,11 +618,14 @@ export const obterFaturamentoDiarioUnidadesMes = async (
     for (const escopo of escopos) {
       try {
         const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
-        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
         const res = await fetch(url, {
+          cache: 'no-store',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
             apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
           },
         });
 
@@ -619,7 +636,7 @@ export const obterFaturamentoDiarioUnidadesMes = async (
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
           const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoDiarioEnvelope;
-          if (remoto && Array.isArray(remoto.itens) && remoto.itens.length > 0) {
+          if (remoto && Array.isArray(remoto.itens)) {
             envelopeRetornado = remoto;
             break;
           }
@@ -764,7 +781,7 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     escoposAlvo.map(async (escopo) => {
       try {
         const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
-        await fetch(SUPABASE_REST_URL, {
+        const res = await fetch(SUPABASE_REST_URL, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${publicAnonKey}`,
@@ -775,9 +792,11 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
           body: JSON.stringify({
             key: supabaseKey,
             value: envelope,
-            updated_at: new Date().toISOString(),
           }),
         });
+        if (!res.ok) {
+          console.warn(`[FaturamentoUnidadesDiario] Falha ao sincronizar diário (${escopo}):`, res.status, res.statusText);
+        }
       } catch (err) {
         console.warn(`[FaturamentoUnidadesDiario] Erro ao sincronizar diário (${escopo}):`, err);
       }
@@ -863,7 +882,6 @@ export const limparFaturamentoDiarioMes = async (ano: number, mes: number): Prom
           body: JSON.stringify({
             key: supabaseKey,
             value: envelopeVazio,
-            updated_at: new Date().toISOString(),
           }),
         });
       } catch (err) {

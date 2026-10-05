@@ -73,11 +73,14 @@ export async function obterRegrasComissaoUnidadesMes(
 
   try {
     const supabaseKey = gerarChaveSupabase(ano, mes);
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
     const res = await fetch(url, {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${publicAnonKey}`,
         apikey: publicAnonKey,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
       },
     });
 
@@ -152,7 +155,6 @@ export async function salvarRegraComissaoUnidade(
       body: JSON.stringify({
         key: supabaseKey,
         value: lista,
-        updated_at: new Date().toISOString(),
       }),
     });
   } catch (err) {
@@ -210,7 +212,6 @@ export async function removerRegraComissaoUnidade(
       body: JSON.stringify({
         key: supabaseKey,
         value: lista,
-        updated_at: new Date().toISOString(),
       }),
     });
   } catch (err) {

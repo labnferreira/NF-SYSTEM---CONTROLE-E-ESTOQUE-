@@ -2421,7 +2421,102 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
     expect(await screen.findByDisplayValue('39.829,65', {}, { timeout: 10000 })).toBeInTheDocument();
   }, 20000);
+
+  it('sincroniza alterações de % e metas feitas em outro computador via nuvem e atualiza a tela automaticamente', async () => {
+    sessionStorage.setItem('labstock.session', JSON.stringify({ role: 'gestor', matrizSlug: 'matriz-teste' }));
+
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth() + 1;
+    const chave = `Serra Negra_${anoAtual}_${mesAtual}`;
+
+    let metasNuvem: Record<string, any> = {
+      [chave]: {
+        unidadeNome: 'Serra Negra',
+        ano: anoAtual,
+        mes: mesAtual,
+        pctAumentoManual: 0.1,
+        metaManual: 35000,
+      },
+    };
+
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockImplementation(async () => metasNuvem);
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockImplementation(async () => ({
+      ano: anoAtual,
+      mes: mesAtual,
+      itens: [
+        {
+          id: 'fat-sn-1',
+          unidade: 'Serra Negra',
+          faturamento: 30000,
+          meta: metasNuvem[chave]?.metaManual || 35000,
+          pctAumento: metasNuvem[chave]?.pctAumentoManual || 0.1,
+          faturamentoMesAnt: 32000,
+          faturamentoAnoAnt: 28000,
+          faturamentoMes2: 31000,
+          faturamentoMes3: 29000,
+          mediaBase: 30000,
+          formasPagamento: { dinheiro: 10000, pix: 15000, debito: 2500, credito: 2500, outros: 0 },
+        },
+      ],
+      metasCustomizadas: metasNuvem,
+    }));
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({
+      'serra negra': {
+        unidadeNome: 'Serra Negra',
+        temFaturamento: true,
+        temMeta: true,
+        visivelNoFaturamento: true,
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/faturamento/unidades']}>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Aguarda carregar e exibir a tabela esquemática
+    expect(await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(screen.getAllByText(/35\.000,00/i).length).toBeGreaterThan(0);
+
+    // Simula que outro computador alterou a % para 25% e a meta para R$ 45.000,00 na nuvem
+    metasNuvem = {
+      [chave]: {
+        unidadeNome: 'Serra Negra',
+        ano: anoAtual,
+        mes: mesAtual,
+        pctAumentoManual: 0.25,
+        metaManual: 45000,
+      },
+    };
+
+    // Dispara a sincronização simulando a notificação da nuvem / visibilitychange / foco
+    window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+
+    // Verifica se na tabela já reflete a meta de R$ 45.000,00 e o percentual de +25,0%
+    await waitFor(() => {
+      expect(screen.getAllByText(/45\.000,00/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/\+25,0%/i)).toBeInTheDocument();
+    }, { timeout: 10000 });
+
+    // Abre o modal de meta e verifica se a nova meta e % refletem no formulário
+    const tr = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    const btnMeta = within(tr).getByRole('button', { name: /^Meta$/i });
+    fireEvent.click(btnMeta);
+
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
+    // Na aba padrão (Meta Fixa / Pela Meta Diária), a meta manual deve ser 45.000,00
+    expect(await screen.findByDisplayValue('45.000,00', {}, { timeout: 10000 })).toBeInTheDocument();
+
+    // Ao alternar para o modo Fórmula Corporativa (Média + %), a % de aumento deve refletir 25
+    const btnFormula = screen.getByRole('button', { name: /Fórmula Corporativa/i });
+    fireEvent.click(btnFormula);
+    expect(await screen.findByDisplayValue('25', {}, { timeout: 10000 })).toBeInTheDocument();
+  }, 20000);
 });
+
 
 
 

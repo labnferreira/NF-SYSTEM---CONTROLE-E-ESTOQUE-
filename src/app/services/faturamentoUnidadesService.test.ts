@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as faturamentoService from './faturamentoUnidadesService';
 import {
   obterFaturamentoDiarioUnidadesMes,
@@ -217,5 +217,74 @@ describe('faturamentoUnidadesService - Faturamento Diário', () => {
     expect(itemEncontrado?.mes).toBe(10);
     expect(itemEncontrado?.dia).toBe(30);
   });
+
+  it('garante que salvar metas, faturamento e configurações na nuvem nunca envia updated_at no payload do Supabase', async () => {
+    const fetchBodies: any[] = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') {
+        try {
+          fetchBodies.push(JSON.parse(String(init.body)));
+        } catch {}
+      }
+      return new Response(JSON.stringify([{ success: true }]), { status: 201 });
+    });
+
+    // 1. Salvar metas
+    await faturamentoService.salvarMetasConfigUnidades({
+      'serra_negra_2026_8': { pctAumentoManual: 0.2 },
+    });
+
+    // 2. Salvar faturamento mensal
+    await faturamentoService.salvarFaturamentoUnidadesMes(2026, 8, [
+      {
+        id: 'fat-1',
+        ano: 2026,
+        mes: 8,
+        unidadeNome: 'Serra Negra',
+        valorTotal: 5000,
+        valorDinheiro: 2000,
+        valorPix: 3000,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+    ]);
+
+    // 3. Salvar configuração de unidades
+    await faturamentoService.salvarConfiguracaoUnidades({
+      'serra negra': {
+        unidadeNome: 'Serra Negra',
+        temFaturamento: true,
+        temMeta: true,
+        visivelNoFaturamento: true,
+      },
+    });
+
+    // 4. Salvar faturamento diário
+    await faturamentoService.salvarFaturamentoDiarioUnidadesMes(2026, 8, [
+      {
+        id: 'fatdia-1',
+        ano: 2026,
+        mes: 8,
+        dia: 1,
+        data: '2026-08-01',
+        unidadeNome: 'Serra Negra',
+        valorTotal: 500,
+        valorDinheiro: 200,
+        valorPix: 300,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+    ]);
+
+    expect(fetchBodies.length).toBeGreaterThan(0);
+    for (const body of fetchBodies) {
+      expect(body).toHaveProperty('key');
+      expect(body).toHaveProperty('value');
+      expect(body).not.toHaveProperty('updated_at');
+    }
+
+    fetchSpy.mockRestore();
+  });
 });
+
 

@@ -80,7 +80,7 @@ describe('AppHome', () => {
       slug: 'matriz-central',
       codigo: '0001',
       nome: 'Laboratório NF',
-      gestorNome: 'Rafael',
+      gestorNome: 'Igor',
     });
 
     renderPage();
@@ -93,7 +93,7 @@ describe('AppHome', () => {
           matrizSlug: 'matriz-central',
           matrizCodigo: '0001',
           matrizNome: 'Laboratório NF',
-          matrizGestorNome: 'Rafael',
+          matrizGestorNome: 'Igor',
         }),
       );
     });
@@ -104,7 +104,7 @@ describe('AppHome', () => {
       role: 'unidade',
       nome: 'Vista Serrana',
       unidadeSlug: 'vista-serrana',
-      matrizGestorNome: 'Rafael',
+      matrizGestorNome: 'Igor',
     });
     rankNavigationItemsByUsageMock.mockReturnValue([]);
 
