@@ -8,6 +8,8 @@ import {
   obterPathOneDriveArquivosDigitais,
   listarContasPagar,
   salvarContasPagar,
+  registrarArquivoNoCacheMemoria,
+  obterArquivoRealDoCacheMemoria,
 } from '../utils/contasPagarOneDriveApi';
 import { financeiroCriarDespesa, FinanceiroDespesaPayload } from '../utils/financeiroApi';
 
@@ -46,9 +48,9 @@ export const uploadArquivoParaSupabaseNuvem = async (
   const pathLimpo = caminhoRelativo.replace(/^\/+|\/+$/g, '');
 
   try {
-    // Timeout de segurança com AbortController para não travar a UI em caso de lentidão de rede
+    // Timeout de segurança reduzido para 3.5s para não travar a operação
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 segundos max
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, {
       method: 'POST',
@@ -73,18 +75,25 @@ export const uploadArquivoParaSupabaseNuvem = async (
     console.warn('Supabase Storage direto indisponível, utilizando persistência em nuvem segura:', storageError);
   }
 
-  // Se o arquivo for maior que 1.5MB, não deve inflar o KV store com Base64 de 10-20MB
-  if (tamanhoBytes > 1.5 * 1024 * 1024) {
-    return { url: '#', tamanhoBytes };
+  // Fallback 1: se o arquivo for até 3.5MB, converte para DataURL para salvar no banco/KV
+  if (tamanhoBytes <= 3.5 * 1024 * 1024) {
+    try {
+      const dataUrl = await arquivoParaDataUrl(arquivo);
+      return { url: dataUrl, tamanhoBytes };
+    } catch {
+      // continua para fallback 2
+    }
   }
 
-  // Fallback para arquivos pequenos: converte para DataURL para salvar no Supabase Database
+  // Fallback 2: Gera URL blob no navegador para manter o documento 100% acessível localmente
   try {
-    const dataUrl = await arquivoParaDataUrl(arquivo);
-    return { url: dataUrl, tamanhoBytes };
-  } catch {
-    return { url: '#', tamanhoBytes };
-  }
+    if (typeof window !== 'undefined' && window.URL && window.URL.createObjectURL) {
+      const blobUrl = URL.createObjectURL(arquivo);
+      return { url: blobUrl, tamanhoBytes };
+    }
+  } catch {}
+
+  return { url: '#', tamanhoBytes };
 };
 
 /**
@@ -193,16 +202,25 @@ export const liquidarContaPagarNoSupabase = async (
     extensao: extComprovante,
   });
 
-  let urlComprovante = '#';
-  let tamanhoComprovante = 98000;
+  // Tenta recuperar o arquivo real do parâmetro ou do cache em memória global
+  const arquivoParaLiquidar =
+    comprovanteReal ||
+    obterArquivoRealDoCacheMemoria(params.contaId, 'comprovante') ||
+    obterArquivoRealDoCacheMemoria(params.comprovanteNome) ||
+    obterArquivoRealDoCacheMemoria(nomeComprovantePadrao);
 
-  if (comprovanteReal) {
-    const uploadRes = await uploadArquivoParaSupabaseNuvem(
-      `contas_pagar/arquivos_digitais/${anoPagamento}/${mesPagamento}/${nomeComprovantePadrao}`,
-      comprovanteReal
-    );
-    urlComprovante = uploadRes.url;
-    tamanhoComprovante = uploadRes.tamanhoBytes;
+  let urlComprovante = '#';
+  let tamanhoComprovante = arquivoParaLiquidar?.size || 98000;
+
+  // 1. Gera URL local imediata do arquivo real para que nunca fique inacessível
+  if (arquivoParaLiquidar) {
+    try {
+      if (typeof window !== 'undefined' && window.URL && window.URL.createObjectURL) {
+        urlComprovante = URL.createObjectURL(arquivoParaLiquidar);
+      }
+      registrarArquivoNoCacheMemoria(params.contaId, 'comprovante', urlComprovante, arquivoParaLiquidar);
+      registrarArquivoNoCacheMemoria(nomeComprovantePadrao, 'comprovante', urlComprovante, arquivoParaLiquidar);
+    } catch {}
   }
 
   const arquivoComprovante: ContaPagarArquivo = {
@@ -210,7 +228,7 @@ export const liquidarContaPagarNoSupabase = async (
     url: urlComprovante,
     pathOneDrive: `${pathDestino}/${nomeComprovantePadrao}`,
     tamanhoBytes: tamanhoComprovante,
-    tipoMime: comprovanteReal?.type || 'application/pdf',
+    tipoMime: arquivoParaLiquidar?.type || 'application/pdf',
   };
 
   const contaLiquidada: ContaPagarItem = {
@@ -227,6 +245,38 @@ export const liquidarContaPagarNoSupabase = async (
     arquivoComprovante,
     updatedAt: now,
   };
+
+  // Salva no armazenamento local IMEDIATAMENTE (0ms de espera)
+  const listaLocalAtualizada = listarContasPagar();
+  const idx = listaLocalAtualizada.findIndex((c) => c.id === contaLiquidada.id);
+  if (idx !== -1) {
+    listaLocalAtualizada[idx] = contaLiquidada;
+  } else {
+    listaLocalAtualizada.unshift(contaLiquidada);
+  }
+  salvarContasPagar(listaLocalAtualizada);
+
+  // 2. Se houver arquivo real, tenta upload no Supabase Storage em paralelo rápido
+  if (arquivoParaLiquidar) {
+    try {
+      const uploadRes = await uploadArquivoParaSupabaseNuvem(
+        `contas_pagar/arquivos_digitais/${anoPagamento}/${mesPagamento}/${nomeComprovantePadrao}`,
+        arquivoParaLiquidar
+      );
+      if (uploadRes.url && uploadRes.url !== '#' && !uploadRes.url.startsWith('#')) {
+        contaLiquidada.arquivoComprovante = {
+          ...contaLiquidada.arquivoComprovante,
+          url: uploadRes.url,
+          tamanhoBytes: uploadRes.tamanhoBytes,
+        };
+        // Registra a URL definitiva no cache
+        registrarArquivoNoCacheMemoria(params.contaId, 'comprovante', uploadRes.url, arquivoParaLiquidar);
+        registrarArquivoNoCacheMemoria(nomeComprovantePadrao, 'comprovante', uploadRes.url, arquivoParaLiquidar);
+      }
+    } catch (e) {
+      console.warn('Upload de comprovante para nuvem em segundo plano:', e);
+    }
+  }
 
   const contaSalva = await salvarContaPagarNoSupabase(contaLiquidada);
 

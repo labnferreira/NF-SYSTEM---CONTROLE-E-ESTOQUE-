@@ -294,6 +294,80 @@ export const financeiroSalvarCatalogos = async (payload: FinanceiroCatalogos) =>
   }
 };
 
+/**
+ * Retorna os tipos de conta cadastrados no catálogo local do Financeiro (/app/financeiro/configuracoes)
+ */
+export const financeiroObterTiposCatalogoLocal = (): string[] => {
+  const local = readLocalCatalogos();
+  if (Array.isArray(local?.tipo) && local.tipo.length > 0) {
+    return sortUniqueStrings(local.tipo);
+  }
+  return [];
+};
+
+/**
+ * Lista os tipos de conta de forma assíncrona consultando a nuvem ou cache local
+ */
+export const financeiroListarTiposCatalogo = async (): Promise<string[]> => {
+  try {
+    const remote = await financeiroListarCatalogos();
+    if (Array.isArray(remote?.tipo) && remote.tipo.length > 0) {
+      return sortUniqueStrings(remote.tipo);
+    }
+  } catch (error) {
+    console.warn('Falha ao listar catálogo de tipos do financeiro:', error);
+  }
+  return financeiroObterTiposCatalogoLocal();
+};
+
+/**
+ * Adiciona um novo tipo de conta no catálogo de Configurações (/app/financeiro/configuracoes)
+ */
+export const financeiroAdicionarTipoCatalogo = async (novoTipo: string): Promise<string[]> => {
+  const nomeLimpo = novoTipo.trim();
+  if (!nomeLimpo) return financeiroObterTiposCatalogoLocal();
+
+  let atual: FinanceiroCatalogos;
+  try {
+    atual = await financeiroListarCatalogos();
+  } catch {
+    atual = readLocalCatalogos();
+  }
+
+  const tiposAtuais = Array.isArray(atual?.tipo) ? atual.tipo : [];
+  const proximo = sortUniqueStrings([...tiposAtuais, nomeLimpo]);
+  const payload: FinanceiroCatalogos = {
+    ...atual,
+    tipo: proximo,
+  };
+
+  const salvo = await financeiroSalvarCatalogos(payload);
+  return salvo?.tipo || proximo;
+};
+
+/**
+ * Remove um tipo de conta do catálogo de Configurações (/app/financeiro/configuracoes)
+ */
+export const financeiroExcluirTipoCatalogo = async (tipoParaExcluir: string): Promise<string[]> => {
+  const nomeLimpo = tipoParaExcluir.trim().toLowerCase();
+  let atual: FinanceiroCatalogos;
+  try {
+    atual = await financeiroListarCatalogos();
+  } catch {
+    atual = readLocalCatalogos();
+  }
+
+  const tiposAtuais = Array.isArray(atual?.tipo) ? atual.tipo : [];
+  const proximo = tiposAtuais.filter((t) => t.trim().toLowerCase() !== nomeLimpo);
+  const payload: FinanceiroCatalogos = {
+    ...atual,
+    tipo: proximo,
+  };
+
+  const salvo = await financeiroSalvarCatalogos(payload);
+  return salvo?.tipo || proximo;
+};
+
 export interface FinanceiroRenomearOpcaoResultado {
   ok: boolean;
   despesasAtualizadas: number;

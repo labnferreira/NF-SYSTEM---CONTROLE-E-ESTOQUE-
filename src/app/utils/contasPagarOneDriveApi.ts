@@ -6,6 +6,11 @@ import {
   TIPOS_CONTA_PADRAO,
 } from '../types/contasPagar';
 import { getSession } from './session';
+import {
+  financeiroObterTiposCatalogoLocal,
+  financeiroAdicionarTipoCatalogo,
+  financeiroExcluirTipoCatalogo,
+} from './financeiroApi';
 
 const STORAGE_KEY_CONTAS = 'financeiro-contas-a-pagar';
 const STORAGE_KEY_ONEDRIVE = 'financeiro-matriz-onedrive-config';
@@ -87,8 +92,61 @@ export const obterPathOneDriveArquivosDigitais = (params: {
 
 // ==================== OPERAÇÕES DE DADOS ====================
 
-// Cache em memória que retém os dados completos dos arquivos PDF durante a sessão
+// Cache em memória que retém os dados completos dos arquivos PDF e imagens durante a sessão
 const cacheUrlsPdfEmMemoria = new Map<string, { arquivoUrl?: string; comprovanteUrl?: string }>();
+const cacheArquivosBlobEmMemoria = new Map<string, File | Blob>();
+
+/**
+ * Registra explicitamente uma URL ou arquivo no cache em memória para acesso imediato
+ */
+export const registrarArquivoNoCacheMemoria = (
+  contaId: string,
+  tipo: 'conta' | 'comprovante',
+  url: string,
+  arquivoReal?: File | Blob
+) => {
+  const prev = cacheUrlsPdfEmMemoria.get(contaId) || {};
+  if (tipo === 'conta' && url && url !== '#' && !url.startsWith('#')) {
+    prev.arquivoUrl = url;
+  }
+  if (tipo === 'comprovante' && url && url !== '#' && !url.startsWith('#')) {
+    prev.comprovanteUrl = url;
+  }
+  cacheUrlsPdfEmMemoria.set(contaId, prev);
+
+  if (arquivoReal) {
+    cacheArquivosBlobEmMemoria.set(`${contaId}:${tipo}`, arquivoReal);
+    // Também indexa pelo nome do arquivo para buscas diretas se disponível
+    if ('name' in arquivoReal && typeof (arquivoReal as any).name === 'string') {
+      cacheArquivosBlobEmMemoria.set((arquivoReal as any).name, arquivoReal);
+    }
+  }
+};
+
+/**
+ * Recupera o objeto File/Blob real mantido em memória durante a sessão
+ */
+export const obterArquivoRealDoCacheMemoria = (
+  identificador: string,
+  tipo?: 'conta' | 'comprovante'
+): File | Blob | undefined => {
+  if (tipo) {
+    const peloPar = cacheArquivosBlobEmMemoria.get(`${identificador}:${tipo}`);
+    if (peloPar) return peloPar;
+  }
+  return cacheArquivosBlobEmMemoria.get(identificador);
+};
+
+/**
+ * Recupera URL mantida no cache em memória
+ */
+export const obterUrlPdfDoCacheMemoria = (
+  contaId: string,
+  tipo: 'conta' | 'comprovante'
+): string | undefined => {
+  const cache = cacheUrlsPdfEmMemoria.get(contaId);
+  return tipo === 'conta' ? cache?.arquivoUrl : cache?.comprovanteUrl;
+};
 
 export const listarContasPagar = (): ContaPagarItem[] => {
   try {
@@ -104,12 +162,12 @@ export const listarContasPagar = (): ContaPagarItem[] => {
             ...item,
             arquivoConta: {
               ...item.arquivoConta,
-              url: (cache.arquivoUrl && cache.arquivoUrl !== '#') ? cache.arquivoUrl : item.arquivoConta?.url,
+              url: (cache.arquivoUrl && cache.arquivoUrl !== '#' && !cache.arquivoUrl.startsWith('#')) ? cache.arquivoUrl : item.arquivoConta?.url,
             },
             arquivoComprovante: item.arquivoComprovante
               ? {
                   ...item.arquivoComprovante,
-                  url: (cache.comprovanteUrl && cache.comprovanteUrl !== '#') ? cache.comprovanteUrl : item.arquivoComprovante?.url,
+                  url: (cache.comprovanteUrl && cache.comprovanteUrl !== '#' && !cache.comprovanteUrl.startsWith('#')) ? cache.comprovanteUrl : item.arquivoComprovante?.url,
                 }
               : null,
           };
@@ -133,10 +191,10 @@ export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
   // Salva no cache em memória todas as URLs válidas dos arquivos
   contas.forEach((c) => {
     const prev = cacheUrlsPdfEmMemoria.get(c.id) || {};
-    if (c.arquivoConta?.url && c.arquivoConta.url !== '#' && c.arquivoConta.url.length > 50) {
+    if (c.arquivoConta?.url && c.arquivoConta.url !== '#' && !c.arquivoConta.url.startsWith('#') && c.arquivoConta.url.length > 5) {
       prev.arquivoUrl = c.arquivoConta.url;
     }
-    if (c.arquivoComprovante?.url && c.arquivoComprovante.url !== '#' && c.arquivoComprovante.url.length > 50) {
+    if (c.arquivoComprovante?.url && c.arquivoComprovante.url !== '#' && !c.arquivoComprovante.url.startsWith('#') && c.arquivoComprovante.url.length > 5) {
       prev.comprovanteUrl = c.arquivoComprovante.url;
     }
     cacheUrlsPdfEmMemoria.set(c.id, prev);
@@ -201,15 +259,24 @@ export const salvarOneDriveConfigMatriz = (config: MatrizOneDriveConfig): void =
 
 const STORAGE_KEY_TIPOS_CONTA = 'financeiro-tipos-conta-personalizados';
 
+/**
+ * Retorna os tipos de conta disponíveis, unificados com o catálogo oficial em /app/financeiro/configuracoes (chave "tipo")
+ */
 export const listarTiposConta = (): string[] => {
   try {
-    const raw = localStorage.getItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA));
-    if (!raw) {
-      return [...TIPOS_CONTA_PADRAO];
+    // 1. Tenta carregar do catálogo oficial unificado de Tipo do Financeiro (/app/financeiro/configuracoes)
+    const tiposCatalogo = financeiroObterTiposCatalogoLocal();
+    if (Array.isArray(tiposCatalogo) && tiposCatalogo.length > 0) {
+      return tiposCatalogo;
     }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+
+    // 2. Fallback para storage prévio de tipos de contas a pagar
+    const raw = localStorage.getItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
     }
     return [...TIPOS_CONTA_PADRAO];
   } catch {
@@ -223,10 +290,15 @@ export const cadastrarNovoTipoConta = (novoTipo: string): string[] => {
 
   const atuais = listarTiposConta();
   const existe = atuais.some((t) => t.toLowerCase() === nomeLimpo.toLowerCase());
-  if (existe) return atuais;
+  const atualizada = existe ? atuais : [...atuais, nomeLimpo];
 
-  const atualizada = [...atuais, nomeLimpo];
-  localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA), JSON.stringify(atualizada));
+  try {
+    localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA), JSON.stringify(atualizada));
+  } catch {}
+
+  // Sincroniza em background com o catálogo oficial de /app/financeiro/configuracoes
+  void financeiroAdicionarTipoCatalogo(nomeLimpo).catch(() => {});
+
   return atualizada;
 };
 
@@ -234,7 +306,14 @@ export const excluirTipoConta = (tipoParaExcluir: string): string[] => {
   const nomeLimpo = tipoParaExcluir.trim().toLowerCase();
   const atuais = listarTiposConta();
   const atualizada = atuais.filter((t) => t.trim().toLowerCase() !== nomeLimpo);
-  localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA), JSON.stringify(atualizada));
+
+  try {
+    localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_TIPOS_CONTA), JSON.stringify(atualizada));
+  } catch {}
+
+  // Sincroniza em background com o catálogo oficial de /app/financeiro/configuracoes
+  void financeiroExcluirTipoCatalogo(tipoParaExcluir).catch(() => {});
+
   return atualizada;
 };
 

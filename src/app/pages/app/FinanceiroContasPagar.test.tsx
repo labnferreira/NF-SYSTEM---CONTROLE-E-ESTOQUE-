@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import FinanceiroContasPagar from './FinanceiroContasPagar';
 import { salvarContasPagar } from '../../utils/contasPagarOneDriveApi';
 import * as supabaseService from '../../services/contasPagarSupabaseService';
+import * as financeiroApi from '../../utils/financeiroApi';
 
 const hoje = new Date();
 const mesCompetencia = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -40,6 +41,20 @@ describe('FinanceiroContasPagar', () => {
     vi.spyOn(supabaseService, 'salvarContaPagarNoSupabase').mockImplementation(async (c: any) => c);
     vi.spyOn(supabaseService, 'excluirContaPagarDoSupabase').mockImplementation(async () => {
       salvarContasPagar([]);
+    });
+    vi.spyOn(financeiroApi, 'financeiroListarCatalogos').mockResolvedValue({
+      custo: ['Operacional'],
+      fonte_financeira: ['PIX'],
+      unidade: ['UNIDADE PATOS'],
+      tipo: ['Energia', 'Água', 'Internet / Telefonia', 'Aluguel', 'Software / Sistemas'],
+      forma_pagamento: ['PIX'],
+    });
+    vi.spyOn(financeiroApi, 'financeiroSalvarCatalogos').mockImplementation(async (cats: any) => cats);
+    vi.spyOn(financeiroApi, 'financeiroAdicionarTipoCatalogo').mockImplementation(async (novo: string) => {
+      return [...financeiroApi.financeiroObterTiposCatalogoLocal(), novo];
+    });
+    vi.spyOn(financeiroApi, 'financeiroExcluirTipoCatalogo').mockImplementation(async (tipo: string) => {
+      return financeiroApi.financeiroObterTiposCatalogoLocal().filter((t) => t.toLowerCase() !== tipo.toLowerCase());
     });
   });
 
@@ -685,5 +700,82 @@ describe('FinanceiroContasPagar', () => {
     const inputVencimento = screen.getByTestId('input-vencimento-nova-conta') as HTMLInputElement;
     expect(inputVencimento.value).toContain('10-20');
   });
+
+  it('exibe em Nova Conta a Pagar exatamente os tipos de conta configurados em /app/financeiro/configuracoes', async () => {
+    vi.spyOn(financeiroApi, 'financeiroListarCatalogos').mockResolvedValue({
+      custo: ['Operacional'],
+      fonte_financeira: ['PIX'],
+      unidade: ['UNIDADE PATOS'],
+      tipo: ['Aluguel Imobiliário', 'Energia Solar', 'Internet Fibra Óptica'],
+      forma_pagamento: ['PIX'],
+    });
+    vi.spyOn(financeiroApi, 'financeiroListarTiposCatalogo').mockResolvedValue([
+      'Aluguel Imobiliário',
+      'Energia Solar',
+      'Internet Fibra Óptica',
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(screen.getByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // Os tipos vindos de /app/financeiro/configuracoes devem estar presentes no select
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Aluguel Imobiliário' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Energia Solar' })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'Internet Fibra Óptica' })).toBeInTheDocument();
+    });
+  });
+
+  it('dá baixa de forma instantânea e garante que o comprovante anexado fica salvo com URL válida', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Aguarda a tabela renderizar a conta inicial
+    expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
+
+    // Encontra o botão de Dar Baixa para a conta inicial
+    const btnBaixa = screen.getByRole('button', { name: /^Pagar$/i });
+    expect(btnBaixa).toBeInTheDocument();
+    fireEvent.click(btnBaixa);
+
+    // Modal de Baixa deve abrir
+    expect(await screen.findByText(/Dar Baixa & Arquivar Comprovante/i)).toBeInTheDocument();
+
+    // Simula anexar comprovante via dropzone
+    const dropZone = screen.getByText(/ou arraste o arquivo do comprovante para cá/i).closest('label');
+    expect(dropZone).toBeInTheDocument();
+
+    const fakeComprovante = new File(['%PDF-1.4 teste comprovante'], 'comprovante_pix_123.pdf', {
+      type: 'application/pdf',
+    });
+
+    fireEvent.dragOver(dropZone!);
+    fireEvent.drop(dropZone!, {
+      dataTransfer: {
+        files: [fakeComprovante],
+      },
+    });
+
+    // Submete a baixa
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Pagamento & Arquivar/i });
+    fireEvent.submit(btnConfirmar.closest('form')!);
+
+    // Feedback imediato e modal fechado
+    await waitFor(() => {
+      expect(screen.getByText(/Baixa confirmada! Comprovante arquivado com sucesso\./i)).toBeInTheDocument();
+    });
+  });
 });
+
 

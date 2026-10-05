@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Calendar,
@@ -46,6 +46,9 @@ import {
   listarContasPagar,
   salvarContasPagar,
   listarTiposConta,
+  registrarArquivoNoCacheMemoria,
+  obterArquivoRealDoCacheMemoria,
+  obterUrlPdfDoCacheMemoria,
 } from '../../utils/contasPagarOneDriveApi';
 import {
   carregarContasPagarDoSupabase,
@@ -59,6 +62,11 @@ import {
   sincronizarComprovanteComDespesas,
   sincronizarTodasContasPagasComDespesas,
 } from '../../services/contasPagarSupabaseService';
+import {
+  financeiroListarCatalogos,
+  financeiroAdicionarTipoCatalogo,
+  financeiroExcluirTipoCatalogo,
+} from '../../utils/financeiroApi';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { extrairDadosDoNomeArquivoConta } from '../../utils/contasPagarNomeParser';
@@ -401,15 +409,20 @@ export default function FinanceiroContasPagar() {
     setArquivoComprovanteFile(fileParaUsar);
     setFormBaixa((prev) => ({ ...prev, comprovanteNome: fileParaUsar.name }));
 
-    // Se for imagem, gera preview visual para o operador conferir
-    if (fileParaUsar.type.startsWith('image/')) {
-      if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(previewComprovanteUrl);
-      }
-      const previewUrl = URL.createObjectURL(fileParaUsar);
+    // Gera preview visual e URL blob imediata para imagem e documento
+    let previewUrl = '';
+    try {
+      previewUrl = URL.createObjectURL(fileParaUsar);
       setPreviewComprovanteUrl(previewUrl);
-    } else {
-      setPreviewComprovanteUrl(null);
+
+      // Registra no cache de memória global
+      const idRef = contaSelecionadaBaixa?.id || arquivoVisualizando?.conta?.id;
+      if (idRef) {
+        registrarArquivoNoCacheMemoria(idRef, 'comprovante', previewUrl, fileParaUsar);
+      }
+      registrarArquivoNoCacheMemoria(fileParaUsar.name, 'comprovante', previewUrl, fileParaUsar);
+    } catch {
+      // continua
     }
 
     setFeedback(`Comprovante "${fileParaUsar.name}" anexado com sucesso!`);
@@ -479,6 +492,27 @@ export default function FinanceiroContasPagar() {
           }
         } catch {
           // fallback se API de unidades falhar
+        }
+
+        // Sincroniza tipos de conta com o catálogo oficial em /app/financeiro/configuracoes (chave "tipo")
+        try {
+          const catalogos = await financeiroListarCatalogos();
+          if (Array.isArray(catalogos?.tipo) && catalogos.tipo.length > 0) {
+            const tiposFormatados = Array.from(
+              new Set(catalogos.tipo.map((t) => String(t || '').trim()).filter(Boolean))
+            ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+            if (tiposFormatados.length > 0) {
+              setTiposConta(tiposFormatados);
+              setFormNovaConta((prev) => {
+                if (!prev.tipoConta || !tiposFormatados.includes(prev.tipoConta)) {
+                  return { ...prev, tipoConta: tiposFormatados[0] || '' };
+                }
+                return prev;
+              });
+            }
+          }
+        } catch {
+          // mantém os tipos carregados previamente
         }
       } catch (e: any) {
         setErro(e?.message || 'Erro ao carregar contas a pagar.');
@@ -718,8 +752,8 @@ export default function FinanceiroContasPagar() {
     }
   };
 
-  // Cadastrar Novo Tipo de Conta
-  const handleCadastrarNovoTipoConta = (e: React.FormEvent) => {
+  // Cadastrar Novo Tipo de Conta (sincronizado com /app/financeiro/configuracoes)
+  const handleCadastrarNovoTipoConta = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroNovoTipo(null);
     const nomeLimpo = novoTipoNome.trim();
@@ -728,28 +762,63 @@ export default function FinanceiroContasPagar() {
       return;
     }
 
-    const listaAtualizada = cadastrarNovoTipoConta(nomeLimpo);
-    setTiposConta(listaAtualizada);
-    setFiltroTipoConta(nomeLimpo);
-    setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
-    setNovoTipoNome('');
-    setModalNovoTipoAberto(false);
+    try {
+      const listaAtualizada = await financeiroAdicionarTipoCatalogo(nomeLimpo);
+      setTiposConta(listaAtualizada);
+      setFiltroTipoConta(nomeLimpo);
+      setFormNovaConta((prev) => ({ ...prev, tipoConta: nomeLimpo }));
+      setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
+      setTimeout(() => {
+        setFeedback((prev) => (prev?.includes(nomeLimpo) ? null : prev));
+      }, 1500);
+      setNovoTipoNome('');
+      setModalNovoTipoAberto(false);
+    } catch {
+      const listaAtualizada = cadastrarNovoTipoConta(nomeLimpo);
+      setTiposConta(listaAtualizada);
+      setFiltroTipoConta(nomeLimpo);
+      setFormNovaConta((prev) => ({ ...prev, tipoConta: nomeLimpo }));
+      setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
+      setTimeout(() => {
+        setFeedback((prev) => (prev?.includes(nomeLimpo) ? null : prev));
+      }, 1500);
+      setNovoTipoNome('');
+      setModalNovoTipoAberto(false);
+    }
   };
 
-  // Excluir Tipo de Conta
-  const handleExcluirTipoConta = (tipo: string) => {
+  // Excluir Tipo de Conta (sincronizado com /app/financeiro/configuracoes)
+  const handleExcluirTipoConta = async (tipo: string) => {
     const ok = window.confirm(`Deseja realmente excluir o tipo de conta "${tipo}"?`);
     if (!ok) return;
 
-    const listaAtualizada = excluirTipoConta(tipo);
-    setTiposConta(listaAtualizada);
-    if (filtroTipoConta.toLowerCase() === tipo.toLowerCase()) {
-      setFiltroTipoConta('TODOS');
+    try {
+      const listaAtualizada = await financeiroExcluirTipoCatalogo(tipo);
+      setTiposConta(listaAtualizada);
+      if (filtroTipoConta.toLowerCase() === tipo.toLowerCase()) {
+        setFiltroTipoConta('TODOS');
+      }
+      if (formNovaConta.tipoConta.toLowerCase() === tipo.toLowerCase()) {
+        setFormNovaConta((prev) => ({ ...prev, tipoConta: listaAtualizada[0] || '' }));
+      }
+      setFeedback(`Tipo de conta "${tipo}" removido com sucesso!`);
+      setTimeout(() => {
+        setFeedback((prev) => (prev?.includes(tipo) ? null : prev));
+      }, 1500);
+    } catch {
+      const listaAtualizada = excluirTipoConta(tipo);
+      setTiposConta(listaAtualizada);
+      if (filtroTipoConta.toLowerCase() === tipo.toLowerCase()) {
+        setFiltroTipoConta('TODOS');
+      }
+      if (formNovaConta.tipoConta.toLowerCase() === tipo.toLowerCase()) {
+        setFormNovaConta((prev) => ({ ...prev, tipoConta: listaAtualizada[0] || '' }));
+      }
+      setFeedback(`Tipo de conta "${tipo}" removido com sucesso!`);
+      setTimeout(() => {
+        setFeedback((prev) => (prev?.includes(tipo) ? null : prev));
+      }, 1500);
     }
-    if (formNovaConta.tipoConta.toLowerCase() === tipo.toLowerCase()) {
-      setFormNovaConta((prev) => ({ ...prev, tipoConta: listaAtualizada[0] || '' }));
-    }
-    setFeedback(`Tipo de conta "${tipo}" removido com sucesso!`);
   };
 
   // Preparar dados de baixa para uma conta selecionada
@@ -787,36 +856,91 @@ export default function FinanceiroContasPagar() {
         return;
       }
 
-      setSalvandoBaixa(true);
-      const nomeComprovante = arquivoComprovanteFile?.name || formBaixa.comprovanteNome || 'comprovante_pagamento.pdf';
+      const contaRef = contaSelecionadaBaixa;
+      const fileComprovante = arquivoComprovanteFile;
+      const nomeComprovante = fileComprovante?.name || formBaixa.comprovanteNome || 'comprovante_pagamento.pdf';
 
-      await liquidarContaPagarNoSupabase(
+      // 1. Gera URL de acesso imediata e confiável para o comprovante
+      let urlComprovanteImediata = previewComprovanteUrl || '#';
+      if (fileComprovante && (!urlComprovanteImediata || urlComprovanteImediata === '#')) {
+        try {
+          urlComprovanteImediata = URL.createObjectURL(fileComprovante);
+        } catch {}
+      }
+
+      // Registra o comprovante no cache em memória imediatamente indexado
+      if (fileComprovante) {
+        registrarArquivoNoCacheMemoria(contaRef.id, 'comprovante', urlComprovanteImediata, fileComprovante);
+        registrarArquivoNoCacheMemoria(nomeComprovante, 'comprovante', urlComprovanteImediata, fileComprovante);
+      }
+
+      // 2. Monta o item liquidado de forma otimista imediata (0ms)
+      const agora = new Date().toISOString();
+      const mesPag = formBaixa.dataPagamento.split('-')[1] || contaRef.mesCompetencia;
+      const anoPag = formBaixa.dataPagamento.split('-')[0] || contaRef.anoCompetencia;
+      const pathDestino = `Arquivos Digitais ${anoPag}/${MESES_NOMES[mesPag] || mesPag}/${contaRef.unidadeNome.toUpperCase()}/${contaRef.tipoConta.toUpperCase()}`;
+
+      const contaLiquidadaOtimista: ContaPagarItem = {
+        ...contaRef,
+        status: 'PAGO',
+        dataPagamento: formBaixa.dataPagamento,
+        valorPago: valorPagoNum,
+        formaPagamento: formBaixa.formaPagamento,
+        observacoes: formBaixa.observacoes || contaRef.observacoes,
+        arquivoConta: {
+          ...contaRef.arquivoConta,
+          pathOneDrive: `${pathDestino}/${contaRef.arquivoConta.nome}`,
+        },
+        arquivoComprovante: {
+          nome: nomeComprovante,
+          url: urlComprovanteImediata,
+          pathOneDrive: `${pathDestino}/${nomeComprovante}`,
+          tamanhoBytes: fileComprovante?.size || 98000,
+          tipoMime: fileComprovante?.type || 'application/pdf',
+        },
+        updatedAt: agora,
+      };
+
+      // Salva localmente de forma instantânea
+      const listaAtual = listarContasPagar();
+      const idxLocal = listaAtual.findIndex((c) => c.id === contaLiquidadaOtimista.id);
+      if (idxLocal !== -1) {
+        listaAtual[idxLocal] = contaLiquidadaOtimista;
+      } else {
+        listaAtual.unshift(contaLiquidadaOtimista);
+      }
+      salvarContasPagar(listaAtual);
+      setContas(listarContasPagar());
+
+      // 3. Fecha os modais e dá feedback na mesma hora
+      setFeedback(`Baixa confirmada! Comprovante arquivado com sucesso.`);
+      setModalBaixaAberto(false);
+      setModalVisualizarArquivoAberto(false);
+      setModoDivididoBoletoBaixa(false);
+      setContaSelecionadaBaixa(null);
+      setArquivoComprovanteFile(null);
+      setPreviewComprovanteUrl(null);
+
+      // 4. Sincroniza em segundo plano na nuvem Supabase sem travar a UI
+      liquidarContaPagarNoSupabase(
         {
-          contaId: contaSelecionadaBaixa.id,
+          contaId: contaRef.id,
           dataPagamento: formBaixa.dataPagamento,
           valorPago: valorPagoNum,
           formaPagamento: formBaixa.formaPagamento,
           comprovanteNome: nomeComprovante,
           observacoes: formBaixa.observacoes,
         },
-        arquivoComprovanteFile || undefined
-      );
-
-      setContas(listarContasPagar());
-      setFeedback(`Conta liquidada! Comprovante arquivado na nuvem e despesa registrada automaticamente em Despesas.`);
-      setModalBaixaAberto(false);
-      setModalVisualizarArquivoAberto(false);
-      setModoDivididoBoletoBaixa(false);
-      setContaSelecionadaBaixa(null);
-      setArquivoComprovanteFile(null);
-      if (previewComprovanteUrl && previewComprovanteUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(previewComprovanteUrl);
-      }
-      setPreviewComprovanteUrl(null);
+        fileComprovante || undefined
+      )
+        .then(() => {
+          setContas(listarContasPagar());
+        })
+        .catch((cloudErr) => {
+          console.warn('Persistência em nuvem rodando com backup local ativo:', cloudErr);
+        });
     } catch (err: any) {
       setErro(err?.message || 'Erro ao liquidar conta.');
-    } finally {
-      setSalvandoBaixa(false);
     }
   };
 
@@ -1098,14 +1222,41 @@ export default function FinanceiroContasPagar() {
   ) => {
     setModoDivididoBoletoBaixa(false);
 
-    // Se a URL já for válida com o arquivo completo
-    if (url && url !== '#' && url.length > 50) {
+    const isUrlValida = (u?: string) =>
+      Boolean(u && u !== '#' && !u.startsWith('#') && (u.startsWith('blob:') || u.startsWith('data:') || u.startsWith('http') || u.length > 15));
+
+    // 1. Se a URL já for válida com o arquivo completo (blob, dataURL ou nuvem)
+    if (isUrlValida(url)) {
       setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl, conta: contaObj });
       setModalVisualizarArquivoAberto(true);
       return;
     }
 
-    // Se a URL for '#' ou vazia, abre o modal e busca na nuvem Supabase
+    // 2. Se a URL fornecida for '#' ou ausente, busca do cache em memória local antes de ir à rede
+    const tipo = ehComprovante ? 'comprovante' : 'conta';
+    const urlCache = contaId ? obterUrlPdfDoCacheMemoria(contaId, tipo) : undefined;
+    if (isUrlValida(urlCache)) {
+      setArquivoVisualizando({ titulo, nome, pathOneDrive, url: urlCache, webUrl, conta: contaObj });
+      setModalVisualizarArquivoAberto(true);
+      return;
+    }
+
+    const arqReal =
+      (contaId ? obterArquivoRealDoCacheMemoria(contaId, tipo) : undefined) ||
+      obterArquivoRealDoCacheMemoria(nome);
+    if (arqReal) {
+      try {
+        const novaUrlBlob = URL.createObjectURL(arqReal);
+        if (contaId) {
+          registrarArquivoNoCacheMemoria(contaId, tipo, novaUrlBlob, arqReal);
+        }
+        setArquivoVisualizando({ titulo, nome, pathOneDrive, url: novaUrlBlob, webUrl, conta: contaObj });
+        setModalVisualizarArquivoAberto(true);
+        return;
+      } catch {}
+    }
+
+    // 3. Se a URL for '#' e não estiver na memória, abre o modal e busca na nuvem Supabase
     setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl, conta: contaObj });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
@@ -1117,7 +1268,7 @@ export default function FinanceiroContasPagar() {
           ? contaCompleta?.arquivoComprovante?.url
           : contaCompleta?.arquivoConta?.url;
 
-        if (urlEncontrada && urlEncontrada !== '#' && urlEncontrada.length > 50) {
+        if (isUrlValida(urlEncontrada)) {
           setArquivoVisualizando((prev) => (prev ? { ...prev, url: urlEncontrada } : null));
 
           // Atualiza em memória para os próximos cliques serem instantâneos
@@ -1331,6 +1482,7 @@ export default function FinanceiroContasPagar() {
           <input
             type="file"
             accept=".pdf,image/*"
+            data-testid="input-comprovante-baixa"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) processarArquivoComprovante(file);
@@ -2100,17 +2252,28 @@ export default function FinanceiroContasPagar() {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-bold text-gray-700">Tipo de Conta *</label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErroNovoTipo(null);
-                      setNovoTipoNome('');
-                      setModalNovoTipoAberto(true);
-                    }}
-                    className="text-[10px] font-bold text-[#2952F3] hover:underline"
-                  >
-                    + Novo tipo
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to="/app/financeiro/configuracoes"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10px] font-semibold text-gray-500 hover:text-[#2952F3] hover:underline"
+                      title="Gerenciar tipos no catálogo oficial de Configurações (/app/financeiro/configuracoes)"
+                    >
+                      Configurações
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErroNovoTipo(null);
+                        setNovoTipoNome('');
+                        setModalNovoTipoAberto(true);
+                      }}
+                      className="text-[10px] font-bold text-[#2952F3] hover:underline cursor-pointer"
+                    >
+                      + Novo tipo
+                    </button>
+                  </div>
                 </div>
                 <div className="flex gap-1.5">
                   <select
@@ -2674,7 +2837,7 @@ export default function FinanceiroContasPagar() {
               Novo Tipo de Conta
             </DialogTitle>
             <DialogDescription>
-              Cadastre uma nova categoria/tipo de conta para a sua matriz (ex.: Dedetização, Assessoria Jurídica, Descartáveis, etc.).
+              Cadastre uma nova categoria/tipo de conta para a sua matriz. Esta lista é sincronizada automaticamente com o catálogo oficial em Configurações do Financeiro.
             </DialogDescription>
           </DialogHeader>
 

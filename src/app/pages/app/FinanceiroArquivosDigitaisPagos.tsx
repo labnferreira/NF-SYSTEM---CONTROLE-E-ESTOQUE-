@@ -40,6 +40,9 @@ import {
   excluirTipoConta,
   listarContasPagar,
   listarTiposConta,
+  registrarArquivoNoCacheMemoria,
+  obterArquivoRealDoCacheMemoria,
+  obterUrlPdfDoCacheMemoria,
 } from '../../utils/contasPagarOneDriveApi';
 import {
   carregarContasPagarDoSupabase,
@@ -450,12 +453,41 @@ export default function FinanceiroArquivosDigitaisPagos() {
     contaId?: string,
     ehComprovante?: boolean
   ) => {
-    if (url && url !== '#' && url.length > 50) {
+    const isUrlValida = (u?: string) =>
+      Boolean(u && u !== '#' && !u.startsWith('#') && (u.startsWith('blob:') || u.startsWith('data:') || u.startsWith('http') || u.length > 15));
+
+    // 1. Se a URL já for válida (blob, dataURL ou nuvem)
+    if (isUrlValida(url)) {
       setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl });
       setModalVisualizarArquivoAberto(true);
       return;
     }
 
+    // 2. Se a URL fornecida for '#' ou ausente, busca do cache em memória local
+    const tipo = ehComprovante ? 'comprovante' : 'conta';
+    const urlCache = contaId ? obterUrlPdfDoCacheMemoria(contaId, tipo) : undefined;
+    if (isUrlValida(urlCache)) {
+      setArquivoVisualizando({ titulo, nome, pathOneDrive, url: urlCache, webUrl });
+      setModalVisualizarArquivoAberto(true);
+      return;
+    }
+
+    const arqReal =
+      (contaId ? obterArquivoRealDoCacheMemoria(contaId, tipo) : undefined) ||
+      obterArquivoRealDoCacheMemoria(nome);
+    if (arqReal) {
+      try {
+        const novaUrlBlob = URL.createObjectURL(arqReal);
+        if (contaId) {
+          registrarArquivoNoCacheMemoria(contaId, tipo, novaUrlBlob, arqReal);
+        }
+        setArquivoVisualizando({ titulo, nome, pathOneDrive, url: novaUrlBlob, webUrl });
+        setModalVisualizarArquivoAberto(true);
+        return;
+      } catch {}
+    }
+
+    // 3. Se a URL for '#' e não estiver na memória, abre o modal e busca na nuvem Supabase
     setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
@@ -467,7 +499,7 @@ export default function FinanceiroArquivosDigitaisPagos() {
           ? contaCompleta?.arquivoComprovante?.url
           : contaCompleta?.arquivoConta?.url;
 
-        if (urlEncontrada && urlEncontrada !== '#' && urlEncontrada.length > 50) {
+        if (isUrlValida(urlEncontrada)) {
           setArquivoVisualizando((prev) => (prev ? { ...prev, url: urlEncontrada } : null));
 
           setContas((prevList) =>
