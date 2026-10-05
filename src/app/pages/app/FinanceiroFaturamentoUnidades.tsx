@@ -55,6 +55,7 @@ import {
   Briefcase,
   FlaskConical,
   Loader2,
+  Pencil,
 } from 'lucide-react';
 import {
   financeiroExcluirCaixaDiario,
@@ -79,6 +80,7 @@ import {
   salvarFaturamentoDiarioUnidadesMes,
   removerFaturamentoDiarioDia,
   limparFaturamentoDiarioMes,
+  ajustarFaturamentoTotalUnidadeMes,
   type FaturamentoUnidadeMesItem,
   type FaturamentoMensalEnvelope,
   type UnidadeFaturamentoConfig,
@@ -348,6 +350,19 @@ export default function FinanceiroFaturamentoUnidades() {
     debitoNum?: number;
     creditoNum?: number;
     outrosNum?: number;
+  } | null>(null);
+
+  // Estado do Modal de Ajustar Faturamento nos Meses Anteriores (Substitui totalmente, não soma)
+  const [modalAjusteFaturamentoMesAnterior, setModalAjusteFaturamentoMesAnterior] = useState<{
+    unidadeNome: string;
+    divisaoId?: string;
+    divisaoNome?: string;
+    anoAlvo: number;
+    mesAlvo: number;
+    labelPeriodo: string;
+    valorAtual: number;
+    novoValor: string;
+    salvando: boolean;
   } | null>(null);
 
   // Estado para Lançamento / Edição Manual de Caixa de Metas Diárias
@@ -1109,7 +1124,7 @@ export default function FinanceiroFaturamentoUnidades() {
 
       // 1. Prioridade Soberana: Se há lançamentos em Metas Diárias no mês anterior para esta unidade/divisão
       if (envDiario && Array.isArray(envDiario.itens) && envDiario.itens.length > 0) {
-        const itensDiarios = envDiario.itens.filter((it) => {
+        const itensDiariosBrutos = envDiario.itens.filter((it) => {
           if (prefixoCaixa && it.data && !it.data.startsWith(prefixoCaixa)) return false;
           const normIt = normalizarTexto(obterNomeCanonicoUnidade(it.unidadeNome));
           if (normIt !== normU && !normIt.includes(normU) && !normU.includes(normIt)) return false;
@@ -1121,6 +1136,15 @@ export default function FinanceiroFaturamentoUnidades() {
           }
           return true;
         });
+
+        // Se houver mais de um caixa do mesmo dia, o mais novo substitui o mais antigo (toma o lugar, NÃO soma)
+        const mapaItensPassadosPorDia = new Map<string, FaturamentoDiarioUnidadeItem>();
+        itensDiariosBrutos.forEach((it) => {
+          const dtIso = it.data || `${it.ano}-${String(it.mes).padStart(2, '0')}-${String(it.dia || 1).padStart(2, '0')}`;
+          mapaItensPassadosPorDia.set(dtIso, it);
+        });
+        const itensDiarios = Array.from(mapaItensPassadosPorDia.values());
+
         const totalDiario = Math.round(itensDiarios.reduce((acc, it) => acc + (it.valorTotal || 0), 0) * 100) / 100;
         if (totalDiario > 0) {
           return totalDiario;
@@ -1263,7 +1287,7 @@ export default function FinanceiroFaturamentoUnidades() {
 
         // Lançamentos diários importados para esta unidade / divisão no mês atual (correspondência canônica exata)
         const prefixoMesAtualIso = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}`;
-        const itensDiariosUnidade = (faturamentoDiarioEnvelope?.itens || []).filter((it) => {
+        const itensDiariosUnidadeBrutos = (faturamentoDiarioEnvelope?.itens || []).filter((it) => {
           // Garante que o lançamento pertença estritamente ao ano e mês selecionados
           if (it.data && !it.data.startsWith(prefixoMesAtualIso)) return false;
           if (it.mes && it.mes !== mesSelecionado) return false;
@@ -1277,6 +1301,16 @@ export default function FinanceiroFaturamentoUnidades() {
           }
           return true;
         });
+
+        // Se houver mais de um caixa do mesmo dia, o mais novo substitui o mais antigo (toma o lugar, NÃO soma)
+        const mapaItensPorDia = new Map<string, FaturamentoDiarioUnidadeItem>();
+        itensDiariosUnidadeBrutos.forEach((it) => {
+          const partes = (it.data || '').split('-');
+          const dNum = partes.length === 3 ? parseInt(partes[2], 10) : it.dia || 1;
+          const dtIso = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
+          mapaItensPorDia.set(dtIso, { ...it, data: dtIso, dia: dNum });
+        });
+        const itensDiariosUnidade = Array.from(mapaItensPorDia.values());
 
         const totalDiarioUnidade = Math.round(itensDiariosUnidade.reduce((acc, it) => acc + (it.valorTotal || 0), 0) * 100) / 100;
         const totalDinheiroDiario = Math.round(itensDiariosUnidade.reduce((acc, it) => acc + (it.valorDinheiro || 0), 0) * 100) / 100;
@@ -1353,12 +1387,20 @@ export default function FinanceiroFaturamentoUnidades() {
           }
         }
 
-        // O faturamento real apurado dos meses anteriores é soberano e se atualiza dinamicamente se o passado mudar.
-        // O fallback manual só é utilizado caso o mês anterior não possua nenhum faturamento registrado no sistema.
-        const vMesAnt = fatMesAnt > 0 ? fatMesAnt : (config.faturamentoMesAntManual || 0);
-        const vAnoAnt = fatAnoAnt > 0 ? fatAnoAnt : (config.faturamentoAnoAntManual || 0);
-        const vMes2 = fatMes2 > 0 ? fatMes2 : (config.faturamentoMes2Manual || 0);
-        const vMes3 = fatMes3 > 0 ? fatMes3 : (config.faturamentoMes3Manual || 0);
+        // O faturamento configurado manualmente tem soberania sobre o histórico apurado caso o usuário tenha corrigido dados errados.
+        // Se não houver configuração manual específica, utiliza dinamicamente o faturamento real apurado do passado.
+        const vMesAnt = config.faturamentoMesAntManual !== undefined && config.faturamentoMesAntManual !== null
+          ? config.faturamentoMesAntManual
+          : (fatMesAnt || 0);
+        const vAnoAnt = config.faturamentoAnoAntManual !== undefined && config.faturamentoAnoAntManual !== null
+          ? config.faturamentoAnoAntManual
+          : (fatAnoAnt || 0);
+        const vMes2 = config.faturamentoMes2Manual !== undefined && config.faturamentoMes2Manual !== null
+          ? config.faturamentoMes2Manual
+          : (fatMes2 || 0);
+        const vMes3 = config.faturamentoMes3Manual !== undefined && config.faturamentoMes3Manual !== null
+          ? config.faturamentoMes3Manual
+          : (fatMes3 || 0);
 
         // % de Aumento da Meta (ex: 10% para Serra Negra Geral, 0% para Atendente)
         const pctAumento =
@@ -1433,24 +1475,10 @@ export default function FinanceiroFaturamentoUnidades() {
           mediaDiariaNecessaria = Math.abs(valorFaltante) / diasRestantes;
         }
 
-        // Detalhamento diário do mês com base nos lançamentos diários de faturamento
-        // Consolida múltiplos lançamentos para o mesmo dia e unidade somando os valores
+        // Detalhamento diário do mês: se houver mais de um caixa no mesmo dia, o mais novo substitui o mais antigo (toma o lugar, NÃO soma)
         const mapaItensDiariosPorData = new Map<string, FaturamentoDiarioUnidadeItem>();
         itensDiariosUnidade.forEach((it) => {
-          const ex = mapaItensDiariosPorData.get(it.data);
-          if (ex) {
-            mapaItensDiariosPorData.set(it.data, {
-              ...ex,
-              valorTotal: Math.round(((ex.valorTotal || 0) + (it.valorTotal || 0)) * 100) / 100,
-              valorDinheiro: Math.round(((ex.valorDinheiro || 0) + (it.valorDinheiro || 0)) * 100) / 100,
-              valorPix: Math.round(((ex.valorPix || 0) + (it.valorPix || 0)) * 100) / 100,
-              valorDebito: Math.round(((ex.valorDebito || 0) + (it.valorDebito || 0)) * 100) / 100,
-              valorCredito: Math.round(((ex.valorCredito || 0) + (it.valorCredito || 0)) * 100) / 100,
-              valorOutros: Math.round(((ex.valorOutros || 0) + (it.valorOutros || 0)) * 100) / 100,
-            });
-          } else {
-            mapaItensDiariosPorData.set(it.data, { ...it });
-          }
+          mapaItensDiariosPorData.set(it.data, { ...it });
         });
 
         const evolucaoDias = diasMesAtual.map((dt) => {
@@ -1494,6 +1522,10 @@ export default function FinanceiroFaturamentoUnidades() {
           faturamentoAnoAnt: vAnoAnt,
           faturamentoMes2: vMes2,
           faturamentoMes3: vMes3,
+          fatMesAntReal: fatMesAnt,
+          fatAnoAntReal: fatAnoAnt,
+          fatMes2Real: fatMes2,
+          fatMes3Real: fatMes3,
           valorFaltante,
           metaBatida,
           pctMetaCompleta,
@@ -1970,23 +2002,10 @@ export default function FinanceiroFaturamentoUnidades() {
       })
       .sort((a, b) => a.data.localeCompare(b.data));
 
-    // Consolida lançamentos múltiplos no mesmo dia para exibição detalhada
+    // Se houver mais de um caixa do mesmo dia, o mais novo substitui o mais antigo (toma o lugar, NÃO soma)
     const mapaItensConsolidados = new Map<string, FaturamentoDiarioUnidadeItem>();
     itensDiarios.forEach((it) => {
-      const ex = mapaItensConsolidados.get(it.data);
-      if (ex) {
-        mapaItensConsolidados.set(it.data, {
-          ...ex,
-          valorTotal: Math.round(((ex.valorTotal || 0) + (it.valorTotal || 0)) * 100) / 100,
-          valorDinheiro: Math.round(((ex.valorDinheiro || 0) + (it.valorDinheiro || 0)) * 100) / 100,
-          valorPix: Math.round(((ex.valorPix || 0) + (it.valorPix || 0)) * 100) / 100,
-          valorDebito: Math.round(((ex.valorDebito || 0) + (it.valorDebito || 0)) * 100) / 100,
-          valorCredito: Math.round(((ex.valorCredito || 0) + (it.valorCredito || 0)) * 100) / 100,
-          valorOutros: Math.round(((ex.valorOutros || 0) + (it.valorOutros || 0)) * 100) / 100,
-        });
-      } else {
-        mapaItensConsolidados.set(it.data, { ...it });
-      }
+      mapaItensConsolidados.set(it.data, { ...it });
     });
     const listaItensConsolidados = Array.from(mapaItensConsolidados.values()).sort((a, b) => a.data.localeCompare(b.data));
 
@@ -2034,6 +2053,84 @@ export default function FinanceiroFaturamentoUnidades() {
     });
   };
 
+  // HANDLERS DE AJUSTE MANUAL DE FATURAMENTO TOTAL (SUBSTITUI TOTALMENTE, NÃO SOMA)
+  const abrirModalAjustarFaturamentoMes = (
+    unidadeNome: string,
+    anoAlvo: number,
+    mesAlvo: number,
+    valorAtual: number,
+    divisaoId?: string,
+    divisaoNome?: string,
+    labelPeriodo?: string
+  ) => {
+    const lbl = labelPeriodo || `${mesesNomes[mesAlvo - 1]} de ${anoAlvo}`;
+    setModalAjusteFaturamentoMesAnterior({
+      unidadeNome: obterNomeCanonicoUnidade(unidadeNome),
+      divisaoId,
+      divisaoNome,
+      anoAlvo,
+      mesAlvo,
+      labelPeriodo: lbl,
+      valorAtual,
+      novoValor: valorAtual > 0 ? currencyInputFormatter.format(valorAtual) : '',
+      salvando: false,
+    });
+  };
+
+  const handleSalvarAjusteFaturamentoMes = async () => {
+    if (!modalAjusteFaturamentoMesAnterior) return;
+    const { unidadeNome, divisaoId, divisaoNome, anoAlvo, mesAlvo, labelPeriodo, novoValor } = modalAjusteFaturamentoMesAnterior;
+    const valorNum = parseCurrencyValue(novoValor);
+
+    setModalAjusteFaturamentoMesAnterior((prev) => (prev ? { ...prev, salvando: true } : null));
+    try {
+      const { diarioEnvelope, mensalEnvelope } = await ajustarFaturamentoTotalUnidadeMes(
+        anoAlvo,
+        mesAlvo,
+        unidadeNome,
+        valorNum,
+        divisaoId,
+        divisaoNome
+      );
+
+      // Atualiza envelopes no estado local se corresponderem ao mês exibido ou períodos de referência
+      if (anoAlvo === anoSelecionado && mesAlvo === mesSelecionado) {
+        setFaturamentoDiarioEnvelope(diarioEnvelope);
+        setFaturamentoMensalEnvelope(mensalEnvelope);
+      }
+      if (anoAlvo === dadosFaturamento.periodos.p1.ano && mesAlvo === dadosFaturamento.periodos.p1.mes) {
+        setFaturamentoMesAnt1Envelope(mensalEnvelope);
+        setFaturamentoDiarioMesAnt1Envelope(diarioEnvelope);
+      }
+      if (anoAlvo === dadosFaturamento.periodos.p2.ano && mesAlvo === dadosFaturamento.periodos.p2.mes) {
+        setFaturamentoMesAnt2Envelope(mensalEnvelope);
+        setFaturamentoDiarioMesAnt2Envelope(diarioEnvelope);
+      }
+      if (anoAlvo === dadosFaturamento.periodos.p3.ano && mesAlvo === dadosFaturamento.periodos.p3.mes) {
+        setFaturamentoMesAnt3Envelope(mensalEnvelope);
+        setFaturamentoDiarioMesAnt3Envelope(diarioEnvelope);
+      }
+      if (anoAlvo === dadosFaturamento.periodos.anoAntNum && mesAlvo === dadosFaturamento.periodos.mesAnoAntNum) {
+        setFaturamentoAnoAntEnvelope(mensalEnvelope);
+        setFaturamentoDiarioAnoAntEnvelope(diarioEnvelope);
+      }
+
+      notificarSincronizacaoFaturamento();
+      setFeedbackMensagem({
+        tipo: 'sucesso',
+        texto: `Faturamento de ${unidadeNome} em ${labelPeriodo} foi ajustado para ${formatMoney(valorNum)} com sucesso! O valor anterior foi totalmente substituído e não somado.`,
+      });
+      setModalAjusteFaturamentoMesAnterior(null);
+    } catch (err: any) {
+      console.error('[FaturamentoUnidades] Erro ao ajustar faturamento do mês anterior:', err);
+      setFeedbackMensagem({
+        tipo: 'erro',
+        texto: err?.message || 'Erro ao salvar ajuste de faturamento.',
+      });
+      setModalAjusteFaturamentoMesAnterior((prev) => (prev ? { ...prev, salvando: false } : null));
+    }
+  };
+
   // HANDLERS DE LANÇAMENTO MANUAL EM METAS DIÁRIAS
   const handleAbrirLancamentoManualDiario = (
     unidadeNome: string,
@@ -2045,14 +2142,15 @@ export default function FinanceiroFaturamentoUnidades() {
     const diaNum = parseInt(dt.split('-')[2] || '1', 10);
     const normU = normalizarTexto(obterNomeCanonicoUnidade(unidadeNome));
 
-    // Procura se já existe lançamento para essa unidade e data
-    const existente = (faturamentoDiarioEnvelope?.itens || []).find((it) => {
+    // Procura se já existe lançamento para essa unidade e data (pega o mais recente)
+    const itensExistentes = (faturamentoDiarioEnvelope?.itens || []).filter((it) => {
       const bateU = normalizarTexto(obterNomeCanonicoUnidade(it.unidadeNome)) === normU;
       const bateData = it.data === dt;
       if (!bateU || !bateData) return false;
       if (divisaoId) return it.divisaoId === divisaoId;
       return true;
     });
+    const existente = itensExistentes.length > 0 ? itensExistentes[itensExistentes.length - 1] : undefined;
 
     const vDin = existente?.valorDinheiro || 0;
     const vPix = existente?.valorPix || 0;
@@ -4490,7 +4588,6 @@ export default function FinanceiroFaturamentoUnidades() {
                     </th>
                     <th className="py-2.5 px-3 text-right" title="Faltante ou Excedente da Meta">Diferença</th>
                     <th className="py-2.5 px-2 text-center">% Atingido</th>
-                    <th className="py-2.5 px-2 text-center" title="Dias restantes no mês (contando com hoje)">Dias Rest.</th>
                     <th className="py-2.5 px-3 text-right" title="Meta Diária Planejada fixa (Meta Mensal ÷ Dias Úteis) e Ritmo Diário Restante">Meta Diária</th>
                     <th className="py-2.5 px-2 text-center">Ações</th>
                   </tr>
@@ -4498,7 +4595,7 @@ export default function FinanceiroFaturamentoUnidades() {
                 <tbody className="divide-y divide-gray-100 text-xs">
                   {unidadesFiltradas.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-12 text-center text-gray-400 font-medium">
+                      <td colSpan={10} className="py-12 text-center text-gray-400 font-medium">
                         Nenhuma unidade encontrada para os filtros aplicados.
                       </td>
                     </tr>
@@ -4689,15 +4786,6 @@ export default function FinanceiroFaturamentoUnidades() {
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-2 text-center text-gray-600 font-medium whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400">—</span>
-                            ) : (
-                              <span title={`${u.diasRestantes} dia(s) restante(s) no mês para atingir a meta (contando com hoje)`}>
-                                {`${u.diasRestantes}d`}
-                              </span>
-                            )}
-                          </td>
                           <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
                             {!u.temMeta ? (
                               <span className="text-gray-400">—</span>
@@ -4745,6 +4833,24 @@ export default function FinanceiroFaturamentoUnidades() {
                               )}
                               <button
                                 type="button"
+                                onClick={() =>
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    anoSelecionado,
+                                    mesSelecionado,
+                                    u.faturamentoAtual,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
+                                  )
+                                }
+                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[10px] transition cursor-pointer shadow-2xs border border-amber-200"
+                                title={`Ajustar Faturamento de ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado} (substitui totalmente o valor)`}
+                              >
+                                Ajustar Fat.
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   const metaVal = u.meta || 0;
                                   const diasVal = u.diasUteis || 21;
@@ -4764,10 +4870,10 @@ export default function FinanceiroFaturamentoUnidades() {
                                     faturamentoMes2: u.faturamentoMes2 > 0 ? currencyInputFormatter.format(u.faturamentoMes2) : '',
                                     faturamentoMes3: u.faturamentoMes3 > 0 ? currencyInputFormatter.format(u.faturamentoMes3) : '',
                                     mediaBase: u.mediaBase,
-                                    fatMesAntReal: u.faturamentoMesAnt,
-                                    fatAnoAntReal: u.faturamentoAnoAnt,
-                                    fatMes2Real: u.faturamentoMes2,
-                                    fatMes3Real: u.faturamentoMes3,
+                                    fatMesAntReal: u.fatMesAntReal,
+                                    fatAnoAntReal: u.fatAnoAntReal,
+                                    fatMes2Real: u.fatMes2Real,
+                                    fatMes3Real: u.fatMes3Real,
                                   });
                                 }}
                                 className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[10px] transition cursor-pointer shadow-2xs"
@@ -4827,7 +4933,7 @@ export default function FinanceiroFaturamentoUnidades() {
                       <td className="py-3 px-2 text-center text-emerald-700 font-extrabold whitespace-nowrap">
                         {formatPercent(dadosFaturamento.pctMetaGeral)}
                       </td>
-                      <td colSpan={3} className="py-3 px-3"></td>
+                      <td colSpan={2} className="py-3 px-3"></td>
                     </tr>
                   </tfoot>
                 )}
@@ -6120,30 +6226,131 @@ export default function FinanceiroFaturamentoUnidades() {
                               <span>{u.unidade}</span>
                             </td>
                             <td className="py-3 px-4 text-right text-gray-600">
-                              {formatMoney(u.faturamentoMesAnt)}
+                              <div className="flex items-center justify-end gap-1">
+                                <span>{formatMoney(u.faturamentoMesAnt)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    abrirModalAjustarFaturamentoMes(
+                                      u.unidade,
+                                      dadosFaturamento.periodos.p1.ano,
+                                      dadosFaturamento.periodos.p1.mes,
+                                      u.faturamentoMesAnt,
+                                      u.divisaoId,
+                                      u.divisaoNome,
+                                      `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
+                                    );
+                                  }}
+                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano} (substituição total)`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right text-gray-600">
-                              {formatMoney(u.faturamentoMes2)}
+                              <div className="flex items-center justify-end gap-1">
+                                <span>{formatMoney(u.faturamentoMes2)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    abrirModalAjustarFaturamentoMes(
+                                      u.unidade,
+                                      dadosFaturamento.periodos.p2.ano,
+                                      dadosFaturamento.periodos.p2.mes,
+                                      u.faturamentoMes2,
+                                      u.divisaoId,
+                                      u.divisaoNome,
+                                      `Mês 2 (${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano})`
+                                    );
+                                  }}
+                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano} (substituição total)`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right text-gray-600">
-                              {formatMoney(u.faturamentoMes3)}
+                              <div className="flex items-center justify-end gap-1">
+                                <span>{formatMoney(u.faturamentoMes3)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    abrirModalAjustarFaturamentoMes(
+                                      u.unidade,
+                                      dadosFaturamento.periodos.p3.ano,
+                                      dadosFaturamento.periodos.p3.mes,
+                                      u.faturamentoMes3,
+                                      u.divisaoId,
+                                      u.divisaoNome,
+                                      `Mês 3 (${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano})`
+                                    );
+                                  }}
+                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano} (substituição total)`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right text-gray-500">
-                              {formatMoney(u.faturamentoAnoAnt)}
+                              <div className="flex items-center justify-end gap-1">
+                                <span>{formatMoney(u.faturamentoAnoAnt)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    abrirModalAjustarFaturamentoMes(
+                                      u.unidade,
+                                      dadosFaturamento.periodos.anoAntNum,
+                                      dadosFaturamento.periodos.mesAnoAntNum,
+                                      u.faturamentoAnoAnt,
+                                      u.divisaoId,
+                                      u.divisaoNome,
+                                      `Ano Anterior (${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum})`
+                                    );
+                                  }}
+                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum} (substituição total)`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
                             </td>
                             <td className="py-3 px-4 text-right font-bold text-[#2952F3] bg-blue-50/30">
                               {formatMoney(u.mediaBase)}
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <button
-                                type="button"
-                                onClick={() => {
+                              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    abrirModalAjustarFaturamentoMes(
+                                      u.unidade,
+                                      dadosFaturamento.periodos.p1.ano,
+                                      dadosFaturamento.periodos.p1.mes,
+                                      u.faturamentoMesAnt,
+                                      u.divisaoId,
+                                      u.divisaoNome,
+                                      `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
+                                    );
+                                  }}
+                                  className="px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[11px] border border-amber-200 transition cursor-pointer"
+                                  title={`Ajustar Faturamento do Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`}
+                                >
+                                  Ajustar Fat.
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
                                   setModalHistoricoReferenciaAberta(false);
                                   const metaVal = u.meta || 0;
                                   const diasVal = u.diasUteis || 21;
                                   const metaDiariaVal = diasVal > 0 ? metaVal / diasVal : 0;
                                   setModalMetaAberta({
                                     unidadeNome: u.unidade,
+                                    divisaoId: u.divisaoId,
+                                    divisaoNome: u.divisaoNome,
                                     metaCalculada: metaVal,
                                     metaManual: currencyInputFormatter.format(metaVal),
                                     metaDiariaManual: currencyInputFormatter.format(metaDiariaVal),
@@ -6155,10 +6362,10 @@ export default function FinanceiroFaturamentoUnidades() {
                                     faturamentoMes2: u.faturamentoMes2 > 0 ? currencyInputFormatter.format(u.faturamentoMes2) : '',
                                     faturamentoMes3: u.faturamentoMes3 > 0 ? currencyInputFormatter.format(u.faturamentoMes3) : '',
                                     mediaBase: u.mediaBase,
-                                    fatMesAntReal: u.faturamentoMesAnt,
-                                    fatAnoAntReal: u.faturamentoAnoAnt,
-                                    fatMes2Real: u.faturamentoMes2,
-                                    fatMes3Real: u.faturamentoMes3,
+                                    fatMesAntReal: u.fatMesAntReal,
+                                    fatAnoAntReal: u.fatAnoAntReal,
+                                    fatMes2Real: u.fatMes2Real,
+                                    fatMes3Real: u.fatMes3Real,
                                   });
                                 }}
                                 className="px-2.5 py-1 rounded-xl bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[11px] transition cursor-pointer"
@@ -6166,7 +6373,8 @@ export default function FinanceiroFaturamentoUnidades() {
                               >
                                 Ajustar Meta
                               </button>
-                            </td>
+                            </div>
+                          </td>
                           </tr>
                         ))
                       )}
@@ -6316,6 +6524,7 @@ export default function FinanceiroFaturamentoUnidades() {
                         const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
                         const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
                         const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                        const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                         setModalMetaAberta({
                           ...modalMetaAberta,
                           faturamentoMesAnt: vAnt > 0 ? currencyInputFormatter.format(vAnt) : '',
@@ -6323,8 +6532,8 @@ export default function FinanceiroFaturamentoUnidades() {
                           faturamentoMes2: v2 > 0 ? currencyInputFormatter.format(v2) : '',
                           faturamentoMes3: v3 > 0 ? currencyInputFormatter.format(v3) : '',
                           mediaBase: media,
-                          metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                          metaDiariaManual: novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                          metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                          metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                         });
                       }}
                       className="text-[10px] font-bold text-[#2952F3] hover:underline flex items-center gap-1 cursor-pointer"
@@ -6359,11 +6568,15 @@ export default function FinanceiroFaturamentoUnidades() {
                           const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
                           const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                           const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                           setModalMetaAberta({
                             ...modalMetaAberta,
                             faturamentoMesAnt: novoVal,
                             mediaBase: media,
-                            metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                           });
                         }}
                         placeholder="0,00"
@@ -6395,11 +6608,15 @@ export default function FinanceiroFaturamentoUnidades() {
                           const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
                           const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                           const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                           setModalMetaAberta({
                             ...modalMetaAberta,
                             faturamentoMes2: novoVal,
                             mediaBase: media,
-                            metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                           });
                         }}
                         placeholder="0,00"
@@ -6431,11 +6648,15 @@ export default function FinanceiroFaturamentoUnidades() {
                           const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
                           const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                           const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                           setModalMetaAberta({
                             ...modalMetaAberta,
                             faturamentoMes3: novoVal,
                             mediaBase: media,
-                            metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                           });
                         }}
                         placeholder="0,00"
@@ -6467,11 +6688,15 @@ export default function FinanceiroFaturamentoUnidades() {
                           const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
                           const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                           const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                           setModalMetaAberta({
                             ...modalMetaAberta,
                             faturamentoAnoAnt: novoVal,
                             mediaBase: media,
-                            metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                           });
                         }}
                         placeholder="0,00"
@@ -6765,23 +6990,23 @@ export default function FinanceiroFaturamentoUnidades() {
                     const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
                     const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
 
-                    // Se o valor for igual ao apurado real do mês passado, salva null para limpar qualquer override manual antigo,
-                    // permitindo que o faturamento dinâmico continue se atualizando sempre que o passado mudar!
-                    const gravarMesAnt = modalMetaAberta.fatMesAntReal !== undefined && Math.abs(vAnt - modalMetaAberta.fatMesAntReal) < 0.01
-                      ? null
-                      : (vAnt > 0 ? vAnt : null);
+                    // Função para definir override manual:
+                    // Se o campo estiver em branco, limpa o override (null) para voltar ao real.
+                    // Se for igual ao faturamento real apurado do passado, limpa o override (null) para continuar dinâmico caso o passado mude.
+                    // Se o usuário digitou qualquer valor diferente do real (inclusive correção manual de dados errados), grava o valor exato!
+                    const calcularGravarReferencia = (valStr: string, valNum: number, realNum?: number): number | null => {
+                      const strLimpa = (valStr || '').trim();
+                      if (!strLimpa) return null;
+                      if (realNum !== undefined && realNum > 0 && Math.abs(valNum - realNum) < 0.01) {
+                        return null;
+                      }
+                      return valNum;
+                    };
 
-                    const gravarAnoAnt = modalMetaAberta.fatAnoAntReal !== undefined && Math.abs(vAno - modalMetaAberta.fatAnoAntReal) < 0.01
-                      ? null
-                      : (vAno > 0 ? vAno : null);
-
-                    const gravarMes2 = modalMetaAberta.fatMes2Real !== undefined && Math.abs(v2 - modalMetaAberta.fatMes2Real) < 0.01
-                      ? null
-                      : (v2 > 0 ? v2 : null);
-
-                    const gravarMes3 = modalMetaAberta.fatMes3Real !== undefined && Math.abs(v3 - modalMetaAberta.fatMes3Real) < 0.01
-                      ? null
-                      : (v3 > 0 ? v3 : null);
+                    const gravarMesAnt = calcularGravarReferencia(modalMetaAberta.faturamentoMesAnt, vAnt, modalMetaAberta.fatMesAntReal);
+                    const gravarAnoAnt = calcularGravarReferencia(modalMetaAberta.faturamentoAnoAnt, vAno, modalMetaAberta.fatAnoAntReal);
+                    const gravarMes2 = calcularGravarReferencia(modalMetaAberta.faturamentoMes2, v2, modalMetaAberta.fatMes2Real);
+                    const gravarMes3 = calcularGravarReferencia(modalMetaAberta.faturamentoMes3, v3, modalMetaAberta.fatMes3Real);
 
                     salvarMetaConfig(
                       modalMetaAberta.unidadeNome,
@@ -6795,6 +7020,10 @@ export default function FinanceiroFaturamentoUnidades() {
                       modalMetaAberta.divisaoId,
                       modalMetaAberta.divisaoNome
                     );
+                    setFeedbackMensagem({
+                      tipo: 'sucesso',
+                      texto: `Configuração da meta e faturamentos de referência de ${modalMetaAberta.unidadeNome} salva com sucesso!`,
+                    });
                     setModalMetaAberta(null);
                   }}
                   className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-xs font-bold hover:bg-[#1D4ED8] transition cursor-pointer shadow-sm"
@@ -7813,6 +8042,31 @@ export default function FinanceiroFaturamentoUnidades() {
                       const u = modalAjusteUnidadeAberta.unidadeNome;
                       const divId = modalAjusteUnidadeAberta.divisaoId;
                       const divNom = modalAjusteUnidadeAberta.divisaoNome;
+                      const tot = modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total);
+                      setModalAjusteUnidadeAberta(null);
+                      abrirModalAjustarFaturamentoMes(
+                        u,
+                        anoSelecionado,
+                        mesSelecionado,
+                        tot,
+                        divId,
+                        divNom,
+                        `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
+                      );
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition cursor-pointer flex items-center gap-1.5"
+                    title="Substitui integralmente o faturamento deste mês, sem somar"
+                  >
+                    <DollarSign className="w-4 h-4 text-amber-600" />
+                    <span>Ajustar Faturamento Total</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const u = modalAjusteUnidadeAberta.unidadeNome;
+                      const divId = modalAjusteUnidadeAberta.divisaoId;
+                      const divNom = modalAjusteUnidadeAberta.divisaoNome;
                       handleAbrirLancamentoManualDiario(u, undefined, divId, divNom);
                     }}
                     className="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition cursor-pointer flex items-center gap-1.5 shadow-xs"
@@ -8052,6 +8306,141 @@ export default function FinanceiroFaturamentoUnidades() {
                     <>
                       <Save className="w-4 h-4" />
                       <span>Salvar Caixa do Dia</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL DE AJUSTAR FATURAMENTO TOTAL DO MÊS ANTERIOR (SUBSTITUI TOTALMENTE, NÃO SOMA) */}
+        {modalAjusteFaturamentoMesAnterior && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+            <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col space-y-4">
+              {/* Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
+                    <DollarSign className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-gray-900">
+                      Ajustar Faturamento
+                    </h3>
+                    <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
+                      <strong className="text-gray-800">{modalAjusteFaturamentoMesAnterior.unidadeNome}</strong>
+                      {modalAjusteFaturamentoMesAnterior.divisaoNome && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">
+                          {modalAjusteFaturamentoMesAnterior.divisaoNome}
+                        </span>
+                      )}
+                      <span>• {modalAjusteFaturamentoMesAnterior.labelPeriodo}</span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Alerta de Substituição Total */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
+                <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <span className="font-bold text-amber-900 block">Substituição Total de Faturamento:</span>
+                  <p className="text-[11px] text-amber-800 leading-relaxed">
+                    O valor informado abaixo irá <strong>modificar totalmente o faturamento</strong> desta unidade no período selecionado, <strong>sem se somar ao valor que já está</strong>.
+                  </p>
+                </div>
+              </div>
+
+              {/* Comparativo de Valor */}
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
+                    Faturamento Atual Registrado
+                  </span>
+                  <span className="text-sm font-extrabold text-gray-700">
+                    {formatMoney(modalAjusteFaturamentoMesAnterior.valorAtual)}
+                  </span>
+                </div>
+                {modalAjusteFaturamentoMesAnterior.novoValor && (
+                  <div className="text-right">
+                    <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
+                      Diferença
+                    </span>
+                    <span className={`text-xs font-bold ${
+                      parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual
+                        ? 'text-emerald-700'
+                        : 'text-rose-700'
+                    }`}>
+                      {parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual ? '+' : ''}
+                      {formatMoney(parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) - modalAjusteFaturamentoMesAnterior.valorAtual)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Input do Novo Faturamento */}
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Novo Faturamento Total (R$)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                    R$
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoFocus
+                    value={modalAjusteFaturamentoMesAnterior.novoValor}
+                    onChange={(e) => {
+                      const novo = formatCurrencyMask(e.target.value);
+                      setModalAjusteFaturamentoMesAnterior({
+                        ...modalAjusteFaturamentoMesAnterior,
+                        novoValor: novo,
+                      });
+                    }}
+                    placeholder="0,00"
+                    className="w-full pl-10 pr-3.5 py-3 rounded-2xl border border-gray-200 bg-white text-base font-black text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                  />
+                </div>
+                <span className="text-[10px] text-gray-500 mt-1 block">
+                  Informe o valor consolidado correto deste mês.
+                </span>
+              </div>
+
+              {/* Botões de Ação */}
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
+                  disabled={modalAjusteFaturamentoMesAnterior.salvando}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSalvarAjusteFaturamentoMes}
+                  disabled={modalAjusteFaturamentoMesAnterior.salvando}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {modalAjusteFaturamentoMesAnterior.salvando ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Salvar Faturamento</span>
                     </>
                   )}
                 </button>

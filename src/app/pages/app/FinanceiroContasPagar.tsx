@@ -44,6 +44,7 @@ import {
   cadastrarNovoTipoConta,
   excluirTipoConta,
   listarContasPagar,
+  salvarContasPagar,
   listarTiposConta,
 } from '../../utils/contasPagarOneDriveApi';
 import {
@@ -247,7 +248,10 @@ export default function FinanceiroContasPagar() {
   const [arquivoContaFile, setArquivoContaFile] = useState<File | null>(null);
   const [arquivoComprovanteFile, setArquivoComprovanteFile] = useState<File | null>(null);
   const [previewComprovanteUrl, setPreviewComprovanteUrl] = useState<string | null>(null);
+  const [isDraggingConta, setIsDraggingConta] = useState(false);
   const [isDraggingComprovante, setIsDraggingComprovante] = useState(false);
+  const [isDraggingEdicaoConta, setIsDraggingEdicaoConta] = useState(false);
+  const [isDraggingEdicaoComprovante, setIsDraggingEdicaoComprovante] = useState(false);
   const [salvandoConta, setSalvandoConta] = useState(false);
   const [salvandoBaixa, setSalvandoBaixa] = useState(false);
 
@@ -325,6 +329,26 @@ export default function FinanceiroContasPagar() {
     };
   }, [previewComprovanteUrl]);
 
+  // Processar arquivo da conta/boleto vindo de upload, drag&drop ou Ctrl+V
+  const processarArquivoConta = (file: File) => {
+    if (!file) return;
+
+    let fileParaUsar = file;
+    if (file.name === 'image.png' || !file.name) {
+      const tipoFormatado = (formNovaConta.tipoConta || 'conta').toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const dataStr = hoje.toISOString().split('T')[0];
+      const ext = file.type === 'image/jpeg' ? 'jpg' : file.type === 'application/pdf' ? 'pdf' : 'png';
+      fileParaUsar = new File([file], `conta_${tipoFormatado}_${dataStr}.${ext}`, { type: file.type });
+    }
+
+    setArquivoContaFile(fileParaUsar);
+    setFormNovaConta((prev) => ({ ...prev, arquivoNome: fileParaUsar.name }));
+    setFeedback(`Arquivo "${fileParaUsar.name}" anexado com sucesso!`);
+    setTimeout(() => {
+      setFeedback((prev) => (prev?.includes('anexado com sucesso') ? null : prev));
+    }, 2500);
+  };
+
   // Processar arquivo de comprovante vindo de upload, drag&drop ou Ctrl+V
   const processarArquivoComprovante = (file: File) => {
     if (!file) return;
@@ -362,6 +386,25 @@ export default function FinanceiroContasPagar() {
   // Escuta global de Paste (Ctrl + V) para capturar print/imagem copiada no WhatsApp Web
   useEffect(() => {
     const handleGlobalPaste = (e: ClipboardEvent) => {
+      // Se o modal de Nova Conta estiver aberto, captura imagem ou arquivo colado
+      if (modalNovaContaAberto) {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.indexOf('image') !== -1 || item.kind === 'file') {
+            const file = item.getAsFile();
+            if (file) {
+              e.preventDefault();
+              processarArquivoConta(file);
+              return;
+            }
+          }
+        }
+        return;
+      }
+
       // Processa se o modal de baixa OU o modo lado a lado estiverem abertos
       if (!modalBaixaAberto && !modoDivididoBoletoBaixa) return;
 
@@ -383,7 +426,7 @@ export default function FinanceiroContasPagar() {
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando]);
+  }, [modalNovaContaAberto, modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando, formNovaConta.tipoConta]);
 
   // Carregar e sincronizar dados com o Supabase
   useEffect(() => {
@@ -525,6 +568,7 @@ export default function FinanceiroContasPagar() {
   // Abrir Modal de Cadastro de Nova Conta com validação de data inicial
   const handleAbrirNovaConta = () => {
     setErro(null);
+    setIsDraggingConta(false);
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
     setFormNovaConta((prev) => ({
@@ -534,7 +578,7 @@ export default function FinanceiroContasPagar() {
     setModalNovaContaAberto(true);
   };
 
-  // Cadastrar nova conta
+  // Cadastrar nova conta com Salvamento Otimista Instantâneo (Zero espera)
   const handleCadastrarConta = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -564,36 +608,49 @@ export default function FinanceiroContasPagar() {
       }
 
       const nomeArq = arquivoContaFile?.name || formNovaConta.arquivoNome.trim() || 'fatura_documento.pdf';
-      setSalvandoConta(true);
+      const arquivoParaUpload = arquivoContaFile;
 
-      const nova = await salvarContaPagarNoSupabase(
-        {
-          id: `cp-${crypto.randomUUID()}`,
-          matrizId: obterEscopoMatrizTenant(),
-          unidadeId: `u-${formNovaConta.unidadeNome.toLowerCase().replace(/\s+/g, '-')}`,
-          unidadeNome: formNovaConta.unidadeNome,
-          tipoConta: formNovaConta.tipoConta,
-          mesCompetencia: formNovaConta.dataVencimento.split('-')[1] || '01',
-          anoCompetencia: formNovaConta.dataVencimento.split('-')[0] || '2026',
-          dataVencimento: formNovaConta.dataVencimento,
-          dataEmissao: formNovaConta.dataEmissao,
-          valor: valorNum,
-          status: 'PENDENTE',
-          arquivoConta: {
-            nome: nomeArq,
-            url: '#',
-            pathOneDrive: `Depósito para pagamento/${MESES_NOMES[formNovaConta.dataVencimento.split('-')[1] || '01'] || '01'}/${nomeArq}`,
-            tamanhoBytes: arquivoContaFile?.size || 154200,
-          },
-          observacoes: formNovaConta.observacoes,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+      // URL local temporária para permitir visualização imediata sem esperar upload
+      let urlLocalTemp = '#';
+      if (arquivoParaUpload && typeof window !== 'undefined' && window.URL?.createObjectURL) {
+        try {
+          urlLocalTemp = URL.createObjectURL(arquivoParaUpload);
+        } catch {
+          urlLocalTemp = '#';
+        }
+      }
+
+      const novaContaId = `cp-${crypto.randomUUID()}`;
+      const nova: ContaPagarItem = {
+        id: novaContaId,
+        matrizId: obterEscopoMatrizTenant(),
+        unidadeId: `u-${formNovaConta.unidadeNome.toLowerCase().replace(/\s+/g, '-')}`,
+        unidadeNome: formNovaConta.unidadeNome,
+        tipoConta: formNovaConta.tipoConta,
+        mesCompetencia: formNovaConta.dataVencimento.split('-')[1] || '01',
+        anoCompetencia: formNovaConta.dataVencimento.split('-')[0] || '2026',
+        dataVencimento: formNovaConta.dataVencimento,
+        dataEmissao: formNovaConta.dataEmissao,
+        valor: valorNum,
+        status: 'PENDENTE',
+        arquivoConta: {
+          nome: nomeArq,
+          url: urlLocalTemp,
+          pathOneDrive: `Depósito para pagamento/${MESES_NOMES[formNovaConta.dataVencimento.split('-')[1] || '01'] || '01'}/${nomeArq}`,
+          tamanhoBytes: arquivoParaUpload?.size || 154200,
         },
-        arquivoContaFile || undefined
-      );
+        observacoes: formNovaConta.observacoes,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
-      setContas(listarContasPagar());
-      setFeedback(`Conta de ${nova.tipoConta} (${nova.unidadeNome}) salva na nuvem Supabase com segurança!`);
+      // 1. SALVAMENTO OTIMISTA IMEDIATO: Zero tempo de espera na interface
+      const listaLocal = listarContasPagar();
+      listaLocal.unshift(nova);
+      salvarContasPagar(listaLocal);
+      setContas([...listaLocal]);
+
+      // Fecha modal e limpa form IMEDIATAMENTE
       setModalNovaContaAberto(false);
       setArquivoContaFile(null);
       const dataHojeIso = hoje.toISOString().split('T')[0];
@@ -607,10 +664,21 @@ export default function FinanceiroContasPagar() {
         observacoes: '',
         arquivoNome: '',
       });
+
+      // Feedback imediato
+      setFeedback(`Conta de ${nova.tipoConta} (${nova.unidadeNome}) cadastrada com sucesso!`);
+
+      // 2. SINCRONIZAÇÃO EM SEGUNDO PLANO (Background upload seguro para a nuvem)
+      salvarContaPagarNoSupabase(nova, arquivoParaUpload || undefined)
+        .then((contaSalvaNaNuvem) => {
+          setContas(listarContasPagar());
+          setFeedback(`Conta de ${contaSalvaNaNuvem.tipoConta} (${contaSalvaNaNuvem.unidadeNome}) salva na nuvem Supabase com segurança!`);
+        })
+        .catch((syncErr) => {
+          console.warn('Sincronização em segundo plano da conta falhou, mantida localmente:', syncErr);
+        });
     } catch (err: any) {
       setErro(err?.message || 'Erro ao cadastrar conta.');
-    } finally {
-      setSalvandoConta(false);
     }
   };
 
@@ -1927,7 +1995,13 @@ export default function FinanceiroContasPagar() {
       </div>
 
       {/* MODAL 1: CADASTRAR NOVA CONTA (DEPÓSITO PARA PAGAMENTO) */}
-      <Dialog open={modalNovaContaAberto} onOpenChange={setModalNovaContaAberto}>
+      <Dialog
+        open={modalNovaContaAberto}
+        onOpenChange={(aberto) => {
+          setModalNovaContaAberto(aberto);
+          if (!aberto) setIsDraggingConta(false);
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
@@ -2072,26 +2146,64 @@ export default function FinanceiroContasPagar() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setArquivoContaFile(null)}
-                      className="text-gray-400 hover:text-red-600 p-1 rounded-lg hover:bg-white/80 transition"
+                      onClick={() => {
+                        setArquivoContaFile(null);
+                        setFormNovaConta((prev) => ({ ...prev, arquivoNome: '' }));
+                      }}
+                      className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-white/80 transition cursor-pointer"
                       title="Remover arquivo"
                     >
-                      ✕
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-200 rounded-2xl bg-gray-50/60 hover:bg-blue-50/40 hover:border-[#2952F3]/40 cursor-pointer transition">
-                    <Cloud className="w-6 h-6 text-[#2952F3] mb-1.5" />
-                    <span className="text-xs font-bold text-gray-800">Clique para selecionar o arquivo real</span>
-                    <span className="text-[10px] text-gray-500">PDF, PNG, JPG (Será enviado ao OneDrive da Matriz)</span>
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingConta(true);
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingConta(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingConta(false);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingConta(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) {
+                        processarArquivoConta(file);
+                      }
+                    }}
+                    className={`flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
+                      isDraggingConta
+                        ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01] shadow-2xs'
+                        : 'border-blue-200/80 bg-blue-50/30 hover:bg-blue-50/70 hover:border-[#2952F3]/60'
+                    }`}
+                  >
+                    <div className="p-2 rounded-xl bg-blue-100/80 text-[#2952F3] mb-1.5 shadow-2xs">
+                      <Cloud className="w-5 h-5" />
+                    </div>
+                    <span className="text-xs font-bold text-gray-800">
+                      Arraste o arquivo da conta ou clique para selecionar
+                    </span>
+                    <span className="text-[10px] text-gray-500 mt-0.5">
+                      PDF, PNG, JPG (Será enviado ao OneDrive da Matriz) • Suporta <kbd className="px-1.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 text-[10px] font-mono shadow-2xs">Ctrl + V</kbd>
+                    </span>
                     <input
                       type="file"
                       accept=".pdf,image/*"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) {
-                          setArquivoContaFile(file);
-                          setFormNovaConta((prev) => ({ ...prev, arquivoNome: file.name }));
+                          processarArquivoConta(file);
                         }
                       }}
                       className="hidden"
@@ -2289,9 +2401,37 @@ export default function FinanceiroContasPagar() {
                     </button>
                   </div>
                 ) : (
-                  <label className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 hover:border-[#2952F3] rounded-xl p-3 bg-gray-50/50 hover:bg-blue-50/20 cursor-pointer transition">
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingEdicaoConta(true);
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingEdicaoConta(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingEdicaoConta(false);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingEdicaoConta(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) setArquivoEdicaoContaFile(file);
+                    }}
+                    className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-3 cursor-pointer transition ${
+                      isDraggingEdicaoConta
+                        ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01]'
+                        : 'border-gray-200 hover:border-[#2952F3] bg-gray-50/50 hover:bg-blue-50/20'
+                    }`}
+                  >
                     <Upload className="w-5 h-5 text-gray-400 mb-1" />
-                    <span className="text-[11px] font-bold text-gray-700">Substituir arquivo do boleto (opcional)</span>
+                    <span className="text-[11px] font-bold text-gray-700">Substituir arquivo do boleto (arraste ou clique)</span>
                     <span className="text-[10px] text-gray-400">PDF, JPG ou PNG até 25MB</span>
                     <input
                       type="file"
@@ -2381,9 +2521,37 @@ export default function FinanceiroContasPagar() {
                         </button>
                       </div>
                     ) : (
-                      <label className="flex items-center justify-center gap-2 border border-dashed border-emerald-300 hover:border-emerald-500 rounded-xl p-2 bg-white/60 hover:bg-white cursor-pointer transition text-[11px] text-emerald-800 font-bold">
+                      <label
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingEdicaoComprovante(true);
+                        }}
+                        onDragEnter={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingEdicaoComprovante(true);
+                        }}
+                        onDragLeave={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingEdicaoComprovante(false);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingEdicaoComprovante(false);
+                          const file = e.dataTransfer.files?.[0];
+                          if (file) setArquivoEdicaoComprovanteFile(file);
+                        }}
+                        className={`flex items-center justify-center gap-2 border border-dashed rounded-xl p-2 cursor-pointer transition text-[11px] text-emerald-800 font-bold ${
+                          isDraggingEdicaoComprovante
+                            ? 'border-emerald-500 bg-emerald-100/80 scale-[1.01]'
+                            : 'border-emerald-300 hover:border-emerald-500 bg-white/60 hover:bg-white'
+                        }`}
+                      >
                         <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Substituir Comprovante</span>
+                        <span>Substituir Comprovante (arraste ou clique)</span>
                         <input
                           type="file"
                           accept=".pdf,image/*"

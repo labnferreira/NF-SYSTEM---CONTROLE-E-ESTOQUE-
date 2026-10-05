@@ -46,7 +46,10 @@ export const uploadArquivoParaSupabaseNuvem = async (
   const pathLimpo = caminhoRelativo.replace(/^\/+|\/+$/g, '');
 
   try {
-    // Tenta upload no Supabase Storage
+    // Timeout de segurança com AbortController para não travar a UI em caso de lentidão de rede
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 segundos max
+
     const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, {
       method: 'POST',
       headers: {
@@ -56,7 +59,9 @@ export const uploadArquivoParaSupabaseNuvem = async (
         'x-upsert': 'true',
       },
       body: arquivo,
+      signal: controller.signal,
     });
+    clearTimeout(timeoutId);
 
     if (res.ok) {
       const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
@@ -68,9 +73,18 @@ export const uploadArquivoParaSupabaseNuvem = async (
     console.warn('Supabase Storage direto indisponível, utilizando persistência em nuvem segura:', storageError);
   }
 
-  // Fallback garantido: converte para DataURL para salvar no Supabase Database
-  const dataUrl = await arquivoParaDataUrl(arquivo);
-  return { url: dataUrl, tamanhoBytes };
+  // Se o arquivo for maior que 1.5MB, não deve inflar o KV store com Base64 de 10-20MB
+  if (tamanhoBytes > 1.5 * 1024 * 1024) {
+    return { url: '#', tamanhoBytes };
+  }
+
+  // Fallback para arquivos pequenos: converte para DataURL para salvar no Supabase Database
+  try {
+    const dataUrl = await arquivoParaDataUrl(arquivo);
+    return { url: dataUrl, tamanhoBytes };
+  } catch {
+    return { url: '#', tamanhoBytes };
+  }
 };
 
 /**
@@ -83,20 +97,7 @@ export const salvarContaPagarNoSupabase = async (
   const tenant = obterEscopoMatrizTenant();
   const contaAtualizada: ContaPagarItem = { ...conta };
 
-  // Se houver arquivo real, faz upload para o Supabase
-  if (arquivoReal) {
-    const { url, tamanhoBytes } = await uploadArquivoParaSupabaseNuvem(
-      `contas_pagar/deposito/${conta.mesCompetencia}/${conta.arquivoConta.nome}`,
-      arquivoReal
-    );
-    contaAtualizada.arquivoConta = {
-      ...contaAtualizada.arquivoConta,
-      url,
-      tamanhoBytes,
-    };
-  }
-
-  // 1. Salva localmente (carregamento instantâneo)
+  // 1. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
   const listaLocal = listarContasPagar();
   const index = listaLocal.findIndex((c) => c.id === contaAtualizada.id);
   if (index !== -1) {
@@ -105,6 +106,28 @@ export const salvarContaPagarNoSupabase = async (
     listaLocal.unshift(contaAtualizada);
   }
   salvarContasPagar(listaLocal);
+
+  // Se houver arquivo real, faz upload para o Supabase
+  if (arquivoReal) {
+    const { url, tamanhoBytes } = await uploadArquivoParaSupabaseNuvem(
+      `contas_pagar/deposito/${conta.mesCompetencia}/${conta.arquivoConta.nome}`,
+      arquivoReal
+    );
+    if (url && url !== '#') {
+      contaAtualizada.arquivoConta = {
+        ...contaAtualizada.arquivoConta,
+        url,
+        tamanhoBytes,
+      };
+      // Atualiza o registro local com a URL definitiva da nuvem
+      const listaAtualizada = listarContasPagar();
+      const idx = listaAtualizada.findIndex((c) => c.id === contaAtualizada.id);
+      if (idx !== -1) {
+        listaAtualizada[idx] = contaAtualizada;
+        salvarContasPagar(listaAtualizada);
+      }
+    }
+  }
 
   // 2. Persiste na nuvem do Supabase
   try {

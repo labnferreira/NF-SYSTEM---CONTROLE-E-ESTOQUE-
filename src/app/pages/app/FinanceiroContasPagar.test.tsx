@@ -583,5 +583,69 @@ describe('FinanceiroContasPagar', () => {
       screen.getAllByText(/Não é permitido colocar contas com vencimento em meses anteriores/i)[0]
     ).toBeInTheDocument();
   });
+
+  it('permite anexar o arquivo da conta via arrastar e soltar (drag & drop) no modal Nova Conta a Pagar', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(screen.getByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i).closest('label');
+    expect(dropZone).toBeInTheDocument();
+
+    const fakeFile = new File(['conteudo fake boleto'], 'boleto_energia_outubro.pdf', { type: 'application/pdf' });
+
+    // Simula dragOver e drop
+    fireEvent.dragOver(dropZone!);
+    fireEvent.drop(dropZone!, {
+      dataTransfer: {
+        files: [fakeFile],
+      },
+    });
+
+    // Deve exibir o arquivo anexado
+    await waitFor(() => {
+      expect(screen.getByText('boleto_energia_outubro.pdf')).toBeInTheDocument();
+      expect(screen.getByText(/Pronto para upload no OneDrive/i)).toBeInTheDocument();
+    });
+  });
+
+  it('permite anexar arquivo/imagem da conta via colar (Ctrl + V) no modal Nova Conta a Pagar', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(screen.getByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    const fakeImage = new File(['conteudo fake print'], 'print_boleto.png', { type: 'image/png' });
+
+    // Dispara evento paste global com arquivo
+    fireEvent.paste(window, {
+      clipboardData: {
+        items: [
+          {
+            type: 'image/png',
+            kind: 'file',
+            getAsFile: () => fakeImage,
+          },
+        ],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('print_boleto.png')).toBeInTheDocument();
+    });
+  });
 });
 

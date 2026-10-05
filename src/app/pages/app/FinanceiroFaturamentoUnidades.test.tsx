@@ -1008,7 +1008,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(screen.getByText(/2d em Metas Diárias/i)).toBeInTheDocument();
   });
 
-  it('calcula Dias Rest. com base no mês e dia atual (ex: dia 25 de mês com 30 dias tem 6 dias restantes)', async () => {
+  it('não exibe a coluna Dias Rest. no Quadro Esquemático e mantém o cálculo dos dias restantes no ritmo da Meta Diária', async () => {
     // Simula a data atual como 25 de Setembro de 2026 (Setembro possui 30 dias)
     // 30 - 25 + 1 = 6 dias restantes contando com hoje!
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -1029,8 +1029,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     expect(await screen.findByText(/Quadro Esquemático de Metas e Faturamento Mensal/i)).toBeInTheDocument();
 
-    // Em Setembro/2026 no dia 25 (mês com 30 dias), deve exibir 6d
-    expect(await screen.findByText('6d')).toBeInTheDocument();
+    // A coluna Dias Rest. não deve estar presente no cabeçalho
+    expect(screen.queryByRole('columnheader', { name: /Dias Rest\./i })).not.toBeInTheDocument();
+
+    // O cálculo de 6 dias restantes em Setembro no dia 25 continua ativo no tooltip de ritmo diário
+    expect(screen.getByTitle(/em 6 dias restantes/i)).toBeInTheDocument();
 
     vi.useRealTimers();
   }, 15000);
@@ -2545,9 +2548,294 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(spySalvarConfig).toHaveBeenCalled();
     });
 
-    // O botão deve mudar de estado para indicar que agora o salvamento é automático
     expect(await screen.findByText(/Salvo na Nuvem/i, {}, { timeout: 10000 })).toBeInTheDocument();
     expect(localStorage.getItem('financeiro_faturamento_auto_sync_ativo')).toBe('true');
+  }, 20000);
+
+  it('ao modificar manualmente os Faturamentos Históricos de Referência no modal de meta, salva e altera a configuração respeitando o override manual', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-sn', nome: 'Serra Negra', slug: 'serra-negra', cidade: 'Serra Negra do Norte', ativo: true },
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+
+    // Simula que em Novembro/2026 (M-1 de Dezembro/2026), Serra Negra faturou R$ 30.000,00 no sistema (dado que está errado)
+    const faturamentoNovembroItens = [
+      {
+        id: 'fatdia-nov-1',
+        ano: 2026,
+        mes: 11,
+        dia: 10,
+        data: '2026-11-10',
+        unidadeNome: 'Serra Negra',
+        valorTotal: 30000,
+        valorDinheiro: 10000,
+        valorPix: 20000,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+    ];
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockImplementation(async (ano, mes) => {
+      if (ano === 2026 && mes === 11) {
+        return { ano: 2026, mes: 11, itens: [...faturamentoNovembroItens] };
+      }
+      return null;
+    });
+
+    const spySalvarMetas = vi.spyOn(faturamentoService, 'salvarMetasConfigUnidades').mockImplementation(async (mapa) => {
+      return mapa;
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Seleciona Dezembro de 2026
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[1], { target: { value: '2026' } });
+    fireEvent.change(selects[0], { target: { value: '12' } });
+
+    // Localiza a linha de Serra Negra na tabela e abre o modal de meta
+    const trSerraNegra = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    const btnMeta = within(trSerraNegra).getByRole('button', { name: /^Meta$/i });
+    fireEvent.click(btnMeta);
+
+    // O modal deve exibir no campo Mês Anterior o valor apurado do sistema (30.000,00)
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
+    const inputMesAnt = await screen.findByDisplayValue('30.000,00', {}, { timeout: 10000 });
+
+    // Usuário altera manualmente o valor do Mês Anterior para R$ 45.000,00 porque os dados do histórico estão errados
+    fireEvent.change(inputMesAnt, { target: { value: '4500000' } });
+    expect(screen.getByDisplayValue('45.000,00')).toBeInTheDocument();
+
+    // Clica em Salvar Configuração
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
+    fireEvent.click(btnSalvar);
+
+    // Aguarda o modal fechar
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Configurar Meta da Unidade/i })).not.toBeInTheDocument();
+    });
+
+    // Verifica que salvarMetasConfigUnidades foi chamado com faturamentoMesAntManual = 45000
+    expect(spySalvarMetas).toHaveBeenCalledWith(
+      expect.objectContaining({
+        'Serra Negra_2026_12': expect.objectContaining({
+          faturamentoMesAntManual: 45000,
+        }),
+      }),
+      expect.any(Array)
+    );
+
+    // Ao reabrir o modal, o valor do Mês Anterior deve permanecer 45.000,00 (override respeitado)
+    const trAtualizado = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    const btnMetaReabrir = within(trAtualizado).getByRole('button', { name: /^Meta$/i });
+    fireEvent.click(btnMetaReabrir);
+
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('45.000,00', {}, { timeout: 10000 })).toBeInTheDocument();
+    // E o badge com o valor real apurado deve continuar visível informando "Real: R$ 30.000,00"
+    expect(screen.getByText(/Real: R\$ 30\.000,00/i)).toBeInTheDocument();
+  }, 20000);
+
+  it('no botão de ajustar faturamento nos meses anteriores, modifica totalmente o faturamento e não soma no valor existente', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-sn', nome: 'Serra Negra', slug: 'serra-negra', cidade: 'Serra Negra do Norte', ativo: true },
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+
+    // Simula que em Novembro/2026 Serra Negra tinha R$ 20.000,00 registrado
+    let itensNov = [
+      {
+        id: 'fatdia-nov-1',
+        ano: 2026,
+        mes: 11,
+        dia: 5,
+        data: '2026-11-05',
+        unidadeNome: 'Serra Negra',
+        valorTotal: 20000,
+        valorDinheiro: 5000,
+        valorPix: 15000,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+    ];
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockImplementation(async (ano, mes) => {
+      if (ano === 2026 && mes === 11) {
+        return { ano: 2026, mes: 11, itens: [...itensNov] };
+      }
+      return null;
+    });
+
+    vi.spyOn(faturamentoService, 'ajustarFaturamentoTotalUnidadeMes').mockImplementation(
+      async (ano, mes, unidadeNome, novoValorTotal, divisaoId, divisaoNome, formas) => {
+        const itemDiarioAjustado = {
+          id: `ajuste-test-${Date.now()}`,
+          ano,
+          mes,
+          dia: 1,
+          data: `${ano}-${String(mes).padStart(2, '0')}-01`,
+          unidadeNome,
+          divisaoId,
+          divisaoNome,
+          valorTotal: novoValorTotal,
+          valorDinheiro: formas?.dinheiro || 0,
+          valorPix: formas?.pix || 0,
+          valorDebito: formas?.debito || 0,
+          valorCredito: formas?.credito || 0,
+          valorOutros: formas?.outros !== undefined ? formas.outros : (formas ? 0 : novoValorTotal),
+          nomeArquivoOrigem: 'Ajuste Manual de Faturamento',
+          importadoEm: new Date().toISOString(),
+          importadoPor: 'Gestor',
+        };
+        // Modifica totalmente o faturamento e não soma no valor existente
+        itensNov = [itemDiarioAjustado];
+        const diarioEnvelope = { ano, mes, itens: itensNov };
+        const mensalEnvelope = {
+          ano,
+          mes,
+          itens: [
+            {
+              id: 'ajuste-mensal-1',
+              ano,
+              mes,
+              unidadeNome,
+              divisaoId,
+              divisaoNome,
+              valorTotal: novoValorTotal,
+              valorDinheiro: formas?.dinheiro || 0,
+              valorPix: formas?.pix || 0,
+              valorDebito: formas?.debito || 0,
+              valorCredito: formas?.credito || 0,
+            },
+          ],
+        };
+        return { diarioEnvelope, mensalEnvelope };
+      }
+    );
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Seleciona Novembro de 2026 (um mês anterior)
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[1], { target: { value: '2026' } });
+    fireEvent.change(selects[0], { target: { value: '11' } });
+
+    // Localiza a linha de Serra Negra na tabela
+    const trSerraNegra = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+
+    // O faturamento atual exibido deve ser R$ 20.000,00
+    expect(within(trSerraNegra).getByText(/20\.000,00/i)).toBeInTheDocument();
+
+    // Clica no botão Ajustar Fat.
+    const btnAjustarFat = within(trSerraNegra).getByRole('button', { name: /Ajustar Fat\./i });
+    fireEvent.click(btnAjustarFat);
+
+    // O modal abre com o faturamento atual registrado (R$ 20.000,00)
+    expect(await screen.findByRole('heading', { name: /Ajustar Faturamento/i }, { timeout: 10000 })).toBeInTheDocument();
+    expect(screen.getByText(/Substituição Total de Faturamento/i)).toBeInTheDocument();
+
+    // O usuário altera para R$ 35.000,00
+    const inputNovoValor = screen.getByPlaceholderText('0,00');
+    fireEvent.change(inputNovoValor, { target: { value: '3500000' } });
+    expect(screen.getByDisplayValue('35.000,00')).toBeInTheDocument();
+
+    // Clica em Salvar Faturamento
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Faturamento/i });
+    fireEvent.click(btnSalvar);
+
+    // Aguarda o modal fechar
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Ajustar Faturamento/i })).not.toBeInTheDocument();
+    });
+
+    // O faturamento de Serra Negra agora deve ser R$ 35.000,00 (NÃO soma para 55.000,00!)
+    const trAposAjuste = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
+    expect(within(trAposAjuste).getAllByText(/35\.000,00/i).length).toBeGreaterThanOrEqual(1);
+    expect(within(trAposAjuste).queryByText(/55\.000,00/i)).not.toBeInTheDocument();
+    expect(within(trAposAjuste).queryByText(/20\.000,00/i)).not.toBeInTheDocument();
+  }, 20000);
+
+  it('ao colocar mais de um caixa do mesmo dia, o mais novo substitui o mais antigo no Faturamento Diário e não se soma', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+    const mesStr = String(mes).padStart(2, '0');
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+
+    // Simula 2 caixas no mesmo dia (dia 10): um mais antigo de R$ 350 e outro mais novo de R$ 900
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockImplementation(async (a, m) => {
+      if (a === ano && m === mes) {
+        return {
+          ano,
+          mes,
+          itens: [
+            {
+              id: 'fatdia-cx-antigo-dia-10',
+              ano,
+              mes,
+              dia: 10,
+              data: `${ano}-${mesStr}-10`,
+              unidadeNome: 'Matriz',
+              valorTotal: 350,
+              valorDinheiro: 150,
+              valorPix: 200,
+              valorDebito: 0,
+              valorCredito: 0,
+              importadoEm: `${ano}-${mesStr}-10T10:00:00Z`,
+            },
+            {
+              id: 'fatdia-cx-novo-dia-10',
+              ano,
+              mes,
+              dia: 10,
+              data: `${ano}-${mesStr}-10`,
+              unidadeNome: 'Matriz',
+              valorTotal: 900,
+              valorDinheiro: 300,
+              valorPix: 600,
+              valorDebito: 0,
+              valorCredito: 0,
+              importadoEm: `${ano}-${mesStr}-10T15:00:00Z`,
+            },
+          ],
+        };
+      }
+      return null;
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Localiza a linha da Matriz
+    const trMatriz = (await screen.findByText(/Matriz/i, {}, { timeout: 10000 })).closest('tr')!;
+
+    // O faturamento diário consolidado da Matriz deve ser R$ 900,00 (substituindo o antigo de R$ 350,00, NÃO somando para R$ 1.250,00)
+    await waitFor(() => {
+      expect(within(trMatriz).getByText(/900,00/i)).toBeInTheDocument();
+      expect(within(trMatriz).queryByText(/1\.250,00/i)).not.toBeInTheDocument();
+      expect(within(trMatriz).queryByText(/350,00/i)).not.toBeInTheDocument();
+    });
   }, 20000);
 });
 

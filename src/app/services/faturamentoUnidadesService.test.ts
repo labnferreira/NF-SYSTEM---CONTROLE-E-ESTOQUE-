@@ -327,6 +327,113 @@ describe('faturamentoUnidadesService - Faturamento Diário', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('ajustarFaturamentoTotalUnidadeMes substitui totalmente o faturamento anterior da unidade e não se soma', async () => {
+    // 1. Grava dois lançamentos para a Matriz em Agosto/2026 (dia 5: 10.000, dia 10: 10.000 = total 20.000)
+    const itensIniciais: FaturamentoDiarioUnidadeItem[] = [
+      {
+        id: 'fatdia-ini-1',
+        ano: 2026,
+        mes: 8,
+        dia: 5,
+        data: '2026-08-05',
+        unidadeNome: 'Matriz',
+        valorTotal: 10000,
+        valorPix: 10000,
+        valorDinheiro: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+      {
+        id: 'fatdia-ini-2',
+        ano: 2026,
+        mes: 8,
+        dia: 10,
+        data: '2026-08-10',
+        unidadeNome: 'Matriz',
+        valorTotal: 10000,
+        valorPix: 5000,
+        valorDinheiro: 5000,
+        valorDebito: 0,
+        valorCredito: 0,
+      },
+    ];
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, itensIniciais, 'iniciais.xlsx');
+
+    const antes = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    const totalAntes = (antes?.itens || []).reduce((acc, it) => acc + it.valorTotal, 0);
+    expect(totalAntes).toBe(20000);
+
+    // 2. Chama ajustarFaturamentoTotalUnidadeMes para ajustar totalmente para R$ 35.000
+    const { diarioEnvelope, mensalEnvelope } = await faturamentoService.ajustarFaturamentoTotalUnidadeMes(
+      2026,
+      8,
+      'Matriz',
+      35000
+    );
+
+    // 3. Verifica que o faturamento da Matriz foi totalmente substituído para 35.000 (e NÃO somado para 55.000!)
+    const totalDepoisDiario = diarioEnvelope.itens
+      .filter((it) => it.unidadeNome === 'Matriz')
+      .reduce((acc, it) => acc + it.valorTotal, 0);
+    expect(totalDepoisDiario).toBe(35000);
+
+    const itemMensal = mensalEnvelope.itens.find((it) => it.unidadeNome === 'Matriz');
+    expect(itemMensal?.valorTotal).toBe(35000);
+
+    // 4. Confirma na persistência local
+    const persistido = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    const totalPersistido = (persistido?.itens || [])
+      .filter((it) => it.unidadeNome === 'Matriz')
+      .reduce((acc, it) => acc + it.valorTotal, 0);
+    expect(totalPersistido).toBe(35000);
+  });
+
+  it('ao colocar mais de um caixa do mesmo dia, o mais novo substitui o mais antigo e não soma os valores', async () => {
+    // 1. Grava o primeiro caixa do dia 15 (mais antigo) com R$ 500,00
+    const caixaAntigo: FaturamentoDiarioUnidadeItem = {
+      id: 'cx-antigo-dia-15',
+      ano: 2026,
+      mes: 8,
+      dia: 15,
+      data: '2026-08-15',
+      unidadeNome: 'Matriz',
+      valorTotal: 500,
+      valorDinheiro: 200,
+      valorPix: 300,
+      valorDebito: 0,
+      valorCredito: 0,
+    };
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, [caixaAntigo]);
+
+    const resPrimeiro = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    expect(resPrimeiro?.itens.length).toBe(1);
+    expect(resPrimeiro?.itens[0].valorTotal).toBe(500);
+
+    // 2. Coloca um segundo caixa no mesmo dia 15 com R$ 850,00
+    const caixaNovo: FaturamentoDiarioUnidadeItem = {
+      id: 'cx-novo-dia-15',
+      ano: 2026,
+      mes: 8,
+      dia: 15,
+      data: '2026-08-15',
+      unidadeNome: 'Matriz',
+      valorTotal: 850,
+      valorDinheiro: 350,
+      valorPix: 500,
+      valorDebito: 0,
+      valorCredito: 0,
+    };
+    await salvarFaturamentoDiarioUnidadesMes(2026, 8, [caixaNovo]);
+
+    // 3. O novo caixa deve substituir o mais antigo, tomando o seu lugar (total = 850, NÃO 1350)
+    const resSegundo = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+    const itensDia15 = (resSegundo?.itens || []).filter((it) => it.dia === 15);
+    expect(itensDia15.length).toBe(1);
+    expect(itensDia15[0].valorTotal).toBe(850);
+    expect(itensDia15[0].valorPix).toBe(500);
+    expect(itensDia15[0].valorDinheiro).toBe(350);
+  });
 });
 
 

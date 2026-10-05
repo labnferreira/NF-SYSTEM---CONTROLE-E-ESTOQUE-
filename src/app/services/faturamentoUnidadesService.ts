@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from '../utils/session';
+import { obterNomeCanonicoUnidade, normalizarTexto } from '../utils/planilhaFaturamentoParser';
 
 export interface FaturamentoUnidadeMesItem {
   id: string;
@@ -617,7 +618,29 @@ const obterSupabaseKeyDiario = (ano: number, mes: number, escopoCustom?: string)
  * Carrega todos os lançamentos diários importados para o mês/ano selecionado com busca multiescopo
  */
 /**
+ * Gera uma chave única canônica para identificar o caixa de uma unidade/divisão em um dia específico.
+ */
+export const obterChaveItemDiario = (
+  it: FaturamentoDiarioUnidadeItem,
+  anoComp?: number,
+  mesComp?: number
+): string => {
+  const partes = (it.data || '').split('-');
+  const a = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || anoComp || 2026;
+  const m = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mesComp || 1;
+  const d = partes.length === 3 ? parseInt(partes[2], 10) : it.dia || 1;
+  const dataIso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+  const canonU = normalizarTexto(obterNomeCanonicoUnidade(it.unidadeNome || ''));
+  const divRaw = (it.divisaoId || '').trim().toLowerCase();
+  const divNormalizada = (!divRaw || divRaw === 'geral' || divRaw === 'div_1' || divRaw === 'div-1') ? 'geral' : divRaw;
+
+  return `${dataIso}__${canonU}__${divNormalizada}`;
+};
+
+/**
  * Sanitiza itens do envelope diário para garantir que pertençam estritamente ao ano e mês esperados
+ * e garante que caixas do mesmo dia se substituam (o mais novo toma o lugar do mais antigo, sem somar).
  */
 const sanitizarItensDiariosEnvelope = (
   envelope: FaturamentoDiarioEnvelope | null,
@@ -636,20 +659,30 @@ const sanitizarItensDiariosEnvelope = (
     const partes = (it.data || '').split('-');
     const aItem = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || ano;
     const mItem = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mes;
+    const dItem = partes.length === 3 ? parseInt(partes[2], 10) : it.dia || 1;
+    const dataIso = `${aItem}-${String(mItem).padStart(2, '0')}-${String(dItem).padStart(2, '0')}`;
     const prefixoItem = `${aItem}-${String(mItem).padStart(2, '0')}`;
 
     if (prefixoItem === prefixoEsperado) {
-      itensDoMes.push({ ...it, ano, mes });
+      itensDoMes.push({ ...it, ano, mes, dia: dItem, data: dataIso, unidadeNome: obterNomeCanonicoUnidade(it.unidadeNome) });
     } else {
-      itensDeOutroMes.push({ ...it, ano: aItem, mes: mItem });
+      itensDeOutroMes.push({ ...it, ano: aItem, mes: mItem, dia: dItem, data: dataIso });
     }
+  }
+
+  // Deduplicação: se houver mais de um caixa do mesmo dia para a mesma unidade/divisão,
+  // o mais novo substitui o mais antigo tomando o seu lugar (não soma)
+  const mapaDeduplicado = new Map<string, FaturamentoDiarioUnidadeItem>();
+  for (const it of itensDoMes) {
+    const chave = obterChaveItemDiario(it, ano, mes);
+    mapaDeduplicado.set(chave, it);
   }
 
   const envelopeLimpo: FaturamentoDiarioEnvelope = {
     ...envelope,
     ano,
     mes,
-    itens: itensDoMes,
+    itens: Array.from(mapaDeduplicado.values()),
   };
 
   return { envelopeLimpo, itensDeOutroMes };
@@ -751,7 +784,7 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
 
   if (!substituirTodos && existente?.itens) {
     for (const it of existente.itens) {
-      const chave = `${it.data}_${it.unidadeNome.trim().toLowerCase()}_${it.divisaoId || 'geral'}`;
+      const chave = obterChaveItemDiario(it, ano, mes);
       mapaItens.set(chave, it);
     }
   }
@@ -764,19 +797,31 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     const partes = (it.data || '').split('-');
     const aItem = partes.length === 3 ? parseInt(partes[0], 10) : it.ano || ano;
     const mItem = partes.length === 3 ? parseInt(partes[1], 10) : it.mes || mes;
+    const dItem = partes.length === 3 ? parseInt(partes[2], 10) : it.dia || 1;
+    const dataIso = `${aItem}-${String(mItem).padStart(2, '0')}-${String(dItem).padStart(2, '0')}`;
     const prefixoItem = `${aItem}-${String(mItem).padStart(2, '0')}`;
 
     const itemFormatado: FaturamentoDiarioUnidadeItem = {
       ...it,
       ano: aItem,
       mes: mItem,
+      dia: dItem,
+      data: dataIso,
+      unidadeNome: obterNomeCanonicoUnidade(it.unidadeNome),
       importadoEm: it.importadoEm || importadoEm,
       importadoPor: it.importadoPor || importadoPor,
       nomeArquivoOrigem: it.nomeArquivoOrigem || nomeArquivo || 'Importação Diária',
     };
 
+    const chave = obterChaveItemDiario(itemFormatado, aItem, mItem);
+
     if (prefixoItem === prefixoEsperado) {
-      const chave = `${it.data}_${it.unidadeNome.trim().toLowerCase()}_${it.divisaoId || 'geral'}`;
+      // Ao colocar mais de um caixa do mesmo dia, o novo substitui o mais antigo (toma o seu lugar, NÃO soma)
+      for (const [k, itemExistente] of mapaItens.entries()) {
+        if (obterChaveItemDiario(itemExistente, ano, mes) === chave) {
+          mapaItens.delete(k);
+        }
+      }
       mapaItens.set(chave, itemFormatado);
     } else {
       const chaveOutra = `${aItem}-${mItem}`;
@@ -961,5 +1006,97 @@ export const limparFaturamentoDiarioMes = async (ano: number, mes: number): Prom
       }
     })
   );
+};
+
+/**
+ * Substitui integralmente o faturamento de uma unidade em um mês específico (mês anterior ou qualquer competência),
+ * removendo todos os lançamentos anteriores daquela unidade e garantindo que o novo valor NÃO se soma aos anteriores.
+ */
+export const ajustarFaturamentoTotalUnidadeMes = async (
+  ano: number,
+  mes: number,
+  unidadeNome: string,
+  novoValorTotal: number,
+  divisaoId?: string,
+  divisaoNome?: string,
+  formas?: { dinheiro: number; pix: number; debito: number; credito: number; outros: number }
+): Promise<{ diarioEnvelope: FaturamentoDiarioEnvelope; mensalEnvelope: FaturamentoMensalEnvelope }> => {
+  const uCanonico = obterNomeCanonicoUnidade(unidadeNome);
+  const normU = normalizarTexto(uCanonico);
+
+  // 1. Atualiza Envelope Diário: limpa lançamentos anteriores desta unidade no mês e adiciona item com novo total
+  const diarioAtual = await obterFaturamentoDiarioUnidadesMes(ano, mes);
+  const itensDiariosFiltrados = (diarioAtual?.itens || []).filter((it) => {
+    const normIt = normalizarTexto(obterNomeCanonicoUnidade(it.unidadeNome));
+    const bateUnidade = normIt === normU || normIt.includes(normU) || normU.includes(normIt);
+    if (!bateUnidade) return true;
+    if (divisaoId && it.divisaoId) {
+      return it.divisaoId !== divisaoId;
+    }
+    return false; // Remove todos os lançamentos anteriores desta unidade
+  });
+
+  const itemDiarioAjustado: FaturamentoDiarioUnidadeItem = {
+    id: `ajuste-fat-${ano}-${mes}-${normU}-${divisaoId || 'geral'}-${Date.now()}`,
+    ano,
+    mes,
+    dia: 1,
+    data: `${ano}-${String(mes).padStart(2, '0')}-01`,
+    unidadeNome: uCanonico,
+    divisaoId,
+    divisaoNome,
+    valorTotal: novoValorTotal,
+    valorDinheiro: formas?.dinheiro || 0,
+    valorPix: formas?.pix || 0,
+    valorDebito: formas?.debito || 0,
+    valorCredito: formas?.credito || 0,
+    valorOutros: formas?.outros !== undefined ? formas.outros : (formas ? 0 : novoValorTotal),
+    nomeArquivoOrigem: 'Ajuste Manual de Faturamento',
+    importadoEm: new Date().toISOString(),
+    importadoPor: 'Gestor',
+  };
+
+  const novosItensDiarios = [...itensDiariosFiltrados, itemDiarioAjustado];
+  const diarioEnvelope = await salvarFaturamentoDiarioUnidadesMes(
+    ano,
+    mes,
+    novosItensDiarios,
+    'Ajuste Manual de Faturamento',
+    true // substituirTodos = true (garante que não soma com nada)
+  );
+
+  // 2. Atualiza Envelope Mensal: substitui item desta unidade
+  const mensalAtual = await obterFaturamentoUnidadesMes(ano, mes);
+  const itensMensaisFiltrados = (mensalAtual?.itens || []).filter((it) => {
+    const normIt = normalizarTexto(obterNomeCanonicoUnidade(it.unidadeNome));
+    const bateUnidade = normIt === normU || normIt.includes(normU) || normU.includes(normIt);
+    if (!bateUnidade) return true;
+    if (divisaoId && it.divisaoId) {
+      return it.divisaoId !== divisaoId;
+    }
+    return false;
+  });
+
+  const itemMensalAjustado: FaturamentoUnidadeMesItem = {
+    unidadeNome: uCanonico,
+    divisaoId,
+    divisaoNome,
+    valorTotal: novoValorTotal,
+    valorDinheiro: formas?.dinheiro || 0,
+    valorPix: formas?.pix || 0,
+    valorDebito: formas?.debito || 0,
+    valorCredito: formas?.credito || 0,
+    valorOutros: formas?.outros !== undefined ? formas.outros : (formas ? 0 : novoValorTotal),
+  };
+
+  const novosItensMensais = [...itensMensaisFiltrados, itemMensalAjustado];
+  const mensalEnvelope = await salvarFaturamentoUnidadesMes(
+    ano,
+    mes,
+    novosItensMensais,
+    'Ajuste Manual de Faturamento'
+  );
+
+  return { diarioEnvelope, mensalEnvelope };
 };
 
