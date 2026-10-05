@@ -73,7 +73,7 @@ export async function obterRegrasComissaoUnidadesMes(
 
   try {
     const supabaseKey = gerarChaveSupabase(ano, mes);
-    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
     const res = await fetch(url, {
       cache: 'no-store',
       headers: {

@@ -2515,6 +2515,40 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnFormula);
     expect(await screen.findByDisplayValue('25', {}, { timeout: 10000 })).toBeInTheDocument();
   }, 20000);
+
+  it('exibe botão de Salvar Dados no Supabase, persiste os dados na nuvem ao clicar e ativa salvamento automático', async () => {
+    sessionStorage.setItem('labstock.session', JSON.stringify({ role: 'gestor', matrizSlug: 'matriz-teste' }));
+
+    const spySalvarMetas = vi.spyOn(faturamentoService, 'salvarMetasConfigUnidades').mockResolvedValue({});
+    const spySalvarConfig = vi.spyOn(faturamentoService, 'salvarConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/faturamento/unidades']}>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // O botão de salvar no Supabase deve estar visível
+    const btnSalvar = await screen.findByRole('button', { name: /Salvar Dados no Supabase/i }, { timeout: 10000 });
+    expect(btnSalvar).toBeInTheDocument();
+
+    // Clica para salvar
+    fireEvent.click(btnSalvar);
+
+    // Deve chamar as funções de persistência no Supabase
+    await waitFor(() => {
+      expect(spySalvarMetas).toHaveBeenCalled();
+      expect(spySalvarConfig).toHaveBeenCalled();
+    });
+
+    // O botão deve mudar de estado para indicar que agora o salvamento é automático
+    expect(await screen.findByText(/Salvo na Nuvem/i, {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(localStorage.getItem('financeiro_faturamento_auto_sync_ativo')).toBe('true');
+  }, 20000);
 });
 
 

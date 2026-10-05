@@ -121,7 +121,7 @@ export const obterFaturamentoUnidadesMes = async (
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
       const res = await fetch(url, {
         cache: 'no-store',
         headers: {
@@ -320,7 +320,7 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
       const res = await fetch(url, {
         cache: 'no-store',
         headers: {
@@ -431,7 +431,7 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
       const res = await fetch(url, {
         cache: 'no-store',
         headers: {
@@ -466,47 +466,105 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
 };
 
 /**
- * Salva o mapa de metas customizadas no Supabase e no localStorage
+ * Lê a versão mais recente do mapa de metas diretamente da nuvem (sem mesclar com o cache local).
+ * Retorna null quando não há nada salvo na nuvem ou a nuvem está inacessível.
+ */
+const lerMetasRemotasMaisRecentes = async (): Promise<Record<string, any> | null> => {
+  for (const escopo of obterEscoposMatrizFaturamento()) {
+    try {
+      const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
+        },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const remoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        if (remoto && typeof remoto === 'object') return remoto;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
+/**
+ * Salva o mapa de metas customizadas no Supabase e no localStorage.
+ *
+ * Quando `chavesAlteradas` é informado, apenas essas chaves são aplicadas sobre a versão
+ * mais recente da nuvem. Isso evita que um computador com cache desatualizado sobrescreva
+ * metas/percentuais alterados em outro computador.
+ *
+ * Lança erro se nenhum escopo da nuvem aceitar a gravação (o dado ficaria só neste computador).
  */
 export const salvarMetasConfigUnidades = async (
-  metas: Record<string, any>
+  metas: Record<string, any>,
+  chavesAlteradas?: string[]
 ): Promise<Record<string, any>> => {
+  let mapaFinal: Record<string, any> = metas;
+
+  if (!isTestEnvSemMockFetch() && chavesAlteradas && chavesAlteradas.length > 0) {
+    const remoto = await lerMetasRemotasMaisRecentes();
+    if (remoto) {
+      mapaFinal = { ...remoto };
+      for (const chave of chavesAlteradas) {
+        if (metas[chave] === undefined) {
+          delete mapaFinal[chave];
+        } else {
+          mapaFinal[chave] = metas[chave];
+        }
+      }
+    }
+  }
+
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(metas));
+    localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mapaFinal));
   }
 
   if (isTestEnvSemMockFetch()) {
-    return metas;
+    return mapaFinal;
   }
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
-  await Promise.allSettled(
+  const resultados = await Promise.allSettled(
     escoposAlvo.map(async (escopo) => {
       const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
-      try {
-        const res = await fetch(SUPABASE_REST_URL, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${publicAnonKey}`,
-            apikey: publicAnonKey,
-            'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates',
-          },
-          body: JSON.stringify({
-            key: supabaseKey,
-            value: metas,
-          }),
-        });
-        if (!res.ok) {
-          console.warn(`[FaturamentoUnidades] Falha ao sincronizar metas no Supabase (${escopo}):`, res.status, res.statusText);
-        }
-      } catch (err) {
-        console.warn(`[FaturamentoUnidades] Erro ao sincronizar metas no Supabase (${escopo}):`, err);
+      const res = await fetch(SUPABASE_REST_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({
+          key: supabaseKey,
+          value: mapaFinal,
+        }),
+      });
+      if (!res.ok) {
+        const detalhe = await res.text().catch(() => '');
+        console.warn(`[FaturamentoUnidades] Falha ao sincronizar metas no Supabase (${escopo}):`, res.status, detalhe);
+        throw new Error(`HTTP ${res.status}`);
       }
     })
   );
 
-  return metas;
+  const sucesso = resultados.some((r) => r.status === 'fulfilled');
+  if (!sucesso) {
+    const motivo = resultados.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason;
+    throw new Error(`Não foi possível salvar as metas na nuvem (${motivo?.message || 'sem conexão'}). A alteração ficou apenas neste computador.`);
+  }
+
+  return mapaFinal;
 };
 
 /* ==========================================================================
@@ -618,7 +676,7 @@ export const obterFaturamentoDiarioUnidadesMes = async (
     for (const escopo of escopos) {
       try {
         const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
-        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
         const res = await fetch(url, {
           cache: 'no-store',
           headers: {

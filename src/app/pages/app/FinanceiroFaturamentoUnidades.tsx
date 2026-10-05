@@ -20,6 +20,8 @@ import {
   Users,
   XCircle,
   FileSpreadsheet,
+  Cloud,
+  CloudUpload,
   Upload,
   Download,
   FileUp,
@@ -448,6 +450,30 @@ export default function FinanceiroFaturamentoUnidades() {
 
   const [feedbackMensagem, setFeedbackMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
 
+  // Estados de Persistência na Nuvem (Supabase) e Sincronização Automática
+  const [salvandoNuvem, setSalvandoNuvem] = useState<boolean>(false);
+  const [autoSyncAtivo, setAutoSyncAtivo] = useState<boolean>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        return localStorage.getItem('financeiro_faturamento_auto_sync_ativo') === 'true';
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  });
+  const [ultimaSincronizacaoNuvem, setUltimaSincronizacaoNuvem] = useState<Date | null>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const salvo = localStorage.getItem('financeiro_faturamento_ultima_sync_hora');
+        return salvo ? new Date(salvo) : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
   useEffect(() => {
     if (feedbackMensagem) {
       const timer = setTimeout(() => {
@@ -515,11 +541,119 @@ export default function FinanceiroFaturamentoUnidades() {
     const novoMap = { ...metasCustomizadas, [chave]: novaConfig };
     setMetasCustomizadas(novoMap);
     localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(novoMap));
-    void salvarMetasConfigUnidades(novoMap).catch((err) => {
-      console.warn('[FaturamentoUnidades] Erro ao sincronizar meta com nuvem:', err);
-    });
-    notificarSincronizacaoFaturamento();
+    void salvarMetasConfigUnidades(novoMap, [chave])
+      .then((mapaNuvem) => {
+        if (isMountedRef.current && mapaNuvem) {
+          setMetasCustomizadas(mapaNuvem);
+        }
+        notificarSincronizacaoFaturamento();
+      })
+      .catch((err) => {
+        console.error('[FaturamentoUnidades] Erro ao sincronizar meta com nuvem:', err);
+        if (isMountedRef.current) {
+          setFeedbackMensagem({
+            tipo: 'erro',
+            texto: err?.message || 'Não foi possível salvar a meta na nuvem. A alteração ficou apenas neste computador.',
+          });
+        }
+      });
   };
+
+  /**
+   * Persiste explicitamente todos os dados atuais (metas, configurações, fechamento mensal, faturamento diário e comissões)
+   * no Supabase para sincronização universal entre todos os computadores.
+   * Ao ser executado uma vez com sucesso, ativa o modo de sincronização automática permanente.
+   */
+  const handleSalvarDadosNuvem = async (isAutomatico: boolean = false) => {
+    if (salvandoNuvem) return;
+    setSalvandoNuvem(true);
+    try {
+      // 1. Salva metas customizadas no Supabase
+      await salvarMetasConfigUnidades(metasCustomizadas);
+
+      // 2. Salva configurações cadastrais das unidades (faturamento, metas, visibilidade) no Supabase
+      await salvarConfiguracaoUnidades(configUnidades);
+
+      // 3. Se houver envelope mensal com itens, persiste no Supabase
+      if (faturamentoMensalEnvelope?.itens && faturamentoMensalEnvelope.itens.length > 0) {
+        await salvarFaturamentoUnidadesMes(
+          anoSelecionado,
+          mesSelecionado,
+          faturamentoMensalEnvelope.itens,
+          faturamentoMensalEnvelope.nomeArquivoOrigem
+        );
+      }
+
+      // 4. Se houver envelope diário com itens, persiste no Supabase
+      if (faturamentoDiarioEnvelope?.itens && faturamentoDiarioEnvelope.itens.length > 0) {
+        await salvarFaturamentoDiarioUnidadesMes(
+          anoSelecionado,
+          mesSelecionado,
+          faturamentoDiarioEnvelope.itens,
+          faturamentoDiarioEnvelope.nomeArquivoOrigem,
+          true
+        );
+      }
+
+      // 5. Salva regras de comissões do mês no Supabase
+      if (regrasComissao && Object.keys(regrasComissao).length > 0) {
+        await salvarRegrasComissaoMes(anoSelecionado, mesSelecionado, regrasComissao);
+      }
+
+      // 6. Salva configuração de colaboradores no Supabase
+      if (configColaboradores && Object.keys(configColaboradores).length > 0) {
+        await salvarConfiguracaoColaboradoresComissao(configColaboradores);
+      }
+
+      // Ativa permanentemente o modo automático após salvar com sucesso
+      setAutoSyncAtivo(true);
+      const agoraSync = new Date();
+      setUltimaSincronizacaoNuvem(agoraSync);
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('financeiro_faturamento_auto_sync_ativo', 'true');
+          localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
+        }
+      } catch {}
+
+      notificarSincronizacaoFaturamento();
+
+      if (!isAutomatico && isMountedRef.current) {
+        setFeedbackMensagem({
+          tipo: 'sucesso',
+          texto: 'Dados salvos com sucesso no Supabase! A partir de agora, qualquer alteração será sincronizada automaticamente na nuvem.',
+        });
+      }
+    } catch (err: any) {
+      console.error('[FaturamentoUnidades] Erro ao salvar dados na nuvem:', err);
+      if (!isAutomatico && isMountedRef.current) {
+        setFeedbackMensagem({
+          tipo: 'erro',
+          texto: err?.message || 'Erro ao persistir dados no Supabase. Verifique sua conexão.',
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setSalvandoNuvem(false);
+      }
+    }
+  };
+
+  // Debounce para sincronização automática contínua em segundo plano quando autoSyncAtivo estiver ativo
+  const primeiroRenderSyncRef = useRef(true);
+  useEffect(() => {
+    if (primeiroRenderSyncRef.current) {
+      primeiroRenderSyncRef.current = false;
+      return;
+    }
+    if (!autoSyncAtivo) return;
+
+    const timer = setTimeout(() => {
+      void handleSalvarDadosNuvem(true);
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [metasCustomizadas, configUnidades, regrasComissao, autoSyncAtivo]);
 
   const requisicaoAtualRef = useRef(0);
 
@@ -2190,6 +2324,7 @@ export default function FinanceiroFaturamentoUnidades() {
       // Sincroniza configurações de metas e referências da planilha no localStorage caso informadas
       let mapMetasAtualizado = { ...metasCustomizadas };
       let houveAtualizacaoMetas = false;
+      const chavesMetasAlteradas: string[] = [];
       for (const it of novosItens) {
         if (
           it.pctAumentoMeta !== undefined ||
@@ -2216,14 +2351,15 @@ export default function FinanceiroFaturamentoUnidades() {
             faturamentoMes3Manual: it.faturamentoMes3 !== undefined ? it.faturamentoMes3 : mapMetasAtualizado[chave]?.faturamentoMes3Manual,
             diasUteisManual: mapMetasAtualizado[chave]?.diasUteisManual,
           };
+          chavesMetasAlteradas.push(chave);
           houveAtualizacaoMetas = true;
         }
       }
       if (houveAtualizacaoMetas) {
         setMetasCustomizadas(mapMetasAtualizado);
         localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(mapMetasAtualizado));
-        await salvarMetasConfigUnidades(mapMetasAtualizado).catch((err) => {
-          console.warn('[FaturamentoUnidades] Erro ao sincronizar metas importadas com nuvem:', err);
+        await salvarMetasConfigUnidades(mapMetasAtualizado, chavesMetasAlteradas).catch((err) => {
+          console.error('[FaturamentoUnidades] Erro ao sincronizar metas importadas com nuvem:', err);
         });
       }
       notificarSincronizacaoFaturamento();
@@ -3745,8 +3881,49 @@ export default function FinanceiroFaturamentoUnidades() {
           </div>
         </div>
 
-        {/* STATUS DE ARQUIVOS CARREGADOS */}
+        {/* STATUS DE ARQUIVOS CARREGADOS E SINCRONIZAÇÃO */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* BOTÃO SALVAR DADOS NO SUPABASE / SINCRONIZAÇÃO AUTOMÁTICA */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSalvarDadosNuvem(false)}
+              disabled={salvandoNuvem}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-xs ${
+                autoSyncAtivo
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-200'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200'
+              } disabled:opacity-60 disabled:cursor-not-allowed`}
+              title={
+                autoSyncAtivo
+                  ? 'Sincronização automática ativa no Supabase. Clique para forçar gravação imediata de todos os dados.'
+                  : 'Clique para salvar e persistir todos os dados no Supabase. Após isso, o salvamento será automático!'
+              }
+            >
+              {salvandoNuvem ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  <span>Salvando no Supabase...</span>
+                </>
+              ) : autoSyncAtivo ? (
+                <>
+                  <Cloud className="w-4 h-4 text-emerald-100" />
+                  <span>Salvo na Nuvem (Automático)</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-300 animate-ping" />
+                </>
+              ) : (
+                <>
+                  <CloudUpload className="w-4 h-4 text-white" />
+                  <span>Salvar Dados no Supabase</span>
+                </>
+              )}
+            </button>
+            {ultimaSincronizacaoNuvem && (
+              <span className="hidden sm:inline-flex items-center text-[10px] text-gray-500 font-medium bg-gray-50 px-2 py-1 rounded-lg border border-gray-200">
+                Sync: {ultimaSincronizacaoNuvem.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </span>
+            )}
+          </div>
           {dadosFaturamento.isNovoModeloMesAtual && (
             <>
               {faturamentoMensalEnvelope && (
@@ -4251,6 +4428,27 @@ export default function FinanceiroFaturamentoUnidades() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSalvarDadosNuvem(false)}
+                  disabled={salvandoNuvem}
+                  className={`px-3 py-1.5 rounded-xl border shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    autoSyncAtivo
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-blue-50 text-[#2952F3] border-blue-200 hover:bg-blue-100'
+                  }`}
+                  title={autoSyncAtivo ? 'Nuvem sincronizada. Clique para forçar gravação no Supabase.' : 'Salvar dados no Supabase'}
+                >
+                  {salvandoNuvem ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : autoSyncAtivo ? (
+                    <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5 text-[#2952F3]" />
+                  )}
+                  <span>{salvandoNuvem ? 'Salvando...' : autoSyncAtivo ? 'Nuvem Sincronizada' : 'Salvar no Supabase'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleAbrirModalConfigUnidades}

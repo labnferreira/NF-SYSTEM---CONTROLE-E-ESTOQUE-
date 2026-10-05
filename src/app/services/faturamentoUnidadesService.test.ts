@@ -285,6 +285,48 @@ describe('faturamentoUnidadesService - Faturamento Diário', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('PC 2 com cache desatualizado não desfaz a % alterada no PC 1 ao salvar outra meta', async () => {
+    // Estado da nuvem: PC 1 acabou de mudar Serra Negra para 25%
+    let nuvem: Record<string, any> = {
+      'Serra Negra_2026_10': { unidadeNome: 'Serra Negra', pctAumentoManual: 0.25, metaManual: 45000 },
+      'Matriz_2026_10': { unidadeNome: 'Matriz', pctAumentoManual: 0.05 },
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.method === 'POST') {
+        nuvem = JSON.parse(String(init.body)).value;
+        return new Response('', { status: 201 });
+      }
+      return new Response(JSON.stringify([{ value: nuvem }]), { status: 200 });
+    });
+
+    // PC 2 ainda tem Serra Negra em 10% no cache e altera somente a Matriz
+    const mapaDesatualizadoPc2 = {
+      'Serra Negra_2026_10': { unidadeNome: 'Serra Negra', pctAumentoManual: 0.1, metaManual: 35000 },
+      'Matriz_2026_10': { unidadeNome: 'Matriz', pctAumentoManual: 0.08 },
+    };
+    const resultado = await faturamentoService.salvarMetasConfigUnidades(mapaDesatualizadoPc2, ['Matriz_2026_10']);
+
+    expect(nuvem['Serra Negra_2026_10'].pctAumentoManual).toBe(0.25);
+    expect(nuvem['Serra Negra_2026_10'].metaManual).toBe(45000);
+    expect(nuvem['Matriz_2026_10'].pctAumentoManual).toBe(0.08);
+    expect(resultado['Serra Negra_2026_10'].pctAumentoManual).toBe(0.25);
+
+    fetchSpy.mockRestore();
+  });
+
+  it('lança erro explícito quando a nuvem recusa a gravação das metas (não falha em silêncio)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ code: 'PGRST204' }), { status: 400 })
+    );
+
+    await expect(
+      faturamentoService.salvarMetasConfigUnidades({ 'Matriz_2026_10': { pctAumentoManual: 0.1 } })
+    ).rejects.toThrow(/apenas neste computador/);
+
+    fetchSpy.mockRestore();
+  });
 });
 
 

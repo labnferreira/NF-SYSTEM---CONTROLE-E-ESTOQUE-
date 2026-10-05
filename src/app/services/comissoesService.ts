@@ -1120,7 +1120,7 @@ export const obterRegrasComissaoMes = async (
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
       const res = await fetch(url, {
         cache: 'no-store',
         headers: {
@@ -1263,7 +1263,7 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyColaboradores(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value&_t=${Date.now()}`;
+      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
       const res = await fetch(url, {
         cache: 'no-store',
         headers: {
