@@ -4430,27 +4430,6 @@ export default function FinanceiroFaturamentoUnidades() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleSalvarDadosNuvem(false)}
-                  disabled={salvandoNuvem}
-                  className={`px-3 py-1.5 rounded-xl border shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                    autoSyncAtivo
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-blue-50 text-[#2952F3] border-blue-200 hover:bg-blue-100'
-                  }`}
-                  title={autoSyncAtivo ? 'Nuvem sincronizada. Clique para forçar gravação no Supabase.' : 'Salvar dados no Supabase'}
-                >
-                  {salvandoNuvem ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : autoSyncAtivo ? (
-                    <Cloud className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <CloudUpload className="w-3.5 h-3.5 text-[#2952F3]" />
-                  )}
-                  <span>{salvandoNuvem ? 'Salvando...' : autoSyncAtivo ? 'Nuvem Sincronizada' : 'Salvar no Supabase'}</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={handleAbrirModalConfigUnidades}
                   className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:border-blue-300"
                   title="Configurar quais unidades possuem faturamento comercial e metas"
