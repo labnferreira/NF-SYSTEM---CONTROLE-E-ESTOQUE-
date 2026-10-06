@@ -508,20 +508,60 @@ export default function ModalAdicionarEntrada(vars: any) {
     setDropdownGrupoManualAberto(false);
   };
 
-  const formatarMoedaBRL = (valor: number | null | undefined | string): string => {
-    const num = typeof valor === 'string' ? parseFloat(String(valor || '').replace(/\D/g, '')) / 100 : Number(valor || 0);
-    if (!Number.isFinite(num) || isNaN(num)) return 'R$ 0,00';
-    const v = Math.max(0, num);
-    const partes = v.toFixed(2).split('.');
+  const formatarValorUnitario4Decimais = (valor: number | null | undefined | string, comPrefixo = false): string => {
+    if (valor === null || valor === undefined || valor === '') return '';
+    const num = typeof valor === 'string'
+      ? parseFloat(valor.replace(/\./g, '').replace(',', '.'))
+      : Number(valor);
+    if (!Number.isFinite(num) || isNaN(num) || num <= 0) return '';
+    
+    // Determinar casas decimais: mínimo 2, máximo 4
+    const partesStr = num.toString().split('.');
+    const casasSignificativas = partesStr[1] ? partesStr[1].length : 2;
+    const casas = Math.min(4, Math.max(2, casasSignificativas));
+    
+    const partes = num.toFixed(casas).split('.');
     const inteiro = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    const dec = partes[1] || '00';
-    return `R$ ${inteiro},${dec}`;
+    const decimal = partes[1] || '00';
+    const fmt = `${inteiro},${decimal}`;
+    return comPrefixo ? `R$ ${fmt}` : fmt;
   };
-  const extrairNumeroMoeda = (texto: string): number => {
-    const limpo = String(texto || '').replace(/\D/g, '');
-    const num = parseFloat(limpo || '0') / 100;
-    if (!Number.isFinite(num) || isNaN(num)) return 0;
-    return Math.round(num * 100) / 100;
+
+  const tratarInputValorUnitario4Decimais = (raw: string): { textoFormatado: string; valorNumerico: number | undefined } => {
+    if (!raw) return { textoFormatado: '', valorNumerico: undefined };
+
+    let s = raw.replace(/R\$/gi, '').replace(/\s+/g, '');
+    s = s.replace(/[^0-9,\.]/g, '');
+
+    if (!s) return { textoFormatado: '', valorNumerico: undefined };
+
+    if (s.includes(',') && s.includes('.')) {
+      s = s.replace(/\./g, '');
+    } else if (s.includes('.')) {
+      s = s.replace('.', ',');
+    }
+
+    const partes = s.split(',');
+    let inteiro = partes[0] || '';
+    let decimal = partes.length > 1 ? partes.slice(1).join('') : null;
+
+    if (inteiro === '' && decimal !== null) {
+      inteiro = '0';
+    }
+
+    if (decimal !== null) {
+      decimal = decimal.slice(0, 4);
+    }
+
+    if (inteiro.length > 1 && inteiro.startsWith('0')) {
+      inteiro = inteiro.replace(/^0+/, '') || '0';
+    }
+
+    const textoFormatado = decimal !== null ? `${inteiro},${decimal}` : inteiro;
+    const numParsed = parseFloat(`${inteiro || '0'}.${decimal !== null ? decimal : '0'}`);
+    const valorNumerico = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : undefined;
+
+    return { textoFormatado, valorNumerico };
   };
   const validarETrocarEtapa = (novaEtapa: 1 | 2 | 3 | 4 | 5) => {
     const atual = etapaModalAdicionarProduto;
@@ -1251,18 +1291,36 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Valor Unitário (R$)</label>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={formatarMoedaBRL(formManual.valorUnitario)}
-                                    onChange={(e) => {
-                                      const num = extrairNumeroMoeda(e.target.value);
-                                      setFormManual((prev: any) => ({ ...prev, valorUnitario: num || undefined }));
-                                    }}
-                                    placeholder="R$ 0,00"
-                                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] font-medium tabular-nums"
-                                  />
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                                    Valor Unitário (R$) <span className="text-[11px] text-gray-400 font-normal">(até 4 casas decimais)</span>
+                                  </label>
+                                  <div className="relative">
+                                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-gray-400 pointer-events-none">R$</span>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={formManual.precoUnitario !== undefined && formManual.precoUnitario !== '' ? formManual.precoUnitario : (formManual.valorUnitario ? formatarValorUnitario4Decimais(formManual.valorUnitario) : '')}
+                                      onChange={(e) => {
+                                        const { textoFormatado, valorNumerico } = tratarInputValorUnitario4Decimais(e.target.value);
+                                        setFormManual((prev: any) => ({
+                                          ...prev,
+                                          precoUnitario: textoFormatado,
+                                          valorUnitario: valorNumerico,
+                                        }));
+                                      }}
+                                      onBlur={() => {
+                                        if (formManual.valorUnitario && formManual.valorUnitario > 0) {
+                                          const finalFmt = formatarValorUnitario4Decimais(formManual.valorUnitario);
+                                          setFormManual((prev: any) => ({
+                                            ...prev,
+                                            precoUnitario: finalFmt,
+                                          }));
+                                        }
+                                      }}
+                                      placeholder="0,0000"
+                                      className="w-full rounded-lg border border-[#CBD5E1] pl-9 pr-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] font-medium tabular-nums"
+                                    />
+                                  </div>
                                 </div>
                                 <div>
                                   <label className="block text-xs font-medium text-gray-600 mb-1">Lote</label>
@@ -1469,7 +1527,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                         const uni = uniNorm === 'ML' ? ' mL' : p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '';
                                         const fmtTot = !tot ? '—' : (Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',')) + uni;
                                         const valorUnit = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
-                                        const valorTot = Number(p.valorTotal ?? p.vProd ?? 0) || qtd * valorUnit;
+                                        const valorTot = valorUnit > 0 && qtd > 0 ? Math.round(qtd * valorUnit * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
                                         const validade = p.validade || p.dVal || '';
                                         const validadeCls = validade && isValidadeProxima(validade)
                                           ? (isValidadeVencida(validade) ? 'text-red-600' : 'text-amber-600')
@@ -1585,10 +1643,20 @@ export default function ModalAdicionarEntrada(vars: any) {
                                                 type="number" min={1}
                                                 value={qtd || 1}
                                                 onChange={(e) => {
+                                                  const val = parseInt(e.target.value);
+                                                  const novaQtd = Number.isFinite(val) && val > 0 ? val : 1;
                                                   setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, quantidade: parseInt(e.target.value) || 1 } : prod,
-                                                    ),
+                                                    prev.map((prod, i) => {
+                                                      if (i !== idx) return prod;
+                                                      const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+                                                      const novoTot = vu > 0 ? Math.round(novaQtd * vu * 100) / 100 : prod.valorTotal;
+                                                      return {
+                                                        ...prod,
+                                                        quantidade: novaQtd,
+                                                        qCom: novaQtd,
+                                                        ...(vu > 0 ? { valorTotal: novoTot, vProd: novoTot } : {}),
+                                                      };
+                                                    }),
                                                   );
                                                 }}
                                                 className={`w-16 border rounded px-2 py-1 text-xs text-center outline-none ${qtdErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
@@ -1690,24 +1758,46 @@ export default function ModalAdicionarEntrada(vars: any) {
                                               </div>
                                             </td>
                                             <td className="px-2.5 py-2">
-                                              <input
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={Number.isFinite(valorUnit as any) && valorUnit > 0 ? formatarMoedaBRL(valorUnit) : ''}
-                                                onChange={(e) => {
-                                                  const num = extrairNumeroMoeda(e.target.value);
-                                                  const v = num > 0 ? num : undefined;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx
-                                                        ? { ...prod, valorUnitario: v, vUnCom: v }
-                                                        : prod
-                                                    )
-                                                  );
-                                                }}
-                                                placeholder="R$ 0,00"
-                                                className={`w-28 border rounded px-2 py-1 text-xs text-right outline-none font-medium tabular-nums ${vuErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                              />
+                                              <div className="relative">
+                                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 font-medium pointer-events-none">R$</span>
+                                                <input
+                                                  type="text"
+                                                  inputMode="decimal"
+                                                  value={p.valorUnitarioTexto !== undefined ? p.valorUnitarioTexto : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')}
+                                                  onChange={(e) => {
+                                                    const { textoFormatado, valorNumerico } = tratarInputValorUnitario4Decimais(e.target.value);
+                                                    setProdutosLeitura((prev) =>
+                                                      prev.map((prod, i) => {
+                                                        if (i !== idx) return prod;
+                                                        const q = Number(prod.quantidade || prod.qCom || 0) || 1;
+                                                        const novoTot = valorNumerico !== undefined && valorNumerico > 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
+                                                        return {
+                                                          ...prod,
+                                                          valorUnitarioTexto: textoFormatado,
+                                                          valorUnitario: valorNumerico,
+                                                          vUnCom: valorNumerico,
+                                                          valorTotal: novoTot,
+                                                          vProd: novoTot,
+                                                        };
+                                                      })
+                                                    );
+                                                  }}
+                                                  onBlur={() => {
+                                                    setProdutosLeitura((prev) =>
+                                                      prev.map((prod, i) => {
+                                                        if (i !== idx) return prod;
+                                                        const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+                                                        return {
+                                                          ...prod,
+                                                          valorUnitarioTexto: vu > 0 ? formatarValorUnitario4Decimais(vu) : '',
+                                                        };
+                                                      })
+                                                    );
+                                                  }}
+                                                  placeholder="0,0000"
+                                                  className={`w-28 border rounded pl-6 pr-2 py-1 text-xs text-right outline-none font-medium tabular-nums ${vuErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+                                                />
+                                              </div>
                                             </td>
                                             <td className="px-2.5 py-2 text-right text-xs font-semibold text-gray-900 tabular-nums">{valorTot > 0 ? formatarMoeda(valorTot) : '—'}</td>
                                             <td className="px-2.5 py-2 text-right">
@@ -1866,11 +1956,12 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 <p className="mt-1 text-lg font-bold text-emerald-700">
                                   {formatarMoeda(
                                     produtosLeitura.reduce(
-                                      (s, p) =>
-                                        s +
-                                        (Number(p.valorTotal ?? p.vProd ?? 0) ||
-                                          (Number(p.quantidade || p.qCom || 0) || 0) *
-                                            (Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0)),
+                                      (s, p) => {
+                                        const q = Number(p.quantidade || p.qCom || 0) || 0;
+                                        const vu = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
+                                        const vt = vu > 0 && q > 0 ? Math.round(q * vu * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
+                                        return s + vt;
+                                      },
                                       0,
                                     ),
                                   )}
@@ -1909,7 +2000,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                   const totalUnid = calcularTotalItemConsolidado(q, por, p.unidadesPorConteudo, unApres);
                                   const isDireto = isApresentacaoUnitariaDireta(unApres) && normalizarUnidadeConteudo(p.unidadesPorConteudo) !== 'ML';
                                   const vUnit = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
-                                  const vTot = Number(p.valorTotal ?? p.vProd ?? 0) || q * vUnit;
+                                  const vTot = vUnit > 0 && q > 0 ? Math.round(q * vUnit * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
                                   return (
                                     <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-3 px-3 py-2 rounded-lg hover:bg-white transition-colors">
                                       <div className="min-w-0">
@@ -1931,7 +2022,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                         )}
                                       </div>
                                       <div className="text-right text-xs text-gray-600 whitespace-nowrap min-w-[84px]">
-                                        {vUnit > 0 ? formatarMoeda(vUnit) + ' un' : '—'}
+                                        {vUnit > 0 ? formatarValorUnitario4Decimais(vUnit, true) + ' un' : '—'}
                                       </div>
                                       <div className="text-right text-sm font-semibold text-gray-900 whitespace-nowrap min-w-[110px]">
                                         {vTot > 0 ? formatarMoeda(vTot) : '—'}
@@ -1970,11 +2061,12 @@ export default function ModalAdicionarEntrada(vars: any) {
                         <p className="mt-1 text-lg font-bold text-emerald-700">
                           {formatarMoeda(
                             produtosLeitura.reduce(
-                              (s, p) =>
-                                s +
-                                (Number(p.valorTotal ?? p.vProd ?? 0) ||
-                                  (Number(p.quantidade || p.qCom || 0) || 0) *
-                                    (Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0)),
+                              (s, p) => {
+                                const q = Number(p.quantidade || p.qCom || 0) || 0;
+                                const vu = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
+                                const vt = vu > 0 && q > 0 ? Math.round(q * vu * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
+                                return s + vt;
+                              },
                               0,
                             ),
                           )}

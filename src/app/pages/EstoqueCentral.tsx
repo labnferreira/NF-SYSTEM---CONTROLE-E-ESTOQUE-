@@ -2106,9 +2106,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     if (typeof (formManual as any).valorUnitario === 'number' && Number.isFinite((formManual as any).valorUnitario)) {
       precoUnit = (formManual as any).valorUnitario;
     } else if ((formManual as any).valorUnitario) {
-      precoUnit = parseFloat(String((formManual as any).valorUnitario).replace(',', '.')) || 0;
+      precoUnit = parseFloat(String((formManual as any).valorUnitario).replace(/\./g, '').replace(',', '.')) || 0;
     } else if (formManual.precoUnitario) {
-      precoUnit = parseFloat(String(formManual.precoUnitario).replace(',', '.')) || 0;
+      precoUnit = parseFloat(String(formManual.precoUnitario).replace(/\./g, '').replace(',', '.')) || 0;
     }
 
     // Quantidade por apresentação e unidades por conteúdo
@@ -2338,7 +2338,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
         const valorUnit = Number(produtoLeitura.valorUnitario ?? produtoLeitura.vUnCom ?? 0) || 0;
         const qtdItem = Number(produtoLeitura.quantidade || produtoLeitura.qCom || 1) || 1;
-        const vTot = Number(produtoLeitura.valorTotal ?? produtoLeitura.vProd ?? (qtdItem * valorUnit)) || 0;
+        const vTot = valorUnit > 0 && qtdItem > 0 ? Math.round(qtdItem * valorUnit * 100) / 100 : (Number(produtoLeitura.valorTotal ?? produtoLeitura.vProd ?? 0) || 0);
         valorTotalEntrada += vTot;
         
         if (index !== -1) {

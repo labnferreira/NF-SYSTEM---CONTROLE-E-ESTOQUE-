@@ -776,6 +776,58 @@ describe('FinanceiroContasPagar', () => {
       expect(screen.getByText(/Baixa confirmada! Comprovante arquivado com sucesso\./i)).toBeInTheDocument();
     });
   });
+
+  it('permite pesquisar e filtrar o Tipo de Conta no modal Nova Conta a Pagar', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // Campo de filtro de pesquisa do Tipo de Conta
+    const inputPesquisa = screen.getByTestId('input-filtro-tipo-conta');
+    expect(inputPesquisa).toBeInTheDocument();
+
+    // Digita "Internet" para filtrar os tipos
+    fireEvent.change(inputPesquisa, { target: { value: 'Internet' } });
+
+    // Apenas opções que contém "Internet" devem estar presentes
+    expect(screen.getByRole('option', { name: /Internet \/ Telefonia/i })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^Água$/i })).not.toBeInTheDocument();
+
+    // Limpa a pesquisa e todas voltam a aparecer
+    fireEvent.change(inputPesquisa, { target: { value: '' } });
+    expect(screen.getByRole('option', { name: /^Água$/i })).toBeInTheDocument();
+  });
+
+  it('exibe o prefixo visual R$ no campo de valor da conta em Nova Conta a Pagar', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // Verifica que o prefixo "R$" está visível ao lado do input
+    const prefixoMoeda = screen.getByText('R$');
+    expect(prefixoMoeda).toBeInTheDocument();
+
+    const inputValor = screen.getByPlaceholderText('0,00');
+    expect(inputValor).toBeInTheDocument();
+
+    // Preenche o valor com formato decimal
+    fireEvent.change(inputValor, { target: { value: '350,75' } });
+    expect((inputValor as HTMLInputElement).value).toBe('350,75');
+  });
 });
 
 

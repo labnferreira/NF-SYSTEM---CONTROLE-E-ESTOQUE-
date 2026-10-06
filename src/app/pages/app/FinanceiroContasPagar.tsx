@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Cloud,
   Columns,
@@ -64,6 +66,7 @@ import {
 } from '../../services/contasPagarSupabaseService';
 import {
   financeiroListarCatalogos,
+  financeiroListarTiposCatalogo,
   financeiroAdicionarTipoCatalogo,
   financeiroExcluirTipoCatalogo,
 } from '../../utils/financeiroApi';
@@ -280,6 +283,17 @@ export default function FinanceiroContasPagar() {
     };
   });
 
+  // Estados para filtro pesquisável do Tipo de Conta no modal Nova Conta
+  const [buscaTipoNovaConta, setBuscaTipoNovaConta] = useState('');
+  const [dropdownTipoAberto, setDropdownTipoAberto] = useState(false);
+
+  // Lista de tipos de conta filtrados pela pesquisa em tempo real
+  const tiposFiltradosNovaConta = useMemo(() => {
+    if (!buscaTipoNovaConta.trim()) return tiposConta;
+    const termo = buscaTipoNovaConta.toLowerCase().trim();
+    return tiposConta.filter((t) => t.toLowerCase().includes(termo));
+  }, [tiposConta, buscaTipoNovaConta]);
+
   // Formulário Baixa / Comprovante
   const [formBaixa, setFormBaixa] = useState({
     dataPagamento: hoje.toISOString().split('T')[0],
@@ -476,6 +490,50 @@ export default function FinanceiroContasPagar() {
     return () => window.removeEventListener('paste', handleGlobalPaste);
   }, [modalNovaContaAberto, modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando, formNovaConta.tipoConta]);
 
+  // Sincroniza tipos de conta com o catálogo oficial em /app/financeiro/configuracoes (chave "tipo")
+  const sincronizarTiposCatalogoOficial = useCallback(async () => {
+    try {
+      let listaTipos: string[] = [];
+      try {
+        const catalogos = await financeiroListarCatalogos();
+        if (Array.isArray(catalogos?.tipo) && catalogos.tipo.length > 0) {
+          listaTipos = catalogos.tipo;
+        }
+      } catch {}
+
+      if (listaTipos.length === 0) {
+        try {
+          const tiposDiretos = await financeiroListarTiposCatalogo();
+          if (Array.isArray(tiposDiretos) && tiposDiretos.length > 0) {
+            listaTipos = tiposDiretos;
+          }
+        } catch {}
+      }
+
+      if (listaTipos.length > 0) {
+        const tiposFormatados = Array.from(
+          new Set(listaTipos.map((t) => String(t || '').trim()).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        if (tiposFormatados.length > 0) {
+          setTiposConta(tiposFormatados);
+          setFormNovaConta((prev) => {
+            if (!prev.tipoConta || !tiposFormatados.includes(prev.tipoConta)) {
+              return { ...prev, tipoConta: tiposFormatados[0] || '' };
+            }
+            return prev;
+          });
+        }
+      }
+    } catch {
+      // mantém os tipos carregados previamente
+    }
+  }, []);
+
+  // Sincroniza catálogo de tipos imediatamente ao montar
+  useEffect(() => {
+    void sincronizarTiposCatalogoOficial();
+  }, [sincronizarTiposCatalogoOficial]);
+
   // Carregar e sincronizar dados com o Supabase
   useEffect(() => {
     const carregar = async () => {
@@ -494,26 +552,8 @@ export default function FinanceiroContasPagar() {
           // fallback se API de unidades falhar
         }
 
-        // Sincroniza tipos de conta com o catálogo oficial em /app/financeiro/configuracoes (chave "tipo")
-        try {
-          const catalogos = await financeiroListarCatalogos();
-          if (Array.isArray(catalogos?.tipo) && catalogos.tipo.length > 0) {
-            const tiposFormatados = Array.from(
-              new Set(catalogos.tipo.map((t) => String(t || '').trim()).filter(Boolean))
-            ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-            if (tiposFormatados.length > 0) {
-              setTiposConta(tiposFormatados);
-              setFormNovaConta((prev) => {
-                if (!prev.tipoConta || !tiposFormatados.includes(prev.tipoConta)) {
-                  return { ...prev, tipoConta: tiposFormatados[0] || '' };
-                }
-                return prev;
-              });
-            }
-          }
-        } catch {
-          // mantém os tipos carregados previamente
-        }
+        // Sincroniza tipos de conta com o catálogo oficial
+        await sincronizarTiposCatalogoOficial();
       } catch (e: any) {
         setErro(e?.message || 'Erro ao carregar contas a pagar.');
       } finally {
@@ -639,12 +679,15 @@ export default function FinanceiroContasPagar() {
     setErro(null);
     setIsDraggingConta(false);
     setCamposDetectadosArquivo([]);
+    setBuscaTipoNovaConta('');
+    setDropdownTipoAberto(false);
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
     setFormNovaConta((prev) => ({
       ...prev,
       dataVencimento: prev.dataVencimento < dataMinimaPermitida ? dataVencPadrao : prev.dataVencimento,
     }));
+    void sincronizarTiposCatalogoOficial();
     setModalNovaContaAberto(true);
   };
 
@@ -671,7 +714,13 @@ export default function FinanceiroContasPagar() {
         );
         return;
       }
-      const valorNum = parseFloat(formNovaConta.valor.replace(',', '.'));
+      let valorTexto = String(formNovaConta.valor || '').replace(/r\$\s*/gi, '').trim();
+      if (valorTexto.includes(',') && valorTexto.includes('.')) {
+        valorTexto = valorTexto.replace(/\./g, '').replace(',', '.');
+      } else if (valorTexto.includes(',')) {
+        valorTexto = valorTexto.replace(',', '.');
+      }
+      const valorNum = parseFloat(valorTexto);
       if (isNaN(valorNum) || valorNum <= 0) {
         setErro('Informe um valor válido para a conta.');
         return;
@@ -2249,8 +2298,8 @@ export default function FinanceiroContasPagar() {
                 </select>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold text-gray-700">Tipo de Conta *</label>
                   <div className="flex items-center gap-2">
                     <Link
@@ -2275,6 +2324,31 @@ export default function FinanceiroContasPagar() {
                     </button>
                   </div>
                 </div>
+
+                {/* Filtro de Pesquisa em Tempo Real */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    data-testid="input-filtro-tipo-conta"
+                    placeholder="Pesquisar tipo de conta..."
+                    value={buscaTipoNovaConta}
+                    onChange={(e) => setBuscaTipoNovaConta(e.target.value)}
+                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#2952F3] focus:bg-white transition"
+                  />
+                  {buscaTipoNovaConta && (
+                    <button
+                      type="button"
+                      onClick={() => setBuscaTipoNovaConta('')}
+                      className="absolute right-2 top-2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                      title="Limpar pesquisa"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Select com opções filtradas pela pesquisa */}
                 <div className="flex gap-1.5">
                   <select
                     value={formNovaConta.tipoConta}
@@ -2282,23 +2356,45 @@ export default function FinanceiroContasPagar() {
                     className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                     required
                   >
-                    {tiposConta.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
+                    {tiposFiltradosNovaConta.length > 0 ? (
+                      tiposFiltradosNovaConta.map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))
+                    ) : (
+                      <option value="" disabled>Nenhum tipo encontrado para "{buscaTipoNovaConta}"</option>
+                    )}
                   </select>
+
                   <button
                     type="button"
                     onClick={() => {
                       setErroNovoTipo(null);
-                      setNovoTipoNome('');
+                      setNovoTipoNome(buscaTipoNovaConta.trim());
                       setModalNovoTipoAberto(true);
                     }}
                     className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
-                    title="Adicionar Novo Tipo"
+                    title={buscaTipoNovaConta ? `Cadastrar "${buscaTipoNovaConta}"` : 'Adicionar Novo Tipo'}
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {buscaTipoNovaConta && tiposFiltradosNovaConta.length === 0 && (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-xl border border-amber-200 flex items-center justify-between">
+                    <span>Nenhum tipo encontrado.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErroNovoTipo(null);
+                        setNovoTipoNome(buscaTipoNovaConta.trim());
+                        setModalNovoTipoAberto(true);
+                      }}
+                      className="font-bold underline text-amber-900 cursor-pointer ml-1"
+                    >
+                      Cadastrar "{buscaTipoNovaConta.trim()}"?
+                    </button>
+                  </p>
+                )}
               </div>
 
               <div>
@@ -2338,15 +2434,20 @@ export default function FinanceiroContasPagar() {
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Valor da Conta (R$) *</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="0,00"
-                  value={formNovaConta.valor}
-                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, valor: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                  required
-                />
+                <div className="relative flex items-center rounded-xl border border-gray-200 bg-gray-50 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/10 focus-within:bg-white transition shadow-2xs">
+                  <span className="pl-3.5 pr-1.5 py-2 text-xs font-extrabold text-gray-500 select-none">
+                    R$
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={formNovaConta.valor}
+                    onChange={(e) => setFormNovaConta((prev) => ({ ...prev, valor: e.target.value }))}
+                    className="w-full pr-3 py-2 bg-transparent text-xs font-bold text-gray-900 focus:outline-none"
+                    required
+                  />
+                </div>
               </div>
 
               <div className="sm:col-span-2 space-y-2">
