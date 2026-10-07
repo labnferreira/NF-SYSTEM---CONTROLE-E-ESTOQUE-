@@ -2937,6 +2937,13 @@ export default function FinanceiroFaturamentoUnidades() {
             // Unidade sem divisão de metas
             colaboradoresParaEstaLinha = colaboradoresAtivos;
           }
+
+          // A unidade está separada por colaboradores, mas nenhum deles está vinculado a esta divisão.
+          // Como divisões são a mesma unidade (só o faturamento muda), não gera linha avulsa da divisão
+          // na tabela de comissões — a comissão fica apenas com os colaboradores vinculados.
+          if (colaboradoresParaEstaLinha.length === 0) {
+            return;
+          }
         }
 
         const resumoPrefeituras = calcularPagamentosPrefeiturasPorUnidadeMes(
