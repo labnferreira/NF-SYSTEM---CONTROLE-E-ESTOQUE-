@@ -464,4 +464,92 @@ describe('geradorPlanilhaDespesasModelo', () => {
     expect(valoresJaneiroColD).toContain(5186.0);
     expect(valoresJaneiroColD).toContain(2698.34);
   });
+
+  it('garante isolamento estrito: combustivel ou gratificacao nao inflam SISTEMAS E SOFTWARE (cenario 1709.99 vs 7052.33)', async () => {
+    const despesasCenario: FinanceiroDespesa[] = [
+      {
+        id: 101,
+        tipo: 'Sistemas e software',
+        unidade: 'Matriz',
+        valor: 1199.0,
+        data_transacao: '2026-01-30',
+        descricao: 'WorkLab Sistemas',
+      },
+      {
+        id: 102,
+        tipo: 'Sistemas e software',
+        unidade: 'Matriz',
+        valor: 510.99,
+        data_transacao: '2026-01-19',
+        descricao: 'WorkLab - Interfaceamento Mquina Bioqumica 2 de 3 - 510,99',
+      },
+      {
+        id: 103,
+        tipo: 'COMBUSTÍVEL',
+        unidade: 'Matriz',
+        valor: 5342.34, // a soma anterior dava 7052.33 (1709.99 + 5342.34 = 7052.33)
+        data_transacao: '2026-01-15',
+        descricao: 'Posto de Combustível',
+      },
+      {
+        id: 104,
+        tipo: 'GRATIFICAÇÃO',
+        unidade: 'Matriz',
+        valor: 1500.0,
+        data_transacao: '2026-01-20',
+        descricao: 'Gratificação Equipe',
+      },
+    ];
+
+    // Testa no gerador ExcelJS
+    const wb = await criarWorkbookExcelJSEstilizado({
+      despesas: despesasCenario,
+      dataInicio: '2026-01-01',
+      dataFim: '2026-01-31',
+      tiposSelecionados: ['SISTEMAS E SOFTWARE', 'COMBUSTÍVEL', 'GRATIFICAÇÃO'],
+      unidadesSelecionadas: ['Matriz'],
+    });
+
+    const ws = wb.getWorksheet('CONTROLE DE DESPESA');
+    expect(ws).toBeDefined();
+
+    // Localizar a linha da Matriz sob SISTEMAS E SOFTWARE
+    let linhaMatrizSistemas: number | null = null;
+    let dentroDeSistemas = false;
+
+    ws?.eachRow((row, rowNumber) => {
+      const cellC = row.getCell(3).value;
+      if (typeof cellC === 'string' && cellC.includes('SISTEMAS E SOFTWARE')) {
+        dentroDeSistemas = true;
+      } else if (dentroDeSistemas && typeof cellC === 'string' && cellC === 'MATRIZ') {
+        linhaMatrizSistemas = rowNumber;
+        dentroDeSistemas = false;
+      }
+    });
+
+    expect(linhaMatrizSistemas).not.toBeNull();
+    const rowSistemas = ws?.getRow(linhaMatrizSistemas!);
+    const valorJan = rowSistemas?.getCell(4).value; // Coluna D (Jan)
+    const dataJan = rowSistemas?.getCell(5).value; // Coluna E (Data)
+    const totalSistemas = rowSistemas?.getCell(6).value; // Coluna F (Total)
+
+    // O valor deve ser EXATAMENTE 1.709,99 (1199.00 + 510.99), e NÃO 7052.33!
+    expect(valorJan).toBe(1709.99);
+    expect(totalSistemas).toBe(1709.99);
+    expect(dataJan).toBe('30/01/2026');
+
+    // Também testar via construirMatrizDespesasModeloComMetadata
+    const resMetadata = construirMatrizDespesasModeloComMetadata({
+      despesas: despesasCenario,
+      dataInicio: '2026-01-01',
+      dataFim: '2026-01-31',
+      tiposSelecionados: ['SISTEMAS E SOFTWARE', 'COMBUSTÍVEL'],
+      unidadesSelecionadas: ['Matriz'],
+    });
+
+    const linhaMatrizSistemasMeta = resMetadata.rows.find((r) => r[2] === 'MATRIZ');
+    expect(linhaMatrizSistemasMeta).toBeDefined();
+    // Coluna 3 é Jan valor
+    expect(linhaMatrizSistemasMeta![3]).toBe(1709.99);
+  });
 });

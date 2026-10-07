@@ -158,51 +158,50 @@ export function normalizarChaveTipo(t?: string | null): string {
   return normalizarTexto(t);
 }
 
+// Grupos semânticos fechados de equivalência estrita para tipos de conta e concessionárias
+const GRUPOS_EQUIVALENCIA_FECHADOS: string[][] = [
+  // Concessionárias de Água / Saneamento
+  ['agua', 'cagepa', 'saneamento', 'aguasaneamento'],
+  // Concessionárias de Energia Elétrica
+  ['energia', 'energisa', 'energiaeletrica', 'luz'],
+  // Telefonia
+  ['telefone', 'telefones', 'telefonia', 'telefonesecreditos'],
+  // Conexão de Internet
+  ['internet', 'provedor', 'bandalarga', 'fibra', 'internetfibra'],
+  // Contabilidade
+  ['contador', 'contadordaempresa', 'contabilidade', 'escritoriocontabil'],
+  // Sistemas e Software (apenas variações diretas da mesma categoria de softwares)
+  [
+    'sistema',
+    'sistemas',
+    'software',
+    'softwares',
+    'sistemasesoftware',
+    'sistemasessoftware',
+    'sistemassoftware',
+    'sistemasdesoftware',
+    'licencadesoftware',
+    'licencasdesoftware',
+  ],
+];
+
 /**
- * Verifica equivalência semântica entre tipos de despesa
- * (ex: ÁGUA e CAGEPA, ENERGIA e ENERGISA, TELEFONE e TELEFONES E CRÉDITOS, etc.)
+ * Verifica equivalência semântica estrita entre tipos de despesa
+ * (ex: ÁGUA e CAGEPA, ENERGIA e ENERGISA, TELEFONES E CRÉDITOS e TELEFONE, SISTEMAS E SOFTWARE e SISTEMA)
+ * Sem matching permissivo por substring genérica (evita que combustivel ou gratificacao entrem em sistemas).
  */
 export function tiposSaoEquivalentes(t1: string, t2: string): boolean {
   const norm1 = normalizarTexto(t1);
   const norm2 = normalizarTexto(t2);
   if (!norm1 || !norm2) return false;
   if (norm1 === norm2) return true;
-  if (norm1.includes(norm2) || norm2.includes(norm1)) return true;
 
-  // Água / Saneamento / CAGEPA
-  const isAgua = (s: string) =>
-    s.includes('agua') || s.includes('cagepa') || s.includes('saneamento') || s.includes('esgoto') || s.includes('hidro');
-  if (isAgua(norm1) && isAgua(norm2)) return true;
-
-  // Energia / Luz / Eletricidade / ENERGISA
-  const isEnergia = (s: string) =>
-    s.includes('energ') || s.includes('luz') || s.includes('eletric') || s.includes('forca');
-  if (isEnergia(norm1) && isEnergia(norm2)) return true;
-
-  // Telefone / Celular / Telefonia / Créditos
-  const isTelefone = (s: string) =>
-    s.includes('telef') || s.includes('celular') || s.includes('credito') || s.includes('recarga') || s.includes('comunic');
-  if (isTelefone(norm1) && isTelefone(norm2)) return true;
-
-  // Internet / Provedor / Banda Larga / Fibra
-  const isInternet = (s: string) =>
-    s.includes('intern') || s.includes('fibra') || s.includes('provedor') || s.includes('banda larga') || s.includes('wifi') || s.includes('link');
-  if (isInternet(norm1) && isInternet(norm2)) return true;
-
-  // Contador / Contabilidade / Contábil / Contador da Empresa
-  const isContador = (s: string) =>
-    s.includes('contad') || s.includes('contab') || s.includes('escritorio');
-  if (isContador(norm1) && isContador(norm2)) return true;
-
-  // Sistemas / Software / Licenças / TI / Tech
-  const isSistema = (s: string) =>
-    s.includes('sistem') || s.includes('softw') || s.includes('licenc') || s.includes('infor') || s.includes('ti') || s.includes('app');
-  if (isSistema(norm1) && isSistema(norm2)) return true;
-
-  // Aluguel / Locação / Imóvel
-  const isAluguel = (s: string) =>
-    s.includes('alugu') || s.includes('locac') || s.includes('imovel') || s.includes('predio') || s.includes('condomin') || s.includes('iptu');
-  if (isAluguel(norm1) && isAluguel(norm2)) return true;
+  // Verifica se ambos pertencem ao mesmo grupo semântico fechado
+  for (const grupo of GRUPOS_EQUIVALENCIA_FECHADOS) {
+    if (grupo.includes(norm1) && grupo.includes(norm2)) {
+      return true;
+    }
+  }
 
   return false;
 }
@@ -244,13 +243,14 @@ export function obterMesesSelecionados(dataInicio?: string, dataFim?: string): n
 }
 
 /**
- * Busca valor em mapaValores acumulando matching direto e tipos equivalentes
+ * Busca valor em mapaValores garantindo isolamento estrito de tipo, unidade e mês
  */
 function buscarValor(
   tipo: string,
   unidade: string,
   mes: number,
-  mapaValores: Map<string, { valorTotal: number; datas: string[] }>
+  mapaValores: Map<string, { valorTotal: number; datas: string[] }>,
+  todosTiposNorm?: string[]
 ): { valorTotal: number; datas: string[] } | undefined {
   const tKey = normalizarChaveTipo(tipo);
   const uKey = normalizarChaveUnidade(unidade);
@@ -262,12 +262,25 @@ function buscarValor(
   for (const [key, val] of mapaValores.entries()) {
     const [storedT, storedU, storedM] = key.split(':::');
     if (storedU === uKey && parseInt(storedM, 10) === mes) {
-      if (storedT === tKey || tiposSaoEquivalentes(storedT, tKey)) {
+      if (storedT === tKey) {
+        // 1. Match exato entre a despesa e o tipo da linha da planilha
         encontrou = true;
         totalEncontrado += val.valorTotal;
         for (const dt of val.datas) {
           if (!datasEncontradas.includes(dt)) {
             datasEncontradas.push(dt);
+          }
+        }
+      } else if (tiposSaoEquivalentes(storedT, tKey)) {
+        // 2. Equivalência estrita (apenas se a planilha NÃO tiver uma categoria própria de match exato para storedT)
+        const temMatchExatoNaPlanilha = todosTiposNorm && todosTiposNorm.includes(storedT);
+        if (!temMatchExatoNaPlanilha) {
+          encontrou = true;
+          totalEncontrado += val.valorTotal;
+          for (const dt of val.datas) {
+            if (!datasEncontradas.includes(dt)) {
+              datasEncontradas.push(dt);
+            }
           }
         }
       }
@@ -391,6 +404,8 @@ export function construirMatrizDespesasModeloComMetadata(params: ParametrosGerac
     let totalGeralSemestre = 0;
     const totaisMes: number[] = new Array(mesesConfig.length).fill(0);
 
+    const tiposNorm = tipos.map((t) => normalizarChaveTipo(t));
+
     tipos.forEach((tipo, tIdx) => {
       // Linha de Categoria / Tipo
       const rTipo = new Array(numCols).fill('');
@@ -405,7 +420,7 @@ export function construirMatrizDespesasModeloComMetadata(params: ParametrosGerac
         let totalUnidade = 0;
 
         mesesComColunas.forEach((m, mIdx) => {
-          const data = buscarValor(tipo, unidade, m.num, mapaValores);
+          const data = buscarValor(tipo, unidade, m.num, mapaValores, tiposNorm);
           if (data && data.valorTotal > 0) {
             rUnidade[m.valCol] = data.valorTotal;
             rUnidade[m.dateCol] = data.datas[0] || '';
@@ -696,6 +711,7 @@ export async function criarWorkbookExcelJSEstilizado(params: ParametrosGeracaoPl
 
     let totalGeralSemestre = 0;
     const totaisMes: number[] = new Array(mesesConfig.length).fill(0);
+    const tiposNorm = tipos.map((t) => normalizarChaveTipo(t));
 
     tipos.forEach((tipo, tIdx) => {
       // Linha de Categoria
@@ -757,7 +773,7 @@ export async function criarWorkbookExcelJSEstilizado(params: ParametrosGeracaoPl
         let totalUnidade = 0;
 
         mesesComColunas.forEach((m, mIdx) => {
-          const data = buscarValor(tipo, unidade, m.num, mapaValores);
+          const data = buscarValor(tipo, unidade, m.num, mapaValores, tiposNorm);
 
           // Valor
           const cVal = ws.getCell(currRow, m.valCol);

@@ -43,6 +43,9 @@ import {
   registrarArquivoNoCacheMemoria,
   obterArquivoRealDoCacheMemoria,
   obterUrlPdfDoCacheMemoria,
+  formatarNomeArquivoConta,
+  formatarNomeArquivoComprovante,
+  obterPathOneDriveArquivosDigitais,
 } from '../../utils/contasPagarOneDriveApi';
 import {
   carregarContasPagarDoSupabase,
@@ -133,6 +136,65 @@ export default function FinanceiroArquivosDigitaisPagos() {
   });
   const [arquivoEdicaoContaFile, setArquivoEdicaoContaFile] = useState<File | null>(null);
   const [arquivoEdicaoComprovanteFile, setArquivoEdicaoComprovanteFile] = useState<File | null>(null);
+
+  // Nomes padronizados calculados dinamicamente em tempo real para prévia e salvamento
+  const nomesArquivosEdicaoPreview = useMemo(() => {
+    if (!contaEmEdicao) {
+      return { nomeBoleto: '', nomeComprovante: '' };
+    }
+
+    const valorTexto = String(formEdicao.valor || '0').replace(/r\$\s*/gi, '').trim();
+    const valorNum = parseFloat(valorTexto.replace(',', '.')) || contaEmEdicao.valor || 0;
+
+    const valorPagoTexto = String(formEdicao.valorPago || formEdicao.valor || '0').replace(/r\$\s*/gi, '').trim();
+    const valorPagoNum = parseFloat(valorPagoTexto.replace(',', '.')) || valorNum;
+
+    const tipoConta = (formEdicao.tipoConta || contaEmEdicao.tipoConta || 'CONTA').trim();
+    const unidadeNome = (formEdicao.unidadeNome || contaEmEdicao.unidadeNome || 'MATRIZ').trim();
+    const dataVenc = formEdicao.dataVencimento || contaEmEdicao.dataVencimento || hoje.toISOString().split('T')[0];
+    const dataPag = formEdicao.dataPagamento || contaEmEdicao.dataPagamento || dataVenc;
+
+    const extBoleto = (
+      arquivoEdicaoContaFile?.name ||
+      contaEmEdicao.arquivoConta?.nome ||
+      'fatura.pdf'
+    ).split('.').pop() || 'pdf';
+
+    const extComprovante = (
+      arquivoEdicaoComprovanteFile?.name ||
+      contaEmEdicao.arquivoComprovante?.nome ||
+      'comprovante.pdf'
+    ).split('.').pop() || 'pdf';
+
+    const nomeBoleto = formatarNomeArquivoConta({
+      dataVencimento: dataVenc,
+      tipoConta,
+      unidadeNome,
+      valor: valorNum,
+      extensao: extBoleto,
+    });
+
+    const nomeComprovante = formatarNomeArquivoComprovante({
+      dataPagamento: dataPag,
+      tipoConta,
+      unidadeNome,
+      valor: valorPagoNum,
+      extensao: extComprovante,
+    });
+
+    return { nomeBoleto, nomeComprovante };
+  }, [
+    contaEmEdicao,
+    formEdicao.tipoConta,
+    formEdicao.unidadeNome,
+    formEdicao.dataVencimento,
+    formEdicao.valor,
+    formEdicao.dataPagamento,
+    formEdicao.valorPago,
+    arquivoEdicaoContaFile,
+    arquivoEdicaoComprovanteFile,
+    hoje,
+  ]);
 
   // Carregar e sincronizar dados com o Supabase
   useEffect(() => {
@@ -286,6 +348,10 @@ export default function FinanceiroArquivosDigitaisPagos() {
 
       const mesComp = formEdicao.dataVencimento.split('-')[1] || contaEmEdicao.mesCompetencia;
       const anoComp = formEdicao.dataVencimento.split('-')[0] || contaEmEdicao.anoCompetencia;
+      const mesCompNome = MESES_NOMES[mesComp] || mesComp;
+
+      const novoNomeBoleto = nomesArquivosEdicaoPreview.nomeBoleto || (contaEmEdicao.arquivoConta?.nome ?? '');
+      const novoNomeComprovante = nomesArquivosEdicaoPreview.nomeComprovante || (contaEmEdicao.arquivoComprovante?.nome ?? '');
 
       const contaAtualizada: ContaPagarItem = {
         ...contaEmEdicao,
@@ -311,18 +377,72 @@ export default function FinanceiroArquivosDigitaisPagos() {
         contaAtualizada.formaPagamento = formEdicao.formaPagamento;
       }
 
+      // Se houver substituição do arquivo de boleto ou renomeação do boleto existente
+      if (arquivoEdicaoContaFile) {
+        const nomeArq = novoNomeBoleto || arquivoEdicaoContaFile.name;
+        const uploadRes = await uploadArquivoParaSupabaseNuvem(
+          `contas_pagar/deposito/${mesComp}/${nomeArq}`,
+          arquivoEdicaoContaFile
+        );
+        const pathBoleto = `${obterPathOneDriveArquivosDigitais({ ano: anoComp, mes: mesComp, unidadeNome: contaAtualizada.unidadeNome, tipoConta: contaAtualizada.tipoConta })}/${nomeArq}`;
+        contaAtualizada.arquivoConta = {
+          nome: nomeArq,
+          url: uploadRes.url,
+          pathOneDrive: pathBoleto,
+          tamanhoBytes: uploadRes.tamanhoBytes,
+        };
+        registrarArquivoNoCacheMemoria(contaAtualizada.id, 'conta', uploadRes.url, arquivoEdicaoContaFile);
+        registrarArquivoNoCacheMemoria(nomeArq, 'conta', uploadRes.url, arquivoEdicaoContaFile);
+      } else if (contaAtualizada.arquivoConta && novoNomeBoleto) {
+        const urlExistente = contaAtualizada.arquivoConta.url;
+        const blobExistente =
+          obterArquivoRealDoCacheMemoria(contaEmEdicao.id, 'conta') ||
+          obterArquivoRealDoCacheMemoria(contaEmEdicao.arquivoConta.nome);
+
+        const pathBoleto = `${obterPathOneDriveArquivosDigitais({ ano: anoComp, mes: mesComp, unidadeNome: contaAtualizada.unidadeNome, tipoConta: contaAtualizada.tipoConta })}/${novoNomeBoleto}`;
+        contaAtualizada.arquivoConta = {
+          ...contaAtualizada.arquivoConta,
+          nome: novoNomeBoleto,
+          pathOneDrive: pathBoleto,
+        };
+        if (urlExistente) {
+          registrarArquivoNoCacheMemoria(contaAtualizada.id, 'conta', urlExistente, blobExistente);
+          registrarArquivoNoCacheMemoria(novoNomeBoleto, 'conta', urlExistente, blobExistente);
+        }
+      }
+
+      // Se houver substituição do comprovante ou renomeação do comprovante existente
       if (arquivoEdicaoComprovanteFile) {
-        const nomeComp = arquivoEdicaoComprovanteFile.name;
+        const nomeComp = novoNomeComprovante || arquivoEdicaoComprovanteFile.name;
         const uploadComp = await uploadArquivoParaSupabaseNuvem(
           `contas_pagar/arquivos_digitais/${anoComp}/${mesComp}/${nomeComp}`,
           arquivoEdicaoComprovanteFile
         );
+        const pathOneDriveComp = `${obterPathOneDriveArquivosDigitais({ ano: anoComp, mes: mesComp, unidadeNome: contaAtualizada.unidadeNome, tipoConta: contaAtualizada.tipoConta })}/${nomeComp}`;
         contaAtualizada.arquivoComprovante = {
           nome: nomeComp,
           url: uploadComp.url,
-          pathOneDrive: `Arquivos Digitais ${anoComp}/${MESES_NOMES[mesComp] || mesComp}/${contaAtualizada.unidadeNome}/${contaAtualizada.tipoConta}/${nomeComp}`,
+          pathOneDrive: pathOneDriveComp,
           tamanhoBytes: uploadComp.tamanhoBytes,
         };
+        registrarArquivoNoCacheMemoria(contaAtualizada.id, 'comprovante', uploadComp.url, arquivoEdicaoComprovanteFile);
+        registrarArquivoNoCacheMemoria(nomeComp, 'comprovante', uploadComp.url, arquivoEdicaoComprovanteFile);
+      } else if (contaAtualizada.arquivoComprovante && novoNomeComprovante) {
+        const urlCompExistente = contaAtualizada.arquivoComprovante.url;
+        const blobCompExistente =
+          obterArquivoRealDoCacheMemoria(contaEmEdicao.id, 'comprovante') ||
+          obterArquivoRealDoCacheMemoria(contaEmEdicao.arquivoComprovante.nome);
+
+        const pathOneDriveComp = `${obterPathOneDriveArquivosDigitais({ ano: anoComp, mes: mesComp, unidadeNome: contaAtualizada.unidadeNome, tipoConta: contaAtualizada.tipoConta })}/${novoNomeComprovante}`;
+        contaAtualizada.arquivoComprovante = {
+          ...contaAtualizada.arquivoComprovante,
+          nome: novoNomeComprovante,
+          pathOneDrive: pathOneDriveComp,
+        };
+        if (urlCompExistente) {
+          registrarArquivoNoCacheMemoria(contaAtualizada.id, 'comprovante', urlCompExistente, blobCompExistente);
+          registrarArquivoNoCacheMemoria(novoNomeComprovante, 'comprovante', urlCompExistente, blobCompExistente);
+        }
       }
 
       await salvarContaPagarNoSupabase(contaAtualizada);
@@ -1204,14 +1324,28 @@ export default function FinanceiroArquivosDigitaisPagos() {
                 </select>
               </div>
 
-              <div className="sm:col-span-2 space-y-1">
-                <label className="block text-xs font-bold text-gray-700">Substituir Comprovante (Opcional)</label>
-                <input
-                  type="file"
-                  accept=".pdf,image/*"
-                  onChange={(e) => setArquivoEdicaoComprovanteFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
-                />
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block text-xs font-bold text-gray-700">Comprovante de Pagamento</label>
+                {contaEmEdicao?.arquivoComprovante && (
+                  <div className="p-2 rounded-xl border border-emerald-200 bg-emerald-50/50 text-xs text-emerald-950 flex items-center justify-between">
+                    <div className="flex items-center gap-2 truncate">
+                      <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate text-[11px] font-medium">
+                        {nomesArquivosEdicaoPreview.nomeComprovante || contaEmEdicao.arquivoComprovante.nome}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-emerald-700 font-bold shrink-0">Salvo na Nuvem</span>
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-medium text-gray-600">Substituir Comprovante (Opcional)</label>
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    onChange={(e) => setArquivoEdicaoComprovanteFile(e.target.files?.[0] || null)}
+                    className="w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                  />
+                </div>
               </div>
             </div>
 

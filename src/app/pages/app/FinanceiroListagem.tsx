@@ -881,6 +881,12 @@ export default function FinanceiroListagem() {
         despesas={items}
         unidadesDisponiveis={unidadesOptions}
         tiposDisponiveis={catalogos?.tipo || []}
+        filtrosAtivos={{
+          dataInicio: filtros.dataInicio,
+          dataFim: filtros.dataFim,
+          tipo: filtros.tipo,
+          unidade: filtros.unidade,
+        }}
         onSuccess={({ totalExportado }) => {
           setMensagemSucesso(`Planilha gerada e exportada com sucesso (${totalExportado} registros incluídos)!`);
           setTimeout(() => setMensagemSucesso(null), 5000);

@@ -83,6 +83,8 @@ export interface RegraComissaoUnidade {
   // Bônus de Meta (aplicado ao bater a meta ou não bater a meta, com faixas condicionais)
   bonusMetaPercentual?: number; // ex: 1.0 (1%), 2.0 (2%) ao BATER a meta
   bonusMetaPercentualNaoBateuMeta?: number; // ex: 0.5 (0.5%), 0 (0%) ao NÃO BATER a meta
+  bonusMetaBaseCalculo?: 'meta' | 'faturamento'; // Base do cálculo ao bater a meta ('meta' ou 'faturamento')
+  bonusMetaBaseCalculoNaoBateu?: 'meta' | 'faturamento'; // Base do cálculo ao não bater a meta ('meta' ou 'faturamento')
   bonusMetaFaixas?: FaixaEscalonadaComissao[]; // Faixas: ex: >= 10000 ganha 5%, >= 8000 ganha 4%
   bonusMetaFormula?: string;
   bonusMetaRegraTipo?: 'fixo' | 'escalonado' | 'formula';
@@ -568,7 +570,9 @@ export function avaliarBonusMeta(
   );
   const pctNaoBateu = Number(regra?.bonusMetaPercentualNaoBateuMeta ?? 0);
   const pctPadrao = bateuMeta ? pctBateu : pctNaoBateu;
-  const baseBonusMetaPadrao = (meta && meta > 0) ? meta : faturamento;
+  const baseCalculoBateu = regra?.bonusMetaBaseCalculo === 'faturamento' ? faturamento : ((meta && meta > 0) ? meta : faturamento);
+  const baseCalculoNaoBateu = regra?.bonusMetaBaseCalculoNaoBateu === 'faturamento' ? faturamento : ((meta && meta > 0) ? meta : faturamento);
+  const baseBonusMetaPadrao = bateuMeta ? baseCalculoBateu : baseCalculoNaoBateu;
 
   if (!regra || faturamento <= 0) {
     return {
@@ -661,9 +665,13 @@ export function avaliarBonusMeta(
     ? `(s/ Fat Líq -${toxicologicoValorTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
     : '';
 
+  const rotuloBasePadrao = (bateuMeta && regra?.bonusMetaBaseCalculo === 'faturamento') || (!bateuMeta && regra?.bonusMetaBaseCalculoNaoBateu === 'faturamento')
+    ? 's/ Fat'
+    : 's/ Meta';
+
   if (temFaixas) {
     const descFaixa = pctFaixaApurado > 0 ? `${pctFaixaApurado.toString().replace('.', ',')}% Faixa ${sufixoFaixa}`.trim() : '';
-    const descPadrao = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta${!bateuMeta ? ' (Não Bateu)' : ''}` : '';
+    const descPadrao = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% ${rotuloBasePadrao}${!bateuMeta ? ' (Não Bateu)' : ''}` : '';
 
     if (descPadrao && descFaixa) {
       formulaDesc = `${descPadrao} + ${descFaixa}`;
@@ -678,9 +686,9 @@ export function avaliarBonusMeta(
       formulaDesc = regra.bonusMetaFormula.trim();
     }
   } else if (!bateuMeta) {
-    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta (Não Bateu)` : '0%';
+    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% ${rotuloBasePadrao} (Não Bateu)` : '0%';
   } else {
-    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% s/ Meta` : '—';
+    formulaDesc = pctPadrao > 0 ? `${pctPadrao.toString().replace('.', ',')}% ${rotuloBasePadrao}` : '—';
   }
 
   return {
@@ -830,8 +838,8 @@ export function calcularComissaoUnidade(
       : Math.round((toxicologicoPrecoUnitario * toxicologicoQuantidade) * 100) / 100;
 
   const deduzirToxicologicos = descontoToxicologicoAtivo && toxicologicoValorTotal > 0;
-  // Bônus de Meta Padrão: calculado em cima da meta estabelecida SEM desconto de toxicológicos
-  const baseFaturamentoBonusMeta = (meta && meta > 0) ? meta : faturamento;
+  // Bônus de Meta Padrão: calculado em cima da meta estabelecida ou faturamento SEM desconto de toxicológicos
+  const baseFaturamentoBonusMeta = bonusMetaInfo.padraoBase;
   // Apenas as Faixas Condicionais de Bônus de Meta são calculadas com o desconto toxicológico na base
   const baseFaturamentoBonusMetaFaixas = deduzirToxicologicos
     ? Math.max(0, Math.round((faturamento - toxicologicoValorTotal) * 100) / 100)
@@ -1006,6 +1014,8 @@ export function calcularComissaoUnidade(
     ajudaCustoValor: ajudaCusto,
     bonusMetaPercentual,
     bonusMetaPercentualNaoBateuMeta: regra?.bonusMetaPercentualNaoBateuMeta,
+    bonusMetaBaseCalculo: regra?.bonusMetaBaseCalculo,
+    bonusMetaBaseCalculoNaoBateu: regra?.bonusMetaBaseCalculoNaoBateu,
     bonusMetaFaixas: regra?.bonusMetaFaixas,
     bonusMetaFormula: bonusMetaInfo.formulaDesc,
     bonusMetaRegraTipo: regra?.bonusMetaRegraTipo,

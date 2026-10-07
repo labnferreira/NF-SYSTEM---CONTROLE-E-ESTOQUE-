@@ -35,12 +35,20 @@ import { deduplicarUnidades } from '../utils/unidadesOficiais';
 const DEFAULT_EMPTY_TIPOS: string[] = [];
 const DEFAULT_EMPTY_UNIDADES: string[] = [];
 
+export interface FiltrosAtivosExportacao {
+  dataInicio?: string;
+  dataFim?: string;
+  tipo?: string;
+  unidade?: string;
+}
+
 interface ModalExportarPlanilhaDespesasProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   despesas: FinanceiroDespesa[];
   tiposDisponiveis?: string[];
   unidadesDisponiveis?: string[];
+  filtrosAtivos?: FiltrosAtivosExportacao;
   onSuccess?: (info: { totalExportado: number }) => void;
 }
 
@@ -50,6 +58,7 @@ export default function ModalExportarPlanilhaDespesas({
   despesas,
   tiposDisponiveis = DEFAULT_EMPTY_TIPOS,
   unidadesDisponiveis = DEFAULT_EMPTY_UNIDADES,
+  filtrosAtivos,
   onSuccess,
 }: ModalExportarPlanilhaDespesasProps) {
   // Etapa atual: 1 = Datas, 2 = Tipos, 3 = Unidades & Baixar
@@ -119,13 +128,54 @@ export default function ModalExportarPlanilhaDespesas({
   const [unidadesSelecionadas, setUnidadesSelecionadas] = useState<string[]>([]);
   const [buscaUnidade, setBuscaUnidade] = useState<string>('');
 
-  // Inicializa seleções quando o modal abre
+  // Inicializa seleções quando o modal abre (respeitando filtros pré-aplicados na listagem se houver)
   useEffect(() => {
     if (open) {
-      setTiposSelecionados(listaTiposGeral);
-      setUnidadesSelecionadas(listaUnidadesGeral);
+      if (filtrosAtivos?.dataInicio) {
+        setDataInicio(filtrosAtivos.dataInicio);
+      } else {
+        setDataInicio(`${anoAtual}-01-01`);
+      }
+
+      if (filtrosAtivos?.dataFim) {
+        setDataFim(filtrosAtivos.dataFim);
+      } else {
+        setDataFim(`${anoAtual}-12-31`);
+      }
+
+      setAtalhoManual(null);
+
+      // Pré-selecionar tipo ativo se houver
+      if (filtrosAtivos?.tipo && filtrosAtivos.tipo.trim()) {
+        const tipoFiltroNorm = normalizarTexto(filtrosAtivos.tipo);
+        const correspondentes = listaTiposGeral.filter(
+          (t) => normalizarTexto(t) === tipoFiltroNorm || tiposSaoEquivalentes(t, filtrosAtivos.tipo || '')
+        );
+        if (correspondentes.length > 0) {
+          setTiposSelecionados(correspondentes);
+        } else {
+          setTiposSelecionados(listaTiposGeral);
+        }
+      } else {
+        setTiposSelecionados(listaTiposGeral);
+      }
+
+      // Pré-selecionar unidade ativa se houver
+      if (filtrosAtivos?.unidade && filtrosAtivos.unidade.trim()) {
+        const uNorm = normalizarChaveUnidade(filtrosAtivos.unidade);
+        const correspondentes = listaUnidadesGeral.filter(
+          (u) => normalizarChaveUnidade(u) === uNorm
+        );
+        if (correspondentes.length > 0) {
+          setUnidadesSelecionadas(correspondentes);
+        } else {
+          setUnidadesSelecionadas(listaUnidadesGeral);
+        }
+      } else {
+        setUnidadesSelecionadas(listaUnidadesGeral);
+      }
     }
-  }, [open]);
+  }, [open, filtrosAtivos, listaTiposGeral, listaUnidadesGeral, anoAtual]);
 
   // Resetar ao fechar
   const handleClose = () => {

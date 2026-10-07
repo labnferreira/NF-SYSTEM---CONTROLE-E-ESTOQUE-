@@ -2880,6 +2880,8 @@ app.post("/server/amostras/samples/batch", async (c) => {
       }
     }
 
+    const isAppend = Boolean(body?.is_append || body?.allow_append);
+
     if (event_type === "sent") {
       const existingEvents = await listAmostrasEvents(store);
       const jaEnviou = existingEvents.some((ev: any) => {
@@ -2888,11 +2890,11 @@ app.post("/server/amostras/samples/batch", async (c) => {
         const evSendDate = String(ev.send_date || "").trim();
         return evSendDate === send_date;
       });
-      if (jaEnviou) {
+      if (jaEnviou && !isAppend) {
         return c.json({ error: "Esta unidade já enviou o lote desta data. Não é permitido enviar mais de um lote por dia." }, 400);
       }
 
-      if (box_status && box_status.includes("ref:")) {
+      if (!isAppend && box_status && box_status.includes("ref:")) {
         const refMatch = box_status.match(/ref:([^|]+)/);
         if (refMatch && refMatch[1]) {
           const refDates = refMatch[1].split(",").map((d) => d.trim()).filter(Boolean);
@@ -2919,11 +2921,42 @@ app.post("/server/amostras/samples/batch", async (c) => {
       }
     }
 
-    const batch_id = String(body?.batch_id || `lote_${unit_id}_${send_date}`);
+    let batch_id = String(body?.batch_id || "");
+    if (!batch_id && isAppend) {
+      const existingEvents = await listAmostrasEvents(store);
+      const evComBatch = existingEvents.find((ev: any) =>
+        ev?.event_type === "sent" &&
+        isUnidadeMatch(ev.unit_id, ev.unit_name) &&
+        String(ev.send_date || "").trim() === send_date &&
+        ev.batch_id
+      );
+      batch_id = evComBatch?.batch_id || `lote_${unit_id}_${send_date}`;
+    } else if (!batch_id) {
+      batch_id = `lote_${unit_id}_${send_date}`;
+    }
+
+    let barcodesParaGravar = barcodes;
+    if (isAppend) {
+      const existingEvents = await listAmostrasEvents(store);
+      const codigosJaEnviados = new Set(
+        existingEvents
+          .filter((ev: any) =>
+            ev?.event_type === "sent" &&
+            isUnidadeMatch(ev.unit_id, ev.unit_name) &&
+            String(ev.send_date || "").trim() === send_date
+          )
+          .map((ev: any) => String(ev.barcode || "").trim())
+      );
+      barcodesParaGravar = barcodes.filter((b: string) => !codigosJaEnviados.has(b));
+      if (barcodesParaGravar.length === 0) {
+        return c.json({ error: "Todas as amostras informadas já constam como enviadas neste lote." }, 400);
+      }
+    }
+
     const user_name = actorUser?.nome ? String(actorUser.nome) : String(actor?.name || actorEmail);
 
     const out = [];
-    for (const barcode of barcodes) {
+    for (const barcode of barcodesParaGravar) {
       const id = crypto.randomUUID();
       const event = {
         id,
@@ -5692,8 +5725,9 @@ app.get("/server/estoque-unidade/:slug", async (c) => {
         catch { return null; }
       })
       .filter(Boolean);
+    const canManage = actor?.role === 'gestor' || actor?.role === 'unidade' || (await canManageStock(actor));
     console.log(`[estoque-unidade] ${slug}: ${produtos.length} produtos`);
-    return c.json({ produtos });
+    return c.json({ produtos, permissions: { canManageStock: canManage } });
   } catch (err) {
     console.log(`[estoque-unidade] Erro ao listar: ${err}`);
     return c.json({ error: `${err}` }, 500);
@@ -5725,7 +5759,9 @@ app.post("/server/estoque-unidade/:slug", async (c) => {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (!(await canManageStock(actor))) return deny(c, "stock_manage_not_allowed");
+  if (actor?.role !== 'gestor' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+    return deny(c, "stock_manage_not_allowed");
+  }
   try {
     const store = await getTenantKvForActor(actor);
     const unidade = await getUnidadeBySlug(store, slug);
@@ -5750,7 +5786,9 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (!(await canManageStock(actor))) return deny(c, "stock_manage_not_allowed");
+  if (actor?.role !== 'gestor' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+    return deny(c, "stock_manage_not_allowed");
+  }
   try {
     const store = await getTenantKvForActor(actor);
     const unidade = await getUnidadeBySlug(store, slug);

@@ -58,6 +58,8 @@ export type AmostrasSampleBatchCreate = {
   event_type: 'sent' | 'received';
   barcodes: string[];
   box_status?: string | null;
+  is_append?: boolean;
+  allow_append?: boolean;
 };
 
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
@@ -97,7 +99,13 @@ const requestJson = async <T>(
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(text || `HTTP ${res.status}`);
+    let msg = text;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.error) msg = String(parsed.error);
+      else if (parsed?.message) msg = String(parsed.message);
+    } catch {}
+    throw new Error(msg || `HTTP ${res.status}`);
   }
   return (await res.json().catch(() => ({}))) as T;
 };

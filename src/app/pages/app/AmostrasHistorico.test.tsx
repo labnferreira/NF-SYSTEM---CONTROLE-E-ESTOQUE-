@@ -456,4 +456,125 @@ describe('AmostrasHistorico', () => {
     // Agora o botão + fica habilitado novamente
     expect(btnAumentar).not.toBeDisabled();
   });
+
+  it('permite abrir modal de edição de lote e adicionar novas amostras ao lote cadastrado', async () => {
+    getSessionMock.mockReturnValue({ role: 'unidade', email: 'unidade@lab.com' });
+    resolverCapacidadesAmostrasMock.mockReturnValue({
+      podeRegistrarAmostras: true,
+      podeControlarRecebimento: false,
+    });
+    amostrasMeMock.mockResolvedValue({
+      id: 'u1',
+      username: 'unidade1',
+      full_name: 'Posto Vista Serrana',
+      role: 'unidade',
+      unit_id: 'u1',
+    });
+    amostrasListSendDatesMock.mockResolvedValue([
+      { send_date: '2026-07-24', count: 2 },
+    ]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u1', name: 'Vista Serrana', code: 'teste' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 's1',
+        unit_id: 'u1',
+        unit_name: 'Vista Serrana',
+        barcode: '13745688',
+        event_type: 'sent',
+        send_date: '2026-07-24',
+        event_timestamp: '2026-07-24T08:00:00Z',
+      },
+    ]);
+    amostrasCreateBatchMock.mockResolvedValue({ ok: true });
+
+    renderPage();
+
+    expect(await screen.findByText('Conferência de Envios')).toBeInTheDocument();
+
+    // Localiza e clica no botão de edição de lote / adicionar amostras
+    const btnEditarLote = screen.getByTitle('Adicionar novas amostras a este lote já cadastrado');
+    expect(btnEditarLote).toBeInTheDocument();
+    fireEvent.click(btnEditarLote);
+
+    // O modal abre
+    expect(screen.getByText('Editar Lote: Adicionar Novas Amostras')).toBeInTheDocument();
+
+    // Digita uma nova amostra e uma que já existe
+    const textareaNovosCodigos = screen.getByPlaceholderText(
+      'Cole ou escaneie os novos códigos de barras aqui (um por linha)...'
+    );
+    fireEvent.change(textareaNovosCodigos, {
+      target: { value: '999111222\n13745688\n888333444' },
+    });
+
+    // Deve alertar sobre a amostra duplicada 13745688
+    expect(screen.getByText(/Aviso de duplicidade \(1\)/i)).toBeInTheDocument();
+
+    // O botão deve indicar 2 novas para adicionar
+    const btnConfirmar = screen.getByRole('button', {
+      name: /Adicionar 2 Amostra\(s\) ao Lote/i,
+    });
+    expect(btnConfirmar).toBeInTheDocument();
+    fireEvent.click(btnConfirmar);
+
+    // Verifica que amostrasCreateBatch foi chamado com os códigos novos e is_append: true
+    await waitFor(() => {
+      expect(amostrasCreateBatchMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_id: 'u1',
+          send_date: '2026-07-24',
+          event_type: 'sent',
+          barcodes: ['999111222', '888333444'],
+          is_append: true,
+          allow_append: true,
+        })
+      );
+    });
+  });
+
+  it('respeita o parametro fromUnidade na URL para selecionar a unidade informada', async () => {
+    getSessionMock.mockReturnValue({ role: 'gestor', email: 'gestor@lab.com' });
+    resolverCapacidadesAmostrasMock.mockReturnValue({
+      podeRegistrarAmostras: true,
+      podeControlarRecebimento: true,
+    });
+    amostrasMeMock.mockResolvedValue({
+      id: 'admin1',
+      username: 'admin',
+      role: 'gestor',
+      unit_id: null,
+    });
+    amostrasListSendDatesMock.mockResolvedValue([
+      { send_date: '2026-07-24', count: 5 },
+    ]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u1', name: 'Matriz', code: 'matriz' },
+      { id: 'u2', name: 'Unidade Teste', code: 'teste' },
+    ]);
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 's2',
+        unit_id: 'u2',
+        unit_name: 'Unidade Teste',
+        barcode: 'ABC1234',
+        event_type: 'sent',
+        send_date: '2026-07-24',
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/app/amostras/historico?fromUnidade=teste']}>
+        <AmostrasHistorico />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Conferência de Envios')).toBeInTheDocument();
+
+    // A unidade "Unidade Teste" deve estar selecionada
+    await waitFor(() => {
+      expect(screen.getAllByText(/Unidade Teste/i).length).toBeGreaterThan(0);
+    });
+  });
 });

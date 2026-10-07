@@ -234,6 +234,7 @@ export default function AmostrasHistorico() {
   const session = getSession();
   const [searchParams] = useSearchParams();
   const dataFromUrl = searchParams.get('data') || '';
+  const fromUnidadeSlug = searchParams.get('fromUnidade') || '';
 
   const [user, setUser] = useState<AmostrasUser | null>(null);
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
@@ -254,6 +255,12 @@ export default function AmostrasHistorico() {
   const [unidadesComModalVisto, setUnidadesComModalVisto] = useState<Record<string, boolean>>({});
   const [quantidadeCaixasRecebidas, setQuantidadeCaixasRecebidas] = useState<number>(1);
   const [submittingCaixaRecebimento, setSubmittingCaixaRecebimento] = useState(false);
+
+  // Estados para edição do lote e adição de novas amostras
+  const [modalEditarLoteAberto, setModalEditarLoteAberto] = useState(false);
+  const [novosCodigosText, setNovosCodigosText] = useState('');
+  const [submittingNovasAmostras, setSubmittingNovasAmostras] = useState(false);
+  const [erroEdicaoLote, setErroEdicaoLote] = useState<string | null>(null);
 
   useEffect(() => {
     const d = searchParams.get('data');
@@ -294,6 +301,15 @@ export default function AmostrasHistorico() {
       setEvents(Array.isArray(eventos) ? eventos : []);
       setSelectedUnitId((current) => {
         if (roleAtual === 'unidade' && me?.unit_id) return String(me.unit_id);
+        if (fromUnidadeSlug) {
+          const slugNorm = fromUnidadeSlug.toLowerCase().trim();
+          const uFound = unitsVisiveis.find((unit) =>
+            (unit.code && unit.code.toLowerCase().trim() === slugNorm) ||
+            (unit.name && unit.name.toLowerCase().trim() === slugNorm) ||
+            String(unit.id).toLowerCase().trim() === slugNorm
+          );
+          if (uFound) return String(uFound.id);
+        }
         if (current && unitsVisiveis.some((unit) => String(unit.id) === current)) return current;
         return unitsVisiveis[0]?.id || '';
       });
@@ -369,6 +385,20 @@ export default function AmostrasHistorico() {
 
   useEffect(() => {
     if (unidadesComStatus.length === 0) return;
+    if (fromUnidadeSlug) {
+      const slugNorm = fromUnidadeSlug.toLowerCase().trim();
+      const uFromUrl = unidadesComStatus.find((u) =>
+        (u.code && u.code.toLowerCase().trim() === slugNorm) ||
+        (u.name && u.name.toLowerCase().trim() === slugNorm) ||
+        String(u.id).toLowerCase().trim() === slugNorm
+      );
+      if (uFromUrl) {
+        if (String(uFromUrl.id) !== selectedUnitId) {
+          setSelectedUnitId(String(uFromUrl.id));
+        }
+        return;
+      }
+    }
     const unidadeAtual = unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId));
     if (!unidadeAtual || unidadeAtual.status === 'sem_envio') {
       const primeiraComEnvio = unidadesComStatus.find((u) => u.status !== 'sem_envio');
@@ -376,7 +406,7 @@ export default function AmostrasHistorico() {
         setSelectedUnitId(primeiraComEnvio.id);
       }
     }
-  }, [unidadesComStatus, selectedUnitId]);
+  }, [unidadesComStatus, selectedUnitId, fromUnidadeSlug]);
 
   const selectedUnit = useMemo(
     () => units.find((unit) => String(unit.id) === String(selectedUnitId)) || null,
@@ -771,6 +801,96 @@ export default function AmostrasHistorico() {
     setObservationDraft('');
   };
 
+  const amostrasEnviadasNoLote = useMemo(() => {
+    if (!selectedUnitId) return [];
+    return conferenceEvents.filter(
+      (e) => e.event_type === 'sent' && e.barcode && e.barcode !== '__BOX__'
+    );
+  }, [conferenceEvents, selectedUnitId]);
+
+  const codigosEnviadosNoLote = useMemo(() => {
+    return Array.from(new Set(amostrasEnviadasNoLote.map((e) => String(e.barcode).trim()).filter(Boolean)));
+  }, [amostrasEnviadasNoLote]);
+
+  const novosCodigosDigitados = useMemo(() => {
+    return normalizarCodigos(novosCodigosText);
+  }, [novosCodigosText]);
+
+  const codigosJaExistentesDigitados = useMemo(() => {
+    const setExistentes = new Set(codigosEnviadosNoLote);
+    return novosCodigosDigitados.filter((c) => setExistentes.has(c));
+  }, [novosCodigosDigitados, codigosEnviadosNoLote]);
+
+  const codigosEfetivosNovos = useMemo(() => {
+    const setExistentes = new Set(codigosEnviadosNoLote);
+    return novosCodigosDigitados.filter((c) => !setExistentes.has(c));
+  }, [novosCodigosDigitados, codigosEnviadosNoLote]);
+
+  const abrirModalEditarLote = () => {
+    setErroEdicaoLote(null);
+    setNovosCodigosText('');
+    setModalEditarLoteAberto(true);
+  };
+
+  const salvarNovasAmostrasNoLote = async () => {
+    if (!selectedUnitId) {
+      setErroEdicaoLote('Selecione uma unidade para adicionar amostras.');
+      return;
+    }
+
+    if (codigosEfetivosNovos.length === 0) {
+      if (codigosJaExistentesDigitados.length > 0) {
+        setErroEdicaoLote('Todos os códigos informados já constam cadastrados neste lote.');
+      } else {
+        setErroEdicaoLote('Informe ao menos um novo código de barras para adicionar ao lote.');
+      }
+      return;
+    }
+
+    setSubmittingNovasAmostras(true);
+    setErroEdicaoLote(null);
+
+    try {
+      const batchIdExistente =
+        eventoComStatusCaixa?.batch_id ||
+        conferenceEvents.find((e) => e.event_type === 'sent' && e.batch_id)?.batch_id ||
+        `lote_${selectedUnitId}_${conferenceDate || isoToday()}`;
+
+      await amostrasCreateBatch({
+        unit_id: selectedUnitId,
+        send_date: conferenceDate || isoToday(),
+        event_type: 'sent',
+        barcodes: codigosEfetivosNovos,
+        batch_id: batchIdExistente,
+        is_append: true,
+        allow_append: true,
+      });
+
+      const qtdAdicionada = codigosEfetivosNovos.length;
+      const textoObs = `Edição do lote: +${qtdAdicionada} nova(s) amostra(s) adicionada(s) ao lote de ${formatarDataBr(conferenceDate || isoToday())}.`;
+      const itemObs: ObservacaoSessao = {
+        id: crypto.randomUUID(),
+        texto: textoObs,
+        autor: user?.full_name || user?.username || 'Unidade',
+        criadoEm: new Date().toISOString(),
+      };
+
+      setObservationsByContext((prev) => ({
+        ...prev,
+        [contextoObservacao]: [itemObs, ...(prev[contextoObservacao] || [])],
+      }));
+
+      setFeedback(`${qtdAdicionada} nova(s) amostra(s) adicionada(s) com sucesso ao lote!`);
+      setModalEditarLoteAberto(false);
+      setNovosCodigosText('');
+      await carregar();
+    } catch (e) {
+      setErroEdicaoLote(e instanceof Error ? e.message : 'Não foi possível adicionar novas amostras ao lote.');
+    } finally {
+      setSubmittingNovasAmostras(false);
+    }
+  };
+
   if (!user) {
     return (
       <div className="rounded-xl border border-zinc-200 bg-white p-5 text-sm text-zinc-600 shadow-sm">
@@ -874,6 +994,17 @@ export default function AmostrasHistorico() {
                 <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${metaRecebimento.className}`}>
                   {metaRecebimento.label}
                 </span>
+                {capacidades.podeRegistrarAmostras ? (
+                  <button
+                    type="button"
+                    onClick={abrirModalEditarLote}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 hover:border-indigo-400 active:scale-95 cursor-pointer shadow-2xs"
+                    title="Adicionar novas amostras a este lote já cadastrado"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-indigo-600" />
+                    Editar Lote / Adicionar Amostras
+                  </button>
+                ) : null}
                 {capacidades.podeControlarRecebimento && statusCaixa.envio === 'sent' ? (
                   <button
                     type="button"
@@ -1006,6 +1137,17 @@ export default function AmostrasHistorico() {
             <span className="inline-flex items-center rounded-full bg-[#FEE2E2] px-2.5 py-1 text-[11px] font-semibold text-[#DC2626]">
               {resumoStatus.extra} Divergente
             </span>
+            {capacidades.podeRegistrarAmostras ? (
+              <button
+                type="button"
+                onClick={abrirModalEditarLote}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 hover:text-indigo-900 hover:border-indigo-300 active:scale-95 cursor-pointer shadow-2xs ml-1"
+                title="Editar este lote e adicionar novas amostras"
+              >
+                <Plus className="h-3.5 w-3.5 text-indigo-600" />
+                Adicionar Amostras ao Lote
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -1046,11 +1188,33 @@ export default function AmostrasHistorico() {
                           ) : null}{' '}
                           sem amostras biológicas com código de barras.
                         </p>
+                        {capacidades.podeRegistrarAmostras ? (
+                          <button
+                            type="button"
+                            onClick={abrirModalEditarLote}
+                            className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#4338CA] active:scale-95 cursor-pointer shadow-xs"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Adicionar Amostras a este Lote
+                          </button>
+                        ) : null}
                       </div>
                     ) : (
-                      <p className="text-sm text-gray-500">
-                        Nenhum registro de amostra encontrado para a data e unidade selecionadas.
-                      </p>
+                      <div className="flex flex-col items-center justify-center space-y-2">
+                        <p className="text-sm text-gray-500">
+                          Nenhum registro de amostra encontrado para a data e unidade selecionadas.
+                        </p>
+                        {capacidades.podeRegistrarAmostras ? (
+                          <button
+                            type="button"
+                            onClick={abrirModalEditarLote}
+                            className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#4338CA] active:scale-95 cursor-pointer shadow-xs"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Cadastrar / Adicionar Amostras no Lote
+                          </button>
+                        ) : null}
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -1344,6 +1508,117 @@ export default function AmostrasHistorico() {
                 Confirmar Recebimento ({quantidadeCaixasRecebidas} caixa(s))
               </button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Edição de Lote: Adicionar Novas Amostras */}
+      <Dialog open={modalEditarLoteAberto} onOpenChange={setModalEditarLoteAberto}>
+        <DialogContent className="sm:max-w-lg p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
+          <div className="bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-5 text-white">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-xs">
+                <Pencil className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold text-white">
+                  Editar Lote: Adicionar Novas Amostras
+                </DialogTitle>
+                <DialogDescription className="text-xs text-indigo-100 mt-0.5">
+                  Unidade: <span className="font-semibold text-white">{selectedUnit?.name || 'Unidade'}</span> · Data do Lote: {formatarDataBr(conferenceDate || isoToday())}
+                </DialogDescription>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+            {/* Informações atuais do lote */}
+            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-indigo-950">Status do Lote Cadastrado</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                  <Boxes className="h-3.5 w-3.5" />
+                  {codigosEnviadosNoLote.length} {codigosEnviadosNoLote.length === 1 ? 'amostra já cadastrada' : 'amostras já cadastradas'}
+                </span>
+              </div>
+              <p className="text-xs text-indigo-800">
+                Você pode adicionar novas amostras a este lote já enviado. Elas serão incorporadas ao envio do dia{' '}
+                <strong>{formatarDataBr(conferenceDate || isoToday())}</strong> e ficarão disponíveis imediatamente para conferência.
+              </p>
+            </div>
+
+            {erroEdicaoLote ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {erroEdicaoLote}
+              </div>
+            ) : null}
+
+            {/* Inserção de novos códigos */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-zinc-700 uppercase tracking-wider">
+                  Novos Códigos de Barras
+                </label>
+                {novosCodigosDigitados.length > 0 ? (
+                  <span className="text-[11px] font-semibold text-indigo-700">
+                    {codigosEfetivosNovos.length} nova(s) para adicionar
+                  </span>
+                ) : null}
+              </div>
+
+              <textarea
+                value={novosCodigosText}
+                onChange={(e) => setNovosCodigosText(e.target.value)}
+                placeholder="Cole ou escaneie os novos códigos de barras aqui (um por linha)..."
+                rows={5}
+                className="w-full rounded-xl border border-zinc-300 p-3 text-sm text-zinc-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              />
+
+              {codigosJaExistentesDigitados.length > 0 ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                  <p className="font-semibold">
+                    Aviso de duplicidade ({codigosJaExistentesDigitados.length}):
+                  </p>
+                  <p className="text-[11px] text-amber-800">
+                    O(s) código(s) <strong className="font-mono">{codigosJaExistentesDigitados.slice(0, 5).join(', ')}{codigosJaExistentesDigitados.length > 5 ? '...' : ''}</strong> já está(ão) no lote e não será(ão) duplicado(s).
+                  </p>
+                </div>
+              ) : null}
+
+              <p className="text-[11px] text-zinc-500">
+                Dica: Digite, escaneie com leitor de código de barras ou cole uma lista de códigos (um por linha).
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setModalEditarLoteAberto(false);
+                setNovosCodigosText('');
+                setErroEdicaoLote(null);
+              }}
+              disabled={submittingNovasAmostras}
+              className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={salvarNovasAmostrasNoLote}
+              disabled={submittingNovasAmostras || codigosEfetivosNovos.length === 0}
+              className="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {submittingNovasAmostras ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-1.5 h-4 w-4" />
+              )}
+              {codigosEfetivosNovos.length > 0
+                ? `Adicionar ${codigosEfetivosNovos.length} Amostra(s) ao Lote`
+                : 'Adicionar Amostras ao Lote'}
+            </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

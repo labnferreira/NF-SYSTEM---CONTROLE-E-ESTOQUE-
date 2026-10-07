@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import FinanceiroContasPagar from './FinanceiroContasPagar';
-import { salvarContasPagar } from '../../utils/contasPagarOneDriveApi';
+import { salvarContasPagar, listarContasPagar } from '../../utils/contasPagarOneDriveApi';
 import * as supabaseService from '../../services/contasPagarSupabaseService';
 import * as financeiroApi from '../../utils/financeiroApi';
 
@@ -828,6 +828,94 @@ describe('FinanceiroContasPagar', () => {
     fireEvent.change(inputValor, { target: { value: '350,75' } });
     expect((inputValor as HTMLInputElement).value).toBe('350,75');
   });
+
+  it('atualiza o nome do comprovante e do boleto em tempo real e ao salvar quando o tipo de conta é alterado no modal Editar Conta a Pagar', async () => {
+    const hoje = new Date();
+    const anoAtualStr = String(hoje.getFullYear());
+    const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
+
+    const contaTeste: ContaPagarItem = {
+      id: 'cp-teste-tipo-renomear',
+      matrizId: 'matriz-padrao',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
+      tipoConta: 'Energia',
+      mesCompetencia: mesAtualStr,
+      anoCompetencia: anoAtualStr,
+      dataVencimento: `${anoAtualStr}-${mesAtualStr}-05`,
+      dataEmissao: `${anoAtualStr}-${mesAtualStr}-05`,
+      dataPagamento: `${anoAtualStr}-${mesAtualStr}-06`,
+      valor: 1445.14,
+      valorPago: 1445.14,
+      status: 'PAGO',
+      formaPagamento: 'PIX',
+      arquivoConta: {
+        nome: `${mesAtualStr}.05 - CDH - MATRIZ - 1.445,14.pdf`,
+        url: 'https://exemplo.com/boleto.pdf',
+        pathOneDrive: `Arquivos Digitais ${anoAtualStr}/${mesAtualStr} - Mês/MATRIZ/ENERGIA/boleto.pdf`,
+        tamanhoBytes: 50000,
+      },
+      arquivoComprovante: {
+        nome: `${mesAtualStr}.06 - COMPROVANTE - ENERGIA - MATRIZ - R$ 1.445,14.pdf`,
+        url: 'https://exemplo.com/comprovante.pdf',
+        pathOneDrive: `Arquivos Digitais ${anoAtualStr}/${mesAtualStr} - Mês/MATRIZ/ENERGIA/comprovante.pdf`,
+        tamanhoBytes: 30000,
+      },
+      createdAt: hoje.toISOString(),
+      updatedAt: hoje.toISOString(),
+    };
+
+    salvarContasPagar([contaTeste]);
+    vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([{ ...contaTeste }]);
+    vi.spyOn(supabaseService, 'obterContaPagarDoSupabase').mockResolvedValue({ ...contaTeste });
+
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/contas-a-pagar?aba=arquivos_digitais']}>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Clica no botão de editar
+    const btnEditar = await screen.findByTitle('Editar Dados da Conta');
+    fireEvent.click(btnEditar);
+
+    expect(await screen.findByText(/Editar Conta a Pagar/i)).toBeInTheDocument();
+
+    // Inicialmente mostra o nome com ENERGIA tanto na tabela quanto no modal
+    expect(screen.getAllByText(new RegExp(`${mesAtualStr}\\.06 - COMPROVANTE - ENERGIA - MATRIZ`, 'i'))[0]).toBeInTheDocument();
+
+    // Seleciona o select de Tipo de Conta
+    const selects = screen.getAllByRole('combobox');
+    const selectTipo = selects.find((sel) => (sel as HTMLSelectElement).value === 'Energia');
+    expect(selectTipo).toBeDefined();
+
+    // Altera o tipo de conta para Água
+    fireEvent.change(selectTipo!, { target: { value: 'Água' } });
+
+    // Em tempo real, a prévia do comprovante deve atualizar para ÁGUA
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(new RegExp(`${mesAtualStr}\\.06 - COMPROVANTE - ÁGUA - MATRIZ`, 'i'))[0]
+      ).toBeInTheDocument();
+      expect(
+        screen.getAllByText(new RegExp(`${mesAtualStr}\\.05 - ÁGUA - MATRIZ`, 'i'))[0]
+      ).toBeInTheDocument();
+    });
+
+    // Submete a edição
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Alterações/i });
+    fireEvent.click(btnSalvar);
+
+    // Verifica que na lista persistida a conta atualizada tem o novo tipo e novos nomes de arquivo
+    await waitFor(() => {
+      const contasAtualizadas = listarContasPagar();
+      const contaSalva = contasAtualizadas.find((c) => c.id === 'cp-teste-tipo-renomear');
+      expect(contaSalva?.tipoConta).toBe('Água');
+      expect(contaSalva?.arquivoComprovante?.nome).toContain('ÁGUA');
+      expect(contaSalva?.arquivoConta?.nome).toContain('ÁGUA');
+    });
+  });
 });
+
 
 

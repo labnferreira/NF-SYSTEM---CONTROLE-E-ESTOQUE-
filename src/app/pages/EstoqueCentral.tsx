@@ -395,7 +395,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [loading, setLoading] = useState(true);
   const [catalogoConfig, setCatalogoConfig] = useState<EstoqueConfiguracao | null>(null);
   const [catalogoLoading, setCatalogoLoading] = useState(false);
-  const [canManageStock, setCanManageStock] = useState(!isUnidade);
+  const [canManageStock, setCanManageStock] = useState(true);
   const [search, setSearch] = useState('');
   const [filtroClassificacao, setFiltroClassificacao] = useState('Todas');
   const [filtroGrupo, setFiltroGrupo] = useState('Todos');
@@ -984,15 +984,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   }, [produtosPath, storageKey, isUnidade]);
 
   useEffect(() => {
-    if (isUnidade) return;
     const carregarCatalogo = async () => {
       try {
         setCatalogoLoading(true);
         const data = await listarConfiguracoesEstoque();
         setCatalogoConfig(data.configuracao || null);
-        setCanManageStock(Boolean(data.permissions?.canManageStock));
+        if (!isUnidade) {
+          setCanManageStock(Boolean(data.permissions?.canManageStock));
+        } else {
+          setCanManageStock(true);
+        }
       } catch {
         setCatalogoConfig(null);
+        if (isUnidade) {
+          setCanManageStock(true);
+        }
       } finally {
         setCatalogoLoading(false);
       }
@@ -1051,8 +1057,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         produtosServidor = Array.isArray(data?.produtos) ? data.produtos : [];
         carregouDoServidor = true;
         setServerStatus('online');
-        if (!isUnidade && data?.permissions) {
+        if (data?.permissions?.canManageStock !== undefined) {
           setCanManageStock(Boolean(data.permissions?.canManageStock));
+        } else if (isUnidade) {
+          setCanManageStock(true);
         }
       } catch (err) {
         if (isTransientSupabaseError(err)) {
@@ -1064,9 +1072,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       }
 
       let produtosSalvos: Produto[] = [];
-      if (isUnidade) {
-        produtosSalvos = produtosServidor;
-      } else if (carregouDoServidor) {
+      if (carregouDoServidor) {
         produtosSalvos = produtosServidor;
       } else {
         const localData = localStorage.getItem(storageKey);
@@ -1085,7 +1091,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setProdutos(ordenada);
       refreshPendingSyncCount();
 
-      if (!isUnidade && carregouDoServidor) {
+      if (carregouDoServidor) {
         localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
       }
 
@@ -1543,9 +1549,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         return rest;
       });
       
-      if (!isUnidade) {
-        localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
-      }
+      localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
 
       const requestBody = { produtos: produtosSemMin, audit: auditPayload };
 
@@ -2817,7 +2821,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <p className="text-xs text-gray-500">{subtituloPagina}</p>
           </div>
         </div>
-        {!isUnidade && abaAtiva === 'estoque' ? (
+        {isUnidade || abaAtiva === 'estoque' ? (
           <div className="flex items-center gap-3">
             {canManageStock ? (
               <>
@@ -3984,18 +3988,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   className="w-full pl-10 pr-4 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 />
               </div>
-              <div className="flex flex-col gap-2 w-full md:w-auto shrink-0">
+              <div className="flex flex-col sm:flex-row flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
                 <select
                   value={filtroClassificacao}
                   onChange={(e) => setFiltroClassificacao(e.target.value)}
-                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
+                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full sm:w-auto"
                 >
                   {opcoesFiltroClassificacao.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
                 <select
                   value={filtroGrupo}
                   onChange={(e) => setFiltroGrupo(e.target.value)}
-                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full md:w-auto"
+                  className="px-3 py-1.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none w-full sm:w-auto"
                 >
                   {opcoesFiltroGrupo.map((opcao) => (
                     <option key={opcao.value} value={opcao.value}>
@@ -4007,6 +4011,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   <div className="px-3 py-1.5 bg-[#EEF2FF] border border-[#E0E7FF] rounded-xl text-sm font-semibold text-[#4169E1] whitespace-nowrap text-center">
                     Total: {resumoTotalFiltrados}
                   </div>
+                )}
+                {canManageStock && (
+                  <button
+                    type="button"
+                    onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-xl text-sm font-medium transition shadow-sm whitespace-nowrap ml-auto"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                    </svg>
+                    Adicionar Produto
+                  </button>
                 )}
               </div>
             </div>
@@ -4121,8 +4137,22 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             </table>
           </div>
           {filtrados.length === 0 && (
-            <div className="p-12 text-center text-gray-500">
-              Nenhum produto encontrado com os filtros atuais.
+            <div className="p-12 text-center text-gray-500 space-y-3">
+              <p>Nenhum produto encontrado com os filtros atuais.</p>
+              {canManageStock && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-xl text-sm font-medium transition shadow-sm"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                    </svg>
+                    Adicionar Produto
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
