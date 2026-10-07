@@ -1078,6 +1078,9 @@ export const ajustarFaturamentoTotalUnidadeMes = async (
   });
 
   const itemMensalAjustado: FaturamentoUnidadeMesItem = {
+    id: `fat-mensal-ajuste-${ano}-${mes}-${normU}-${divisaoId || 'geral'}-${Date.now()}`,
+    ano,
+    mes,
     unidadeNome: uCanonico,
     divisaoId,
     divisaoNome,
@@ -1099,4 +1102,20 @@ export const ajustarFaturamentoTotalUnidadeMes = async (
 
   return { diarioEnvelope, mensalEnvelope };
 };
+
+export const notificarSincronizacaoFaturamento = () => {
+  if (typeof window !== 'undefined') {
+    try {
+      if ('BroadcastChannel' in window) {
+        const channel = new BroadcastChannel('faturamento_unidades_sync');
+        channel.postMessage({ timestamp: Date.now() });
+        channel.close();
+      }
+      window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+    } catch {
+      // Silencia falhas eventuais
+    }
+  }
+};
+
 

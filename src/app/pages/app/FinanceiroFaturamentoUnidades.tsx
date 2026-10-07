@@ -151,6 +151,9 @@ import {
   type FaturamentoPrefeituraItem,
   type ResumoPagamentosPrefeituraUnidadeMes,
 } from '../../utils/prefeiturasFaturamentoApi';
+import { getSession } from '../../utils/session';
+import { isMatriz8188, obterUnidadesWorklabMapeamento } from '../../integrations/worklab8188/constants';
+import { CentralWorklabModal } from '../../integrations/worklab8188/CentralWorklabModal';
 
 interface ItemComissaoEspecialForm {
   id: string;
@@ -324,6 +327,11 @@ export default function FinanceiroFaturamentoUnidades() {
   const [nomeArquivoDiarioCarregado, setNomeArquivoDiarioCarregado] = useState<string>('');
   const [erroPlanilhaDiaria, setErroPlanilhaDiaria] = useState<string | null>(null);
   const [salvandoImportacaoDiaria, setSalvandoImportacaoDiaria] = useState<boolean>(false);
+
+  // Integração Worklab (Exclusivo Matriz 8188)
+  const session = useMemo(() => getSession(), []);
+  const ehMatriz8188 = useMemo(() => isMatriz8188(session), [session]);
+  const [modalWorklab8188Aberta, setModalWorklab8188Aberta] = useState<boolean>(false);
   const [dataReferenciaDiaria, setDataReferenciaDiaria] = useState<string>(() => {
     const d = new Date();
     const a = d.getFullYear();
@@ -383,7 +391,22 @@ export default function FinanceiroFaturamentoUnidades() {
   const [salvandoLancamentoManualDiario, setSalvandoLancamentoManualDiario] = useState<boolean>(false);
 
   // Estados de Regras e Painel de Comissões
-  const [regrasComissao, setRegrasComissao] = useState<MapaRegrasComissao>({});
+  const [regrasComissao, setRegrasComissao] = useState<MapaRegrasComissao>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const mesStr = String(agora.getMonth() + 1).padStart(2, '0');
+        const salvo = localStorage.getItem(`financeiro_comissoes_unidades_${agora.getFullYear()}_${mesStr}`);
+        if (salvo) return JSON.parse(salvo);
+      }
+    } catch {
+      return {};
+    }
+    return {};
+  });
+  const regrasComissaoRef = useRef(regrasComissao);
+  useEffect(() => {
+    regrasComissaoRef.current = regrasComissao;
+  }, [regrasComissao]);
   const [configColaboradores, setConfigColaboradores] = useState<MapaConfiguracaoColaboradoresComissao>(() => {
     try {
       const salvo = typeof window !== 'undefined' ? localStorage.getItem('financeiro_comissoes_config_colaboradores') : null;
@@ -393,6 +416,16 @@ export default function FinanceiroFaturamentoUnidades() {
     }
   });
   const [modalConfigColaboradoresAberta, setModalConfigColaboradoresAberta] = useState<boolean>(false);
+  const modalConfigColaboradoresAbertaRef = useRef(false);
+  useEffect(() => {
+    modalConfigColaboradoresAbertaRef.current = modalConfigColaboradoresAberta;
+  }, [modalConfigColaboradoresAberta]);
+
+  const configColaboradoresRef = useRef(configColaboradores);
+  useEffect(() => {
+    configColaboradoresRef.current = configColaboradores;
+  }, [configColaboradores]);
+
   const [configColaboradoresRascunho, setConfigColaboradoresRascunho] = useState<MapaConfiguracaoColaboradoresComissao>({});
   const [salvandoConfigColaboradores, setSalvandoConfigColaboradores] = useState<boolean>(false);
   const [termoBuscaModalColaboradores, setTermoBuscaModalColaboradores] = useState<string>('');
@@ -450,6 +483,10 @@ export default function FinanceiroFaturamentoUnidades() {
     obterVinculosPrefeiturasUnidades()
   );
   const [copiandoRegrasMesAnterior, setCopiandoRegrasMesAnterior] = useState<boolean>(false);
+  const copiandoRegrasMesAnteriorRef = useRef(false);
+  useEffect(() => {
+    copiandoRegrasMesAnteriorRef.current = copiandoRegrasMesAnterior;
+  }, [copiandoRegrasMesAnterior]);
   const [popoverFormulaAberta, setPopoverFormulaAberta] = useState<{
     unidadeNome: string;
     divisaoNome?: string;
@@ -614,13 +651,15 @@ export default function FinanceiroFaturamentoUnidades() {
       }
 
       // 5. Salva regras de comissões do mês no Supabase
-      if (regrasComissao && Object.keys(regrasComissao).length > 0) {
-        await salvarRegrasComissaoMes(anoSelecionado, mesSelecionado, regrasComissao);
+      const regrasParaSalvar = regrasComissaoRef.current || regrasComissao;
+      if (regrasParaSalvar && Object.keys(regrasParaSalvar).length > 0) {
+        await salvarRegrasComissaoMes(anoSelecionado, mesSelecionado, regrasParaSalvar);
       }
 
       // 6. Salva configuração de colaboradores no Supabase
-      if (configColaboradores && Object.keys(configColaboradores).length > 0) {
-        await salvarConfiguracaoColaboradoresComissao(configColaboradores);
+      const configColabParaSalvar = configColaboradoresRef.current || configColaboradores;
+      if (configColabParaSalvar && Object.keys(configColabParaSalvar).length > 0) {
+        await salvarConfiguracaoColaboradoresComissao(configColabParaSalvar);
       }
 
       // Ativa permanentemente o modo automático após salvar com sucesso
@@ -632,7 +671,7 @@ export default function FinanceiroFaturamentoUnidades() {
           localStorage.setItem('financeiro_faturamento_auto_sync_ativo', 'true');
           localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
         }
-      } catch {}
+      } catch { }
 
       notificarSincronizacaoFaturamento();
 
@@ -675,11 +714,17 @@ export default function FinanceiroFaturamentoUnidades() {
 
   const requisicaoAtualRef = useRef(0);
 
-  const carregarDados = async () => {
+  const carregarDados = async (silencioso = false) => {
+    // Se o modal de configuração de colaboradores estiver aberto, não roda recarregamento em background para não resetar nem atrapalhar a edição
+    if (silencioso && modalConfigColaboradoresAbertaRef.current) {
+      return;
+    }
     const idReq = ++requisicaoAtualRef.current;
     const anoCarregar = anoSelecionado;
     const mesCarregar = mesSelecionado;
-    setCarregando(true);
+    if (!silencioso) {
+      setCarregando(true);
+    }
     try {
       const p1 = subtrairMeses(anoCarregar, mesCarregar, 1);
       const p2 = subtrairMeses(anoCarregar, mesCarregar, 2);
@@ -745,12 +790,15 @@ export default function FinanceiroFaturamentoUnidades() {
       if (!isMountedRef.current || idReq !== requisicaoAtualRef.current) return;
       setUnidadesList(resUnidades || []);
       setConfigUnidades(cfgUnidades || {});
-      if (cfgComissoes && Object.keys(cfgComissoes).length > 0) {
+      if (cfgComissoes && Object.keys(cfgComissoes).length > 0 && !copiandoRegrasMesAnteriorRef.current) {
+        regrasComissaoRef.current = cfgComissoes;
         setRegrasComissao(cfgComissoes);
-      } else if (!cfgComissoes) {
+      } else if (!cfgComissoes && !copiandoRegrasMesAnteriorRef.current) {
+        regrasComissaoRef.current = {};
         setRegrasComissao({});
       }
-      if (cfgColabs) {
+      if (cfgColabs && !modalConfigColaboradoresAbertaRef.current) {
+        configColaboradoresRef.current = cfgColabs;
         setConfigColaboradores(cfgColabs);
       }
       if (ftsPrefeituras) {
@@ -766,7 +814,7 @@ export default function FinanceiroFaturamentoUnidades() {
             if (typeof window !== 'undefined') {
               localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(consolidado));
             }
-          } catch {}
+          } catch { }
           return consolidado;
         });
       }
@@ -851,8 +899,8 @@ export default function FinanceiroFaturamentoUnidades() {
       try {
         channel = new BroadcastChannel('faturamento_unidades_sync');
         channel.onmessage = () => {
-          if (isMountedRef.current) {
-            void carregarDados();
+          if (isMountedRef.current && !modalConfigColaboradoresAbertaRef.current) {
+            void carregarDados(true);
           }
         };
       } catch {
@@ -861,14 +909,19 @@ export default function FinanceiroFaturamentoUnidades() {
     }
 
     const recarregarStatus = () => {
-      if (isMountedRef.current) {
-        void carregarDados();
+      if (isMountedRef.current && !modalConfigColaboradoresAbertaRef.current) {
+        void carregarDados(true);
       }
     };
 
     const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && isMountedRef.current) {
-        void carregarDados();
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        isMountedRef.current &&
+        !modalConfigColaboradoresAbertaRef.current
+      ) {
+        void carregarDados(true);
       }
     };
 
@@ -878,12 +931,17 @@ export default function FinanceiroFaturamentoUnidades() {
     window.addEventListener('faturamento_remoto_atualizado', recarregarStatus);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    // Polling ativo a cada 5 segundos para sincronizar em tempo real quando outro computador salvar dados no Supabase via Vercel
+    // Polling ativo a cada 10 segundos silencioso para sincronizar em tempo real sem piscar a tela
     const intervalo = setInterval(() => {
-      if (isMountedRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void carregarDados();
+      if (
+        isMountedRef.current &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        !modalConfigColaboradoresAbertaRef.current
+      ) {
+        void carregarDados(true);
       }
-    }, 5000);
+    }, 10000);
 
     return () => {
       window.removeEventListener('focus', recarregarStatus);
@@ -974,6 +1032,12 @@ export default function FinanceiroFaturamentoUnidades() {
     anoSelecionado,
     mesSelecionado,
   ]);
+
+  // Lista de unidades mapeadas na Central Worklab (exclusivo Matriz 8188)
+  // Se qualquer unidade tiver 'temFaturamento' ativo em configUnidades, ela é adicionada dinamicamente
+  const unidadesWorklabMapeadas = useMemo(() => {
+    return obterUnidadesWorklabMapeamento(configUnidades, nomesUnidades);
+  }, [configUnidades, nomesUnidades]);
 
   // Caso uma unidade inativa estivesse em foco e agora foi ocultada, reseta o foco para 'todas'
   useEffect(() => {
@@ -1886,8 +1950,8 @@ export default function FinanceiroFaturamentoUnidades() {
       const valorAtual =
         prop === 'participaSupervisorVendas'
           ? (item.participaSupervisorVendas !== undefined
-              ? item.participaSupervisorVendas
-              : (!isUnidadeMatriz(item.unidadeNome || chaveNorm) && item.temMeta !== false))
+            ? item.participaSupervisorVendas
+            : (!isUnidadeMatriz(item.unidadeNome || chaveNorm) && item.temMeta !== false))
           : item[prop];
       return {
         ...prev,
@@ -3002,13 +3066,13 @@ export default function FinanceiroFaturamentoUnidades() {
             const pBateuSup = colab.supervisorPercentualBateuMeta !== undefined
               ? Number(colab.supervisorPercentualBateuMeta)
               : regraEncontrada.supervisorPercentualBateuMeta !== undefined
-              ? Number(regraEncontrada.supervisorPercentualBateuMeta)
-              : 1.0;
+                ? Number(regraEncontrada.supervisorPercentualBateuMeta)
+                : 1.0;
             const pNaoBateuSup = colab.supervisorPercentualNaoBateuMeta !== undefined
               ? Number(colab.supervisorPercentualNaoBateuMeta)
               : regraEncontrada.supervisorPercentualNaoBateuMeta !== undefined
-              ? Number(regraEncontrada.supervisorPercentualNaoBateuMeta)
-              : 0.5;
+                ? Number(regraEncontrada.supervisorPercentualNaoBateuMeta)
+                : 0.5;
 
             const regraBase: RegraComissaoUnidade = {
               ...regraEncontrada,
@@ -3018,10 +3082,10 @@ export default function FinanceiroFaturamentoUnidades() {
                 : (regraEncontrada.cargoColaborador || colab.cargo),
               ...(isSupervisorColab
                 ? {
-                    supervisorVendasAtivo: true,
-                    supervisorPercentualBateuMeta: pBateuSup,
-                    supervisorPercentualNaoBateuMeta: pNaoBateuSup,
-                  }
+                  supervisorVendasAtivo: true,
+                  supervisorPercentualBateuMeta: pBateuSup,
+                  supervisorPercentualNaoBateuMeta: pNaoBateuSup,
+                }
                 : {}),
             };
             const regra = aplicarPrefeiturasNaRegra(regraBase);
@@ -3359,8 +3423,8 @@ export default function FinanceiroFaturamentoUnidades() {
       const valorBaseGarantia = isDesativadoPS
         ? 0
         : converterStringParaNumero(modalComissaoAberta.salarioBase) ||
-          converterStringParaNumero(modalComissaoAberta.portoSeguro) ||
-          0;
+        converterStringParaNumero(modalComissaoAberta.portoSeguro) ||
+        0;
       const valorAjudaCusto = converterStringParaNumero(modalComissaoAberta.ajudaCusto);
       const valorBonusMeta = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentual);
       const valorBonusMetaNaoBateu = converterStringParaNumero(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta);
@@ -3437,7 +3501,7 @@ export default function FinanceiroFaturamentoUnidades() {
         toxicologicoValorTotal: Math.round(
           (converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario) *
             (parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0)) *
-            100
+          100
         ) / 100,
         supervisorVendasAtivo: Boolean(modalComissaoAberta.supervisorVendasAtivo),
         supervisorPercentualBateuMeta: converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
@@ -3631,6 +3695,7 @@ export default function FinanceiroFaturamentoUnidades() {
     setSalvandoConfigColaboradores(true);
     try {
       const salvo = await salvarConfiguracaoColaboradoresComissao(configColaboradoresRascunho);
+      configColaboradoresRef.current = salvo;
       setConfigColaboradores(salvo);
 
       // Sincroniza regras individuais de colaboradores que forem supervisor de vendas
@@ -3677,7 +3742,17 @@ export default function FinanceiroFaturamentoUnidades() {
       }
 
       setModalConfigColaboradoresAberta(false);
-      notificarSincronizacaoFaturamento();
+      modalConfigColaboradoresAbertaRef.current = false;
+
+      // Notifica outras abas/instâncias sem forçar a janela atual a descartar o que acabou de salvar
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        try {
+          const channel = new BroadcastChannel('faturamento_unidades_sync');
+          channel.postMessage({ timestamp: Date.now() });
+          channel.close();
+        } catch { }
+      }
+
       setFeedbackMensagem({
         tipo: 'sucesso',
         texto: 'Configuração de colaboradores salva com sucesso!',
@@ -3711,8 +3786,18 @@ export default function FinanceiroFaturamentoUnidades() {
         anoSelecionado,
         mesSelecionado
       );
-      notificarSincronizacaoFaturamento();
+      regrasComissaoRef.current = clonadas;
       setRegrasComissao(clonadas);
+
+      // Notifica outras abas/instâncias sem forçar a janela atual a descartar o que acabou de clonar
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        try {
+          const channel = new BroadcastChannel('faturamento_unidades_sync');
+          channel.postMessage({ timestamp: Date.now() });
+          channel.close();
+        } catch { }
+      }
+
       setFeedbackMensagem({
         tipo: 'sucesso',
         texto: `Regras de comissão importadas com sucesso de ${mesesNomes[mesAnt - 1]}/${anoAnt}!`,
@@ -4160,8 +4245,8 @@ export default function FinanceiroFaturamentoUnidades() {
           calc.salarioBaseValor > 0
             ? calc.salarioBaseValor
             : calc.portoSeguroAtivo
-            ? calc.portoSeguroValor
-            : 0;
+              ? calc.portoSeguroValor
+              : 0;
 
         const dadosLinha = [
           { val: fitText(unidadeTexto, 30), align: 'left' as const, bold: true },
@@ -4306,8 +4391,8 @@ export default function FinanceiroFaturamentoUnidades() {
       {feedbackMensagem && (
         <div
           className={`p-4 rounded-2xl border flex items-center justify-between text-xs font-bold transition shadow-xs ${feedbackMensagem.tipo === 'sucesso'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-800'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            : 'bg-red-50 border-red-200 text-red-800'
             }`}
         >
           <div className="flex items-center gap-2">
@@ -4369,11 +4454,10 @@ export default function FinanceiroFaturamentoUnidades() {
               type="button"
               onClick={() => handleSalvarDadosNuvem(false)}
               disabled={salvandoNuvem}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-xs ${
-                autoSyncAtivo
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-200'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200'
-              } disabled:opacity-60 disabled:cursor-not-allowed`}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-xs ${autoSyncAtivo
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-200'
+                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200'
+                } disabled:opacity-60 disabled:cursor-not-allowed`}
               title={
                 autoSyncAtivo
                   ? 'Sincronização automática ativa no Supabase. Clique para forçar gravação imediata de todos os dados.'
@@ -4403,55 +4487,19 @@ export default function FinanceiroFaturamentoUnidades() {
                 Sync: {ultimaSincronizacaoNuvem.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
             )}
+            {ehMatriz8188 && (
+              <button
+                type="button"
+                onClick={() => setModalWorklab8188Aberta(true)}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-700 via-indigo-700 to-indigo-800 hover:from-blue-800 hover:to-indigo-900 text-white font-extrabold text-xs transition cursor-pointer shadow-md shadow-indigo-600/20 flex items-center gap-1.5"
+                title="Central Worklab exclusiva para Matriz 8188 (Importação em lote das 10 unidades)"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-cyan-300" />
+                <span>Central Worklab (8188)</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold text-white">Lote 10</span>
+              </button>
+            )}
           </div>
-          {dadosFaturamento.isNovoModeloMesAtual && (
-            <>
-              {faturamentoMensalEnvelope && (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="truncate max-w-[140px]" title={faturamentoMensalEnvelope.nomeArquivoOrigem}>
-                    {faturamentoMensalEnvelope.nomeArquivoOrigem || 'Fechamento Mensal'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetarMes}
-                    title="Limpar fechamento mensal deste mês"
-                    className="ml-1 p-0.5 text-emerald-700 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {faturamentoDiarioEnvelope && faturamentoDiarioEnvelope.itens?.length > 0 && (
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-800">
-                  <CalendarDays className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span
-                    className="truncate max-w-[160px]"
-                    title={`${dadosFaturamento.totalDiasComLancamentoDiario} dia(s) lançado(s): ${formatMoney(dadosFaturamento.totalDiarioGeral)}`}
-                  >
-                    {dadosFaturamento.totalDiasComLancamentoDiario} dia(s) ({formatMoney(dadosFaturamento.totalDiarioGeral)})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setModalGerenciarDiasAberto(true)}
-                    title="Visualizar lista de lançamentos diários"
-                    className="ml-0.5 px-1 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 hover:bg-indigo-200 cursor-pointer"
-                  >
-                    Ver
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLimparFaturamentoDiario}
-                    title="Limpar todos os lançamentos diários deste mês"
-                    className="p-0.5 text-indigo-700 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </>
-          )}
         </div>
       </div>
 
@@ -4475,6 +4523,17 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {ehMatriz8188 && (
+                <button
+                  type="button"
+                  onClick={() => setModalWorklab8188Aberta(true)}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-700 to-indigo-700 hover:from-blue-800 hover:to-indigo-800 text-white font-extrabold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                  title="Importar em lote do Worklab"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-cyan-300" />
+                  <span>Central Worklab (8188)</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -4516,7 +4575,7 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
               <div>
                 <h4 className="font-extrabold text-sm text-indigo-950">
-                  Faturamento Diário em Andamento ({dadosFaturamento.totalDiasComLancamentoDiario} dia(s) registrado(s))
+                  {`Faturamento Diário em Andamento (${dadosFaturamento.totalDiasComLancamentoDiario} dia(s) registrado(s))`}
                 </h4>
                 <p className="text-indigo-800 mt-0.5 leading-relaxed">
                   Os lançamentos diários somam atualmente <strong>{formatMoney(dadosFaturamento.totalDiarioGeral)}</strong> e estão abatendo progressivamente as metas de cada unidade. Você pode continuar importando novos dias ou importar a planilha mensal consolidada a qualquer momento.
@@ -4524,6 +4583,15 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModalGerenciarDiasAberto(true)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                title="Visualizar lista de lançamentos diários"
+              >
+                <CalendarDays className="w-4 h-4 text-indigo-600" />
+                <span>Ver Lançamentos</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -4767,8 +4835,8 @@ export default function FinanceiroFaturamentoUnidades() {
                       setDropdownUnidadesAberto(false);
                     }}
                     className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${unidadeFoco === 'todas' && !termoBusca
-                        ? 'bg-blue-50 text-[#2952F3]'
-                        : 'text-gray-700 hover:bg-gray-50'
+                      ? 'bg-blue-50 text-[#2952F3]'
+                      : 'text-gray-700 hover:bg-gray-50'
                       }`}
                   >
                     <span>Todas as Unidades ({nomesUnidades.length})</span>
@@ -4788,8 +4856,8 @@ export default function FinanceiroFaturamentoUnidades() {
                           setDropdownUnidadesAberto(false);
                         }}
                         className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${unidadeFoco === u
-                            ? 'bg-blue-50 text-[#2952F3]'
-                            : 'text-gray-700 hover:bg-gray-50'
+                          ? 'bg-blue-50 text-[#2952F3]'
+                          : 'text-gray-700 hover:bg-gray-50'
                           }`}
                       >
                         <div className="flex items-center gap-2">
@@ -4805,1909 +4873,1853 @@ export default function FinanceiroFaturamentoUnidades() {
               </>
             )}
           </div>
+        </div>
+
+        {/* SELETOR DE MÊS E ANO */}
+        <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 shadow-xs">
+          <select
+            value={mesSelecionado}
+            onChange={(e) => setMesSelecionado(Number(e.target.value))}
+            className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 focus:outline-none cursor-pointer"
+          >
+            {mesesNomes.map((nome, idx) => (
+              <option key={idx + 1} value={idx + 1}>
+                {nome}
+              </option>
+            ))}
+          </select>
+          <select
+            value={anoSelecionado}
+            onChange={(e) => setAnoSelecionado(Number(e.target.value))}
+            className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 border-l border-gray-200 focus:outline-none cursor-pointer"
+          >
+            {anosDisponiveis.map((ano) => (
+              <option key={ano} value={ano}>
+                {ano}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* BOTÃO RECARREGAR */}
+        <button
+          type="button"
+          onClick={() => void carregarDados(false)}
+          disabled={carregando}
+          className="p-2.5 rounded-2xl bg-white border border-gray-200 text-gray-600 hover:text-[#2952F3] hover:border-[#2952F3] transition shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+          title="Atualizar dados"
+        >
+          <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin text-[#2952F3]' : ''}`} />
+          <span className="hidden sm:inline">Recarregar</span>
+        </button>
       </div>
 
-          {/* SELETOR DE MÊS E ANO */}
-          <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 shadow-xs">
-            <select
-              value={mesSelecionado}
-              onChange={(e) => setMesSelecionado(Number(e.target.value))}
-              className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 focus:outline-none cursor-pointer"
-            >
-              {mesesNomes.map((nome, idx) => (
-                <option key={idx + 1} value={idx + 1}>
-                  {nome}
-                </option>
-              ))}
-            </select>
-            <select
-              value={anoSelecionado}
-              onChange={(e) => setAnoSelecionado(Number(e.target.value))}
-              className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 border-l border-gray-200 focus:outline-none cursor-pointer"
-            >
-              {anosDisponiveis.map((ano) => (
-                <option key={ano} value={ano}>
-                  {ano}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Abas de Modo de Visualização */}
+      <div className="flex items-center bg-gray-100 p-1 rounded-2xl self-start xl:self-auto shrink-0">
+        <button
+          type="button"
+          onClick={() => setModoVisao('esquematico')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'esquematico'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+            }`}
+        >
+          Esquemático (Planilha)
+        </button>
+        <button
+          type="button"
+          onClick={() => setModoVisao('detalhado')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'detalhado'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+            }`}
+        >
+          Cards Detalhados
+        </button>
+        <button
+          type="button"
+          onClick={() => setModoVisao('diario')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'diario'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+            }`}
+        >
+          Metas Diárias
+        </button>
+        <button
+          type="button"
+          onClick={() => setModoVisao('comissoes')}
+          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ml-auto ${modoVisao === 'comissoes'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+            }`}
+        >
+          Comissões
+        </button>
+      </div>
 
-          {/* BOTÃO RECARREGAR */}
-          <button
-            type="button"
-            onClick={carregarDados}
-            disabled={carregando}
-            className="p-2.5 rounded-2xl bg-white border border-gray-200 text-gray-600 hover:text-[#2952F3] hover:border-[#2952F3] transition shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-            title="Atualizar dados"
-          >
-            <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin text-[#2952F3]' : ''}`} />
-            <span className="hidden sm:inline">Recarregar</span>
-          </button>
-        </div>
-
-        {/* Abas de Modo de Visualização */}
-        <div className="flex items-center bg-gray-100 p-1 rounded-2xl self-start xl:self-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setModoVisao('esquematico')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'esquematico'
-                ? 'bg-white text-[#2952F3] shadow-xs'
-                : 'text-gray-600 hover:text-gray-900'
-              }`}
-          >
-            Esquemático (Planilha)
-          </button>
-          <button
-            type="button"
-            onClick={() => setModoVisao('detalhado')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'detalhado'
-                ? 'bg-white text-[#2952F3] shadow-xs'
-                : 'text-gray-600 hover:text-gray-900'
-              }`}
-          >
-            Cards Detalhados
-          </button>
-          <button
-            type="button"
-            onClick={() => setModoVisao('diario')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'diario'
-                ? 'bg-white text-[#2952F3] shadow-xs'
-                : 'text-gray-600 hover:text-gray-900'
-              }`}
-          >
-            Metas Diárias
-          </button>
-          <button
-            type="button"
-            onClick={() => setModoVisao('comissoes')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ml-auto ${modoVisao === 'comissoes'
-                ? 'bg-white text-[#2952F3] shadow-xs'
-                : 'text-gray-600 hover:text-gray-900'
-              }`}
-          >
-            Comissões
-          </button>
-        </div>
-
-        {/* MODO 1: TABELA ESQUEMÁTICA E DINÂMICA (ESTILO DA PLANILHA ORIGINAL) */}
-        {modoVisao === 'esquematico' && (
-          <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-sm">
-            <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
-                  <Target className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="text-base font-extrabold text-gray-900">
-                    Quadro Esquemático de Metas e Faturamento Mensal
-                  </h3>
-                  <p className="text-xs text-gray-500">
-                    Referência: {mesesNomes[mesSelecionado - 1]} de {anoSelecionado}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleAbrirModalConfigUnidades}
-                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:border-blue-300"
-                  title="Configurar quais unidades possuem faturamento comercial e metas"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#2952F3]" />
-                  <span>Configurar Unidades</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnidadeFiltroHistorico('');
-                    setModalHistoricoReferenciaAberta(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:border-blue-300"
-                  title="Visualizar faturamentos dos períodos anteriores (M-1, M-2, M-3 e Ano Anterior)"
-                >
-                  <History className="w-3.5 h-3.5 text-[#2952F3]" />
-                  <span>Ver Períodos Anteriores</span>
-                </button>
-
-                {nomesUnidades.some(
-                  (u) => configUnidades[normalizarTexto(obterNomeCanonicoUnidade(u))]?.visivelNoFaturamento === false
-                ) && (
-                    <button
-                      type="button"
-                      onClick={() => setMostrarOcultasNaTabela(!mostrarOcultasNaTabela)}
-                      className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${mostrarOcultasNaTabela
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-                        }`}
-                      title={mostrarOcultasNaTabela ? 'Ocultar unidades desativadas' : 'Exibir também unidades desativadas'}
-                    >
-                      {mostrarOcultasNaTabela ? (
-                        <EyeOff className="w-3.5 h-3.5 text-blue-600" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5 text-gray-400" />
-                      )}
-                      <span>{mostrarOcultasNaTabela ? 'Ocultar Inativas' : 'Mostrar Inativas'}</span>
-                    </button>
-                  )}
+      {/* MODO 1: TABELA ESQUEMÁTICA E DINÂMICA (ESTILO DA PLANILHA ORIGINAL) */}
+      {modoVisao === 'esquematico' && (
+        <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-sm">
+          <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
+                <Target className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-extrabold text-gray-900">
+                  Quadro Esquemático de Metas e Faturamento Mensal
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Referência: {mesesNomes[mesSelecionado - 1]} de {anoSelecionado}
+                </p>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAbrirModalConfigUnidades}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:border-blue-300"
+                title="Configurar quais unidades possuem faturamento comercial e metas"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#2952F3]" />
+                <span>Configurar Unidades</span>
+              </button>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse table-auto">
-                <thead>
-                  <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                    <th className="py-2.5 px-3">Unidade</th>
-                    <th className="py-2.5 px-2 text-center">Status</th>
-                    <th className="py-2.5 px-3 text-right">Faturamento</th>
-                    <th className="py-2.5 px-3 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
-                      Média Base
-                    </th>
-                    <th className="py-2.5 px-2 text-center">% Aumento</th>
-                    <th className="py-2.5 px-3 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
-                      Meta Mensal
-                    </th>
-                    <th className="py-2.5 px-3 text-right" title="Faltante ou Excedente da Meta">Diferença</th>
-                    <th className="py-2.5 px-2 text-center">% Atingido</th>
-                    <th className="py-2.5 px-3 text-right" title="Meta Diária Planejada fixa (Meta Mensal ÷ Dias Úteis) e Ritmo Diário Restante">Meta Diária</th>
-                    <th className="py-2.5 px-2 text-center">Ações</th>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnidadeFiltroHistorico('');
+                  setModalHistoricoReferenciaAberta(true);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:border-blue-300"
+                title="Visualizar faturamentos dos períodos anteriores (M-1, M-2, M-3 e Ano Anterior)"
+              >
+                <History className="w-3.5 h-3.5 text-[#2952F3]" />
+                <span>Ver Períodos Anteriores</span>
+              </button>
+
+              {nomesUnidades.some(
+                (u) => configUnidades[normalizarTexto(obterNomeCanonicoUnidade(u))]?.visivelNoFaturamento === false
+              ) && (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarOcultasNaTabela(!mostrarOcultasNaTabela)}
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${mostrarOcultasNaTabela
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                      }`}
+                    title={mostrarOcultasNaTabela ? 'Ocultar unidades desativadas' : 'Exibir também unidades desativadas'}
+                  >
+                    {mostrarOcultasNaTabela ? (
+                      <EyeOff className="w-3.5 h-3.5 text-blue-600" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5 text-gray-400" />
+                    )}
+                    <span>{mostrarOcultasNaTabela ? 'Ocultar Inativas' : 'Mostrar Inativas'}</span>
+                  </button>
+                )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse table-auto">
+              <thead>
+                <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                  <th className="py-2.5 px-3">Unidade</th>
+                  <th className="py-2.5 px-2 text-center">Status</th>
+                  <th className="py-2.5 px-3 text-right">Faturamento</th>
+                  <th className="py-2.5 px-3 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
+                    Média Base
+                  </th>
+                  <th className="py-2.5 px-2 text-center">% Aumento</th>
+                  <th className="py-2.5 px-3 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
+                    Meta Mensal
+                  </th>
+                  <th className="py-2.5 px-3 text-right" title="Faltante ou Excedente da Meta">Diferença</th>
+                  <th className="py-2.5 px-2 text-center">% Atingido</th>
+                  <th className="py-2.5 px-3 text-right" title="Meta Diária Planejada fixa (Meta Mensal ÷ Dias Úteis) e Ritmo Diário Restante">Meta Diária</th>
+                  <th className="py-2.5 px-2 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-xs">
+                {unidadesFiltradas.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-12 text-center text-gray-400 font-medium">
+                      Nenhuma unidade encontrada para os filtros aplicados.
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs">
-                  {unidadesFiltradas.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} className="py-12 text-center text-gray-400 font-medium">
-                        Nenhuma unidade encontrada para os filtros aplicados.
-                      </td>
-                    </tr>
-                  ) : (
-                    unidadesFiltradas.map((u) => {
-                      return (
-                        <tr
-                          key={u.identificadorUnico || u.unidade}
-                          className={`hover:bg-blue-50/40 transition ${!u.visivelNoFaturamento ? 'opacity-50 bg-gray-50/40' : ''
-                            }`}
-                        >
-                          <td className="py-2.5 px-3 font-bold text-gray-900">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                              <span className="truncate max-w-[130px] lg:max-w-none" title={u.unidade}>{u.unidade}</span>
-                              {u.isDivisao && (
-                                <span
-                                  className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0"
-                                  title={`Divisão de metas da unidade: ${u.divisaoNome}`}
-                                >
-                                  <Users className="w-2.5 h-2.5 text-indigo-600" />
-                                  <span>{u.divisaoNome}</span>
-                                </span>
-                              )}
-                              {u.isCadastradaInativa && (
-                                <span
-                                  className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0"
-                                  title="Esta unidade foi desativada no cadastro geral de unidades (/app/configuracoes/unidades), mas seus dados deste mês anterior permanecem registrados."
-                                >
-                                  Desativada no Cadastro
-                                </span>
-                              )}
-                              {!u.visivelNoFaturamento && !u.isCadastradaInativa && (
-                                <span className="text-[9px] px-1 py-0.5 rounded-md bg-gray-200 text-gray-600 font-normal shrink-0">
-                                  Inativa
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-2 text-center whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
-                                Sem Meta
-                              </span>
-                            ) : (
+                ) : (
+                  unidadesFiltradas.map((u) => {
+                    return (
+                      <tr
+                        key={u.identificadorUnico || u.unidade}
+                        className={`hover:bg-blue-50/40 transition ${!u.visivelNoFaturamento ? 'opacity-50 bg-gray-50/40' : ''
+                          }`}
+                      >
+                        <td className="py-2.5 px-3 font-bold text-gray-900">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                            <span className="truncate max-w-[130px] lg:max-w-none" title={u.unidade}>{u.unidade}</span>
+                            {u.isDivisao && (
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${u.metaBatida
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                    : 'bg-amber-100 text-amber-800 border border-amber-200'
-                                  }`}
+                                className="inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0"
+                                title={`Divisão de metas da unidade: ${u.divisaoNome}`}
                               >
-                                {u.metaBatida ? (
-                                  <>
-                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                    SIM
-                                  </>
-                                ) : (
-                                  <>
-                                    <XCircle className="w-3 h-3 text-amber-600" />
-                                    NÃO
-                                  </>
-                                )}
+                                <Users className="w-2.5 h-2.5 text-indigo-600" />
+                                <span>{u.divisaoNome}</span>
                               </span>
                             )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right">
-                            {!u.temFaturamento ? (
-                              <span className="text-gray-400 italic text-xs font-medium">Não fatura</span>
-                            ) : (
-                              <>
-                                <div className="font-extrabold text-gray-900 whitespace-nowrap">
-                                  {formatMoney(u.faturamentoAtual)}
-                                </div>
-                                {u.qtdDiasLancados > 0 && (
-                                  <div className="flex justify-end mt-0.5">
-                                    <span
-                                      className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
-                                      title={`Soma de ${u.qtdDiasLancados} dia(s) registrados em Metas Diárias`}
-                                    >
-                                      <CalendarDays className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
-                                      <span>{u.qtdDiasLancados}d em Metas Diárias</span>
-                                    </span>
-                                  </div>
-                                )}
-                                {u.temDetalhesFormas && (
-                                  <div className="flex flex-wrap justify-end gap-1 mt-1 text-[9px] font-semibold text-gray-500 max-w-[200px] ml-auto">
-                                    {u.formasPagamento.dinheiro > 0 && (
-                                      <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-100 whitespace-nowrap" title={`Dinheiro: ${formatMoney(u.formasPagamento.dinheiro)}`}>
-                                        Din: {formatMoney(u.formasPagamento.dinheiro)}
-                                      </span>
-                                    )}
-                                    {u.formasPagamento.pix > 0 && (
-                                      <span className="px-1 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100 whitespace-nowrap" title={`Pix: ${formatMoney(u.formasPagamento.pix)}`}>
-                                        Pix: {formatMoney(u.formasPagamento.pix)}
-                                      </span>
-                                    )}
-                                    {u.formasPagamento.debito > 0 && (
-                                      <span className="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 whitespace-nowrap" title={`Débito: ${formatMoney(u.formasPagamento.debito)}`}>
-                                        Déb: {formatMoney(u.formasPagamento.debito)}
-                                      </span>
-                                    )}
-                                    {u.formasPagamento.credito > 0 && (
-                                      <span className="px-1 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-100 whitespace-nowrap" title={`Crédito: ${formatMoney(u.formasPagamento.credito)}`}>
-                                        Créd: {formatMoney(u.formasPagamento.credito)}
-                                      </span>
-                                    )}
-                                    {(u.formasPagamento.outros || 0) > 0 && (
-                                      <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-100 whitespace-nowrap" title={`Outros Meios: ${formatMoney(u.formasPagamento.outros)}`}>
-                                        Out: {formatMoney(u.formasPagamento.outros)}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </>
+                            {u.isCadastradaInativa && (
+                              <span
+                                className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0"
+                                title="Esta unidade foi desativada no cadastro geral de unidades (/app/configuracoes/unidades), mas seus dados deste mês anterior permanecem registrados."
+                              >
+                                Desativada no Cadastro
+                              </span>
                             )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-bold text-[#2952F3] bg-blue-50/40 whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400">—</span>
-                            ) : (
-                              <div className="flex items-center justify-end gap-1">
-                                <span>{formatMoney(u.mediaBase)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setUnidadeFiltroHistorico(u.unidade);
-                                    setModalHistoricoReferenciaAberta(true);
-                                  }}
-                                  className="p-0.5 rounded text-blue-500 hover:text-blue-800 hover:bg-blue-100/80 transition cursor-pointer"
-                                  title={`Ver faturamentos de referência de ${u.unidade} (M-1, M-2, M-3, Ano Ant)`}
-                                  aria-label={`Ver faturamentos anteriores de ${u.unidade}`}
-                                >
-                                  <Info className="w-3 h-3" />
-                                </button>
+                            {!u.visivelNoFaturamento && !u.isCadastradaInativa && (
+                              <span className="text-[9px] px-1 py-0.5 rounded-md bg-gray-200 text-gray-600 font-normal shrink-0">
+                                Inativa
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
+                              Sem Meta
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${u.metaBatida
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                }`}
+                            >
+                              {u.metaBatida ? (
+                                <>
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                  SIM
+                                </>
+                              ) : (
+                                <>
+                                  <XCircle className="w-3 h-3 text-amber-600" />
+                                  NÃO
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {!u.temFaturamento ? (
+                            <span className="text-gray-400 italic text-xs font-medium">Não fatura</span>
+                          ) : (
+                            <>
+                              <div className="font-extrabold text-gray-900 whitespace-nowrap">
+                                {formatMoney(u.faturamentoAtual)}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-medium text-gray-600 whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400">—</span>
-                            ) : u.pctAumento !== 0 ? (
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${u.pctAumento > 0
-                                    ? 'bg-blue-50 text-blue-700'
-                                    : 'bg-orange-50 text-orange-700'
-                                  }`}
-                              >
-                                {u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}
-                              </span>
-                            ) : (
-                              <span className="text-gray-400">0%</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-extrabold text-blue-800 bg-blue-50/20 whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400 italic text-xs font-normal">Sem meta</span>
-                            ) : (
-                              formatMoney(u.meta)
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400">—</span>
-                            ) : (
-                              <span
-                                className={
-                                  u.valorFaltante >= 0
-                                    ? 'text-emerald-700 font-bold'
-                                    : 'text-rose-600 font-bold'
-                                }
-                              >
-                                {u.valorFaltante >= 0 ? `+${formatMoney(u.valorFaltante)}` : formatMoney(u.valorFaltante)}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center font-bold whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400 text-xs font-normal">—</span>
-                            ) : (
-                              <span
-                                className={
-                                  u.pctMetaCompleta >= 1
-                                    ? 'text-emerald-600 font-extrabold'
-                                    : 'text-gray-700'
-                                }
-                              >
-                                {formatPercent(u.pctMetaCompleta)}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
-                            {!u.temMeta ? (
-                              <span className="text-gray-400">—</span>
-                            ) : (
-                              <div>
-                                <div className="font-extrabold text-gray-900 text-xs" title={`Meta Diária Planejada fixa: ${formatMoney(u.metaDiariaMedia)}/dia (${u.diasUteis} dias úteis)`}>
-                                  {formatMoney(u.metaDiariaMedia)}
-                                  <span className="text-[10px] text-gray-500 font-normal">/d</span>
-                                </div>
-                                {u.metaBatida ? (
-                                  <span className="text-emerald-600 font-bold text-[10px] inline-flex items-center gap-0.5">
-                                    <CheckCircle2 className="w-2.5 h-2.5" />
-                                    ALCANÇADA
-                                  </span>
-                                ) : (
+                              {u.qtdDiasLancados > 0 && (
+                                <div className="flex justify-end mt-0.5">
                                   <span
-                                    className="text-[10px] text-amber-700 font-semibold block mt-0.5"
-                                    title={`Ritmo restante necessário: faltam ${formatMoney(u.valorFaltante < 0 ? Math.abs(u.valorFaltante) : 0)} em ${u.diasRestantes} dias restantes`}
+                                    className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
+                                    title={`Soma de ${u.qtdDiasLancados} dia(s) registrados em Metas Diárias`}
                                   >
-                                    Faltam {formatMoney(u.mediaDiariaNecessaria)}/d
+                                    <CalendarDays className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                    <span>{u.qtdDiasLancados}d em Metas Diárias</span>
                                   </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 text-center whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
-                              {dadosFaturamento.isNovoModeloMesAtual && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    abrirModalAjusteUnidade(
-                                      u.unidade,
-                                      u.faturamentoAtual,
-                                      u.formasPagamento,
-                                      u.divisaoId,
-                                      u.divisaoNome
-                                    )
-                                  }
-                                  className="p-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 transition cursor-pointer shadow-2xs border border-indigo-100"
-                                  title="Visualizar meios de pagamento da unidade (Metas Diárias)"
-                                >
-                                  <CreditCard className="w-3.5 h-3.5" />
-                                </button>
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  abrirModalAjustarFaturamentoMes(
-                                    u.unidade,
-                                    anoSelecionado,
-                                    mesSelecionado,
-                                    u.faturamentoAtual,
-                                    u.divisaoId,
-                                    u.divisaoNome,
-                                    `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
-                                  )
-                                }
-                                className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[10px] transition cursor-pointer shadow-2xs border border-amber-200"
-                                title={`Ajustar Faturamento de ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado} (substitui totalmente o valor)`}
-                              >
-                                Ajustar Fat.
-                              </button>
+                              {u.temDetalhesFormas && (
+                                <div className="flex flex-wrap justify-end gap-1 mt-1 text-[9px] font-semibold text-gray-500 max-w-[200px] ml-auto">
+                                  {u.formasPagamento.dinheiro > 0 && (
+                                    <span className="px-1 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-100 whitespace-nowrap" title={`Dinheiro: ${formatMoney(u.formasPagamento.dinheiro)}`}>
+                                      Din: {formatMoney(u.formasPagamento.dinheiro)}
+                                    </span>
+                                  )}
+                                  {u.formasPagamento.pix > 0 && (
+                                    <span className="px-1 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100 whitespace-nowrap" title={`Pix: ${formatMoney(u.formasPagamento.pix)}`}>
+                                      Pix: {formatMoney(u.formasPagamento.pix)}
+                                    </span>
+                                  )}
+                                  {u.formasPagamento.debito > 0 && (
+                                    <span className="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 whitespace-nowrap" title={`Débito: ${formatMoney(u.formasPagamento.debito)}`}>
+                                      Déb: {formatMoney(u.formasPagamento.debito)}
+                                    </span>
+                                  )}
+                                  {u.formasPagamento.credito > 0 && (
+                                    <span className="px-1 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-100 whitespace-nowrap" title={`Crédito: ${formatMoney(u.formasPagamento.credito)}`}>
+                                      Créd: {formatMoney(u.formasPagamento.credito)}
+                                    </span>
+                                  )}
+                                  {(u.formasPagamento.outros || 0) > 0 && (
+                                    <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-100 whitespace-nowrap" title={`Outros Meios: ${formatMoney(u.formasPagamento.outros)}`}>
+                                      Out: {formatMoney(u.formasPagamento.outros)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-bold text-[#2952F3] bg-blue-50/40 whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400">—</span>
+                          ) : (
+                            <div className="flex items-center justify-end gap-1">
+                              <span>{formatMoney(u.mediaBase)}</span>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const metaVal = u.meta || 0;
-                                  const diasVal = u.diasUteis || 21;
-                                  const metaDiariaVal = diasVal > 0 ? metaVal / diasVal : 0;
-                                  setModalMetaAberta({
-                                    unidadeNome: u.unidade,
-                                    divisaoId: u.divisaoId,
-                                    divisaoNome: u.divisaoNome,
-                                    metaCalculada: metaVal,
-                                    metaManual: currencyInputFormatter.format(metaVal),
-                                    metaDiariaManual: currencyInputFormatter.format(metaDiariaVal),
-                                    modoDefinicaoMeta: 'manual_diaria',
-                                    pctAumento: (u.pctAumento * 100).toString(),
-                                    diasUteis: diasVal.toString(),
-                                    faturamentoMesAnt: u.faturamentoMesAnt > 0 ? currencyInputFormatter.format(u.faturamentoMesAnt) : '',
-                                    faturamentoAnoAnt: u.faturamentoAnoAnt > 0 ? currencyInputFormatter.format(u.faturamentoAnoAnt) : '',
-                                    faturamentoMes2: u.faturamentoMes2 > 0 ? currencyInputFormatter.format(u.faturamentoMes2) : '',
-                                    faturamentoMes3: u.faturamentoMes3 > 0 ? currencyInputFormatter.format(u.faturamentoMes3) : '',
-                                    mediaBase: u.mediaBase,
-                                    fatMesAntReal: u.fatMesAntReal,
-                                    fatAnoAntReal: u.fatAnoAntReal,
-                                    fatMes2Real: u.fatMes2Real,
-                                    fatMes3Real: u.fatMes3Real,
-                                  });
+                                  setUnidadeFiltroHistorico(u.unidade);
+                                  setModalHistoricoReferenciaAberta(true);
                                 }}
-                                className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[10px] transition cursor-pointer shadow-2xs"
-                                title="Ajustar Meta / Dias Úteis"
+                                className="p-0.5 rounded text-blue-500 hover:text-blue-800 hover:bg-blue-100/80 transition cursor-pointer"
+                                title={`Ver faturamentos de referência de ${u.unidade} (M-1, M-2, M-3, Ano Ant)`}
+                                aria-label={`Ver faturamentos anteriores de ${u.unidade}`}
                               >
-                                Meta
+                                <Info className="w-3 h-3" />
                               </button>
                             </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-medium text-gray-600 whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400">—</span>
+                          ) : u.pctAumento !== 0 ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${u.pctAumento > 0
+                                ? 'bg-blue-50 text-blue-700'
+                                : 'bg-orange-50 text-orange-700'
+                                }`}
+                            >
+                              {u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">0%</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-extrabold text-blue-800 bg-blue-50/20 whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400 italic text-xs font-normal">Sem meta</span>
+                          ) : (
+                            formatMoney(u.meta)
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400">—</span>
+                          ) : (
+                            <span
+                              className={
+                                u.valorFaltante >= 0
+                                  ? 'text-emerald-700 font-bold'
+                                  : 'text-rose-600 font-bold'
+                              }
+                            >
+                              {u.valorFaltante >= 0 ? `+${formatMoney(u.valorFaltante)}` : formatMoney(u.valorFaltante)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-bold whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400 text-xs font-normal">—</span>
+                          ) : (
+                            <span
+                              className={
+                                u.pctMetaCompleta >= 1
+                                  ? 'text-emerald-600 font-extrabold'
+                                  : 'text-gray-700'
+                              }
+                            >
+                              {formatPercent(u.pctMetaCompleta)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400">—</span>
+                          ) : (
+                            <div>
+                              <div className="font-extrabold text-gray-900 text-xs" title={`Meta Diária Planejada fixa: ${formatMoney(u.metaDiariaMedia)}/dia (${u.diasUteis} dias úteis)`}>
+                                {formatMoney(u.metaDiariaMedia)}
+                                <span className="text-[10px] text-gray-500 font-normal">/d</span>
+                              </div>
+                              {u.metaBatida ? (
+                                <span className="text-emerald-600 font-bold text-[10px] inline-flex items-center gap-0.5">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  ALCANÇADA
+                                </span>
+                              ) : (
+                                <span
+                                  className="text-[10px] text-amber-700 font-semibold block mt-0.5"
+                                  title={`Ritmo restante necessário: faltam ${formatMoney(u.valorFaltante < 0 ? Math.abs(u.valorFaltante) : 0)} em ${u.diasRestantes} dias restantes`}
+                                >
+                                  Faltam {formatMoney(u.mediaDiariaNecessaria)}/d
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {dadosFaturamento.isNovoModeloMesAtual && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  abrirModalAjusteUnidade(
+                                    u.unidade,
+                                    u.faturamentoAtual,
+                                    u.formasPagamento,
+                                    u.divisaoId,
+                                    u.divisaoNome
+                                  )
+                                }
+                                className="p-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-700 transition cursor-pointer shadow-2xs border border-indigo-100"
+                                title="Visualizar meios de pagamento da unidade (Metas Diárias)"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                abrirModalAjustarFaturamentoMes(
+                                  u.unidade,
+                                  anoSelecionado,
+                                  mesSelecionado,
+                                  u.faturamentoAtual,
+                                  u.divisaoId,
+                                  u.divisaoNome,
+                                  `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
+                                )
+                              }
+                              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[10px] transition cursor-pointer shadow-2xs border border-amber-200"
+                              title={`Ajustar Faturamento de ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado} (substitui totalmente o valor)`}
+                            >
+                              Ajustar Fat.
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const metaVal = u.meta || 0;
+                                const diasVal = u.diasUteis || 21;
+                                const metaDiariaVal = diasVal > 0 ? metaVal / diasVal : 0;
+                                setModalMetaAberta({
+                                  unidadeNome: u.unidade,
+                                  divisaoId: u.divisaoId,
+                                  divisaoNome: u.divisaoNome,
+                                  metaCalculada: metaVal,
+                                  metaManual: currencyInputFormatter.format(metaVal),
+                                  metaDiariaManual: currencyInputFormatter.format(metaDiariaVal),
+                                  modoDefinicaoMeta: 'manual_diaria',
+                                  pctAumento: (u.pctAumento * 100).toString(),
+                                  diasUteis: diasVal.toString(),
+                                  faturamentoMesAnt: u.faturamentoMesAnt > 0 ? currencyInputFormatter.format(u.faturamentoMesAnt) : '',
+                                  faturamentoAnoAnt: u.faturamentoAnoAnt > 0 ? currencyInputFormatter.format(u.faturamentoAnoAnt) : '',
+                                  faturamentoMes2: u.faturamentoMes2 > 0 ? currencyInputFormatter.format(u.faturamentoMes2) : '',
+                                  faturamentoMes3: u.faturamentoMes3 > 0 ? currencyInputFormatter.format(u.faturamentoMes3) : '',
+                                  mediaBase: u.mediaBase,
+                                  fatMesAntReal: u.fatMesAntReal,
+                                  fatAnoAntReal: u.fatAnoAntReal,
+                                  fatMes2Real: u.fatMes2Real,
+                                  fatMes3Real: u.fatMes3Real,
+                                });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-[#2952F3] hover:text-white text-gray-700 font-semibold text-[10px] transition cursor-pointer shadow-2xs"
+                              title="Ajustar Meta / Dias Úteis"
+                            >
+                              Meta
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {unidadesFiltradas.length > 0 && (
+                <tfoot>
+                  <tr className="bg-gray-100/90 font-extrabold text-xs text-gray-900 border-t-2 border-gray-300">
+                    <td className="py-3 px-3 uppercase tracking-wider">TOTAL GERAL</td>
+                    <td className="py-3 px-2 text-center text-emerald-800 text-[11px] whitespace-nowrap">
+                      {dadosFaturamento.qtdMetasBatidas}/{dadosFaturamento.totalUnidadesComMeta} batidas
+                    </td>
+                    <td className="py-3 px-3 text-right text-[#1E3A8A] text-xs sm:text-sm whitespace-nowrap">
+                      {formatMoney(dadosFaturamento.totalFaturadoGeral)}
+                    </td>
+                    <td className="py-3 px-3 text-right font-bold text-[#2952F3] bg-blue-100/60 whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1">
+                        <span>{formatMoney(dadosFaturamento.totalMediaBaseGeral)}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUnidadeFiltroHistorico('');
+                            setModalHistoricoReferenciaAberta(true);
+                          }}
+                          className="p-0.5 rounded text-blue-600 hover:text-blue-900 hover:bg-blue-200/60 transition cursor-pointer"
+                          title="Ver faturamentos anteriores de todas as unidades"
+                          aria-label="Ver faturamentos anteriores de todas as unidades"
+                        >
+                          <Info className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </td>
+                    <td className="py-3 px-2 text-center text-gray-400">-</td>
+                    <td className="py-3 px-3 text-right text-blue-900 font-extrabold text-xs sm:text-sm bg-blue-100/40 whitespace-nowrap">
+                      {formatMoney(dadosFaturamento.totalMetaGeral)}
+                    </td>
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <span
+                        className={
+                          dadosFaturamento.totalFaturadoGeral >= dadosFaturamento.totalMetaGeral
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                        }
+                      >
+                        {formatMoney(dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMetaGeral)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-2 text-center text-emerald-700 font-extrabold whitespace-nowrap">
+                      {formatPercent(dadosFaturamento.pctMetaGeral)}
+                    </td>
+                    <td colSpan={2} className="py-3 px-3"></td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODO 2: CARDS DETALHADOS POR UNIDADE (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
+      {modoVisao === 'detalhado' && (
+        !temFiltroUnidadeAtivo ? (
+          <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
+              <Search className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-gray-900">
+              Selecione ou busque uma unidade para visualizar os Cards Detalhados
+            </h3>
+            <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+              Utilize o campo de busca acima para pesquisar pelo nome da unidade ou clique para selecionar na lista.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {unidadesFiltradas.map((u) => (
+              <div
+                key={u.unidade}
+                className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-lg font-bold text-gray-900">{u.unidade}</h4>
+                        <span className="text-xs text-gray-500">
+                          {u.totalCaixasRegistrados} caixas no período
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold ${u.metaBatida
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                        }`}
+                    >
+                      {u.metaBatida ? 'Meta Batida 🎉' : 'Meta em Aberto'}
+                    </span>
+                  </div>
+
+                  <div className="mt-5 space-y-3">
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-xs font-semibold text-gray-500">Faturamento Realizado:</span>
+                      <span className="text-xl font-extrabold text-gray-900">{formatMoney(u.faturamentoAtual)}</span>
+                    </div>
+
+                    <div className="flex justify-between items-baseline">
+                      <span className="text-xs font-semibold text-gray-500">Meta Estabelecida:</span>
+                      <span className="text-sm font-bold text-blue-700">{formatMoney(u.meta)}</span>
+                    </div>
+
+                    {/* Barra de Progresso */}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-gray-400">Progresso da Meta</span>
+                        <span className={`font-bold ${u.metaBatida ? 'text-emerald-600' : 'text-blue-700'}`}>
+                          {formatPercent(u.pctMetaCompleta)}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${u.metaBatida ? 'bg-emerald-500' : 'bg-[#2952F3]'
+                            }`}
+                          style={{ width: `${Math.min(100, u.pctMetaCompleta * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-100 space-y-2 text-xs">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-gray-700">Faturamentos de Referência</span>
+                        <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-100">
+                          Média Base: {formatMoney(u.mediaBase)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}`}>
+                            M-1 ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMesAnt)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}`}>
+                            M-2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes2)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}`}>
+                            M-3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes3)}</strong>
+                        </div>
+                        <div className="bg-gray-50 p-2 rounded-xl">
+                          <span className="text-gray-400 block truncate" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
+                            Ano Ant.
+                          </span>
+                          <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoAnoAnt)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] pt-0.5 text-gray-500">
+                        <span>% Aumento da Meta:</span>
+                        <strong className="text-blue-700">{u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}</strong>
+                      </div>
+                    </div>
+
+                    {/* Detalhamento das Formas de Pagamento (quando disponíveis) */}
+                    {u.temDetalhesFormas && (
+                      <div className="pt-2 border-t border-gray-100">
+                        <span className="text-[10px] font-bold uppercase text-gray-400 block mb-1.5">
+                          Formas de Pagamento
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                            <span className="text-emerald-900 font-medium">Dinheiro:</span>
+                            <strong className="text-emerald-800 font-extrabold">{formatMoney(u.formasPagamento.dinheiro)}</strong>
+                          </div>
+                          <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-blue-50/70 border border-blue-100">
+                            <span className="text-blue-900 font-medium">Pix:</span>
+                            <strong className="text-blue-800 font-extrabold">{formatMoney(u.formasPagamento.pix)}</strong>
+                          </div>
+                          <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-indigo-50/70 border border-indigo-100">
+                            <span className="text-indigo-900 font-medium">Débito:</span>
+                            <strong className="text-indigo-800 font-extrabold">{formatMoney(u.formasPagamento.debito)}</strong>
+                          </div>
+                          <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-purple-50/70 border border-purple-100">
+                            <span className="text-purple-900 font-medium">Crédito:</span>
+                            <strong className="text-purple-800 font-extrabold">{formatMoney(u.formasPagamento.credito)}</strong>
+                          </div>
+                          {(u.formasPagamento.outros || 0) > 0 && (
+                            <div className="col-span-2 flex justify-between items-center px-2 py-1 rounded-xl bg-amber-50/70 border border-amber-100">
+                              <span className="text-amber-900 font-medium">Outros Meios:</span>
+                              <strong className="text-amber-800 font-extrabold">{formatMoney(u.formasPagamento.outros)}</strong>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+                  <span className="text-xs text-gray-500 font-medium">
+                    {u.metaBatida
+                      ? `Excedente: +${formatMoney(u.valorFaltante)}`
+                      : `Faltam: ${formatMoney(Math.abs(u.valorFaltante))}`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {dadosFaturamento.isNovoModeloMesAtual && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          abrirModalAjusteUnidade(
+                            u.unidade,
+                            u.faturamentoAtual,
+                            u.formasPagamento,
+                            u.divisaoId,
+                            u.divisaoNome
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-1 rounded-xl transition cursor-pointer shadow-2xs"
+                        title="Visualizar Meios de Pagamento (Metas Diárias)"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Meios de Pagamento</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnidadeFoco(u.unidade);
+                        setTermoBusca(u.unidade);
+                        setModoVisao('diario');
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#2952F3] hover:underline cursor-pointer"
+                    >
+                      Ver Metas Diárias <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* MODO 3: VISUALIZAÇÃO ESQUEMÁTICA DIÁRIA DO MÊS (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
+      {modoVisao === 'diario' && (
+        !temFiltroUnidadeAtivo ? (
+          <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
+              <Calendar className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-gray-900">
+              Selecione ou busque uma unidade para visualizar as Metas Diárias
+            </h3>
+            <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+              Escolha uma unidade no campo de pesquisa acima para analisar o desempenho diário detalhado de cada dia do mês.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {unidadesFiltradas.map((u) => (
+              <div key={u.identificadorUnico || u.unidade} className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
+                      <Building2 className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-lg font-extrabold text-gray-900">{u.unidade}</h3>
+                        {u.isDivisao && (
+                          <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <Users className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>{u.divisaoNome}</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-500">
+                        Faturamento total: <strong className="text-gray-900">{formatMoney(u.faturamentoAtual)}</strong> | Meta:{' '}
+                        <strong className="text-blue-700">{formatMoney(u.meta)}</strong> | Meta Diária: <strong className="text-gray-700">{formatMoney(u.metaDiariaMedia)}</strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold ${u.metaBatida ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}
+                    >
+                      {u.metaBatida ? 'Meta Batida' : 'Meta Não Batida'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* AVISO DO MODELO DE FATURAMENTO DIÁRIO E MENSAL */}
+                {dadosFaturamento.isNovoModeloMesAtual && (
+                  u.qtdDiasLancados > 0 ? (
+                    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-900 shadow-xs">
+                      <div className="flex items-start gap-3">
+                        <CalendarDays className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <h4 className="font-extrabold text-sm text-indigo-950">
+                            Faturamento Diário Ativo ({u.qtdDiasLancados} dia(s) registrado(s) no mês)
+                          </h4>
+                          <p className="text-indigo-800 leading-relaxed">
+                            Esta unidade possui lançamentos diários totalizando <strong>{formatMoney(u.totalDiarioUnidade)}</strong> somados na conclusão da meta ({formatMoney(u.meta)}). Cada dia lançado alimenta os cards do calendário abaixo.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAbrirLancamentoManualDiario(u.unidade, undefined, u.divisaoId, u.divisaoNome);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>+ Lançar Caixa do Dia</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResultadoPreviaDiaria(null);
+                            setErroPlanilhaDiaria(null);
+                            setNomeArquivoDiarioCarregado('');
+                            setModalImportacaoDiariaAberta(true);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                        >
+                          <CalendarPlus className="w-4 h-4" />
+                          <span>+ Importar Planilha</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-blue-200 bg-blue-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900 shadow-xs">
+                      <div className="flex items-start gap-3">
+                        <Info className="w-5 h-5 text-[#2952F3] shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <h4 className="font-extrabold text-sm text-blue-950">
+                            Metas Diárias em Hiato Operacional (Fechamento Mensal Independente)
+                          </h4>
+                          <p className="text-blue-800 leading-relaxed">
+                            A partir de Agosto/2026, a alimentação do faturamento desta unidade foi desvinculada dos caixas diários de receita. A <strong>meta calculada automaticamente ({formatMoney(u.meta)})</strong> e a sua <strong>média diária planejada ({formatMoney(u.metaDiariaMedia)}/dia em {u.diasUteis} dias úteis)</strong> se mantêm ativas. Você pode importar a planilha mensal ou lançar relatórios diários dia a dia para que os valores alimentem este calendário e abatam a meta!
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleAbrirLancamentoManualDiario(u.unidade, undefined, u.divisaoId, u.divisaoNome);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>+ Lançar Caixa do Dia</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResultadoPreviaDiaria(null);
+                            setErroPlanilhaDiaria(null);
+                            setNomeArquivoDiarioCarregado('');
+                            setModalImportacaoDiariaAberta(true);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-[#2952F3] font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                        >
+                          <CalendarPlus className="w-4 h-4" />
+                          <span>Importar Diário</span>
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {/* Grid diário do mês */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5">
+                  {u.evolucaoDias.map((dia) => {
+                    const diaNum = dia.data.split('-')[2];
+                    const teveFaturamento = dia.faturadoDia > 0;
+                    const isDiarioImportado = Boolean(dia.itemDiario);
+                    const temCaixas = dia.qtdCaixas > 0;
+                    return (
+                      <div
+                        key={dia.data}
+                        onClick={() => {
+                          setDataReferenciaDiaria(dia.data);
+                          setResultadoPreviaDiaria(null);
+                          setErroPlanilhaDiaria(null);
+                          setNomeArquivoDiarioCarregado('');
+                          setModalImportacaoDiariaAberta(true);
+                        }}
+                        title={`Clique para importar o movimento do Dia ${diaNum} (${dia.data.split('-').reverse().join('/')}) da unidade ${u.unidade}`}
+                        className={`p-3 rounded-2xl border text-center transition cursor-pointer hover:shadow-md hover:scale-[1.02] relative group select-none ${dia.atingiuMetaDia
+                          ? 'border-emerald-200 bg-emerald-50/60 hover:border-emerald-400'
+                          : teveFaturamento
+                            ? 'border-amber-200 bg-amber-50/40 hover:border-amber-400'
+                            : 'border-gray-100 bg-gray-50/50 hover:border-indigo-300 hover:bg-indigo-50/40'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold text-gray-500">
+                          <span className="flex items-center gap-1">
+                            Dia {diaNum}
+                            {(isDiarioImportado || temCaixas) && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-indigo-600 inline-block"
+                                title="Movimento diário registrado"
+                              />
+                            )}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAbrirLancamentoManualDiario(u.unidade, dia.data, u.divisaoId, u.divisaoNome);
+                              }}
+                              className="p-0.5 rounded-md hover:bg-indigo-100 hover:text-indigo-700 transition text-gray-400 opacity-0 group-hover:opacity-100"
+                              title={`Lançar / Editar caixa do Dia ${diaNum} manualmente`}
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                            {dia.atingiuMetaDia ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Upload className="w-3 h-3 text-gray-300 opacity-0 group-hover:opacity-100 group-hover:text-indigo-600 transition" />
+                            )}
+                          </div>
+                        </div>
+                        <p className="mt-1 text-xs font-extrabold text-gray-900">
+                          {teveFaturamento ? formatMoney(dia.faturadoDia) : '-'}
+                        </p>
+                        <span
+                          className={`text-[9px] font-bold block mt-0.5 ${dia.diferenca >= 0 ? 'text-emerald-700' : 'text-gray-400'
+                            }`}
+                        >
+                          {teveFaturamento
+                            ? dia.diferenca >= 0
+                              ? `+${formatMoney(dia.diferenca)}`
+                              : formatMoney(dia.diferenca)
+                            : isDiarioImportado || temCaixas ? 'Sem vendas' : 'Sem caixa'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* MODO 4: PAINEL DE COMISSÕES */}
+      {modoVisao === 'comissoes' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          {/* Cabeçalho da Aba de Comissões e Ações */}
+          <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Award className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xl font-black text-gray-900 tracking-tight">
+                    Apuração de Comissões & Bonificações
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">
+                    {mesesNomes[mesSelecionado - 1]} / {anoSelecionado}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 mt-1 max-w-2xl">
+                  Demonstrativo consolidado de remuneração variável por unidade e atendente, considerando a garantia mínima de Porto Seguro, bonificação por meta batida (1% do faturamento), ajuda de custo e incentivos.
+                </p>
+              </div>
+            </div>
+
+            {/* Botões de Ação e Exportação */}
+            <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
+              <button
+                type="button"
+                onClick={handleAbrirModalConfigColaboradores}
+                className="px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 transition text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                title="Configurar colaboradores por unidade e definir comissões individuais diferentes"
+              >
+                <Users className="w-4 h-4 text-purple-600" />
+                <span>Separar por Colaboradores</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopiarRegrasMesAnterior}
+                disabled={copiandoRegrasMesAnterior}
+                className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                title="Copiar todas as regras de comissão configuradas no mês anterior para o mês atual (GAP 11)"
+              >
+                <RefreshCw className={`w-4 h-4 text-indigo-600 ${copiandoRegrasMesAnterior ? 'animate-spin' : ''}`} />
+                <span>{copiandoRegrasMesAnterior ? 'Copiando...' : 'Copiar Mês Anterior'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBaixarPdfComissoes}
+                className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 active:bg-red-200 border border-red-200 text-red-700 transition text-xs font-black flex items-center gap-2 shadow-xs cursor-pointer"
+                title="Baixar relatório completo de comissões do mês em formato PDF"
+              >
+                <FileText className="w-4 h-4 text-red-600" />
+                <span>Baixar pdf</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Diretrizes de Comissões e Bonificações (Minimalista e Clean) */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E5E8F0] shadow-2xs">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="p-1 rounded-md bg-blue-50 text-[#2952F3]">
+                <Info className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                Diretrizes de Remuneração Variável
+              </span>
+              <span className="text-xs text-gray-400 font-normal hidden sm:inline">•</span>
+              <span className="text-xs text-gray-500 hidden sm:inline">
+                Critérios aplicados no cálculo mensal de comissões, bônus e garantias
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Target className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-gray-900">Comissão Variável</h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    Percentual sobre as vendas do período, configurado por unidade ou colaborador.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-gray-900">Porto Seguro</h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    Piso salarial assegurado caso as comissões apuradas fiquem abaixo do valor mínimo.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Award className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-gray-900">Bônus por Meta</h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    Bonificação adicional concedida ao atingir ou superar a meta de vendas do mês.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-gray-900">Incentivos & Convênios</h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    Ajuda de custo, premiação por faixas e comissões especiais corporativas.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Cards de Métricas e Totais de Comissões (KPIs) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Card 1: Total Geral */}
+            <div className="p-5 rounded-3xl bg-white border border-[#E5E8F0] shadow-xs hover:border-[#2952F3] transition flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-gray-500">Previsão Salarial Total</span>
+                <div className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
+                  <DollarSign className="w-5 h-5" />
+                </div>
+              </div>
+              <div>
+                <h3 className="text-2xl font-black text-gray-900 tracking-tight">
+                  {formatMoney(dadosComissoes.totalPagoGeral)}
+                </h3>
+                <p className="text-[11px] font-semibold text-gray-400 mt-1">
+                  {dadosComissoes.totalUnidadesComissao} unidades/divisões apuradas
+                </p>
+              </div>
+            </div>
+
+            {/* Card 2: Comissão por Faturamento & Bônus de Meta */}
+            <div className="p-5 rounded-3xl bg-white border border-emerald-100 shadow-xs hover:border-emerald-300 transition flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-gray-500">Comissão por Faturamento + Bônus Meta</span>
+                <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+                  <Award className="w-5 h-5" />
+                </div>
+              </div>
+              <div>
+                <h3 className="text-2xl font-black text-emerald-700 tracking-tight">
+                  {formatMoney(dadosComissoes.totalComissaoHojeGeral + dadosComissoes.totalBonusMetaGeral)}
+                </h3>
+                <p className="text-[11px] font-bold text-emerald-600 mt-1 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Faturamento: {formatMoney(dadosComissoes.totalComissaoHojeGeral)} | Meta: {formatMoney(dadosComissoes.totalBonusMetaGeral)}</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Card 3: Salário Base & Porto Seguro */}
+            <div className="p-5 rounded-3xl bg-white border border-blue-100 shadow-xs hover:border-blue-300 transition flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-gray-500">Salário Base & Piso</span>
+                <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+              </div>
+              <div>
+                <h3 className="text-2xl font-black text-blue-700 tracking-tight">
+                  {formatMoney(
+                    (dadosComissoes.totalSalarioBaseGeral || 0) + dadosComissoes.totalPortoSeguroGeral
+                  )}
+                </h3>
+                <p className="text-[11px] font-semibold text-gray-500 mt-1">
+                  Salário Base: {formatMoney(dadosComissoes.totalSalarioBaseGeral || 0)} | Piso: {formatMoney(dadosComissoes.totalPortoSeguroGeral)}
+                </p>
+              </div>
+            </div>
+
+            {/* Card 4: Ajuda de Custo & Especiais */}
+            <div className="p-5 rounded-3xl bg-white border border-purple-100 shadow-xs hover:border-purple-300 transition flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-gray-500">Ajuda Custo & Especiais</span>
+                <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
+                  <Coins className="w-5 h-5" />
+                </div>
+              </div>
+              <div>
+                <h3 className="text-2xl font-black text-purple-700 tracking-tight">
+                  {formatMoney(
+                    dadosComissoes.totalAjudaCustoGeral +
+                    dadosComissoes.totalBonusFaturamentoGeral +
+                    dadosComissoes.totalComissoesEspeciaisGeral
+                  )}
+                </h3>
+                <p className="text-[11px] font-semibold text-gray-500 mt-1">
+                  Ajuda: {formatMoney(dadosComissoes.totalAjudaCustoGeral)} | Especiais: {formatMoney(dadosComissoes.totalComissoesEspeciaisGeral)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Barra de Filtros e Busca */}
+          <div className="rounded-3xl border border-[#E5E8F0] bg-white p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+            <div className="relative w-full md:w-80">
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                type="text"
+                placeholder="Pesquisar unidade, divisão ou atendente..."
+                value={termoBuscaComissao}
+                onChange={(e) => setTermoBuscaComissao(e.target.value)}
+                className="w-full pl-10 pr-9 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs focus:bg-white focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden transition"
+              />
+              {termoBuscaComissao && (
+                <button
+                  type="button"
+                  onClick={() => setTermoBuscaComissao('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Pílulas de Filtro */}
+            <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
+              <button
+                type="button"
+                onClick={() => setFiltroComissao('todas')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroComissao === 'todas'
+                  ? 'bg-[#2952F3] text-white shadow-xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+              >
+                Todas ({dadosComissoes.totalUnidadesComissao})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroComissao('bonificadas')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'bonificadas'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                  }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Meta Batida ({dadosComissoes.qtdUnidadesBonificadas})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroComissao('porto_seguro')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'porto_seguro'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
+                  }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Porto Seguro ({dadosComissoes.qtdPortoSeguroAtivo})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroComissao('ajuda_custo')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'ajuda_custo'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
+                  }`}
+              >
+                <Coins className="w-3.5 h-3.5" />
+                <span>Ajuda de Custo</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Tabela de Apuração de Comissões por Unidade */}
+          <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse table-auto">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-wider text-gray-500">
+                    <th className="py-2.5 px-2.5">Unidade</th>
+                    <th className="py-2.5 px-1.5 text-center" title="Pacientes e Exames no mês (GAP 8)">Operac.</th>
+                    <th className="py-2.5 px-2 text-right">Faturamento</th>
+                    <th className="py-2.5 px-1.5 text-center">Status</th>
+                    <th className="py-2.5 px-2 text-right" title="Comissão por Faturamento">Comissão</th>
+                    <th className="py-2.5 px-2 text-right" title="Bônus de Meta Padrão (% fixo sobre a meta da unidade ao bater a meta - sem desconto toxicológico)">Bônus Padrão</th>
+                    <th className="py-2.5 px-2 text-right" title="Faixas Condicionais de Bônus de Meta (com dedução de toxicológicos se ativa)">Faixas Bônus Meta</th>
+                    <th className="py-2.5 px-2 text-right" title="Bônus por Faixa de Faturamento">Bônus Faixa</th>
+                    <th className="py-2.5 px-2 text-right" title="Salário Base Fixo somado integralmente e Garantia Mínima de Porto Seguro">Salário Base / Piso</th>
+                    <th className="py-2.5 px-2 text-right" title="Ajuda de Custo">Aj. Custo</th>
+                    <th className="py-2.5 px-2 text-right" title="PASC, Médico e Prefeitura">Especiais</th>
+                    <th className="py-2.5 px-2.5 text-right" title="Previsão Salarial Total">Salário Total</th>
+                    <th className="py-2.5 px-1.5 text-center">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {comissoesFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={13} className="py-12 text-center text-gray-400">
+                        <Percent className="w-8 h-8 mx-auto mb-2 text-gray-300" />
+                        <p className="font-semibold text-gray-600">Nenhuma unidade encontrada com os filtros selecionados.</p>
+                        <p className="text-[11px] text-gray-400 mt-1">Ajuste os termos de busca ou filtros acima.</p>
+                      </td>
+                    </tr>
+                  ) : (
+                    comissoesFiltradas.map((item) => {
+                      const { calc } = item;
+                      const somaEspeciais =
+                        calc.comissoesEspeciaisTotal !== undefined
+                          ? calc.comissoesEspeciaisTotal
+                          : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
+
+                      return (
+                        <tr
+                          key={item.identificadorUnico}
+                          className="hover:bg-blue-50/30 transition-colors group"
+                        >
+                          {/* Unidade e Divisão */}
+                          <td className="py-2.5 px-2.5">
+                            <div className="flex flex-col">
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className="font-bold text-gray-900 group-hover:text-[#2952F3] transition text-xs whitespace-nowrap">
+                                  {item.unidade}
+                                </span>
+                                {item.divisaoNome && (
+                                  <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
+                                    {item.divisaoNome}
+                                  </span>
+                                )}
+                              </div>
+                              {item.nomeColaborador && (
+                                <div className="flex items-center gap-1 mt-1">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-50 text-purple-700 border border-purple-200 shadow-2xs">
+                                    <User className="w-2.5 h-2.5 text-purple-600 shrink-0" />
+                                    <span>{item.nomeColaborador}</span>
+                                    {item.cargoColaborador && (
+                                      <span className="text-purple-500 font-normal text-[9px]">({item.cargoColaborador})</span>
+                                    )}
+                                  </span>
+                                </div>
+                              )}
+                              {item.regra.supervisorVendasAtivo && (
+                                <div className="flex items-center gap-1 mt-1">
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs"
+                                    title={`Supervisor de Vendas: + ${formatMoney(calc.supervisorValorTotal)} (${calc.supervisorPercentualBateuMeta}% se bater meta / ${calc.supervisorPercentualNaoBateuMeta}% se não bater meta das filiais)`}
+                                  >
+                                    <TrendingUp className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                    <span>Supervisor Filiais: +{formatMoney(calc.supervisorValorTotal)}</span>
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Operacional: Pacientes & Exames (GAP 8) */}
+                          <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                            <div className="flex flex-col items-center text-[10px] text-gray-500 leading-tight">
+                              <span className="font-semibold text-gray-700">
+                                {(item as any).pacientesAtendidosMes ?? 0} pac.
+                              </span>
+                              <span className="text-gray-400">
+                                {(item as any).examesMes ?? 0} ex.
+                              </span>
+                            </div>
+                          </td>
+
+                          {/* Faturamento Atual */}
+                          <td className="py-2.5 px-2 text-right font-bold text-gray-900 text-xs whitespace-nowrap">
+                            {formatMoney(item.faturamentoAtual)}
+                          </td>
+
+                          {/* Status da Meta */}
+                          <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                            {calc.bateuMeta ? (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                                <span>Batida</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-gray-100 text-gray-600 border border-gray-200">
+                                <ShieldCheck className="w-2.5 h-2.5 text-blue-500" />
+                                <span>Não Bat.</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Comissão Hoje (R$) */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {calc.comissaoHojeValor > 0 ? (
+                              <span className="font-bold text-indigo-700 text-xs">
+                                {formatMoney(calc.comissaoHojeValor)}
+                              </span>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* 1. Bônus de Meta Padrão */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {(calc.bonusMetaPadraoValor ?? 0) > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className={`font-bold text-xs ${calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
+                                  ? 'text-amber-800'
+                                  : 'text-emerald-700'
+                                  }`}>
+                                  {formatMoney(calc.bonusMetaPadraoValor)}
+                                </span>
+                                <span
+                                  className={`text-[9px] font-bold ${calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
+                                    ? 'text-amber-700'
+                                    : 'text-emerald-600'
+                                    }`}
+                                  title={`Calculado sobre a Meta Estabelecida de ${formatMoney(calc.bonusMetaPadraoBase ?? item.meta)} (${calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta ? 'Faixa: Meta Não Batida' : 'Faixa: Meta Batida'
+                                    })`}
+                                >
+                                  {calc.bonusMetaPadraoPercentual ?? calc.regraAplicada?.bonusMetaPercentual ?? 1}% s/{' '}
+                                  {((calc.bateuMeta ? calc.regraAplicada?.bonusMetaBaseCalculo : calc.regraAplicada?.bonusMetaBaseCalculoNaoBateu) === 'faturamento') ? 'Fat' : 'Meta'}
+                                  {(calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta) && (
+                                    <span className="text-[8px] font-extrabold uppercase text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 ml-0.5">
+                                      não bateu
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* 2. Faixas Condicionais de Bônus de Meta */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {(calc.bonusMetaFaixasValor ?? 0) > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="font-bold text-teal-700 text-xs">
+                                  {formatMoney(calc.bonusMetaFaixasValor)}
+                                </span>
+                                <span
+                                  className="text-[9px] text-teal-600 font-bold"
+                                  title={`Faixa atingida sobre a Base Líquida de ${formatMoney(calc.bonusMetaFaixasBase ?? item.faturamentoAtual)}`}
+                                >
+                                  {calc.bonusMetaFaixasPercentual}%
+                                </span>
+                                {calc.descontoToxicologicoAtivo && calc.toxicologicoValorTotal > 0 && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 mt-0.5"
+                                    title={`Desconto Toxicológico aplicado nas Faixas de Bônus Meta: - ${formatMoney(calc.toxicologicoValorTotal)} (${calc.toxicologicoQuantidade} un a ${formatMoney(calc.toxicologicoPrecoUnitario)}). Base líquida considerada: ${formatMoney(calc.bonusMetaFaixasBase ?? Math.max(0, calc.baseFaturamentoHoje - calc.toxicologicoValorTotal))}`}
+                                  >
+                                    <FlaskConical className="w-2.5 h-2.5 text-amber-600" />
+                                    <span>- {formatMoney(calc.toxicologicoValorTotal)}</span>
+                                  </span>
+                                )}
+                              </div>
+                            ) : calc.descontoToxicologicoAtivo && calc.toxicologicoValorTotal > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="text-gray-400 font-semibold text-xs">—</span>
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 mt-0.5"
+                                  title={`Desconto Toxicológico configurado: - ${formatMoney(calc.toxicologicoValorTotal)} (deduzido exclusivamente das Faixas de Bônus Meta ao bater a meta)`}
+                                >
+                                  <FlaskConical className="w-2.5 h-2.5 text-amber-600" />
+                                  <span>- {formatMoney(calc.toxicologicoValorTotal)}</span>
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* Bônus Faixa Faturamento */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {calc.bonusFaturamentoValor > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="font-semibold text-amber-700 text-xs">
+                                  {formatMoney(calc.bonusFaturamentoValor)}
+                                </span>
+                                {calc.bonusFaturamentoFaixaRotulo && (
+                                  <span className="text-[9px] text-amber-600 max-w-[80px] truncate" title={calc.bonusFaturamentoFaixaRotulo}>
+                                    {calc.bonusFaturamentoFaixaRotulo}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* Salário Base / Piso */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {calc.salarioBaseValor > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="font-bold text-blue-900 text-xs">
+                                  {formatMoney(calc.salarioBaseValor)}
+                                </span>
+                                {calc.portoSeguroAtivo && (
+                                  <span className="text-[9px] text-blue-600 font-bold" title={`Garantia mínima (Porto Seguro) garantida: ${formatMoney(calc.portoSeguroValor)}`}>
+                                    Piso Acionado
+                                  </span>
+                                )}
+                              </div>
+                            ) : calc.portoSeguroAtivo ? (
+                              <span className="font-bold text-blue-700 text-xs">
+                                {formatMoney(calc.portoSeguroValor)}
+                              </span>
+                            ) : item.regra.desativarPortoSeguro || item.regra.portoSeguroValor === 0 ? (
+                              <span className="text-[9px] text-gray-400 bg-gray-50 px-1 py-0.5 rounded border border-gray-100">Desat.</span>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* Ajuda de Custo */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {calc.ajudaCustoValor > 0 ? (
+                              <span className="font-semibold text-purple-700 text-xs">
+                                {formatMoney(calc.ajudaCustoValor)}
+                              </span>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* Especiais (Planos, Convênios, Prefeituras, ONGs, Hospitais, Médicos) */}
+                          <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                            {somaEspeciais > 0 ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="font-semibold text-teal-700 text-xs">
+                                  {formatMoney(somaEspeciais)}
+                                </span>
+                                {(() => {
+                                  const ativos = (calc.comissoesEspeciais || []).filter((e) => (e.valorCalculado || 0) > 0);
+                                  if (ativos.length > 0) {
+                                    const labelCurto = ativos.map((e) => e.nome.length > 7 ? e.nome.substring(0, 6) + '…' : e.nome).join('+');
+                                    const tooltipCompleto = ativos.map((e) => `${e.nome} (${e.percentual}% de ${formatMoney(e.base)}): ${formatMoney(e.valorCalculado || 0)}`).join(' | ');
+                                    return (
+                                      <span className="text-[9px] text-teal-600 max-w-[120px] truncate" title={tooltipCompleto}>
+                                        {labelCurto}
+                                      </span>
+                                    );
+                                  }
+                                  const legadosLabels = [
+                                    calc.comissaoPascValor > 0 ? `PASC ${formatMoney(calc.comissaoPascValor)}` : null,
+                                    calc.comissaoMedicoValor > 0 ? `Méd ${formatMoney(calc.comissaoMedicoValor)}` : null,
+                                    calc.comissaoPrefeituraValor > 0 ? `Pref ${formatMoney(calc.comissaoPrefeituraValor)}` : null,
+                                  ].filter(Boolean);
+                                  return (
+                                    <span className="text-[9px] text-teal-600" title={legadosLabels.join(' | ')}>
+                                      {[
+                                        calc.comissaoPascValor > 0 ? 'PASC' : null,
+                                        calc.comissaoMedicoValor > 0 ? 'Méd' : null,
+                                        calc.comissaoPrefeituraValor > 0 ? 'Pref' : null,
+                                      ].filter(Boolean).join('+')}
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+                            ) : (
+                              <span className="text-gray-300 font-semibold">—</span>
+                            )}
+                          </td>
+
+                          {/* Previsão Salarial Total */}
+                          <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                            <span className="text-xs sm:text-sm font-black text-gray-900 group-hover:text-[#2952F3] transition">
+                              {formatMoney(calc.salarioPrevisaoTotal)}
+                            </span>
+                          </td>
+
+                          {/* Ações */}
+                          <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirModalComissao(item)}
+                              className="p-1.5 rounded-lg bg-gray-50 hover:bg-[#2952F3] hover:text-white border border-gray-200 text-gray-600 transition shadow-2xs cursor-pointer inline-flex items-center justify-center mx-auto"
+                              title="Editar regras de comissão, colaborador e valores desta unidade"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
                           </td>
                         </tr>
                       );
                     })
                   )}
                 </tbody>
-                {unidadesFiltradas.length > 0 && (
-                  <tfoot>
-                    <tr className="bg-gray-100/90 font-extrabold text-xs text-gray-900 border-t-2 border-gray-300">
-                      <td className="py-3 px-3 uppercase tracking-wider">TOTAL GERAL</td>
-                      <td className="py-3 px-2 text-center text-emerald-800 text-[11px] whitespace-nowrap">
-                        {dadosFaturamento.qtdMetasBatidas}/{dadosFaturamento.totalUnidadesComMeta} batidas
+
+                {/* Linha de Totais Gerais */}
+                {comissoesFiltradas.length > 0 && (
+                  <tfoot className="bg-gray-50/80 border-t-2 border-gray-200 font-black text-xs">
+                    <tr>
+                      <td className="py-3 px-2.5 text-gray-900 uppercase whitespace-nowrap">
+                        TOTAL ({comissoesFiltradas.length})
                       </td>
-                      <td className="py-3 px-3 text-right text-[#1E3A8A] text-xs sm:text-sm whitespace-nowrap">
-                        {formatMoney(dadosFaturamento.totalFaturadoGeral)}
+                      <td className="py-3 px-1.5 text-center text-gray-500 whitespace-nowrap text-[11px]">
+                        {comissoesFiltradas.reduce((acc, it) => acc + (Number((it as any).pacientesAtendidosMes) || 0), 0)} pac
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#2952F3] bg-blue-100/60 whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
-                          <span>{formatMoney(dadosFaturamento.totalMediaBaseGeral)}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUnidadeFiltroHistorico('');
-                              setModalHistoricoReferenciaAberta(true);
-                            }}
-                            className="p-0.5 rounded text-blue-600 hover:text-blue-900 hover:bg-blue-200/60 transition cursor-pointer"
-                            title="Ver faturamentos anteriores de todas as unidades"
-                            aria-label="Ver faturamentos anteriores de todas as unidades"
-                          >
-                            <Info className="w-3 h-3" />
-                          </button>
-                        </div>
+                      <td className="py-3 px-2 text-right text-gray-900 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.faturamentoAtual, 0))}
                       </td>
-                      <td className="py-3 px-2 text-center text-gray-400">-</td>
-                      <td className="py-3 px-3 text-right text-blue-900 font-extrabold text-xs sm:text-sm bg-blue-100/40 whitespace-nowrap">
-                        {formatMoney(dadosFaturamento.totalMetaGeral)}
+                      <td className="py-3 px-1.5 text-center text-emerald-700 whitespace-nowrap text-[11px]">
+                        {comissoesFiltradas.filter((it) => it.calc.bateuMeta).length} bat.
                       </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap">
-                        <span
-                          className={
-                            dadosFaturamento.totalFaturadoGeral >= dadosFaturamento.totalMetaGeral
-                              ? 'text-emerald-700'
-                              : 'text-rose-700'
-                          }
-                        >
-                          {formatMoney(dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMetaGeral)}
-                        </span>
+                      <td className="py-3 px-2 text-right text-indigo-700 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.comissaoHojeValor, 0))}
                       </td>
-                      <td className="py-3 px-2 text-center text-emerald-700 font-extrabold whitespace-nowrap">
-                        {formatPercent(dadosFaturamento.pctMetaGeral)}
+                      <td className="py-3 px-2 text-right text-emerald-700 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + (it.calc.bonusMetaPadraoValor ?? 0), 0))}
                       </td>
-                      <td colSpan={2} className="py-3 px-3"></td>
+                      <td className="py-3 px-2 text-right text-teal-700 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + (it.calc.bonusMetaFaixasValor ?? 0), 0))}
+                      </td>
+                      <td className="py-3 px-2 text-right text-amber-700 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.bonusFaturamentoValor, 0))}
+                      </td>
+                      <td className="py-3 px-2 text-right text-blue-700 whitespace-nowrap">
+                        {formatMoney(
+                          comissoesFiltradas.reduce(
+                            (acc, it) =>
+                              acc +
+                              (it.calc.salarioBaseValor > 0
+                                ? it.calc.salarioBaseValor
+                                : it.calc.portoSeguroAtivo
+                                  ? it.calc.portoSeguroValor
+                                  : 0),
+                            0
+                          )
+                        )}
+                      </td>
+                      <td className="py-3 px-2 text-right text-purple-700 whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.ajudaCustoValor, 0))}
+                      </td>
+                      <td className="py-3 px-2 text-right text-teal-700 whitespace-nowrap">
+                        {formatMoney(
+                          comissoesFiltradas.reduce(
+                            (acc, it) =>
+                              acc +
+                              (it.calc.comissoesEspeciaisTotal !== undefined
+                                ? it.calc.comissoesEspeciaisTotal
+                                : it.calc.comissaoPascValor +
+                                it.calc.comissaoMedicoValor +
+                                it.calc.comissaoPrefeituraValor),
+                            0
+                          )
+                        )}
+                      </td>
+                      <td className="py-3 px-2.5 text-right text-sm text-[#2952F3] whitespace-nowrap">
+                        {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.salarioPrevisaoTotal, 0))}
+                      </td>
+                      <td className="py-3 px-1.5 text-center text-gray-400">
+                        —
+                      </td>
                     </tr>
                   </tfoot>
                 )}
               </table>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* MODO 2: CARDS DETALHADOS POR UNIDADE (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
-        {modoVisao === 'detalhado' && (
-          !temFiltroUnidadeAtivo ? (
-            <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
-                <Search className="w-7 h-7" />
-              </div>
-              <h3 className="text-base font-extrabold text-gray-900">
-                Selecione ou busque uma unidade para visualizar os Cards Detalhados
-              </h3>
-              <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
-                Utilize o campo de busca acima para pesquisar pelo nome da unidade ou clique para selecionar na lista.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {unidadesFiltradas.map((u) => (
-                <div
-                  key={u.unidade}
-                  className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
-                          <Building2 className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-lg font-bold text-gray-900">{u.unidade}</h4>
-                          <span className="text-xs text-gray-500">
-                            {u.totalCaixasRegistrados} caixas no período
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold ${u.metaBatida
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                          }`}
-                      >
-                        {u.metaBatida ? 'Meta Batida 🎉' : 'Meta em Aberto'}
-                      </span>
-                    </div>
-
-                    <div className="mt-5 space-y-3">
-                      <div className="flex justify-between items-baseline">
-                        <span className="text-xs font-semibold text-gray-500">Faturamento Realizado:</span>
-                        <span className="text-xl font-extrabold text-gray-900">{formatMoney(u.faturamentoAtual)}</span>
-                      </div>
-
-                      <div className="flex justify-between items-baseline">
-                        <span className="text-xs font-semibold text-gray-500">Meta Estabelecida:</span>
-                        <span className="text-sm font-bold text-blue-700">{formatMoney(u.meta)}</span>
-                      </div>
-
-                      {/* Barra de Progresso */}
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-gray-400">Progresso da Meta</span>
-                          <span className={`font-bold ${u.metaBatida ? 'text-emerald-600' : 'text-blue-700'}`}>
-                            {formatPercent(u.pctMetaCompleta)}
-                          </span>
-                        </div>
-                        <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${u.metaBatida ? 'bg-emerald-500' : 'bg-[#2952F3]'
-                              }`}
-                            style={{ width: `${Math.min(100, u.pctMetaCompleta * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="pt-2 border-t border-gray-100 space-y-2 text-xs">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-bold text-gray-700">Faturamentos de Referência</span>
-                          <span className="text-[10px] font-extrabold bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-100">
-                            Média Base: {formatMoney(u.mediaBase)}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
-                          <div className="bg-gray-50 p-2 rounded-xl">
-                            <span className="text-gray-400 block truncate" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}`}>
-                              M-1 ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
-                            </span>
-                            <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMesAnt)}</strong>
-                          </div>
-                          <div className="bg-gray-50 p-2 rounded-xl">
-                            <span className="text-gray-400 block truncate" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}`}>
-                              M-2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
-                            </span>
-                            <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes2)}</strong>
-                          </div>
-                          <div className="bg-gray-50 p-2 rounded-xl">
-                            <span className="text-gray-400 block truncate" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}`}>
-                              M-3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
-                            </span>
-                            <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoMes3)}</strong>
-                          </div>
-                          <div className="bg-gray-50 p-2 rounded-xl">
-                            <span className="text-gray-400 block truncate" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
-                              Ano Ant.
-                            </span>
-                            <strong className="text-gray-800 font-bold">{formatMoney(u.faturamentoAnoAnt)}</strong>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px] pt-0.5 text-gray-500">
-                          <span>% Aumento da Meta:</span>
-                          <strong className="text-blue-700">{u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}</strong>
-                        </div>
-                      </div>
-
-                      {/* Detalhamento das Formas de Pagamento (quando disponíveis) */}
-                      {u.temDetalhesFormas && (
-                        <div className="pt-2 border-t border-gray-100">
-                          <span className="text-[10px] font-bold uppercase text-gray-400 block mb-1.5">
-                            Formas de Pagamento
-                          </span>
-                          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                            <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-emerald-50/70 border border-emerald-100">
-                              <span className="text-emerald-900 font-medium">Dinheiro:</span>
-                              <strong className="text-emerald-800 font-extrabold">{formatMoney(u.formasPagamento.dinheiro)}</strong>
-                            </div>
-                            <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-blue-50/70 border border-blue-100">
-                              <span className="text-blue-900 font-medium">Pix:</span>
-                              <strong className="text-blue-800 font-extrabold">{formatMoney(u.formasPagamento.pix)}</strong>
-                            </div>
-                            <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-indigo-50/70 border border-indigo-100">
-                              <span className="text-indigo-900 font-medium">Débito:</span>
-                              <strong className="text-indigo-800 font-extrabold">{formatMoney(u.formasPagamento.debito)}</strong>
-                            </div>
-                            <div className="flex justify-between items-center px-2 py-1 rounded-xl bg-purple-50/70 border border-purple-100">
-                              <span className="text-purple-900 font-medium">Crédito:</span>
-                              <strong className="text-purple-800 font-extrabold">{formatMoney(u.formasPagamento.credito)}</strong>
-                            </div>
-                            {(u.formasPagamento.outros || 0) > 0 && (
-                              <div className="col-span-2 flex justify-between items-center px-2 py-1 rounded-xl bg-amber-50/70 border border-amber-100">
-                                <span className="text-amber-900 font-medium">Outros Meios:</span>
-                                <strong className="text-amber-800 font-extrabold">{formatMoney(u.formasPagamento.outros)}</strong>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
-                    <span className="text-xs text-gray-500 font-medium">
-                      {u.metaBatida
-                        ? `Excedente: +${formatMoney(u.valorFaltante)}`
-                        : `Faltam: ${formatMoney(Math.abs(u.valorFaltante))}`}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {dadosFaturamento.isNovoModeloMesAtual && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            abrirModalAjusteUnidade(
-                              u.unidade,
-                              u.faturamentoAtual,
-                              u.formasPagamento,
-                              u.divisaoId,
-                              u.divisaoNome
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 hover:text-white bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 px-2.5 py-1 rounded-xl transition cursor-pointer shadow-2xs"
-                          title="Visualizar Meios de Pagamento (Metas Diárias)"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          <span>Meios de Pagamento</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUnidadeFoco(u.unidade);
-                          setTermoBusca(u.unidade);
-                          setModoVisao('diario');
-                        }}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#2952F3] hover:underline cursor-pointer"
-                      >
-                        Ver Metas Diárias <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        )}
-
-        {/* MODO 3: VISUALIZAÇÃO ESQUEMÁTICA DIÁRIA DO MÊS (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
-        {modoVisao === 'diario' && (
-          !temFiltroUnidadeAtivo ? (
-            <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
-                <Calendar className="w-7 h-7" />
-              </div>
-              <h3 className="text-base font-extrabold text-gray-900">
-                Selecione ou busque uma unidade para visualizar as Metas Diárias
-              </h3>
-              <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
-                Escolha uma unidade no campo de pesquisa acima para analisar o desempenho diário detalhado de cada dia do mês.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {unidadesFiltradas.map((u) => (
-                <div key={u.identificadorUnico || u.unidade} className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
-                        <Building2 className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-lg font-extrabold text-gray-900">{u.unidade}</h3>
-                          {u.isDivisao && (
-                            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              <Users className="w-3.5 h-3.5 text-indigo-600" />
-                              <span>{u.divisaoNome}</span>
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-gray-500">
-                          Faturamento total: <strong className="text-gray-900">{formatMoney(u.faturamentoAtual)}</strong> | Meta:{' '}
-                          <strong className="text-blue-700">{formatMoney(u.meta)}</strong> | Meta Diária: <strong className="text-gray-700">{formatMoney(u.metaDiariaMedia)}</strong>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-bold ${u.metaBatida ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                          }`}
-                      >
-                        {u.metaBatida ? 'Meta Batida' : 'Meta Não Batida'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* AVISO DO MODELO DE FATURAMENTO DIÁRIO E MENSAL */}
-                  {dadosFaturamento.isNovoModeloMesAtual && (
-                    u.qtdDiasLancados > 0 ? (
-                      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-900 shadow-xs">
-                        <div className="flex items-start gap-3">
-                          <CalendarDays className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-                          <div className="space-y-1">
-                            <h4 className="font-extrabold text-sm text-indigo-950">
-                              Faturamento Diário Ativo ({u.qtdDiasLancados} dia(s) registrado(s) no mês)
-                            </h4>
-                            <p className="text-indigo-800 leading-relaxed">
-                              Esta unidade possui lançamentos diários totalizando <strong>{formatMoney(u.totalDiarioUnidade)}</strong> somados na conclusão da meta ({formatMoney(u.meta)}). Cada dia lançado alimenta os cards do calendário abaixo.
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleAbrirLancamentoManualDiario(u.unidade, undefined, u.divisaoId, u.divisaoNome);
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                          >
-                            <Plus className="w-4 h-4" />
-                            <span>+ Lançar Caixa do Dia</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResultadoPreviaDiaria(null);
-                              setErroPlanilhaDiaria(null);
-                              setNomeArquivoDiarioCarregado('');
-                              setModalImportacaoDiariaAberta(true);
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                          >
-                            <CalendarPlus className="w-4 h-4" />
-                            <span>+ Importar Planilha</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="rounded-2xl border border-blue-200 bg-blue-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900 shadow-xs">
-                        <div className="flex items-start gap-3">
-                          <Info className="w-5 h-5 text-[#2952F3] shrink-0 mt-0.5" />
-                          <div className="space-y-1">
-                            <h4 className="font-extrabold text-sm text-blue-950">
-                              Metas Diárias em Hiato Operacional (Fechamento Mensal Independente)
-                            </h4>
-                            <p className="text-blue-800 leading-relaxed">
-                              A partir de Agosto/2026, a alimentação do faturamento desta unidade foi desvinculada dos caixas diários de receita. A <strong>meta calculada automaticamente ({formatMoney(u.meta)})</strong> e a sua <strong>média diária planejada ({formatMoney(u.metaDiariaMedia)}/dia em {u.diasUteis} dias úteis)</strong> se mantêm ativas. Você pode importar a planilha mensal ou lançar relatórios diários dia a dia para que os valores alimentem este calendário e abatam a meta!
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleAbrirLancamentoManualDiario(u.unidade, undefined, u.divisaoId, u.divisaoNome);
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                          >
-                            <Plus className="w-4 h-4" />
-                            <span>+ Lançar Caixa do Dia</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResultadoPreviaDiaria(null);
-                              setErroPlanilhaDiaria(null);
-                              setNomeArquivoDiarioCarregado('');
-                              setModalImportacaoDiariaAberta(true);
-                            }}
-                            className="px-3.5 py-2 rounded-xl bg-white hover:bg-blue-50 border border-blue-200 text-[#2952F3] font-bold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                          >
-                            <CalendarPlus className="w-4 h-4" />
-                            <span>Importar Diário</span>
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  )}
-
-                  {/* Grid diário do mês */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5">
-                    {u.evolucaoDias.map((dia) => {
-                      const diaNum = dia.data.split('-')[2];
-                      const teveFaturamento = dia.faturadoDia > 0;
-                      const isDiarioImportado = Boolean(dia.itemDiario);
-                      const temCaixas = dia.qtdCaixas > 0;
-                      return (
-                        <div
-                          key={dia.data}
-                          onClick={() => {
-                            setDataReferenciaDiaria(dia.data);
-                            setResultadoPreviaDiaria(null);
-                            setErroPlanilhaDiaria(null);
-                            setNomeArquivoDiarioCarregado('');
-                            setModalImportacaoDiariaAberta(true);
-                          }}
-                          title={`Clique para importar o movimento do Dia ${diaNum} (${dia.data.split('-').reverse().join('/')}) da unidade ${u.unidade}`}
-                          className={`p-3 rounded-2xl border text-center transition cursor-pointer hover:shadow-md hover:scale-[1.02] relative group select-none ${dia.atingiuMetaDia
-                              ? 'border-emerald-200 bg-emerald-50/60 hover:border-emerald-400'
-                              : teveFaturamento
-                                ? 'border-amber-200 bg-amber-50/40 hover:border-amber-400'
-                                : 'border-gray-100 bg-gray-50/50 hover:border-indigo-300 hover:bg-indigo-50/40'
-                            }`}
-                        >
-                          <div className="flex items-center justify-between text-[11px] font-bold text-gray-500">
-                            <span className="flex items-center gap-1">
-                              Dia {diaNum}
-                              {(isDiarioImportado || temCaixas) && (
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full bg-indigo-600 inline-block"
-                                  title="Movimento diário registrado"
-                                />
-                              )}
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleAbrirLancamentoManualDiario(u.unidade, dia.data, u.divisaoId, u.divisaoNome);
-                                }}
-                                className="p-0.5 rounded-md hover:bg-indigo-100 hover:text-indigo-700 transition text-gray-400 opacity-0 group-hover:opacity-100"
-                                title={`Lançar / Editar caixa do Dia ${diaNum} manualmente`}
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                              {dia.atingiuMetaDia ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                              ) : (
-                                <Upload className="w-3 h-3 text-gray-300 opacity-0 group-hover:opacity-100 group-hover:text-indigo-600 transition" />
-                              )}
-                            </div>
-                          </div>
-                          <p className="mt-1 text-xs font-extrabold text-gray-900">
-                            {teveFaturamento ? formatMoney(dia.faturadoDia) : '-'}
-                          </p>
-                          <span
-                            className={`text-[9px] font-bold block mt-0.5 ${dia.diferenca >= 0 ? 'text-emerald-700' : 'text-gray-400'
-                              }`}
-                          >
-                            {teveFaturamento
-                              ? dia.diferenca >= 0
-                                ? `+${formatMoney(dia.diferenca)}`
-                                : formatMoney(dia.diferenca)
-                              : isDiarioImportado || temCaixas ? 'Sem vendas' : 'Sem caixa'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        )}
-
-        {/* MODO 4: PAINEL DE COMISSÕES */}
-        {modoVisao === 'comissoes' && (
-          <div className="space-y-6 animate-in fade-in duration-200">
-            {/* Cabeçalho da Aba de Comissões e Ações */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                  <Award className="w-6 h-6" />
+      {/* MODAL DE HISTÓRICO DE FATURAMENTOS DOS PERÍODOS ANTERIORES */}
+      {modalHistoricoReferenciaAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
+                  <History className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xl font-black text-gray-900 tracking-tight">
-                      Apuração de Comissões & Bonificações
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">
-                      {mesesNomes[mesSelecionado - 1]} / {anoSelecionado}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1 max-w-2xl">
-                    Demonstrativo consolidado de remuneração variável por unidade e atendente, considerando a garantia mínima de Porto Seguro, bonificação por meta batida (1% do faturamento), ajuda de custo e incentivos.
+                  <h3 className="text-lg font-bold text-gray-900">
+                    Faturamentos Históricos de Referência
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Períodos base utilizados para calcular a Média Base da Meta de {mesesNomes[mesSelecionado - 1]} de {anoSelecionado}
                   </p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalHistoricoReferenciaAberta(false);
+                  setUnidadeFiltroHistorico('');
+                }}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              {/* Botões de Ação e Exportação */}
-              <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
-                <button
-                  type="button"
-                  onClick={handleAbrirModalConfigColaboradores}
-                  className="px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 transition text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-                  title="Configurar colaboradores por unidade e definir comissões individuais diferentes"
-                >
-                  <Users className="w-4 h-4 text-purple-600" />
-                  <span>Separar por Colaboradores</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopiarRegrasMesAnterior}
-                  disabled={copiandoRegrasMesAnterior}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                  title="Copiar todas as regras de comissão configuradas no mês anterior para o mês atual (GAP 11)"
-                >
-                  <RefreshCw className={`w-4 h-4 text-indigo-600 ${copiandoRegrasMesAnterior ? 'animate-spin' : ''}`} />
-                  <span>{copiandoRegrasMesAnterior ? 'Copiando...' : 'Copiar Mês Anterior'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBaixarPdfComissoes}
-                  className="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 active:bg-red-200 border border-red-200 text-red-700 transition text-xs font-black flex items-center gap-2 shadow-xs cursor-pointer"
-                  title="Baixar relatório completo de comissões do mês em formato PDF"
-                >
-                  <FileText className="w-4 h-4 text-red-600" />
-                  <span>Baixar pdf</span>
-                </button>
+            {/* Banner da Fórmula */}
+            <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#2952F3] shrink-0" />
+                <div>
+                  <span className="font-bold text-blue-900">Fórmula Corporativa: </span>
+                  <span className="font-mono text-blue-800">=MÉDIA(Mês Anterior; Mês 2; Mês 3; Ano Anterior)</span>
+                </div>
+              </div>
+              <div className="text-[11px] text-blue-700 font-semibold bg-blue-100/60 px-2.5 py-1 rounded-xl">
+                4 Meses de Referência
               </div>
             </div>
 
-            {/* Diretrizes de Comissões e Bonificações (Minimalista e Clean) */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E5E8F0] shadow-2xs">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="p-1 rounded-md bg-blue-50 text-[#2952F3]">
-                  <Info className="w-3.5 h-3.5" />
-                </div>
-                <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                  Diretrizes de Remuneração Variável
+            {/* 4 Cards de Totais dos Períodos */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
+                <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano}`}>
+                  Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p1.ano})
                 </span>
-                <span className="text-xs text-gray-400 font-normal hidden sm:inline">•</span>
-                <span className="text-xs text-gray-500 hidden sm:inline">
-                  Critérios aplicados no cálculo mensal de comissões, bônus e garantias
+                <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
+                  {formatMoney(dadosFaturamento.totalMesAntGeral)}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
-                    <Target className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-gray-900">Comissão Variável</h4>
-                    <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                      Percentual sobre as vendas do período, configurado por unidade ou colaborador.
-                    </p>
-                  </div>
-                </div>
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
+                <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano}`}>
+                  Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p2.ano})
+                </span>
+                <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
+                  {formatMoney(dadosFaturamento.totalMes2Geral)}
+                </span>
+              </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-gray-900">Porto Seguro</h4>
-                    <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                      Piso salarial assegurado caso as comissões apuradas fiquem abaixo do valor mínimo.
-                    </p>
-                  </div>
-                </div>
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
+                <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano}`}>
+                  Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p3.ano})
+                </span>
+                <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
+                  {formatMoney(dadosFaturamento.totalMes3Geral)}
+                </span>
+              </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
-                    <Award className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-gray-900">Bônus por Meta</h4>
-                    <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                      Bonificação adicional concedida ao atingir ou superar a meta de vendas do mês.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100/80 flex items-start gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 mt-0.5">
-                    <Coins className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-gray-900">Incentivos & Convênios</h4>
-                    <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                      Ajuda de custo, premiação por faixas e comissões especiais corporativas.
-                    </p>
-                  </div>
-                </div>
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
+                <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
+                  Ano Anterior ({mesesNomes[mesSelecionado - 1].slice(0, 3)}/{anoSelecionado - 1})
+                </span>
+                <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
+                  {formatMoney(dadosFaturamento.totalAnoAntGeral)}
+                </span>
               </div>
             </div>
 
-            {/* Cards de Métricas e Totais de Comissões (KPIs) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* Card 1: Total Geral */}
-              <div className="p-5 rounded-3xl bg-white border border-[#E5E8F0] shadow-xs hover:border-[#2952F3] transition flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-gray-500">Previsão Salarial Total</span>
-                  <div className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
-                    <DollarSign className="w-5 h-5" />
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-2xl font-black text-gray-900 tracking-tight">
-                    {formatMoney(dadosComissoes.totalPagoGeral)}
-                  </h3>
-                  <p className="text-[11px] font-semibold text-gray-400 mt-1">
-                    {dadosComissoes.totalUnidadesComissao} unidades/divisões apuradas
-                  </p>
-                </div>
-              </div>
-
-              {/* Card 2: Comissão por Faturamento & Bônus de Meta */}
-              <div className="p-5 rounded-3xl bg-white border border-emerald-100 shadow-xs hover:border-emerald-300 transition flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-gray-500">Comissão por Faturamento + Bônus Meta</span>
-                  <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-                    <Award className="w-5 h-5" />
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-2xl font-black text-emerald-700 tracking-tight">
-                    {formatMoney(dadosComissoes.totalComissaoHojeGeral + dadosComissoes.totalBonusMetaGeral)}
-                  </h3>
-                  <p className="text-[11px] font-bold text-emerald-600 mt-1 flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Faturamento: {formatMoney(dadosComissoes.totalComissaoHojeGeral)} | Meta: {formatMoney(dadosComissoes.totalBonusMetaGeral)}</span>
-                  </p>
-                </div>
-              </div>
-
-              {/* Card 3: Salário Base & Porto Seguro */}
-              <div className="p-5 rounded-3xl bg-white border border-blue-100 shadow-xs hover:border-blue-300 transition flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-gray-500">Salário Base & Piso</span>
-                  <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-2xl font-black text-blue-700 tracking-tight">
-                    {formatMoney(
-                      (dadosComissoes.totalSalarioBaseGeral || 0) + dadosComissoes.totalPortoSeguroGeral
-                    )}
-                  </h3>
-                  <p className="text-[11px] font-semibold text-gray-500 mt-1">
-                    Salário Base: {formatMoney(dadosComissoes.totalSalarioBaseGeral || 0)} | Piso: {formatMoney(dadosComissoes.totalPortoSeguroGeral)}
-                  </p>
-                </div>
-              </div>
-
-              {/* Card 4: Ajuda de Custo & Especiais */}
-              <div className="p-5 rounded-3xl bg-white border border-purple-100 shadow-xs hover:border-purple-300 transition flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-gray-500">Ajuda Custo & Especiais</span>
-                  <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-                    <Coins className="w-5 h-5" />
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-2xl font-black text-purple-700 tracking-tight">
-                    {formatMoney(
-                      dadosComissoes.totalAjudaCustoGeral +
-                        dadosComissoes.totalBonusFaturamentoGeral +
-                        dadosComissoes.totalComissoesEspeciaisGeral
-                    )}
-                  </h3>
-                  <p className="text-[11px] font-semibold text-gray-500 mt-1">
-                    Ajuda: {formatMoney(dadosComissoes.totalAjudaCustoGeral)} | Especiais: {formatMoney(dadosComissoes.totalComissoesEspeciaisGeral)}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Barra de Filtros e Busca */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
-              <div className="relative w-full md:w-80">
-                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            {/* Barra de Filtro de Unidade dentro do Modal */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type="text"
-                  placeholder="Pesquisar unidade, divisão ou atendente..."
-                  value={termoBuscaComissao}
-                  onChange={(e) => setTermoBuscaComissao(e.target.value)}
-                  className="w-full pl-10 pr-9 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs focus:bg-white focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden transition"
+                  value={unidadeFiltroHistorico}
+                  onChange={(e) => setUnidadeFiltroHistorico(e.target.value)}
+                  placeholder="Buscar unidade no histórico..."
+                  className="w-full pl-8 pr-8 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 />
-                {termoBuscaComissao && (
+                {unidadeFiltroHistorico && (
                   <button
                     type="button"
-                    onClick={() => setTermoBuscaComissao('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                    onClick={() => setUnidadeFiltroHistorico('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
 
-              {/* Pílulas de Filtro */}
-              <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
-                <button
-                  type="button"
-                  onClick={() => setFiltroComissao('todas')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroComissao === 'todas'
-                      ? 'bg-[#2952F3] text-white shadow-xs'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                    }`}
-                >
-                  Todas ({dadosComissoes.totalUnidadesComissao})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroComissao('bonificadas')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'bonificadas'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
-                    }`}
-                >
-                  <Award className="w-3.5 h-3.5" />
-                  <span>Meta Batida ({dadosComissoes.qtdUnidadesBonificadas})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroComissao('porto_seguro')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'porto_seguro'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
-                    }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Porto Seguro ({dadosComissoes.qtdPortoSeguroAtivo})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroComissao('ajuda_custo')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'ajuda_custo'
-                      ? 'bg-purple-600 text-white shadow-xs'
-                      : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
-                    }`}
-                >
-                  <Coins className="w-3.5 h-3.5" />
-                  <span>Ajuda de Custo</span>
-                </button>
+              <div className="text-xs text-gray-500">
+                Exibindo <strong>{unidadesModalHistorico.length}</strong> de {dadosFaturamento.unidadesStats.length} unidades
               </div>
             </div>
 
-            {/* Tabela de Apuração de Comissões por Unidade */}
-            <div className="rounded-3xl border border-[#E5E8F0] bg-white overflow-hidden shadow-xs">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse table-auto">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-wider text-gray-500">
-                      <th className="py-2.5 px-2.5">Unidade</th>
-                      <th className="py-2.5 px-1.5 text-center" title="Pacientes e Exames no mês (GAP 8)">Operac.</th>
-                      <th className="py-2.5 px-2 text-right">Faturamento</th>
-                      <th className="py-2.5 px-2 text-right">Meta</th>
-                      <th className="py-2.5 px-1.5 text-center">Status</th>
-                      <th className="py-2.5 px-1.5 text-center" title="Clique para inspecionar a fórmula/função da comissão">% Base</th>
-                      <th className="py-2.5 px-2 text-right" title="Comissão por Faturamento">Comissão</th>
-                      <th className="py-2.5 px-2 text-right" title="Bônus de Meta Padrão (% fixo sobre a meta da unidade ao bater a meta - sem desconto toxicológico)">Bônus Padrão</th>
-                      <th className="py-2.5 px-2 text-right" title="Faixas Condicionais de Bônus de Meta (com dedução de toxicológicos se ativa)">Faixas Bônus Meta</th>
-                      <th className="py-2.5 px-2 text-right" title="Bônus por Faixa de Faturamento">Bônus Faixa</th>
-                      <th className="py-2.5 px-2 text-right" title="Salário Base Fixo somado integralmente e Garantia Mínima de Porto Seguro">Salário Base / Piso</th>
-                      <th className="py-2.5 px-2 text-right" title="Ajuda de Custo">Aj. Custo</th>
-                      <th className="py-2.5 px-2 text-right" title="PASC, Médico e Prefeitura">Especiais</th>
-                      <th className="py-2.5 px-2.5 text-right" title="Previsão Salarial Total">Salário Total</th>
-                      <th className="py-2.5 px-1.5 text-center">Ações</th>
+            {/* Tabela de Referência */}
+            <div className="rounded-2xl border border-gray-200 overflow-hidden">
+              <div className="overflow-x-auto max-h-[48vh]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                    <tr>
+                      <th className="py-3 px-4">Unidade</th>
+                      <th className="py-3 px-4 text-right">
+                        Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                      </th>
+                      <th className="py-3 px-4 text-right">
+                        Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                      </th>
+                      <th className="py-3 px-4 text-right">
+                        Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                      </th>
+                      <th className="py-3 px-4 text-right">
+                        Ano Anterior ({mesesNomes[mesSelecionado - 1].slice(0, 3)}/{anoSelecionado - 1})
+                      </th>
+                      <th className="py-3 px-4 text-right bg-blue-50/50 text-blue-900 font-extrabold">
+                        Média Base
+                      </th>
+                      <th className="py-3 px-4 text-center">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100 text-xs">
-                    {comissoesFiltradas.length === 0 ? (
+                  <tbody className="divide-y divide-gray-100">
+                    {unidadesModalHistorico.length === 0 ? (
                       <tr>
-                        <td colSpan={15} className="py-12 text-center text-gray-400">
-                          <Percent className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-                          <p className="font-semibold text-gray-600">Nenhuma unidade encontrada com os filtros selecionados.</p>
-                          <p className="text-[11px] text-gray-400 mt-1">Ajuste os termos de busca ou filtros acima.</p>
+                        <td colSpan={7} className="py-8 text-center text-gray-400">
+                          Nenhuma unidade encontrada para a busca.
                         </td>
                       </tr>
                     ) : (
-                      comissoesFiltradas.map((item) => {
-                        const { calc } = item;
-                        const somaEspeciais =
-                          calc.comissoesEspeciaisTotal !== undefined
-                            ? calc.comissoesEspeciaisTotal
-                            : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
-
-                        return (
-                          <tr
-                            key={item.identificadorUnico}
-                            className="hover:bg-blue-50/30 transition-colors group"
-                          >
-                            {/* Unidade e Divisão */}
-                            <td className="py-2.5 px-2.5">
-                              <div className="flex flex-col">
-                                <div className="flex items-center gap-1 flex-wrap">
-                                  <span className="font-bold text-gray-900 group-hover:text-[#2952F3] transition text-xs whitespace-nowrap">
-                                    {item.unidade}
-                                  </span>
-                                  {item.divisaoNome && (
-                                    <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
-                                      {item.divisaoNome}
-                                    </span>
-                                  )}
-                                </div>
-                                {item.nomeColaborador && (
-                                  <div className="flex items-center gap-1 mt-1">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-50 text-purple-700 border border-purple-200 shadow-2xs">
-                                      <User className="w-2.5 h-2.5 text-purple-600 shrink-0" />
-                                      <span>{item.nomeColaborador}</span>
-                                      {item.cargoColaborador && (
-                                        <span className="text-purple-500 font-normal text-[9px]">({item.cargoColaborador})</span>
-                                      )}
-                                    </span>
-                                  </div>
-                                )}
-                                {item.regra.supervisorVendasAtivo && (
-                                  <div className="flex items-center gap-1 mt-1">
-                                    <span
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs"
-                                      title={`Supervisor de Vendas: + ${formatMoney(calc.supervisorValorTotal)} (${calc.supervisorPercentualBateuMeta}% se bater meta / ${calc.supervisorPercentualNaoBateuMeta}% se não bater meta das filiais)`}
-                                    >
-                                      <TrendingUp className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
-                                      <span>Supervisor Filiais: +{formatMoney(calc.supervisorValorTotal)}</span>
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Operacional: Pacientes & Exames (GAP 8) */}
-                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                              <div className="flex flex-col items-center text-[10px] text-gray-500 leading-tight">
-                                <span className="font-semibold text-gray-700">
-                                  {(item as any).pacientesAtendidosMes ?? 0} pac.
-                                </span>
-                                <span className="text-gray-400">
-                                  {(item as any).examesMes ?? 0} ex.
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* Faturamento Atual */}
-                            <td className="py-2.5 px-2 text-right font-bold text-gray-900 text-xs whitespace-nowrap">
-                              {formatMoney(item.faturamentoAtual)}
-                            </td>
-
-                            {/* Meta e Progresso */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {item.meta > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-semibold text-gray-700 text-xs">
-                                    {formatMoney(item.meta)}
-                                  </span>
-                                  <span className="text-[10px] text-gray-400 mt-0.5">
-                                    {formatPercent(calc.pctMeta)}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-gray-400 text-[11px]">Sem meta</span>
-                              )}
-                            </td>
-
-                            {/* Status da Meta */}
-                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                              {calc.bateuMeta ? (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
-                                  <span>Batida</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-gray-100 text-gray-600 border border-gray-200">
-                                  <ShieldCheck className="w-2.5 h-2.5 text-blue-500" />
-                                  <span>Não Bat.</span>
-                                </span>
-                              )}
-                            </td>
-
-                            {/* % BASE COMISSÃO (COM BOTÃO CLICÁVEL DE FUNÇÃO DA COMISSÃO) */}
-                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPopoverFormulaAberta({
-                                    unidadeNome: item.unidade,
-                                    divisaoNome: item.divisaoNome,
-                                    nomeColaborador: item.regra?.nomeColaborador,
-                                    faturamentoAtual: item.faturamentoAtual,
-                                    percentual: calc.comissaoHojePercentual,
-                                    formula: calc.comissaoHojeFormula || `${calc.comissaoHojePercentual}%`,
-                                    comissaoHojeValor: calc.comissaoHojeValor,
-                                    bateuMeta: calc.bateuMeta,
-                                    descontoToxicologicoAtivo: calc.descontoToxicologicoAtivo,
-                                    toxicologicoPrecoUnitario: calc.toxicologicoPrecoUnitario,
-                                    toxicologicoQuantidade: calc.toxicologicoQuantidade,
-                                    toxicologicoValorTotal: calc.toxicologicoValorTotal,
-                                    baseFaturamentoHoje: calc.baseFaturamentoHoje,
-                                  })
-                                }
-                                className="group/btn inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition cursor-pointer text-[10px] font-black shadow-2xs"
-                                title="Clique para ver detalhes da fórmula e funções de cálculo da comissão"
-                              >
-                                <Target className="w-2.5 h-2.5 text-indigo-600 group-hover/btn:scale-110 transition-transform" />
-                                <span>{calc.comissaoHojePercentual.toString().replace('.', ',')}%</span>
-                              </button>
-                            </td>
-
-                            {/* Comissão Hoje (R$) */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {calc.comissaoHojeValor > 0 ? (
-                                <span className="font-bold text-indigo-700 text-xs">
-                                  {formatMoney(calc.comissaoHojeValor)}
-                                </span>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* 1. Bônus de Meta Padrão */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {(calc.bonusMetaPadraoValor ?? 0) > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className={`font-bold text-xs ${
-                                    calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
-                                      ? 'text-amber-800'
-                                      : 'text-emerald-700'
-                                  }`}>
-                                    {formatMoney(calc.bonusMetaPadraoValor)}
-                                  </span>
-                                  <span
-                                    className={`text-[9px] font-bold ${
-                                      calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta
-                                        ? 'text-amber-700'
-                                        : 'text-emerald-600'
-                                    }`}
-                                    title={`Calculado sobre a Meta Estabelecida de ${formatMoney(calc.bonusMetaPadraoBase ?? item.meta)} (${
-                                      calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta ? 'Faixa: Meta Não Batida' : 'Faixa: Meta Batida'
-                                    })`}
-                                  >
-                                    {calc.bonusMetaPadraoPercentual ?? calc.regraAplicada?.bonusMetaPercentual ?? 1}% s/{' '}
-                                    {((calc.bateuMeta ? calc.regraAplicada?.bonusMetaBaseCalculo : calc.regraAplicada?.bonusMetaBaseCalculoNaoBateu) === 'faturamento') ? 'Fat' : 'Meta'}
-                                    {(calc.bonusMetaPadraoCondicao === 'nao_bateu' || !calc.bateuMeta) && (
-                                      <span className="text-[8px] font-extrabold uppercase text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 ml-0.5">
-                                        não bateu
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* 2. Faixas Condicionais de Bônus de Meta */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {(calc.bonusMetaFaixasValor ?? 0) > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-bold text-teal-700 text-xs">
-                                    {formatMoney(calc.bonusMetaFaixasValor)}
-                                  </span>
-                                  <span
-                                    className="text-[9px] text-teal-600 font-bold"
-                                    title={`Faixa atingida sobre a Base Líquida de ${formatMoney(calc.bonusMetaFaixasBase ?? item.faturamentoAtual)}`}
-                                  >
-                                    {calc.bonusMetaFaixasPercentual}%
-                                  </span>
-                                  {calc.descontoToxicologicoAtivo && calc.toxicologicoValorTotal > 0 && (
-                                    <span
-                                      className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 mt-0.5"
-                                      title={`Desconto Toxicológico aplicado nas Faixas de Bônus Meta: - ${formatMoney(calc.toxicologicoValorTotal)} (${calc.toxicologicoQuantidade} un a ${formatMoney(calc.toxicologicoPrecoUnitario)}). Base líquida considerada: ${formatMoney(calc.bonusMetaFaixasBase ?? Math.max(0, calc.baseFaturamentoHoje - calc.toxicologicoValorTotal))}`}
-                                    >
-                                      <FlaskConical className="w-2.5 h-2.5 text-amber-600" />
-                                      <span>- {formatMoney(calc.toxicologicoValorTotal)}</span>
-                                    </span>
-                                  )}
-                                </div>
-                              ) : calc.descontoToxicologicoAtivo && calc.toxicologicoValorTotal > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="text-gray-400 font-semibold text-xs">—</span>
-                                  <span
-                                    className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200 mt-0.5"
-                                    title={`Desconto Toxicológico configurado: - ${formatMoney(calc.toxicologicoValorTotal)} (deduzido exclusivamente das Faixas de Bônus Meta ao bater a meta)`}
-                                  >
-                                    <FlaskConical className="w-2.5 h-2.5 text-amber-600" />
-                                    <span>- {formatMoney(calc.toxicologicoValorTotal)}</span>
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* Bônus Faixa Faturamento */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {calc.bonusFaturamentoValor > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-semibold text-amber-700 text-xs">
-                                    {formatMoney(calc.bonusFaturamentoValor)}
-                                  </span>
-                                  {calc.bonusFaturamentoFaixaRotulo && (
-                                    <span className="text-[9px] text-amber-600 max-w-[80px] truncate" title={calc.bonusFaturamentoFaixaRotulo}>
-                                      {calc.bonusFaturamentoFaixaRotulo}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* Salário Base / Piso */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {calc.salarioBaseValor > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-bold text-blue-900 text-xs">
-                                    {formatMoney(calc.salarioBaseValor)}
-                                  </span>
-                                  {calc.portoSeguroAtivo && (
-                                    <span className="text-[9px] text-blue-600 font-bold" title={`Garantia mínima (Porto Seguro) garantida: ${formatMoney(calc.portoSeguroValor)}`}>
-                                      Piso Acionado
-                                    </span>
-                                  )}
-                                </div>
-                              ) : calc.portoSeguroAtivo ? (
-                                <span className="font-bold text-blue-700 text-xs">
-                                  {formatMoney(calc.portoSeguroValor)}
-                                </span>
-                              ) : item.regra.desativarPortoSeguro || item.regra.portoSeguroValor === 0 ? (
-                                <span className="text-[9px] text-gray-400 bg-gray-50 px-1 py-0.5 rounded border border-gray-100">Desat.</span>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* Ajuda de Custo */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {calc.ajudaCustoValor > 0 ? (
-                                <span className="font-semibold text-purple-700 text-xs">
-                                  {formatMoney(calc.ajudaCustoValor)}
-                                </span>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* Especiais (Planos, Convênios, Prefeituras, ONGs, Hospitais, Médicos) */}
-                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                              {somaEspeciais > 0 ? (
-                                <div className="flex flex-col items-end leading-tight">
-                                  <span className="font-semibold text-teal-700 text-xs">
-                                    {formatMoney(somaEspeciais)}
-                                  </span>
-                                  {(() => {
-                                    const ativos = (calc.comissoesEspeciais || []).filter((e) => (e.valorCalculado || 0) > 0);
-                                    if (ativos.length > 0) {
-                                      const labelCurto = ativos.map((e) => e.nome.length > 7 ? e.nome.substring(0, 6) + '…' : e.nome).join('+');
-                                      const tooltipCompleto = ativos.map((e) => `${e.nome} (${e.percentual}% de ${formatMoney(e.base)}): ${formatMoney(e.valorCalculado || 0)}`).join(' | ');
-                                      return (
-                                        <span className="text-[9px] text-teal-600 max-w-[120px] truncate" title={tooltipCompleto}>
-                                          {labelCurto}
-                                        </span>
-                                      );
-                                    }
-                                    const legadosLabels = [
-                                      calc.comissaoPascValor > 0 ? `PASC ${formatMoney(calc.comissaoPascValor)}` : null,
-                                      calc.comissaoMedicoValor > 0 ? `Méd ${formatMoney(calc.comissaoMedicoValor)}` : null,
-                                      calc.comissaoPrefeituraValor > 0 ? `Pref ${formatMoney(calc.comissaoPrefeituraValor)}` : null,
-                                    ].filter(Boolean);
-                                    return (
-                                      <span className="text-[9px] text-teal-600" title={legadosLabels.join(' | ')}>
-                                        {[
-                                          calc.comissaoPascValor > 0 ? 'PASC' : null,
-                                          calc.comissaoMedicoValor > 0 ? 'Méd' : null,
-                                          calc.comissaoPrefeituraValor > 0 ? 'Pref' : null,
-                                        ].filter(Boolean).join('+')}
-                                      </span>
-                                    );
-                                  })()}
-                                </div>
-                              ) : (
-                                <span className="text-gray-300 font-semibold">—</span>
-                              )}
-                            </td>
-
-                            {/* Previsão Salarial Total */}
-                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                              <span className="text-xs sm:text-sm font-black text-gray-900 group-hover:text-[#2952F3] transition">
-                                {formatMoney(calc.salarioPrevisaoTotal)}
-                              </span>
-                            </td>
-
-                            {/* Ações */}
-                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleAbrirModalComissao(item)}
-                                className="p-1.5 rounded-lg bg-gray-50 hover:bg-[#2952F3] hover:text-white border border-gray-200 text-gray-600 transition shadow-2xs cursor-pointer inline-flex items-center justify-center mx-auto"
-                                title="Editar regras de comissão, colaborador e valores desta unidade"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-
-                  {/* Linha de Totais Gerais */}
-                  {comissoesFiltradas.length > 0 && (
-                    <tfoot className="bg-gray-50/80 border-t-2 border-gray-200 font-black text-xs">
-                      <tr>
-                        <td className="py-3 px-2.5 text-gray-900 uppercase whitespace-nowrap">
-                          TOTAL ({comissoesFiltradas.length})
-                        </td>
-                        <td className="py-3 px-1.5 text-center text-gray-500 whitespace-nowrap text-[11px]">
-                          {comissoesFiltradas.reduce((acc, it) => acc + (Number((it as any).pacientesAtendidosMes) || 0), 0)} pac
-                        </td>
-                        <td className="py-3 px-2 text-right text-gray-900 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.faturamentoAtual, 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-gray-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.meta, 0))}
-                        </td>
-                        <td className="py-3 px-1.5 text-center text-emerald-700 whitespace-nowrap text-[11px]">
-                          {comissoesFiltradas.filter((it) => it.calc.bateuMeta).length} bat.
-                        </td>
-                        <td className="py-3 px-1.5 text-center text-indigo-700 whitespace-nowrap">
-                          —
-                        </td>
-                        <td className="py-3 px-2 text-right text-indigo-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.comissaoHojeValor, 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-emerald-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + (it.calc.bonusMetaPadraoValor ?? 0), 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-teal-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + (it.calc.bonusMetaFaixasValor ?? 0), 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-amber-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.bonusFaturamentoValor, 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-blue-700 whitespace-nowrap">
-                          {formatMoney(
-                            comissoesFiltradas.reduce(
-                              (acc, it) =>
-                                acc +
-                                (it.calc.salarioBaseValor > 0
-                                  ? it.calc.salarioBaseValor
-                                  : it.calc.portoSeguroAtivo
-                                  ? it.calc.portoSeguroValor
-                                  : 0),
-                              0
-                            )
-                          )}
-                        </td>
-                        <td className="py-3 px-2 text-right text-purple-700 whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.ajudaCustoValor, 0))}
-                        </td>
-                        <td className="py-3 px-2 text-right text-teal-700 whitespace-nowrap">
-                          {formatMoney(
-                            comissoesFiltradas.reduce(
-                              (acc, it) =>
-                                acc +
-                                (it.calc.comissoesEspeciaisTotal !== undefined
-                                  ? it.calc.comissoesEspeciaisTotal
-                                  : it.calc.comissaoPascValor +
-                                    it.calc.comissaoMedicoValor +
-                                    it.calc.comissaoPrefeituraValor),
-                              0
-                            )
-                          )}
-                        </td>
-                        <td className="py-3 px-2.5 text-right text-sm text-[#2952F3] whitespace-nowrap">
-                          {formatMoney(comissoesFiltradas.reduce((acc, it) => acc + it.calc.salarioPrevisaoTotal, 0))}
-                        </td>
-                        <td className="py-3 px-1.5 text-center text-gray-400">
-                          —
-                        </td>
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL DE HISTÓRICO DE FATURAMENTOS DOS PERÍODOS ANTERIORES */}
-        {modalHistoricoReferenciaAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
-                    <History className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-900">
-                      Faturamentos Históricos de Referência
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Períodos base utilizados para calcular a Média Base da Meta de {mesesNomes[mesSelecionado - 1]} de {anoSelecionado}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalHistoricoReferenciaAberta(false);
-                    setUnidadeFiltroHistorico('');
-                  }}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Banner da Fórmula */}
-              <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#2952F3] shrink-0" />
-                  <div>
-                    <span className="font-bold text-blue-900">Fórmula Corporativa: </span>
-                    <span className="font-mono text-blue-800">=MÉDIA(Mês Anterior; Mês 2; Mês 3; Ano Anterior)</span>
-                  </div>
-                </div>
-                <div className="text-[11px] text-blue-700 font-semibold bg-blue-100/60 px-2.5 py-1 rounded-xl">
-                  4 Meses de Referência
-                </div>
-              </div>
-
-              {/* 4 Cards de Totais dos Períodos */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
-                  <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês Anterior: ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano}`}>
-                    Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p1.ano})
-                  </span>
-                  <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
-                    {formatMoney(dadosFaturamento.totalMesAntGeral)}
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
-                  <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês 2: ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano}`}>
-                    Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p2.ano})
-                  </span>
-                  <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
-                    {formatMoney(dadosFaturamento.totalMes2Geral)}
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
-                  <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Mês 3: ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano}`}>
-                    Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)}/{dadosFaturamento.periodos.p3.ano})
-                  </span>
-                  <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
-                    {formatMoney(dadosFaturamento.totalMes3Geral)}
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100">
-                  <span className="text-[11px] font-bold text-gray-500 block truncate" title={`Ano Anterior: ${mesesNomes[mesSelecionado - 1]}/${anoSelecionado - 1}`}>
-                    Ano Anterior ({mesesNomes[mesSelecionado - 1].slice(0, 3)}/{anoSelecionado - 1})
-                  </span>
-                  <span className="text-sm sm:text-base font-extrabold text-gray-900 block mt-1">
-                    {formatMoney(dadosFaturamento.totalAnoAntGeral)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Barra de Filtro de Unidade dentro do Modal */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="relative flex-1 max-w-sm">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    value={unidadeFiltroHistorico}
-                    onChange={(e) => setUnidadeFiltroHistorico(e.target.value)}
-                    placeholder="Buscar unidade no histórico..."
-                    className="w-full pl-8 pr-8 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                  />
-                  {unidadeFiltroHistorico && (
-                    <button
-                      type="button"
-                      onClick={() => setUnidadeFiltroHistorico('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="text-xs text-gray-500">
-                  Exibindo <strong>{unidadesModalHistorico.length}</strong> de {dadosFaturamento.unidadesStats.length} unidades
-                </div>
-              </div>
-
-              {/* Tabela de Referência */}
-              <div className="rounded-2xl border border-gray-200 overflow-hidden">
-                <div className="overflow-x-auto max-h-[48vh]">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead className="sticky top-0 bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                      <tr>
-                        <th className="py-3 px-4">Unidade</th>
-                        <th className="py-3 px-4 text-right">
-                          Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
-                        </th>
-                        <th className="py-3 px-4 text-right">
-                          Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
-                        </th>
-                        <th className="py-3 px-4 text-right">
-                          Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
-                        </th>
-                        <th className="py-3 px-4 text-right">
-                          Ano Anterior ({mesesNomes[mesSelecionado - 1].slice(0, 3)}/{anoSelecionado - 1})
-                        </th>
-                        <th className="py-3 px-4 text-right bg-blue-50/50 text-blue-900 font-extrabold">
-                          Média Base
-                        </th>
-                        <th className="py-3 px-4 text-center">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {unidadesModalHistorico.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-8 text-center text-gray-400">
-                            Nenhuma unidade encontrada para a busca.
+                      unidadesModalHistorico.map((u) => (
+                        <tr key={u.unidade} className="hover:bg-blue-50/30 transition">
+                          <td className="py-3 px-4 font-bold text-gray-900 flex items-center gap-2">
+                            <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                            <span>{u.unidade}</span>
                           </td>
-                        </tr>
-                      ) : (
-                        unidadesModalHistorico.map((u) => (
-                          <tr key={u.unidade} className="hover:bg-blue-50/30 transition">
-                            <td className="py-3 px-4 font-bold text-gray-900 flex items-center gap-2">
-                              <Building2 className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                              <span>{u.unidade}</span>
-                            </td>
-                            <td className="py-3 px-4 text-right text-gray-600">
-                              <div className="flex items-center justify-end gap-1">
-                                <span>{formatMoney(u.faturamentoMesAnt)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abrirModalAjustarFaturamentoMes(
-                                      u.unidade,
-                                      dadosFaturamento.periodos.p1.ano,
-                                      dadosFaturamento.periodos.p1.mes,
-                                      u.faturamentoMesAnt,
-                                      u.divisaoId,
-                                      u.divisaoNome,
-                                      `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
-                                    );
-                                  }}
-                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
-                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano} (substituição total)`}
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-right text-gray-600">
-                              <div className="flex items-center justify-end gap-1">
-                                <span>{formatMoney(u.faturamentoMes2)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abrirModalAjustarFaturamentoMes(
-                                      u.unidade,
-                                      dadosFaturamento.periodos.p2.ano,
-                                      dadosFaturamento.periodos.p2.mes,
-                                      u.faturamentoMes2,
-                                      u.divisaoId,
-                                      u.divisaoNome,
-                                      `Mês 2 (${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano})`
-                                    );
-                                  }}
-                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
-                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano} (substituição total)`}
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-right text-gray-600">
-                              <div className="flex items-center justify-end gap-1">
-                                <span>{formatMoney(u.faturamentoMes3)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abrirModalAjustarFaturamentoMes(
-                                      u.unidade,
-                                      dadosFaturamento.periodos.p3.ano,
-                                      dadosFaturamento.periodos.p3.mes,
-                                      u.faturamentoMes3,
-                                      u.divisaoId,
-                                      u.divisaoNome,
-                                      `Mês 3 (${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano})`
-                                    );
-                                  }}
-                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
-                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano} (substituição total)`}
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-right text-gray-500">
-                              <div className="flex items-center justify-end gap-1">
-                                <span>{formatMoney(u.faturamentoAnoAnt)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abrirModalAjustarFaturamentoMes(
-                                      u.unidade,
-                                      dadosFaturamento.periodos.anoAntNum,
-                                      dadosFaturamento.periodos.mesAnoAntNum,
-                                      u.faturamentoAnoAnt,
-                                      u.divisaoId,
-                                      u.divisaoNome,
-                                      `Ano Anterior (${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum})`
-                                    );
-                                  }}
-                                  className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
-                                  title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum} (substituição total)`}
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-right font-bold text-[#2952F3] bg-blue-50/30">
-                              {formatMoney(u.mediaBase)}
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    abrirModalAjustarFaturamentoMes(
-                                      u.unidade,
-                                      dadosFaturamento.periodos.p1.ano,
-                                      dadosFaturamento.periodos.p1.mes,
-                                      u.faturamentoMesAnt,
-                                      u.divisaoId,
-                                      u.divisaoNome,
-                                      `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
-                                    );
-                                  }}
-                                  className="px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[11px] border border-amber-200 transition cursor-pointer"
-                                  title={`Ajustar Faturamento do Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`}
-                                >
-                                  Ajustar Fat.
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
+                          <td className="py-3 px-4 text-right text-gray-600">
+                            <div className="flex items-center justify-end gap-1">
+                              <span>{formatMoney(u.faturamentoMesAnt)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    dadosFaturamento.periodos.p1.ano,
+                                    dadosFaturamento.periodos.p1.mes,
+                                    u.faturamentoMesAnt,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
+                                  );
+                                }}
+                                className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano} (substituição total)`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right text-gray-600">
+                            <div className="flex items-center justify-end gap-1">
+                              <span>{formatMoney(u.faturamentoMes2)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    dadosFaturamento.periodos.p2.ano,
+                                    dadosFaturamento.periodos.p2.mes,
+                                    u.faturamentoMes2,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `Mês 2 (${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano})`
+                                  );
+                                }}
+                                className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p2.mes - 1]}/${dadosFaturamento.periodos.p2.ano} (substituição total)`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right text-gray-600">
+                            <div className="flex items-center justify-end gap-1">
+                              <span>{formatMoney(u.faturamentoMes3)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    dadosFaturamento.periodos.p3.ano,
+                                    dadosFaturamento.periodos.p3.mes,
+                                    u.faturamentoMes3,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `Mês 3 (${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano})`
+                                  );
+                                }}
+                                className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.p3.mes - 1]}/${dadosFaturamento.periodos.p3.ano} (substituição total)`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right text-gray-500">
+                            <div className="flex items-center justify-end gap-1">
+                              <span>{formatMoney(u.faturamentoAnoAnt)}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    dadosFaturamento.periodos.anoAntNum,
+                                    dadosFaturamento.periodos.mesAnoAntNum,
+                                    u.faturamentoAnoAnt,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `Ano Anterior (${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum})`
+                                  );
+                                }}
+                                className="p-1 rounded text-gray-400 hover:text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                title={`Ajustar faturamento de ${mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1]}/${dadosFaturamento.periodos.anoAntNum} (substituição total)`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right font-bold text-[#2952F3] bg-blue-50/30">
+                            {formatMoney(u.mediaBase)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  abrirModalAjustarFaturamentoMes(
+                                    u.unidade,
+                                    dadosFaturamento.periodos.p1.ano,
+                                    dadosFaturamento.periodos.p1.mes,
+                                    u.faturamentoMesAnt,
+                                    u.divisaoId,
+                                    u.divisaoNome,
+                                    `Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`
+                                  );
+                                }}
+                                className="px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold text-[11px] border border-amber-200 transition cursor-pointer"
+                                title={`Ajustar Faturamento do Mês Anterior (${mesesNomes[dadosFaturamento.periodos.p1.mes - 1]}/${dadosFaturamento.periodos.p1.ano})`}
+                              >
+                                Ajustar Fat.
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
                                   setModalHistoricoReferenciaAberta(false);
                                   const metaVal = u.meta || 0;
                                   const diasVal = u.diasUteis || 21;
@@ -6740,150 +6752,196 @@ export default function FinanceiroFaturamentoUnidades() {
                               </button>
                             </div>
                           </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-gray-100/90 font-extrabold text-xs text-gray-900 border-t-2 border-gray-300">
-                        <td className="py-3.5 px-4 uppercase tracking-wider">TOTAL</td>
-                        <td className="py-3.5 px-4 text-right text-gray-700">
-                          {formatMoney(dadosFaturamento.totalMesAntGeral)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-gray-700">
-                          {formatMoney(dadosFaturamento.totalMes2Geral)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-gray-700">
-                          {formatMoney(dadosFaturamento.totalMes3Geral)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-gray-600">
-                          {formatMoney(dadosFaturamento.totalAnoAntGeral)}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-[#2952F3] bg-blue-100/60">
-                          {formatMoney(dadosFaturamento.totalMediaBaseGeral)}
-                        </td>
-                        <td></td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </div>
-
-              {/* Rodapé do Modal */}
-              <div className="pt-2 border-t border-gray-100 flex items-center justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalHistoricoReferenciaAberta(false);
-                    setUnidadeFiltroHistorico('');
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold transition cursor-pointer"
-                >
-                  Fechar
-                </button>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-gray-100/90 font-extrabold text-xs text-gray-900 border-t-2 border-gray-300">
+                      <td className="py-3.5 px-4 uppercase tracking-wider">TOTAL</td>
+                      <td className="py-3.5 px-4 text-right text-gray-700">
+                        {formatMoney(dadosFaturamento.totalMesAntGeral)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right text-gray-700">
+                        {formatMoney(dadosFaturamento.totalMes2Geral)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right text-gray-700">
+                        {formatMoney(dadosFaturamento.totalMes3Geral)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right text-gray-600">
+                        {formatMoney(dadosFaturamento.totalAnoAntGeral)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-bold text-[#2952F3] bg-blue-100/60">
+                        {formatMoney(dadosFaturamento.totalMediaBaseGeral)}
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
               </div>
             </div>
+
+            {/* Rodapé do Modal */}
+            <div className="pt-2 border-t border-gray-100 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalHistoricoReferenciaAberta(false);
+                  setUnidadeFiltroHistorico('');
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold transition cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* MODAL DE AJUSTE DE METAS & DIAS ÚTEIS COM FÓRMULA CORPORATIVA */}
-        {modalMetaAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Target className="w-5 h-5 text-[#2952F3]" />
-                  <h3 className="text-lg font-bold text-gray-900">
-                    Configurar Meta da Unidade
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalMetaAberta(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1"
-                >
-                  ✕
-                </button>
+      {/* MODAL DE AJUSTE DE METAS & DIAS ÚTEIS COM FÓRMULA CORPORATIVA */}
+      {modalMetaAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-white rounded-3xl p-6 shadow-xl border border-gray-100 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Target className="w-5 h-5 text-[#2952F3]" />
+                <h3 className="text-lg font-bold text-gray-900">
+                  Configurar Meta da Unidade
+                </h3>
               </div>
+              <button
+                type="button"
+                onClick={() => setModalMetaAberta(null)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
 
-              {/* Toggle para ativar/desativar meta da unidade */}
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
-                <div>
-                  <span className="text-xs font-bold text-gray-800 block">Acompanhar Meta desta Unidade</span>
-                  <span className="text-[11px] text-gray-500">
-                    {configUnidades[normalizarTexto(obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome))]?.temMeta !== false
-                      ? 'Esta unidade possui acompanhamento e cobrança de metas'
-                      : 'Unidade sem cobrança de metas (exibirá "Sem meta")'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const uCanonico = obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome);
-                    const chaveNorm = normalizarTexto(uCanonico);
-                    const atual = configUnidades[chaveNorm] || {
-                      unidadeNome: uCanonico,
-                      temFaturamento: true,
-                      temMeta: true,
-                      visivelNoFaturamento: true,
-                    };
-                    const novaMeta = !atual.temMeta;
-                    const novoCfg: MapaConfiguracaoUnidades = {
-                      ...configUnidades,
-                      [chaveNorm]: {
-                        ...atual,
-                        temMeta: novaMeta,
-                      },
-                    };
-                    setConfigUnidades(novoCfg);
-                    await salvarConfiguracaoUnidades(novoCfg);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${configUnidades[normalizarTexto(obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome))]?.temMeta !== false
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-gray-200 text-gray-600'
-                    }`}
-                >
+            {/* Toggle para ativar/desativar meta da unidade */}
+            <div className="flex items-center justify-between p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
+              <div>
+                <span className="text-xs font-bold text-gray-800 block">Acompanhar Meta desta Unidade</span>
+                <span className="text-[11px] text-gray-500">
                   {configUnidades[normalizarTexto(obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome))]?.temMeta !== false
-                    ? 'Meta Ativa'
-                    : 'Sem Meta'}
-                </button>
+                    ? 'Esta unidade possui acompanhamento e cobrança de metas'
+                    : 'Unidade sem cobrança de metas (exibirá "Sem meta")'}
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const uCanonico = obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome);
+                  const chaveNorm = normalizarTexto(uCanonico);
+                  const atual = configUnidades[chaveNorm] || {
+                    unidadeNome: uCanonico,
+                    temFaturamento: true,
+                    temMeta: true,
+                    visivelNoFaturamento: true,
+                  };
+                  const novaMeta = !atual.temMeta;
+                  const novoCfg: MapaConfiguracaoUnidades = {
+                    ...configUnidades,
+                    [chaveNorm]: {
+                      ...atual,
+                      temMeta: novaMeta,
+                    },
+                  };
+                  setConfigUnidades(novoCfg);
+                  await salvarConfiguracaoUnidades(novoCfg);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${configUnidades[normalizarTexto(obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome))]?.temMeta !== false
+                  ? 'bg-blue-600 text-white shadow-2xs'
+                  : 'bg-gray-200 text-gray-600'
+                  }`}
+              >
+                {configUnidades[normalizarTexto(obterNomeCanonicoUnidade(modalMetaAberta.unidadeNome))]?.temMeta !== false
+                  ? 'Meta Ativa'
+                  : 'Sem Meta'}
+              </button>
+            </div>
 
-              <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950 space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-blue-900">
-                  <Sparkles className="w-4 h-4 text-[#2952F3]" />
-                  <span>Fórmula Corporativa da Meta:</span>
+            <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-950 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-blue-900">
+                <Sparkles className="w-4 h-4 text-[#2952F3]" />
+                <span>Fórmula Corporativa da Meta:</span>
+              </div>
+              <p className="text-[11px] text-blue-800 font-mono">
+                =MÉDIA(Mês Anterior; Ano Anterior; Mês 2; Mês 3) + (MÉDIA * % de Aumento)
+              </p>
+              <p className="text-[11px] text-gray-600 flex items-center gap-1.5 flex-wrap">
+                <span>Unidade:</span>
+                <strong className="text-gray-900">{modalMetaAberta.unidadeNome}</strong>
+                {modalMetaAberta.divisaoNome && (
+                  <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    <Users className="w-3 h-3 text-indigo-600" />
+                    <span>{modalMetaAberta.divisaoNome}</span>
+                  </span>
+                )}
+                <span>({mesesNomes[mesSelecionado - 1]}/{anoSelecionado})</span>
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              {/* 4 Faturamentos de Referência */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-bold text-gray-700">
+                    Faturamentos Históricos de Referência (R$)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const vAnt = modalMetaAberta.fatMesAntReal || 0;
+                      const vAno = modalMetaAberta.fatAnoAntReal || 0;
+                      const v2 = modalMetaAberta.fatMes2Real || 0;
+                      const v3 = modalMetaAberta.fatMes3Real || 0;
+                      const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                      const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                      const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                      const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                      const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                      const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
+                      setModalMetaAberta({
+                        ...modalMetaAberta,
+                        faturamentoMesAnt: vAnt > 0 ? currencyInputFormatter.format(vAnt) : '',
+                        faturamentoAnoAnt: vAno > 0 ? currencyInputFormatter.format(vAno) : '',
+                        faturamentoMes2: v2 > 0 ? currencyInputFormatter.format(v2) : '',
+                        faturamentoMes3: v3 > 0 ? currencyInputFormatter.format(v3) : '',
+                        mediaBase: media,
+                        metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                        metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                      });
+                    }}
+                    className="text-[10px] font-bold text-[#2952F3] hover:underline flex items-center gap-1 cursor-pointer"
+                    title="Sincroniza com os faturamentos reais realizados nos meses passados"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Atualizar com Real do Passado</span>
+                  </button>
                 </div>
-                <p className="text-[11px] text-blue-800 font-mono">
-                  =MÉDIA(Mês Anterior; Ano Anterior; Mês 2; Mês 3) + (MÉDIA * % de Aumento)
-                </p>
-                <p className="text-[11px] text-gray-600 flex items-center gap-1.5 flex-wrap">
-                  <span>Unidade:</span>
-                  <strong className="text-gray-900">{modalMetaAberta.unidadeNome}</strong>
-                  {modalMetaAberta.divisaoNome && (
-                    <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      <Users className="w-3 h-3 text-indigo-600" />
-                      <span>{modalMetaAberta.divisaoNome}</span>
-                    </span>
-                  )}
-                  <span>({mesesNomes[mesSelecionado - 1]}/{anoSelecionado})</span>
-                </p>
-              </div>
-
-              <div className="space-y-4">
-                {/* 4 Faturamentos de Referência */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-bold text-gray-700">
-                      Faturamentos Históricos de Referência (R$)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const vAnt = modalMetaAberta.fatMesAntReal || 0;
-                        const vAno = modalMetaAberta.fatAnoAntReal || 0;
-                        const v2 = modalMetaAberta.fatMes2Real || 0;
-                        const v3 = modalMetaAberta.fatMes3Real || 0;
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label className="text-[10px] font-bold text-gray-500 block">
+                        Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
+                      </label>
+                      {modalMetaAberta.fatMesAntReal !== undefined && modalMetaAberta.fatMesAntReal > 0 && (
+                        <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real do mês anterior">
+                          Real: {formatMoney(modalMetaAberta.fatMesAntReal)}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMesAnt}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(novoVal);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
                         const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
                         const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
                         const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
@@ -6892,533 +6950,724 @@ export default function FinanceiroFaturamentoUnidades() {
                         const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
                         setModalMetaAberta({
                           ...modalMetaAberta,
-                          faturamentoMesAnt: vAnt > 0 ? currencyInputFormatter.format(vAnt) : '',
-                          faturamentoAnoAnt: vAno > 0 ? currencyInputFormatter.format(vAno) : '',
-                          faturamentoMes2: v2 > 0 ? currencyInputFormatter.format(v2) : '',
-                          faturamentoMes3: v3 > 0 ? currencyInputFormatter.format(v3) : '',
+                          faturamentoMesAnt: novoVal,
                           mediaBase: media,
                           metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
                           metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
                         });
                       }}
-                      className="text-[10px] font-bold text-[#2952F3] hover:underline flex items-center gap-1 cursor-pointer"
-                      title="Sincroniza com os faturamentos reais realizados nos meses passados"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Atualizar com Real do Passado</span>
-                    </button>
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-[10px] font-bold text-gray-500 block">
-                          Mês Anterior ({mesesNomes[dadosFaturamento.periodos.p1.mes - 1].slice(0, 3)})
-                        </label>
-                        {modalMetaAberta.fatMesAntReal !== undefined && modalMetaAberta.fatMesAntReal > 0 && (
-                          <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real do mês anterior">
-                            Real: {formatMoney(modalMetaAberta.fatMesAntReal)}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={modalMetaAberta.faturamentoMesAnt}
-                        onChange={(e) => {
-                          const novoVal = formatCurrencyMask(e.target.value);
-                          const vAnt = parseCurrencyValue(novoVal);
-                          const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
-                          const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
-                          const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
-                          const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
-                          const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
-                          const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
-                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
-                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
-                          setModalMetaAberta({
-                            ...modalMetaAberta,
-                            faturamentoMesAnt: novoVal,
-                            mediaBase: media,
-                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
-                          });
-                        }}
-                        placeholder="0,00"
-                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                      />
-                    </div>
 
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-[10px] font-bold text-gray-500 block">
-                          Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
-                        </label>
-                        {modalMetaAberta.fatMes2Real !== undefined && modalMetaAberta.fatMes2Real > 0 && (
-                          <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real de 2 meses atrás">
-                            Real: {formatMoney(modalMetaAberta.fatMes2Real)}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={modalMetaAberta.faturamentoMes2}
-                        onChange={(e) => {
-                          const novoVal = formatCurrencyMask(e.target.value);
-                          const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
-                          const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
-                          const v2 = parseCurrencyValue(novoVal);
-                          const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
-                          const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
-                          const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
-                          const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
-                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
-                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
-                          setModalMetaAberta({
-                            ...modalMetaAberta,
-                            faturamentoMes2: novoVal,
-                            mediaBase: media,
-                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
-                          });
-                        }}
-                        placeholder="0,00"
-                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-[10px] font-bold text-gray-500 block">
-                          Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
-                        </label>
-                        {modalMetaAberta.fatMes3Real !== undefined && modalMetaAberta.fatMes3Real > 0 && (
-                          <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real de 3 meses atrás">
-                            Real: {formatMoney(modalMetaAberta.fatMes3Real)}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={modalMetaAberta.faturamentoMes3}
-                        onChange={(e) => {
-                          const novoVal = formatCurrencyMask(e.target.value);
-                          const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
-                          const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
-                          const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
-                          const v3 = parseCurrencyValue(novoVal);
-                          const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
-                          const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
-                          const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
-                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
-                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
-                          setModalMetaAberta({
-                            ...modalMetaAberta,
-                            faturamentoMes3: novoVal,
-                            mediaBase: media,
-                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
-                          });
-                        }}
-                        placeholder="0,00"
-                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-[10px] font-bold text-gray-500 block">
-                          Ano Anterior ({mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1].slice(0, 3)}/{dadosFaturamento.periodos.anoAntNum})
-                        </label>
-                        {modalMetaAberta.fatAnoAntReal !== undefined && modalMetaAberta.fatAnoAntReal > 0 && (
-                          <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real do mesmo mês no ano anterior">
-                            Real: {formatMoney(modalMetaAberta.fatAnoAntReal)}
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={modalMetaAberta.faturamentoAnoAnt}
-                        onChange={(e) => {
-                          const novoVal = formatCurrencyMask(e.target.value);
-                          const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
-                          const vAno = parseCurrencyValue(novoVal);
-                          const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
-                          const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
-                          const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
-                          const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
-                          const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
-                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
-                          const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
-                          setModalMetaAberta({
-                            ...modalMetaAberta,
-                            faturamentoAnoAnt: novoVal,
-                            mediaBase: media,
-                            metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                            metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
-                          });
-                        }}
-                        placeholder="0,00"
-                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Média Base Resultante */}
-                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between">
                   <div>
-                    <span className="text-xs font-bold text-gray-700 block">Média Aritmética Base</span>
-                    <span className="text-[10px] text-gray-500">Média dos períodos com faturamento preenchido</span>
-                  </div>
-                  <span className="text-base font-extrabold text-[#2952F3]">
-                    {formatMoney(modalMetaAberta.mediaBase)}
-                  </span>
-                </div>
-
-                {/* Seletor de Modo de Definição da Meta */}
-                <div className="flex rounded-2xl bg-gray-100 p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                      const valMensal = parseCurrencyValue(modalMetaAberta.metaManual);
-                      const valDiario = dUteis > 0 ? valMensal / dUteis : 0;
-                      setModalMetaAberta({
-                        ...modalMetaAberta,
-                        modoDefinicaoMeta: 'manual_diaria',
-                        metaDiariaManual: currencyInputFormatter.format(valDiario),
-                        pctAumento: '0',
-                      });
-                    }}
-                    className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                      modalMetaAberta.modoDefinicaoMeta !== 'formula'
-                        ? 'bg-white text-[#2952F3] shadow-xs'
-                        : 'text-gray-500 hover:text-gray-900'
-                    }`}
-                  >
-                    Meta Fixa / Pela Meta Diária
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalMetaAberta({
-                        ...modalMetaAberta,
-                        modoDefinicaoMeta: 'formula',
-                      });
-                    }}
-                    className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                      modalMetaAberta.modoDefinicaoMeta === 'formula'
-                        ? 'bg-white text-[#2952F3] shadow-xs'
-                        : 'text-gray-500 hover:text-gray-900'
-                    }`}
-                  >
-                    Fórmula Corporativa (Média + %)
-                  </button>
-                </div>
-
-                {/* Modo 1: Meta Fixa / Pela Meta Diária */}
-                {modalMetaAberta.modoDefinicaoMeta !== 'formula' ? (
-                  <div className="space-y-3.5 p-3.5 rounded-2xl bg-blue-50/50 border border-blue-100">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {/* Meta Diária Planejada */}
-                      <div>
-                        <label htmlFor="input-meta-diaria-planejada" className="block text-xs font-bold text-blue-950 mb-1">
-                          Meta Diária Planejada (R$/dia)
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-blue-500 select-none pointer-events-none">
-                            R$
-                          </span>
-                          <input
-                            id="input-meta-diaria-planejada"
-                            type="text"
-                            inputMode="numeric"
-                            value={modalMetaAberta.metaDiariaManual || ''}
-                            onChange={(e) => {
-                              const novoDiarioStr = formatCurrencyMask(e.target.value);
-                              const valorDiario = parseCurrencyValue(novoDiarioStr);
-                              const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                              const novaMetaMensal = Math.round(valorDiario * dUteis * 100) / 100;
-                              setModalMetaAberta({
-                                ...modalMetaAberta,
-                                metaDiariaManual: novoDiarioStr,
-                                metaManual: currencyInputFormatter.format(novaMetaMensal),
-                                pctAumento: '0',
-                              });
-                            }}
-                            placeholder="0,00"
-                            className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm font-black text-blue-950 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                          />
-                        </div>
-                        <span className="text-[10px] text-blue-700/80 mt-1 block">
-                          Define quanto a unidade deve faturar por dia útil.
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label className="text-[10px] font-bold text-gray-500 block">
+                        Mês 2 ({mesesNomes[dadosFaturamento.periodos.p2.mes - 1].slice(0, 3)})
+                      </label>
+                      {modalMetaAberta.fatMes2Real !== undefined && modalMetaAberta.fatMes2Real > 0 && (
+                        <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real de 2 meses atrás">
+                          Real: {formatMoney(modalMetaAberta.fatMes2Real)}
                         </span>
-                      </div>
-
-                      {/* Dias Úteis */}
-                      <div>
-                        <label htmlFor="input-dias-uteis-modal" className="block text-xs font-bold text-gray-700 mb-1">
-                          Dias Úteis de Funcionamento
-                        </label>
-                        <input
-                          id="input-dias-uteis-modal"
-                          type="number"
-                          value={modalMetaAberta.diasUteis}
-                          onChange={(e) => {
-                            const novosDiasStr = e.target.value;
-                            const dUteis = parseInt(novosDiasStr, 10) || 0;
-                            const valDiario = parseCurrencyValue(modalMetaAberta.metaDiariaManual || '0');
-                            let novaMetaMensalStr = modalMetaAberta.metaManual;
-                            if (valDiario > 0 && dUteis > 0) {
-                              novaMetaMensalStr = currencyInputFormatter.format(Math.round(valDiario * dUteis * 100) / 100);
-                            }
-                            setModalMetaAberta({
-                              ...modalMetaAberta,
-                              diasUteis: novosDiasStr,
-                              metaManual: novaMetaMensalStr,
-                            });
-                          }}
-                          placeholder="Ex: 21"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                        />
-                        <span className="text-[10px] text-gray-400 mt-1 block">
-                          Total de dias úteis no mês selecionado.
-                        </span>
-                      </div>
+                      )}
                     </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMes2}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(novoVal);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                        const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                        const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoMes2: novoVal,
+                          mediaBase: media,
+                          metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                          metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
 
-                    {/* Meta Mensal Resultante / Direta */}
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label className="text-[10px] font-bold text-gray-500 block">
+                        Mês 3 ({mesesNomes[dadosFaturamento.periodos.p3.mes - 1].slice(0, 3)})
+                      </label>
+                      {modalMetaAberta.fatMes3Real !== undefined && modalMetaAberta.fatMes3Real > 0 && (
+                        <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real de 3 meses atrás">
+                          Real: {formatMoney(modalMetaAberta.fatMes3Real)}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoMes3}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(novoVal);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                        const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                        const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoMes3: novoVal,
+                          mediaBase: media,
+                          metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                          metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label className="text-[10px] font-bold text-gray-500 block">
+                        Ano Anterior ({mesesNomes[dadosFaturamento.periodos.mesAnoAntNum - 1].slice(0, 3)}/{dadosFaturamento.periodos.anoAntNum})
+                      </label>
+                      {modalMetaAberta.fatAnoAntReal !== undefined && modalMetaAberta.fatAnoAntReal > 0 && (
+                        <span className="text-[9px] font-semibold text-emerald-700" title="Faturamento apurado real do mesmo mês no ano anterior">
+                          Real: {formatMoney(modalMetaAberta.fatAnoAntReal)}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={modalMetaAberta.faturamentoAnoAnt}
+                      onChange={(e) => {
+                        const novoVal = formatCurrencyMask(e.target.value);
+                        const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                        const vAno = parseCurrencyValue(novoVal);
+                        const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                        const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+                        const { media } = calcularMediaReferenciaMeta(vAnt, vAno, v2, v3, false);
+                        const pNum = parseFloat(modalMetaAberta.pctAumento) / 100;
+                        const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                        const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                        const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                        const isFormula = modalMetaAberta.modoDefinicaoMeta === 'formula';
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          faturamentoAnoAnt: novoVal,
+                          mediaBase: media,
+                          metaManual: isFormula && novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                          metaDiariaManual: isFormula && novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                        });
+                      }}
+                      placeholder="0,00"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Média Base Resultante */}
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-bold text-gray-700 block">Média Aritmética Base</span>
+                  <span className="text-[10px] text-gray-500">Média dos períodos com faturamento preenchido</span>
+                </div>
+                <span className="text-base font-extrabold text-[#2952F3]">
+                  {formatMoney(modalMetaAberta.mediaBase)}
+                </span>
+              </div>
+
+              {/* Seletor de Modo de Definição da Meta */}
+              <div className="flex rounded-2xl bg-gray-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                    const valMensal = parseCurrencyValue(modalMetaAberta.metaManual);
+                    const valDiario = dUteis > 0 ? valMensal / dUteis : 0;
+                    setModalMetaAberta({
+                      ...modalMetaAberta,
+                      modoDefinicaoMeta: 'manual_diaria',
+                      metaDiariaManual: currencyInputFormatter.format(valDiario),
+                      pctAumento: '0',
+                    });
+                  }}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modalMetaAberta.modoDefinicaoMeta !== 'formula'
+                    ? 'bg-white text-[#2952F3] shadow-xs'
+                    : 'text-gray-500 hover:text-gray-900'
+                    }`}
+                >
+                  Meta Fixa / Pela Meta Diária
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalMetaAberta({
+                      ...modalMetaAberta,
+                      modoDefinicaoMeta: 'formula',
+                    });
+                  }}
+                  className={`flex-1 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modalMetaAberta.modoDefinicaoMeta === 'formula'
+                    ? 'bg-white text-[#2952F3] shadow-xs'
+                    : 'text-gray-500 hover:text-gray-900'
+                    }`}
+                >
+                  Fórmula Corporativa (Média + %)
+                </button>
+              </div>
+
+              {/* Modo 1: Meta Fixa / Pela Meta Diária */}
+              {modalMetaAberta.modoDefinicaoMeta !== 'formula' ? (
+                <div className="space-y-3.5 p-3.5 rounded-2xl bg-blue-50/50 border border-blue-100">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Meta Diária Planejada */}
                     <div>
-                      <label htmlFor="input-meta-mensal-estabelecida" className="block text-xs font-bold text-gray-700 mb-1">
-                        Meta Mensal Estabelecida (R$)
+                      <label htmlFor="input-meta-diaria-planejada" className="block text-xs font-bold text-blue-950 mb-1">
+                        Meta Diária Planejada (R$/dia)
                       </label>
                       <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-blue-500 select-none pointer-events-none">
                           R$
                         </span>
                         <input
-                          id="input-meta-mensal-estabelecida"
+                          id="input-meta-diaria-planejada"
                           type="text"
                           inputMode="numeric"
-                          value={modalMetaAberta.metaManual}
+                          value={modalMetaAberta.metaDiariaManual || ''}
                           onChange={(e) => {
-                            const novoValorStr = formatCurrencyMask(e.target.value);
-                            const valNum = parseCurrencyValue(novoValorStr);
+                            const novoDiarioStr = formatCurrencyMask(e.target.value);
+                            const valorDiario = parseCurrencyValue(novoDiarioStr);
                             const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                            const novaMetaDiaria = dUteis > 0 ? valNum / dUteis : 0;
+                            const novaMetaMensal = Math.round(valorDiario * dUteis * 100) / 100;
                             setModalMetaAberta({
                               ...modalMetaAberta,
-                              metaManual: novoValorStr,
-                              metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
+                              metaDiariaManual: novoDiarioStr,
+                              metaManual: currencyInputFormatter.format(novaMetaMensal),
                               pctAumento: '0',
                             });
                           }}
                           placeholder="0,00"
-                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm font-black text-blue-950 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
                         />
                       </div>
-                      <span className="text-[10px] text-gray-500 mt-1 block">
-                        = Meta Diária (R$ {modalMetaAberta.metaDiariaManual || '0,00'}/dia) × {modalMetaAberta.diasUteis || 21} dias úteis.
+                      <span className="text-[10px] text-blue-700/80 mt-1 block">
+                        Define quanto a unidade deve faturar por dia útil.
                       </span>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-blue-100/70 text-[11px] text-blue-900 font-medium">
-                      🛡️ <strong>Meta Fixa Protegida:</strong> Este valor é soberano e será gravado de forma exata, sem aplicação de acréscimos automáticos ou alterações pelo faturamento do mês.
-                    </div>
-                  </div>
-                ) : (
-                  /* Modo 2: Fórmula Corporativa */
-                  <div className="space-y-3.5 p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
-                    {/* % de Aumento */}
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">
-                        % de Aumento sobre a Média Base
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
-                          %
-                        </span>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={modalMetaAberta.pctAumento}
-                          onChange={(e) => {
-                            const novoPctStr = e.target.value;
-                            const pNum = parseFloat(novoPctStr) / 100;
-                            const media = modalMetaAberta.mediaBase;
-                            const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
-                            const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                            const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
-                            setModalMetaAberta({
-                              ...modalMetaAberta,
-                              pctAumento: novoPctStr,
-                              metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
-                              metaDiariaManual: novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
-                            });
-                          }}
-                          placeholder="Ex: 5 para +5%"
-                          className="w-full pl-8 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                        />
-                      </div>
-                      <span className="text-[10px] text-gray-400 mt-1 block">
-                        Aplica-se diretamente sobre a média aritmética ({formatMoney(modalMetaAberta.mediaBase)}).
-                      </span>
-                    </div>
-
-                    {/* Meta Mensal Calculada */}
-                    <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">
-                        Meta Mensal Resultante (R$)
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
-                          R$
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={modalMetaAberta.metaManual}
-                          onChange={(e) => {
-                            const novoValorStr = formatCurrencyMask(e.target.value);
-                            const valNum = parseCurrencyValue(novoValorStr);
-                            const media = modalMetaAberta.mediaBase;
-                            let novoPct = '';
-                            if (media > 0 && valNum > 0) {
-                              novoPct = (((valNum - media) / media) * 100).toFixed(1);
-                            }
-                            const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
-                            const novaMetaDiaria = dUteis > 0 ? valNum / dUteis : 0;
-                            setModalMetaAberta({
-                              ...modalMetaAberta,
-                              metaManual: novoValorStr,
-                              metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
-                              pctAumento: novoPct,
-                            });
-                          }}
-                          placeholder="0,00"
-                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                        />
-                      </div>
                     </div>
 
                     {/* Dias Úteis */}
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                      <label htmlFor="input-dias-uteis-modal" className="block text-xs font-bold text-gray-700 mb-1">
                         Dias Úteis de Funcionamento
                       </label>
                       <input
+                        id="input-dias-uteis-modal"
                         type="number"
                         value={modalMetaAberta.diasUteis}
                         onChange={(e) => {
                           const novosDiasStr = e.target.value;
                           const dUteis = parseInt(novosDiasStr, 10) || 0;
-                          const valMensal = parseCurrencyValue(modalMetaAberta.metaManual);
-                          const novaMetaDiaria = dUteis > 0 ? valMensal / dUteis : 0;
+                          const valDiario = parseCurrencyValue(modalMetaAberta.metaDiariaManual || '0');
+                          let novaMetaMensalStr = modalMetaAberta.metaManual;
+                          if (valDiario > 0 && dUteis > 0) {
+                            novaMetaMensalStr = currencyInputFormatter.format(Math.round(valDiario * dUteis * 100) / 100);
+                          }
                           setModalMetaAberta({
                             ...modalMetaAberta,
                             diasUteis: novosDiasStr,
-                            metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
+                            metaManual: novaMetaMensalStr,
                           });
                         }}
                         placeholder="Ex: 21"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
                       />
+                      <span className="text-[10px] text-gray-400 mt-1 block">
+                        Total de dias úteis no mês selecionado.
+                      </span>
                     </div>
                   </div>
-                )}
-              </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setModalMetaAberta(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const mNum = parseCurrencyValue(modalMetaAberta.metaManual);
-                    const isManual = modalMetaAberta.modoDefinicaoMeta !== 'formula';
-                    const pNum = isManual ? 0 : parseFloat(modalMetaAberta.pctAumento) / 100;
-                    const dNum = parseInt(modalMetaAberta.diasUteis, 10);
-                    const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
-                    const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
-                    const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
-                    const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
-
-                    // Função para definir override manual:
-                    // Se o campo estiver em branco, limpa o override (null) para voltar ao real.
-                    // Se for igual ao faturamento real apurado do passado, limpa o override (null) para continuar dinâmico caso o passado mude.
-                    // Se o usuário digitou qualquer valor diferente do real (inclusive correção manual de dados errados), grava o valor exato!
-                    const calcularGravarReferencia = (valStr: string, valNum: number, realNum?: number): number | null => {
-                      const strLimpa = (valStr || '').trim();
-                      if (!strLimpa) return null;
-                      if (realNum !== undefined && realNum > 0 && Math.abs(valNum - realNum) < 0.01) {
-                        return null;
-                      }
-                      return valNum;
-                    };
-
-                    const gravarMesAnt = calcularGravarReferencia(modalMetaAberta.faturamentoMesAnt, vAnt, modalMetaAberta.fatMesAntReal);
-                    const gravarAnoAnt = calcularGravarReferencia(modalMetaAberta.faturamentoAnoAnt, vAno, modalMetaAberta.fatAnoAntReal);
-                    const gravarMes2 = calcularGravarReferencia(modalMetaAberta.faturamentoMes2, v2, modalMetaAberta.fatMes2Real);
-                    const gravarMes3 = calcularGravarReferencia(modalMetaAberta.faturamentoMes3, v3, modalMetaAberta.fatMes3Real);
-
-                    salvarMetaConfig(
-                      modalMetaAberta.unidadeNome,
-                      mNum > 0 ? mNum : undefined,
-                      !isNaN(pNum) ? pNum : undefined,
-                      !isNaN(dNum) ? dNum : undefined,
-                      gravarMesAnt,
-                      gravarAnoAnt,
-                      gravarMes2,
-                      gravarMes3,
-                      modalMetaAberta.divisaoId,
-                      modalMetaAberta.divisaoNome
-                    );
-                    setFeedbackMensagem({
-                      tipo: 'sucesso',
-                      texto: `Configuração da meta e faturamentos de referência de ${modalMetaAberta.unidadeNome} salva com sucesso!`,
-                    });
-                    setModalMetaAberta(null);
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-xs font-bold hover:bg-[#1D4ED8] transition cursor-pointer shadow-sm"
-                >
-                  Salvar Configuração
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL DE IMPORTAÇÃO DE PLANILHA / RELATÓRIO MENSAL (OPÇÃO 2) */}
-        {modalImportacaoAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
-              {/* Header do Modal */}
-              <div className="flex items-center justify-between pb-4 border-b border-gray-100">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-700">
-                    <FileSpreadsheet className="w-6 h-6" />
-                  </div>
+                  {/* Meta Mensal Resultante / Direta */}
                   <div>
-                    <h3 className="text-lg font-extrabold text-gray-900">
-                      Importação de Planilha / Relatório Mensal
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Mês de Fechamento: <strong className="text-gray-900">{mesesNomes[mesSelecionado - 1]} de {anoSelecionado}</strong>
-                    </p>
+                    <label htmlFor="input-meta-mensal-estabelecida" className="block text-xs font-bold text-gray-700 mb-1">
+                      Meta Mensal Estabelecida (R$)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        id="input-meta-mensal-estabelecida"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalMetaAberta.metaManual}
+                        onChange={(e) => {
+                          const novoValorStr = formatCurrencyMask(e.target.value);
+                          const valNum = parseCurrencyValue(novoValorStr);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? valNum / dUteis : 0;
+                          setModalMetaAberta({
+                            ...modalMetaAberta,
+                            metaManual: novoValorStr,
+                            metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
+                            pctAumento: '0',
+                          });
+                        }}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                      />
+                    </div>
+                    <span className="text-[10px] text-gray-500 mt-1 block">
+                      = Meta Diária (R$ {modalMetaAberta.metaDiariaManual || '0,00'}/dia) × {modalMetaAberta.diasUteis || 21} dias úteis.
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-blue-100/70 text-[11px] text-blue-900 font-medium">
+                    🛡️ <strong>Meta Fixa Protegida:</strong> Este valor é soberano e será gravado de forma exata, sem aplicação de acréscimos automáticos ou alterações pelo faturamento do mês.
                   </div>
                 </div>
+              ) : (
+                /* Modo 2: Fórmula Corporativa */
+                <div className="space-y-3.5 p-3.5 rounded-2xl bg-gray-50 border border-gray-200">
+                  {/* % de Aumento */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      % de Aumento sobre a Média Base
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                        %
+                      </span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={modalMetaAberta.pctAumento}
+                        onChange={(e) => {
+                          const novoPctStr = e.target.value;
+                          const pNum = parseFloat(novoPctStr) / 100;
+                          const media = modalMetaAberta.mediaBase;
+                          const novaMeta = calcularMetaPelaFormula(media, !isNaN(pNum) ? pNum : 0);
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? novaMeta / dUteis : 0;
+                          setModalMetaAberta({
+                            ...modalMetaAberta,
+                            pctAumento: novoPctStr,
+                            metaManual: novaMeta > 0 ? currencyInputFormatter.format(novaMeta) : modalMetaAberta.metaManual,
+                            metaDiariaManual: novaMetaDiaria > 0 ? currencyInputFormatter.format(novaMetaDiaria) : modalMetaAberta.metaDiariaManual,
+                          });
+                        }}
+                        placeholder="Ex: 5 para +5%"
+                        className="w-full pl-8 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                      />
+                    </div>
+                    <span className="text-[10px] text-gray-400 mt-1 block">
+                      Aplica-se diretamente sobre a média aritmética ({formatMoney(modalMetaAberta.mediaBase)}).
+                    </span>
+                  </div>
+
+                  {/* Meta Mensal Calculada */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Meta Mensal Resultante (R$)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                        R$
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={modalMetaAberta.metaManual}
+                        onChange={(e) => {
+                          const novoValorStr = formatCurrencyMask(e.target.value);
+                          const valNum = parseCurrencyValue(novoValorStr);
+                          const media = modalMetaAberta.mediaBase;
+                          let novoPct = '';
+                          if (media > 0 && valNum > 0) {
+                            novoPct = (((valNum - media) / media) * 100).toFixed(1);
+                          }
+                          const dUteis = parseInt(modalMetaAberta.diasUteis, 10) || 21;
+                          const novaMetaDiaria = dUteis > 0 ? valNum / dUteis : 0;
+                          setModalMetaAberta({
+                            ...modalMetaAberta,
+                            metaManual: novoValorStr,
+                            metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
+                            pctAumento: novoPct,
+                          });
+                        }}
+                        placeholder="0,00"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Dias Úteis */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Dias Úteis de Funcionamento
+                    </label>
+                    <input
+                      type="number"
+                      value={modalMetaAberta.diasUteis}
+                      onChange={(e) => {
+                        const novosDiasStr = e.target.value;
+                        const dUteis = parseInt(novosDiasStr, 10) || 0;
+                        const valMensal = parseCurrencyValue(modalMetaAberta.metaManual);
+                        const novaMetaDiaria = dUteis > 0 ? valMensal / dUteis : 0;
+                        setModalMetaAberta({
+                          ...modalMetaAberta,
+                          diasUteis: novosDiasStr,
+                          metaDiariaManual: currencyInputFormatter.format(novaMetaDiaria),
+                        });
+                      }}
+                      placeholder="Ex: 21"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setModalMetaAberta(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const mNum = parseCurrencyValue(modalMetaAberta.metaManual);
+                  const isManual = modalMetaAberta.modoDefinicaoMeta !== 'formula';
+                  const pNum = isManual ? 0 : parseFloat(modalMetaAberta.pctAumento) / 100;
+                  const dNum = parseInt(modalMetaAberta.diasUteis, 10);
+                  const vAnt = parseCurrencyValue(modalMetaAberta.faturamentoMesAnt);
+                  const vAno = parseCurrencyValue(modalMetaAberta.faturamentoAnoAnt);
+                  const v2 = parseCurrencyValue(modalMetaAberta.faturamentoMes2);
+                  const v3 = parseCurrencyValue(modalMetaAberta.faturamentoMes3);
+
+                  // Função para definir override manual:
+                  // Se o campo estiver em branco, limpa o override (null) para voltar ao real.
+                  // Se for igual ao faturamento real apurado do passado, limpa o override (null) para continuar dinâmico caso o passado mude.
+                  // Se o usuário digitou qualquer valor diferente do real (inclusive correção manual de dados errados), grava o valor exato!
+                  const calcularGravarReferencia = (valStr: string, valNum: number, realNum?: number): number | null => {
+                    const strLimpa = (valStr || '').trim();
+                    if (!strLimpa) return null;
+                    if (realNum !== undefined && realNum > 0 && Math.abs(valNum - realNum) < 0.01) {
+                      return null;
+                    }
+                    return valNum;
+                  };
+
+                  const gravarMesAnt = calcularGravarReferencia(modalMetaAberta.faturamentoMesAnt, vAnt, modalMetaAberta.fatMesAntReal);
+                  const gravarAnoAnt = calcularGravarReferencia(modalMetaAberta.faturamentoAnoAnt, vAno, modalMetaAberta.fatAnoAntReal);
+                  const gravarMes2 = calcularGravarReferencia(modalMetaAberta.faturamentoMes2, v2, modalMetaAberta.fatMes2Real);
+                  const gravarMes3 = calcularGravarReferencia(modalMetaAberta.faturamentoMes3, v3, modalMetaAberta.fatMes3Real);
+
+                  salvarMetaConfig(
+                    modalMetaAberta.unidadeNome,
+                    mNum > 0 ? mNum : undefined,
+                    !isNaN(pNum) ? pNum : undefined,
+                    !isNaN(dNum) ? dNum : undefined,
+                    gravarMesAnt,
+                    gravarAnoAnt,
+                    gravarMes2,
+                    gravarMes3,
+                    modalMetaAberta.divisaoId,
+                    modalMetaAberta.divisaoNome
+                  );
+                  setFeedbackMensagem({
+                    tipo: 'sucesso',
+                    texto: `Configuração da meta e faturamentos de referência de ${modalMetaAberta.unidadeNome} salva com sucesso!`,
+                  });
+                  setModalMetaAberta(null);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-xs font-bold hover:bg-[#1D4ED8] transition cursor-pointer shadow-sm"
+              >
+                Salvar Configuração
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE IMPORTAÇÃO DE PLANILHA / RELATÓRIO MENSAL (OPÇÃO 2) */}
+      {modalImportacaoAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
+            {/* Header do Modal */}
+            <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-700">
+                  <FileSpreadsheet className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-gray-900">
+                    Importação de Planilha / Relatório Mensal
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Mês de Fechamento: <strong className="text-gray-900">{mesesNomes[mesSelecionado - 1]} de {anoSelecionado}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalImportacaoAberta(false);
+                  setResultadoPreviaPlanilha(null);
+                  setErroPlanilha(null);
+                }}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Conteúdo com Scroll */}
+            <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
+              {/* Área de Seleção de Arquivo / Drag & Drop */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleArquivosSelecionados(e.dataTransfer.files);
+                  }
+                }}
+                className={`border-2 border-dashed rounded-3xl p-6 sm:p-8 text-center transition ${resultadoPreviaPlanilha
+                  ? 'border-emerald-300 bg-emerald-50/30'
+                  : 'border-gray-200 bg-gray-50/60 hover:bg-gray-50 hover:border-[#2952F3]'
+                  }`}
+              >
+                <div className="flex flex-col items-center justify-center">
+                  <div className="p-3.5 rounded-2xl bg-white shadow-xs border border-gray-100 text-[#2952F3] mb-3">
+                    <FileUp className="w-7 h-7" />
+                  </div>
+                  <h4 className="text-sm font-bold text-gray-900">
+                    {nomeArquivoCarregado ? nomeArquivoCarregado : 'Arraste os relatórios das unidades aqui ou clique para selecionar'}
+                  </h4>
+                  <p className="text-xs text-gray-500 mt-1 max-w-md">
+                    Formatos aceitos: <strong>.xlsx, .xls ou .csv</strong>. Compatível diretamente com o <strong>Relatório Movimento Diário Detalhado</strong> e modelos padrão. Suporta seleção de múltiplas unidades simultâneas ou consecutivas.
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                    <label className="px-4 py-2 rounded-xl bg-[#2952F3] hover:bg-[#1D4ED8] text-white text-xs font-bold transition shadow-xs cursor-pointer">
+                      <span>{nomeArquivoCarregado ? 'Adicionar / Trocar Arquivos' : 'Selecionar Relatório(s)'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".xlsx, .xls, .csv"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files.length > 0) {
+                            handleArquivosSelecionados(e.target.files);
+                          }
+                        }}
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => baixarPlanilhaModeloFaturamento(nomesUnidades, mesesNomes[mesSelecionado - 1], anoSelecionado)}
+                      className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 text-gray-500" />
+                      <span>Baixar Modelo Pré-Preenchido</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Status de Carregamento */}
+              {processandoPlanilha && (
+                <div className="p-6 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center gap-3 text-xs font-bold text-blue-900">
+                  <RefreshCw className="w-4 h-4 animate-spin text-[#2952F3]" />
+                  <span>Analisando e processando colunas e rodapé dos relatórios...</span>
+                </div>
+              )}
+
+              {/* Erros Encontrados */}
+              {erroPlanilha && (
+                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-bold block">Aviso na leitura da planilha:</strong>
+                    <span>{erroPlanilha}</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Avisos de unidades não reconhecidas exatamente */}
+              {resultadoPreviaPlanilha && resultadoPreviaPlanilha.qtdNaoReconhecidas > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                    <Info className="w-4 h-4 text-amber-600" />
+                    <span>Observações da importação:</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    {resultadoPreviaPlanilha.qtdNaoReconhecidas} unidade(s) tiveram correspondência aproximada. Confira a lista na prévia antes de confirmar.
+                  </p>
+                </div>
+              )}
+
+              {/* Prévia dos Dados Processados */}
+              {resultadoPreviaPlanilha && resultadoPreviaPlanilha.linhas.length > 0 && (
+                <div className="space-y-4">
+                  {/* Banner informativo de Layout Movimento Diário */}
+                  {resultadoPreviaPlanilha.tipoLayoutDetectado === 'movimento_diario' && (
+                    <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                      <div className="flex flex-wrap items-center gap-2 font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-[#2952F3] text-white text-[10px] uppercase font-extrabold tracking-wider">
+                          Movimento Diário Detalhado
+                        </span>
+                        {resultadoPreviaPlanilha.periodoDetectado && (
+                          <span className="text-gray-700 font-medium">
+                            Período: <strong className="text-gray-900">{resultadoPreviaPlanilha.periodoDetectado}</strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {resultadoPreviaPlanilha.totalBrutoNominal !== undefined && (
+                          <span className="text-gray-600 font-medium">
+                            Total Nominal: <strong className="text-gray-900 font-bold">{formatMoney(resultadoPreviaPlanilha.totalBrutoNominal)}</strong>
+                          </span>
+                        )}
+                        {resultadoPreviaPlanilha.totalAPagar !== undefined && resultadoPreviaPlanilha.totalAPagar > 0 && (
+                          <span className="text-amber-800 font-medium bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                            A Pagar (Convênios): <strong className="font-bold">{formatMoney(resultadoPreviaPlanilha.totalAPagar)}</strong>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cards de Resumo da Importação */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Realizado</span>
+                      <strong className="text-sm font-extrabold text-[#1E3A8A]">{formatMoney(resultadoPreviaPlanilha.totalGeral)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Dinheiro</span>
+                      <strong className="text-sm font-extrabold text-emerald-800">{formatMoney(resultadoPreviaPlanilha.totalDinheiro)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Pix</span>
+                      <strong className="text-sm font-extrabold text-blue-800">{formatMoney(resultadoPreviaPlanilha.totalPix)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Débito</span>
+                      <strong className="text-sm font-extrabold text-indigo-800">{formatMoney(resultadoPreviaPlanilha.totalDebito)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Crédito</span>
+                      <strong className="text-sm font-extrabold text-purple-800">{formatMoney(resultadoPreviaPlanilha.totalCredito)}</strong>
+                    </div>
+                  </div>
+
+                  {/* Tabela de Prévia Linha a Linha */}
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+                    <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-gray-700">
+                      <span>
+                        Prévia das Unidades ({resultadoPreviaPlanilha.qtdReconhecidas} de {resultadoPreviaPlanilha.linhas.length} reconhecidas)
+                      </span>
+                      <span className="text-[11px] text-gray-500 font-normal">
+                        Verifique os valores antes de confirmar a importação
+                      </span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-gray-50/60 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-100 sticky top-0">
+                          <tr>
+                            <th className="py-2.5 px-3">Unidade Reconhecida</th>
+                            <th className="py-2.5 px-3 text-right">Total (R$)</th>
+                            <th className="py-2.5 px-3 text-right">Dinheiro</th>
+                            <th className="py-2.5 px-3 text-right">Pix</th>
+                            <th className="py-2.5 px-3 text-right">Débito</th>
+                            <th className="py-2.5 px-3 text-right">Crédito</th>
+                            <th className="py-2.5 px-3 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {resultadoPreviaPlanilha.linhas.map((l, i) => (
+                            <tr key={i} className="hover:bg-gray-50/70">
+                              <td className="py-2.5 px-3 font-bold text-gray-900">
+                                {l.unidadeIdentificada}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-extrabold text-blue-900">
+                                {formatMoney(l.valorTotal)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-emerald-800 font-semibold">
+                                {formatMoney(l.valorDinheiro)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-blue-800 font-semibold">
+                                {formatMoney(l.valorPix)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-indigo-800 font-semibold">
+                                {formatMoney(l.valorDebito)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-purple-800 font-semibold">
+                                {formatMoney(l.valorCredito)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${l.unidadeReconhecida
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                >
+                                  {l.unidadeReconhecida ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      OK
+                                    </>
+                                  ) : (
+                                    <>
+                                      <AlertCircle className="w-3 h-3 text-amber-600" />
+                                      Ajustado
+                                    </>
+                                  )}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Rodapé do Modal */}
+            <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-gray-500">
+                Os dados importados alimentarão o faturamento do mês e manterão o cálculo automático das metas.
+              </span>
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -7426,292 +7675,328 @@ export default function FinanceiroFaturamentoUnidades() {
                     setResultadoPreviaPlanilha(null);
                     setErroPlanilha(null);
                   }}
-                  className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
                 >
-                  <X className="w-5 h-5" />
+                  Cancelar
                 </button>
-              </div>
-
-              {/* Conteúdo com Scroll */}
-              <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
-                {/* Área de Seleção de Arquivo / Drag & Drop */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                      handleArquivosSelecionados(e.dataTransfer.files);
-                    }
-                  }}
-                  className={`border-2 border-dashed rounded-3xl p-6 sm:p-8 text-center transition ${resultadoPreviaPlanilha
-                      ? 'border-emerald-300 bg-emerald-50/30'
-                      : 'border-gray-200 bg-gray-50/60 hover:bg-gray-50 hover:border-[#2952F3]'
-                    }`}
+                <button
+                  type="button"
+                  disabled={salvandoImportacao || !resultadoPreviaPlanilha || resultadoPreviaPlanilha.linhas.length === 0}
+                  onClick={handleConfirmarImportacao}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
-                  <div className="flex flex-col items-center justify-center">
-                    <div className="p-3.5 rounded-2xl bg-white shadow-xs border border-gray-100 text-[#2952F3] mb-3">
-                      <FileUp className="w-7 h-7" />
-                    </div>
-                    <h4 className="text-sm font-bold text-gray-900">
-                      {nomeArquivoCarregado ? nomeArquivoCarregado : 'Arraste os relatórios das unidades aqui ou clique para selecionar'}
-                    </h4>
-                    <p className="text-xs text-gray-500 mt-1 max-w-md">
-                      Formatos aceitos: <strong>.xlsx, .xls ou .csv</strong>. Compatível diretamente com o <strong>Relatório Movimento Diário Detalhado</strong> e modelos padrão. Suporta seleção de múltiplas unidades simultâneas ou consecutivas.
-                    </p>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-                      <label className="px-4 py-2 rounded-xl bg-[#2952F3] hover:bg-[#1D4ED8] text-white text-xs font-bold transition shadow-xs cursor-pointer">
-                        <span>{nomeArquivoCarregado ? 'Adicionar / Trocar Arquivos' : 'Selecionar Relatório(s)'}</span>
-                        <input
-                          type="file"
-                          multiple
-                          accept=".xlsx, .xls, .csv"
-                          className="hidden"
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files.length > 0) {
-                              handleArquivosSelecionados(e.target.files);
-                            }
-                          }}
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={() => baixarPlanilhaModeloFaturamento(nomesUnidades, mesesNomes[mesSelecionado - 1], anoSelecionado)}
-                        className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
-                      >
-                        <Download className="w-3.5 h-3.5 text-gray-500" />
-                        <span>Baixar Modelo Pré-Preenchido</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Status de Carregamento */}
-                {processandoPlanilha && (
-                  <div className="p-6 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center gap-3 text-xs font-bold text-blue-900">
-                    <RefreshCw className="w-4 h-4 animate-spin text-[#2952F3]" />
-                    <span>Analisando e processando colunas e rodapé dos relatórios...</span>
-                  </div>
-                )}
-
-                {/* Erros Encontrados */}
-                {erroPlanilha && (
-                  <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="font-bold block">Aviso na leitura da planilha:</strong>
-                      <span>{erroPlanilha}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Avisos de unidades não reconhecidas exatamente */}
-                {resultadoPreviaPlanilha && resultadoPreviaPlanilha.qtdNaoReconhecidas > 0 && (
-                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-950">
-                      <Info className="w-4 h-4 text-amber-600" />
-                      <span>Observações da importação:</span>
-                    </div>
-                    <p className="text-[11px] text-amber-800">
-                      {resultadoPreviaPlanilha.qtdNaoReconhecidas} unidade(s) tiveram correspondência aproximada. Confira a lista na prévia antes de confirmar.
-                    </p>
-                  </div>
-                )}
-
-                {/* Prévia dos Dados Processados */}
-                {resultadoPreviaPlanilha && resultadoPreviaPlanilha.linhas.length > 0 && (
-                  <div className="space-y-4">
-                    {/* Banner informativo de Layout Movimento Diário */}
-                    {resultadoPreviaPlanilha.tipoLayoutDetectado === 'movimento_diario' && (
-                      <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
-                        <div className="flex flex-wrap items-center gap-2 font-bold">
-                          <span className="px-2 py-0.5 rounded-md bg-[#2952F3] text-white text-[10px] uppercase font-extrabold tracking-wider">
-                            Movimento Diário Detalhado
-                          </span>
-                          {resultadoPreviaPlanilha.periodoDetectado && (
-                            <span className="text-gray-700 font-medium">
-                              Período: <strong className="text-gray-900">{resultadoPreviaPlanilha.periodoDetectado}</strong>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                          {resultadoPreviaPlanilha.totalBrutoNominal !== undefined && (
-                            <span className="text-gray-600 font-medium">
-                              Total Nominal: <strong className="text-gray-900 font-bold">{formatMoney(resultadoPreviaPlanilha.totalBrutoNominal)}</strong>
-                            </span>
-                          )}
-                          {resultadoPreviaPlanilha.totalAPagar !== undefined && resultadoPreviaPlanilha.totalAPagar > 0 && (
-                            <span className="text-amber-800 font-medium bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                              A Pagar (Convênios): <strong className="font-bold">{formatMoney(resultadoPreviaPlanilha.totalAPagar)}</strong>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Cards de Resumo da Importação */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                      <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Realizado</span>
-                        <strong className="text-sm font-extrabold text-[#1E3A8A]">{formatMoney(resultadoPreviaPlanilha.totalGeral)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Dinheiro</span>
-                        <strong className="text-sm font-extrabold text-emerald-800">{formatMoney(resultadoPreviaPlanilha.totalDinheiro)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Pix</span>
-                        <strong className="text-sm font-extrabold text-blue-800">{formatMoney(resultadoPreviaPlanilha.totalPix)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Débito</span>
-                        <strong className="text-sm font-extrabold text-indigo-800">{formatMoney(resultadoPreviaPlanilha.totalDebito)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Crédito</span>
-                        <strong className="text-sm font-extrabold text-purple-800">{formatMoney(resultadoPreviaPlanilha.totalCredito)}</strong>
-                      </div>
-                    </div>
-
-                    {/* Tabela de Prévia Linha a Linha */}
-                    <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
-                      <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-gray-700">
-                        <span>
-                          Prévia das Unidades ({resultadoPreviaPlanilha.qtdReconhecidas} de {resultadoPreviaPlanilha.linhas.length} reconhecidas)
-                        </span>
-                        <span className="text-[11px] text-gray-500 font-normal">
-                          Verifique os valores antes de confirmar a importação
-                        </span>
-                      </div>
-                      <div className="max-h-56 overflow-y-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-gray-50/60 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-100 sticky top-0">
-                            <tr>
-                              <th className="py-2.5 px-3">Unidade Reconhecida</th>
-                              <th className="py-2.5 px-3 text-right">Total (R$)</th>
-                              <th className="py-2.5 px-3 text-right">Dinheiro</th>
-                              <th className="py-2.5 px-3 text-right">Pix</th>
-                              <th className="py-2.5 px-3 text-right">Débito</th>
-                              <th className="py-2.5 px-3 text-right">Crédito</th>
-                              <th className="py-2.5 px-3 text-center">Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100">
-                            {resultadoPreviaPlanilha.linhas.map((l, i) => (
-                              <tr key={i} className="hover:bg-gray-50/70">
-                                <td className="py-2.5 px-3 font-bold text-gray-900">
-                                  {l.unidadeIdentificada}
-                                </td>
-                                <td className="py-2.5 px-3 text-right font-extrabold text-blue-900">
-                                  {formatMoney(l.valorTotal)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-emerald-800 font-semibold">
-                                  {formatMoney(l.valorDinheiro)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-blue-800 font-semibold">
-                                  {formatMoney(l.valorPix)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-indigo-800 font-semibold">
-                                  {formatMoney(l.valorDebito)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-purple-800 font-semibold">
-                                  {formatMoney(l.valorCredito)}
-                                </td>
-                                <td className="py-2.5 px-3 text-center">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${l.unidadeReconhecida
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : 'bg-amber-100 text-amber-800'
-                                      }`}
-                                  >
-                                    {l.unidadeReconhecida ? (
-                                      <>
-                                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                        OK
-                                      </>
-                                    ) : (
-                                      <>
-                                        <AlertCircle className="w-3 h-3 text-amber-600" />
-                                        Ajustado
-                                      </>
-                                    )}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Rodapé do Modal */}
-              <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-gray-500">
-                  Os dados importados alimentarão o faturamento do mês e manterão o cálculo automático das metas.
-                </span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalImportacaoAberta(false);
-                      setResultadoPreviaPlanilha(null);
-                      setErroPlanilha(null);
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={salvandoImportacao || !resultadoPreviaPlanilha || resultadoPreviaPlanilha.linhas.length === 0}
-                    onClick={handleConfirmarImportacao}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                  >
-                    {salvandoImportacao ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Gravando...</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Confirmar e Gravar Faturamento</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                  {salvandoImportacao ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Gravando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirmar e Gravar Faturamento</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* MODAL DE IMPORTAÇÃO DE FATURAMENTO DIÁRIO (DIA A DIA) */}
-        {modalImportacaoDiariaAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
-              {/* Header do Modal */}
-              <div className="flex items-center justify-between pb-4 border-b border-gray-100">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-700">
-                    <CalendarPlus className="w-6 h-6" />
-                  </div>
+      {/* MODAL DE IMPORTAÇÃO DE FATURAMENTO DIÁRIO (DIA A DIA) */}
+      {modalImportacaoDiariaAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
+            {/* Header do Modal */}
+            <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-700">
+                  <CalendarPlus className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-gray-900">
+                    Importação de Faturamento Diário (Dia a Dia)
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Mês de Referência: <strong className="text-gray-900">{mesesNomes[mesSelecionado - 1]} de {anoSelecionado}</strong> — os valores lançados somam progressivamente na meta de cada unidade
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalImportacaoDiariaAberta(false);
+                  setResultadoPreviaDiaria(null);
+                  setErroPlanilhaDiaria(null);
+                }}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Conteúdo com Scroll */}
+            <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
+              {/* Seletor de Data de Referência Padrão */}
+              <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <CalendarDays className="w-5 h-5 text-indigo-600 shrink-0" />
                   <div>
-                    <h3 className="text-lg font-extrabold text-gray-900">
-                      Importação de Faturamento Diário (Dia a Dia)
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Mês de Referência: <strong className="text-gray-900">{mesesNomes[mesSelecionado - 1]} de {anoSelecionado}</strong> — os valores lançados somam progressivamente na meta de cada unidade
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-extrabold text-indigo-950">Data de Referência do Movimento:</span>
+                      <span className="font-extrabold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
+                        {dataReferenciaDiaria.split('-').reverse().join('/')}
+                      </span>
+                      {unidadeFoco !== 'todas' && (
+                        <span className="font-bold text-gray-700 bg-white px-2 py-0.5 rounded-md border border-gray-200">
+                          Unidade Alvo: <strong className="text-gray-900">{unidadeFoco}</strong>
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-indigo-800 text-[11px] mt-0.5">
+                      Ao importar a planilha diária, os lançamentos serão registrados no faturamento diário das unidades e alimentarão as metas do mês!
                     </p>
                   </div>
                 </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="date"
+                    value={dataReferenciaDiaria}
+                    onChange={(e) => setDataReferenciaDiaria(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Área de Seleção de Arquivo / Drag & Drop */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleArquivosDiariosSelecionados(e.dataTransfer.files);
+                  }
+                }}
+                className={`border-2 border-dashed rounded-3xl p-6 sm:p-8 text-center transition ${resultadoPreviaDiaria
+                  ? 'border-indigo-300 bg-indigo-50/30'
+                  : 'border-gray-200 bg-gray-50/60 hover:bg-gray-50 hover:border-indigo-500'
+                  }`}
+              >
+                <div className="flex flex-col items-center justify-center">
+                  <div className="p-3.5 rounded-2xl bg-white shadow-xs border border-gray-100 text-indigo-600 mb-3">
+                    <FileUp className="w-7 h-7" />
+                  </div>
+                  <h4 className="text-sm font-bold text-gray-900">
+                    {nomeArquivoDiarioCarregado
+                      ? nomeArquivoDiarioCarregado
+                      : 'Arraste a planilha diária ou relatório do movimento aqui'}
+                  </h4>
+                  <p className="text-xs text-gray-500 mt-1 max-w-md">
+                    Formatos aceitos: <strong>.xlsx, .xls ou .csv</strong>. Compatível com o <strong>Relatório Movimento Diário Detalhado</strong> do sistema, planilhas com coluna de data, matrizes de dias (1 a 31) ou fechamentos do dia.
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                    <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{nomeArquivoDiarioCarregado ? 'Adicionar / Trocar Arquivos' : 'Selecionar Arquivo Diário'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".xlsx, .xls, .csv"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files.length > 0) {
+                            handleArquivosDiariosSelecionados(e.target.files);
+                          }
+                        }}
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => baixarPlanilhaModeloFaturamento(nomesUnidades, mesesNomes[mesSelecionado - 1], anoSelecionado)}
+                      className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 text-gray-500" />
+                      <span>Baixar Modelo Pré-Preenchido</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Feedback de processamento ou erro */}
+              {processandoPlanilhaDiaria && (
+                <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center gap-2 text-xs font-bold text-blue-800">
+                  <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>Processando registros e datas da planilha diária...</span>
+                </div>
+              )}
+
+              {erroPlanilhaDiaria && (
+                <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-bold">Atenção:</strong> {erroPlanilhaDiaria}
+                  </div>
+                </div>
+              )}
+
+              {/* Avisos de unidades não reconhecidas exatamente */}
+              {resultadoPreviaDiaria && resultadoPreviaDiaria.qtdNaoReconhecidas !== undefined && resultadoPreviaDiaria.qtdNaoReconhecidas > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                    <Info className="w-4 h-4 text-amber-600" />
+                    <span>Observações da importação:</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    {resultadoPreviaDiaria.qtdNaoReconhecidas} unidade(s) tiveram correspondência aproximada. Confira a lista na prévia antes de confirmar.
+                  </p>
+                </div>
+              )}
+
+              {/* Pré-visualização dos Registros Diários */}
+              {resultadoPreviaDiaria && resultadoPreviaDiaria.linhas.length > 0 && (
+                <div className="space-y-4">
+                  {/* Banner informativo de Layout Movimento Diário */}
+                  {(resultadoPreviaDiaria.tipoLayoutDetectado === 'relatorio_movimento_diario' || resultadoPreviaDiaria.periodoDetectado) && (
+                    <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                      <div className="flex flex-wrap items-center gap-2 font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-[#2952F3] text-white text-[10px] uppercase font-extrabold tracking-wider">
+                          Movimento Diário Detalhado
+                        </span>
+                        {resultadoPreviaDiaria.periodoDetectado && (
+                          <span className="text-gray-700 font-medium">
+                            Período: <strong className="text-gray-900">{resultadoPreviaDiaria.periodoDetectado}</strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        {resultadoPreviaDiaria.totalBrutoNominal !== undefined && (
+                          <span className="text-gray-600 font-medium">
+                            Total Nominal: <strong className="text-gray-900 font-bold">{formatMoney(resultadoPreviaDiaria.totalBrutoNominal)}</strong>
+                          </span>
+                        )}
+                        {resultadoPreviaDiaria.totalAPagar !== undefined && resultadoPreviaDiaria.totalAPagar > 0 && (
+                          <span className="text-amber-800 font-medium bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                            A Pagar (Convênios): <strong className="font-bold">{formatMoney(resultadoPreviaDiaria.totalAPagar)}</strong>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cards de Resumo da Importação */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Realizado</span>
+                      <strong className="text-sm font-extrabold text-[#1E3A8A]">{formatMoney(resultadoPreviaDiaria.totalGeral)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Dinheiro</span>
+                      <strong className="text-sm font-extrabold text-emerald-800">{formatMoney(resultadoPreviaDiaria.totalDinheiro)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Pix</span>
+                      <strong className="text-sm font-extrabold text-blue-800">{formatMoney(resultadoPreviaDiaria.totalPix)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Débito</span>
+                      <strong className="text-sm font-extrabold text-indigo-800">{formatMoney(resultadoPreviaDiaria.totalDebito)}</strong>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-100">
+                      <span className="text-[10px] font-bold uppercase text-gray-500 block">Crédito</span>
+                      <strong className="text-sm font-extrabold text-purple-800">{formatMoney(resultadoPreviaDiaria.totalCredito)}</strong>
+                    </div>
+                  </div>
+
+                  {/* Tabela de Prévia Linha a Linha */}
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+                    <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-gray-700">
+                      <span>
+                        Prévia das Unidades ({resultadoPreviaDiaria.qtdReconhecidas ?? resultadoPreviaDiaria.linhas.filter((l) => l.unidadeReconhecida).length} de {resultadoPreviaDiaria.linhas.length} reconhecidas)
+                      </span>
+                      <span className="text-[11px] text-gray-500 font-normal">
+                        Verifique os valores antes de confirmar a importação
+                      </span>
+                    </div>
+                    <div className="max-h-60 overflow-y-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-gray-50/60 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-100 sticky top-0">
+                          <tr>
+                            <th className="py-2.5 px-3">Unidade Reconhecida</th>
+                            <th className="py-2.5 px-3">Data / Dia</th>
+                            <th className="py-2.5 px-3 text-right">Total (R$)</th>
+                            <th className="py-2.5 px-3 text-right">Dinheiro</th>
+                            <th className="py-2.5 px-3 text-right">Pix</th>
+                            <th className="py-2.5 px-3 text-right">Débito</th>
+                            <th className="py-2.5 px-3 text-right">Crédito</th>
+                            <th className="py-2.5 px-3 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {resultadoPreviaDiaria.linhas.map((l, i) => (
+                            <tr key={i} className="hover:bg-gray-50/70">
+                              <td className="py-2.5 px-3 font-bold text-gray-900">
+                                {l.unidadeIdentificada || l.unidadeNome || l.unidadeOriginal}
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-indigo-700 whitespace-nowrap">
+                                Dia {l.data.split('-')[2]} ({l.data.split('-').reverse().join('/')})
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-extrabold text-blue-900 whitespace-nowrap">
+                                {formatMoney(l.valorTotal)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-emerald-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorDinheiro || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-blue-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorPix || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-indigo-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorDebito || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-purple-800 font-semibold whitespace-nowrap">
+                                {formatMoney(l.valorCredito || 0)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${l.unidadeReconhecida
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                >
+                                  {l.unidadeReconhecida ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      OK
+                                    </>
+                                  ) : (
+                                    <>
+                                      <AlertCircle className="w-3 h-3 text-amber-600" />
+                                      Ajustado
+                                    </>
+                                  )}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Rodapé do Modal */}
+            <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-gray-500">
+                Os lançamentos da planilha serão gravados no faturamento diário das unidades e abaterão a meta da unidade no dia.
+              </span>
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -7719,639 +8004,319 @@ export default function FinanceiroFaturamentoUnidades() {
                     setResultadoPreviaDiaria(null);
                     setErroPlanilhaDiaria(null);
                   }}
-                  className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
                 >
-                  <X className="w-5 h-5" />
+                  Cancelar
                 </button>
-              </div>
-
-              {/* Conteúdo com Scroll */}
-              <div className="flex-1 overflow-y-auto py-5 space-y-5 pr-1">
-                {/* Seletor de Data de Referência Padrão */}
-                <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2.5">
-                    <CalendarDays className="w-5 h-5 text-indigo-600 shrink-0" />
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-extrabold text-indigo-950">Data de Referência do Movimento:</span>
-                        <span className="font-extrabold text-indigo-700 bg-white px-2 py-0.5 rounded-md border border-indigo-200">
-                          {dataReferenciaDiaria.split('-').reverse().join('/')}
-                        </span>
-                        {unidadeFoco !== 'todas' && (
-                          <span className="font-bold text-gray-700 bg-white px-2 py-0.5 rounded-md border border-gray-200">
-                            Unidade Alvo: <strong className="text-gray-900">{unidadeFoco}</strong>
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-indigo-800 text-[11px] mt-0.5">
-                        Ao importar a planilha diária, os lançamentos serão registrados no faturamento diário das unidades e alimentarão as metas do mês!
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <input
-                      type="date"
-                      value={dataReferenciaDiaria}
-                      onChange={(e) => setDataReferenciaDiaria(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
-                    />
-                  </div>
-                </div>
-
-                {/* Área de Seleção de Arquivo / Drag & Drop */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                      handleArquivosDiariosSelecionados(e.dataTransfer.files);
-                    }
-                  }}
-                  className={`border-2 border-dashed rounded-3xl p-6 sm:p-8 text-center transition ${resultadoPreviaDiaria
-                      ? 'border-indigo-300 bg-indigo-50/30'
-                      : 'border-gray-200 bg-gray-50/60 hover:bg-gray-50 hover:border-indigo-500'
-                    }`}
-                >
-                  <div className="flex flex-col items-center justify-center">
-                    <div className="p-3.5 rounded-2xl bg-white shadow-xs border border-gray-100 text-indigo-600 mb-3">
-                      <FileUp className="w-7 h-7" />
-                    </div>
-                    <h4 className="text-sm font-bold text-gray-900">
-                      {nomeArquivoDiarioCarregado
-                        ? nomeArquivoDiarioCarregado
-                        : 'Arraste a planilha diária ou relatório do movimento aqui'}
-                    </h4>
-                    <p className="text-xs text-gray-500 mt-1 max-w-md">
-                      Formatos aceitos: <strong>.xlsx, .xls ou .csv</strong>. Compatível com o <strong>Relatório Movimento Diário Detalhado</strong> do sistema, planilhas com coluna de data, matrizes de dias (1 a 31) ou fechamentos do dia.
-                    </p>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-                      <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{nomeArquivoDiarioCarregado ? 'Adicionar / Trocar Arquivos' : 'Selecionar Arquivo Diário'}</span>
-                        <input
-                          type="file"
-                          multiple
-                          accept=".xlsx, .xls, .csv"
-                          className="hidden"
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files.length > 0) {
-                              handleArquivosDiariosSelecionados(e.target.files);
-                            }
-                          }}
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={() => baixarPlanilhaModeloFaturamento(nomesUnidades, mesesNomes[mesSelecionado - 1], anoSelecionado)}
-                        className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
-                      >
-                        <Download className="w-3.5 h-3.5 text-gray-500" />
-                        <span>Baixar Modelo Pré-Preenchido</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Feedback de processamento ou erro */}
-                {processandoPlanilhaDiaria && (
-                  <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center gap-2 text-xs font-bold text-blue-800">
-                    <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
-                    <span>Processando registros e datas da planilha diária...</span>
-                  </div>
-                )}
-
-                {erroPlanilhaDiaria && (
-                  <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="font-bold">Atenção:</strong> {erroPlanilhaDiaria}
-                    </div>
-                  </div>
-                )}
-
-                {/* Avisos de unidades não reconhecidas exatamente */}
-                {resultadoPreviaDiaria && resultadoPreviaDiaria.qtdNaoReconhecidas !== undefined && resultadoPreviaDiaria.qtdNaoReconhecidas > 0 && (
-                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-950">
-                      <Info className="w-4 h-4 text-amber-600" />
-                      <span>Observações da importação:</span>
-                    </div>
-                    <p className="text-[11px] text-amber-800">
-                      {resultadoPreviaDiaria.qtdNaoReconhecidas} unidade(s) tiveram correspondência aproximada. Confira a lista na prévia antes de confirmar.
-                    </p>
-                  </div>
-                )}
-
-                {/* Pré-visualização dos Registros Diários */}
-                {resultadoPreviaDiaria && resultadoPreviaDiaria.linhas.length > 0 && (
-                  <div className="space-y-4">
-                    {/* Banner informativo de Layout Movimento Diário */}
-                    {(resultadoPreviaDiaria.tipoLayoutDetectado === 'relatorio_movimento_diario' || resultadoPreviaDiaria.periodoDetectado) && (
-                      <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
-                        <div className="flex flex-wrap items-center gap-2 font-bold">
-                          <span className="px-2 py-0.5 rounded-md bg-[#2952F3] text-white text-[10px] uppercase font-extrabold tracking-wider">
-                            Movimento Diário Detalhado
-                          </span>
-                          {resultadoPreviaDiaria.periodoDetectado && (
-                            <span className="text-gray-700 font-medium">
-                              Período: <strong className="text-gray-900">{resultadoPreviaDiaria.periodoDetectado}</strong>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                          {resultadoPreviaDiaria.totalBrutoNominal !== undefined && (
-                            <span className="text-gray-600 font-medium">
-                              Total Nominal: <strong className="text-gray-900 font-bold">{formatMoney(resultadoPreviaDiaria.totalBrutoNominal)}</strong>
-                            </span>
-                          )}
-                          {resultadoPreviaDiaria.totalAPagar !== undefined && resultadoPreviaDiaria.totalAPagar > 0 && (
-                            <span className="text-amber-800 font-medium bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                              A Pagar (Convênios): <strong className="font-bold">{formatMoney(resultadoPreviaDiaria.totalAPagar)}</strong>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Cards de Resumo da Importação */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                      <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Realizado</span>
-                        <strong className="text-sm font-extrabold text-[#1E3A8A]">{formatMoney(resultadoPreviaDiaria.totalGeral)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Dinheiro</span>
-                        <strong className="text-sm font-extrabold text-emerald-800">{formatMoney(resultadoPreviaDiaria.totalDinheiro)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Pix</span>
-                        <strong className="text-sm font-extrabold text-blue-800">{formatMoney(resultadoPreviaDiaria.totalPix)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Débito</span>
-                        <strong className="text-sm font-extrabold text-indigo-800">{formatMoney(resultadoPreviaDiaria.totalDebito)}</strong>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-purple-50/70 border border-purple-100">
-                        <span className="text-[10px] font-bold uppercase text-gray-500 block">Crédito</span>
-                        <strong className="text-sm font-extrabold text-purple-800">{formatMoney(resultadoPreviaDiaria.totalCredito)}</strong>
-                      </div>
-                    </div>
-
-                    {/* Tabela de Prévia Linha a Linha */}
-                    <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
-                      <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs font-bold text-gray-700">
-                        <span>
-                          Prévia das Unidades ({resultadoPreviaDiaria.qtdReconhecidas ?? resultadoPreviaDiaria.linhas.filter((l) => l.unidadeReconhecida).length} de {resultadoPreviaDiaria.linhas.length} reconhecidas)
-                        </span>
-                        <span className="text-[11px] text-gray-500 font-normal">
-                          Verifique os valores antes de confirmar a importação
-                        </span>
-                      </div>
-                      <div className="max-h-60 overflow-y-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-gray-50/60 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-100 sticky top-0">
-                            <tr>
-                              <th className="py-2.5 px-3">Unidade Reconhecida</th>
-                              <th className="py-2.5 px-3">Data / Dia</th>
-                              <th className="py-2.5 px-3 text-right">Total (R$)</th>
-                              <th className="py-2.5 px-3 text-right">Dinheiro</th>
-                              <th className="py-2.5 px-3 text-right">Pix</th>
-                              <th className="py-2.5 px-3 text-right">Débito</th>
-                              <th className="py-2.5 px-3 text-right">Crédito</th>
-                              <th className="py-2.5 px-3 text-center">Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100">
-                            {resultadoPreviaDiaria.linhas.map((l, i) => (
-                              <tr key={i} className="hover:bg-gray-50/70">
-                                <td className="py-2.5 px-3 font-bold text-gray-900">
-                                  {l.unidadeIdentificada || l.unidadeNome || l.unidadeOriginal}
-                                </td>
-                                <td className="py-2.5 px-3 font-bold text-indigo-700 whitespace-nowrap">
-                                  Dia {l.data.split('-')[2]} ({l.data.split('-').reverse().join('/')})
-                                </td>
-                                <td className="py-2.5 px-3 text-right font-extrabold text-blue-900 whitespace-nowrap">
-                                  {formatMoney(l.valorTotal)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-emerald-800 font-semibold whitespace-nowrap">
-                                  {formatMoney(l.valorDinheiro || 0)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-blue-800 font-semibold whitespace-nowrap">
-                                  {formatMoney(l.valorPix || 0)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-indigo-800 font-semibold whitespace-nowrap">
-                                  {formatMoney(l.valorDebito || 0)}
-                                </td>
-                                <td className="py-2.5 px-3 text-right text-purple-800 font-semibold whitespace-nowrap">
-                                  {formatMoney(l.valorCredito || 0)}
-                                </td>
-                                <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${l.unidadeReconhecida
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : 'bg-amber-100 text-amber-800'
-                                      }`}
-                                  >
-                                    {l.unidadeReconhecida ? (
-                                      <>
-                                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                        OK
-                                      </>
-                                    ) : (
-                                      <>
-                                        <AlertCircle className="w-3 h-3 text-amber-600" />
-                                        Ajustado
-                                      </>
-                                    )}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Rodapé do Modal */}
-              <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-gray-500">
-                  Os lançamentos da planilha serão gravados no faturamento diário das unidades e abaterão a meta da unidade no dia.
-                </span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalImportacaoDiariaAberta(false);
-                      setResultadoPreviaDiaria(null);
-                      setErroPlanilhaDiaria(null);
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      salvandoImportacaoDiaria ||
-                      !resultadoPreviaDiaria ||
-                      resultadoPreviaDiaria.linhas.length === 0
-                    }
-                    onClick={handleConfirmarImportacaoDiaria}
-                    className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs flex items-center gap-1.5"
-                  >
-                    {salvandoImportacaoDiaria ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Gravando Faturamento Diário...</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Confirmar e Gravar Faturamento Diário</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL DE GERENCIAMENTO DE LANÇAMENTOS DIÁRIOS */}
-        {modalGerenciarDiasAberto && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-3xl max-h-[85vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-700">
-                    <CalendarDays className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-extrabold text-gray-900">
-                      Lançamentos Diários de {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Total: <strong className="text-gray-900">{formatMoney(dadosFaturamento.totalDiarioGeral)}</strong> em <strong className="text-indigo-700">{dadosFaturamento.totalDiasComLancamentoDiario} dia(s)</strong> registrados
-                    </p>
-                  </div>
-                </div>
                 <button
                   type="button"
-                  onClick={() => setModalGerenciarDiasAberto(false)}
-                  className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+                  disabled={
+                    salvandoImportacaoDiaria ||
+                    !resultadoPreviaDiaria ||
+                    resultadoPreviaDiaria.linhas.length === 0
+                  }
+                  onClick={handleConfirmarImportacaoDiaria}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold transition cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-                {(!faturamentoDiarioEnvelope?.itens || faturamentoDiarioEnvelope.itens.length === 0) ? (
-                  <div className="text-center py-10 text-gray-400 text-xs">
-                    Nenhum lançamento diário registrado neste mês.
-                  </div>
-                ) : (
-                  <div className="rounded-2xl border border-gray-200 overflow-hidden">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200 sticky top-0">
-                        <tr>
-                          <th className="px-3 py-2.5">Data</th>
-                          <th className="px-3 py-2.5">Unidade</th>
-                          <th className="px-3 py-2.5 text-right">Faturado (R$)</th>
-                          <th className="px-3 py-2.5 text-center">Ações</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100">
-                        {faturamentoDiarioEnvelope.itens
-                          .filter((it) => {
-                            if (isMesAtualOuFuturo(anoSelecionado, mesSelecionado)) {
-                              return !isUnidadeInativaNoCadastro(it.unidadeNome, unidadesList);
-                            }
-                            return true;
-                          })
-                          .sort((a, b) => a.data.localeCompare(b.data) || a.unidadeNome.localeCompare(b.unidadeNome))
-                          .map((it) => {
-                            const diaNum = it.data.split('-')[2];
-                            return (
-                              <tr key={it.id} className="hover:bg-gray-50/50">
-                                <td className="px-3 py-2 font-bold text-indigo-700 whitespace-nowrap">
-                                  Dia {diaNum} ({it.data.split('-').reverse().join('/')})
-                                </td>
-                                <td className="px-3 py-2 font-bold text-gray-900">
-                                  {it.unidadeNome}
-                                </td>
-                                <td className="px-3 py-2 text-right font-extrabold text-emerald-700 whitespace-nowrap">
-                                  {formatMoney(it.valorTotal)}
-                                </td>
-                                <td className="px-3 py-2 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoverDiaFaturamentoDiario(it.dia, it.unidadeNome)}
-                                    title={`Remover lançamento do dia ${diaNum} (${it.unidadeNome})`}
-                                    className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={handleLimparFaturamentoDiario}
-                  className="px-3 py-1.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Limpar Todos os Dias</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setModalGerenciarDiasAberto(false)}
-                  className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition cursor-pointer"
-                >
-                  Fechar
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL DE VISUALIZAR MEIOS DE PAGAMENTO (SOMA EM METAS DIÁRIAS) */}
-        {modalAjusteUnidadeAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
-              {/* Cabeçalho do Modal */}
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-sm">
-                    <CreditCard className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-lg font-extrabold text-gray-900">
-                        Visualizar Meios de Pagamento
-                      </h3>
-                      {modalAjusteUnidadeAberta.temDiario ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          <CalendarDays className="w-3 h-3 text-emerald-600" />
-                          <span>Soma de Metas Diárias ({modalAjusteUnidadeAberta.itensDiarios?.length || 0}d)</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
-                          Fechamento Mensal
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap mt-0.5">
-                      <span>Unidade:</span>
-                      <strong className="text-gray-900">{modalAjusteUnidadeAberta.unidadeNome}</strong>
-                      {modalAjusteUnidadeAberta.divisaoNome && (
-                        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                          <Users className="w-3 h-3 text-indigo-600" />
-                          <span>{modalAjusteUnidadeAberta.divisaoNome}</span>
-                        </span>
-                      )}
-                      <span>• {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalAjusteUnidadeAberta(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Conteúdo com Scroll */}
-              <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
-                {/* Banner de Total Faturado */}
-                <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50 border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-                  <div>
-                    <span className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider block">
-                      Valor Total Faturado (Soma dos Meios)
-                    </span>
-                    <div className="text-2xl font-black text-gray-900 mt-0.5">
-                      {formatMoney(modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total))}
-                    </div>
-                  </div>
-                  {modalAjusteUnidadeAberta.temDiario ? (
-                    <div className="text-right">
-                      <span className="text-xs font-bold text-indigo-700 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs inline-flex items-center gap-1.5">
-                        <CalendarDays className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Soma consolidada de {modalAjusteUnidadeAberta.itensDiarios?.length || 0} dia(s) em Metas Diárias</span>
-                      </span>
-                    </div>
+                  {salvandoImportacaoDiaria ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Gravando Faturamento Diário...</span>
+                    </>
                   ) : (
-                    <div className="text-right">
-                      <span className="text-xs font-medium text-gray-500 bg-white px-3 py-1.5 rounded-xl border border-gray-200">
-                        Fechamento consolidado do mês
-                      </span>
-                    </div>
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirmar e Gravar Faturamento Diário</span>
+                    </>
                   )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CENTRAL WORKLAB (EXCLUSIVO MATRIZ ID 8188) */}
+      {ehMatriz8188 && modalWorklab8188Aberta && (
+        <CentralWorklabModal
+          aberta={modalWorklab8188Aberta}
+          aoFechar={() => setModalWorklab8188Aberta(false)}
+          anoSelecionado={anoSelecionado}
+          mesSelecionado={mesSelecionado}
+          mesNome={mesesNomes[mesSelecionado - 1]}
+          nomesUnidadesCadastradas={nomesUnidades}
+          unidadesMapeamento={unidadesWorklabMapeadas}
+          aoSalvarSucesso={async (qtdItens) => {
+            setFeedbackMensagem({
+              tipo: 'sucesso',
+              texto: `${qtdItens} lançamentos diários do Worklab importados com sucesso na Matriz 8188!`,
+            });
+            await carregarDados();
+          }}
+        />
+      )}
+
+      {/* MODAL DE GERENCIAMENTO DE LANÇAMENTOS DIÁRIOS */}
+      {modalGerenciarDiasAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-3xl max-h-[85vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-700">
+                  <CalendarDays className="w-5 h-5" />
                 </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-gray-900">
+                    Lançamentos Diários de {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Total: <strong className="text-gray-900">{formatMoney(dadosFaturamento.totalDiarioGeral)}</strong> em <strong className="text-indigo-700">{dadosFaturamento.totalDiasComLancamentoDiario} dia(s)</strong> registrados
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalGerenciarDiasAberto(false)}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-                {/* Cards Resumo dos 5 Meios de Pagamento */}
-                {(() => {
-                  const tot = modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total) || 1;
-                  const vDin = modalAjusteUnidadeAberta.dinheiroNum || parseCurrencyValue(modalAjusteUnidadeAberta.dinheiro);
-                  const vPix = modalAjusteUnidadeAberta.pixNum || parseCurrencyValue(modalAjusteUnidadeAberta.pix);
-                  const vDeb = modalAjusteUnidadeAberta.debitoNum || parseCurrencyValue(modalAjusteUnidadeAberta.debito);
-                  const vCred = modalAjusteUnidadeAberta.creditoNum || parseCurrencyValue(modalAjusteUnidadeAberta.credito);
-                  const vOut = modalAjusteUnidadeAberta.outrosNum || parseCurrencyValue(modalAjusteUnidadeAberta.outros);
-
-                  const calcPct = (v: number) => (tot > 0 ? `${Math.round((v / tot) * 100)}%` : '0%');
-
-                  return (
-                    <div className="space-y-2">
-                      <span className="text-[11px] font-bold text-gray-700 block uppercase tracking-wider">
-                        Soma dos Meios de Pagamento {modalAjusteUnidadeAberta.temDiario ? '(Metas Diárias)' : '(Mensal)'}
-                      </span>
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-emerald-800 uppercase">
-                            <span>Dinheiro</span>
-                            <span className="text-emerald-700">{calcPct(vDin)}</span>
-                          </div>
-                          <div className="text-sm font-black text-emerald-950 mt-1 whitespace-nowrap">
-                            {formatMoney(vDin)}
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-2xl bg-blue-50/80 border border-blue-200/80">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-blue-800 uppercase">
-                            <span>Pix / Transferência</span>
-                            <span className="text-blue-700">{calcPct(vPix)}</span>
-                          </div>
-                          <div className="text-sm font-black text-blue-950 mt-1 whitespace-nowrap">
-                            {formatMoney(vPix)}
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200/80">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-indigo-800 uppercase">
-                            <span>Débito</span>
-                            <span className="text-indigo-700">{calcPct(vDeb)}</span>
-                          </div>
-                          <div className="text-sm font-black text-indigo-950 mt-1 whitespace-nowrap">
-                            {formatMoney(vDeb)}
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-2xl bg-purple-50/80 border border-purple-200/80">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-purple-800 uppercase">
-                            <span>Crédito</span>
-                            <span className="text-purple-700">{calcPct(vCred)}</span>
-                          </div>
-                          <div className="text-sm font-black text-purple-950 mt-1 whitespace-nowrap">
-                            {formatMoney(vCred)}
-                          </div>
-                        </div>
-
-                        <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200/80 col-span-2 sm:col-span-1">
-                          <div className="flex items-center justify-between text-[10px] font-bold text-amber-800 uppercase">
-                            <span>Outros</span>
-                            <span className="text-amber-700">{calcPct(vOut)}</span>
-                          </div>
-                          <div className="text-sm font-black text-amber-950 mt-1 whitespace-nowrap">
-                            {formatMoney(vOut)}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Tabela de Discriminação dos Dias Lançados em Metas Diárias */}
-                {modalAjusteUnidadeAberta.itensDiarios && modalAjusteUnidadeAberta.itensDiarios.length > 0 ? (
-                  <div className="space-y-2 pt-2 border-t border-gray-100">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold text-gray-800 flex items-center gap-1.5">
-                        <Calendar className="w-4 h-4 text-indigo-600" />
-                        <span>Discriminação dos Dias em Metas Diárias ({modalAjusteUnidadeAberta.itensDiarios.length} lançamentos)</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUnidadeFoco(modalAjusteUnidadeAberta.unidadeNome);
-                          setTermoBusca(modalAjusteUnidadeAberta.unidadeNome);
-                          setModoVisao('diario');
-                          setModalAjusteUnidadeAberta(null);
-                        }}
-                        className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1"
-                      >
-                        <span>Abrir Calendário Diário</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs max-h-48 overflow-y-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-gray-50 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-200 sticky top-0">
-                          <tr>
-                            <th className="py-2 px-2.5">Dia</th>
-                            <th className="py-2 px-2 text-right">Dinheiro</th>
-                            <th className="py-2 px-2 text-right">Pix</th>
-                            <th className="py-2 px-2 text-right">Débito</th>
-                            <th className="py-2 px-2 text-right">Crédito</th>
-                            <th className="py-2 px-2 text-right">Outros</th>
-                            <th className="py-2 px-2.5 text-right font-extrabold text-gray-900">Total Dia</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {modalAjusteUnidadeAberta.itensDiarios.map((it) => (
-                            <tr key={it.id} className="hover:bg-indigo-50/30 transition">
-                              <td className="py-1.5 px-2.5 font-bold text-indigo-700 whitespace-nowrap">
-                                Dia {it.dia} ({it.data.split('-').reverse().join('/')})
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {(!faturamentoDiarioEnvelope?.itens || faturamentoDiarioEnvelope.itens.length === 0) ? (
+                <div className="text-center py-10 text-gray-400 text-xs">
+                  Nenhum lançamento diário registrado neste mês.
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2.5">Data</th>
+                        <th className="px-3 py-2.5">Unidade</th>
+                        <th className="px-3 py-2.5 text-right">Faturado (R$)</th>
+                        <th className="px-3 py-2.5 text-center">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {faturamentoDiarioEnvelope.itens
+                        .filter((it) => {
+                          if (isMesAtualOuFuturo(anoSelecionado, mesSelecionado)) {
+                            return !isUnidadeInativaNoCadastro(it.unidadeNome, unidadesList);
+                          }
+                          return true;
+                        })
+                        .sort((a, b) => a.data.localeCompare(b.data) || a.unidadeNome.localeCompare(b.unidadeNome))
+                        .map((it) => {
+                          const diaNum = it.data.split('-')[2];
+                          return (
+                            <tr key={it.id} className="hover:bg-gray-50/50">
+                              <td className="px-3 py-2 font-bold text-indigo-700 whitespace-nowrap">
+                                Dia {diaNum} ({it.data.split('-').reverse().join('/')})
                               </td>
-                              <td className="py-1.5 px-2 text-right text-emerald-800">{it.valorDinheiro ? formatMoney(it.valorDinheiro) : '-'}</td>
-                              <td className="py-1.5 px-2 text-right text-blue-800">{it.valorPix ? formatMoney(it.valorPix) : '-'}</td>
-                              <td className="py-1.5 px-2 text-right text-indigo-800">{it.valorDebito ? formatMoney(it.valorDebito) : '-'}</td>
-                              <td className="py-1.5 px-2 text-right text-purple-800">{it.valorCredito ? formatMoney(it.valorCredito) : '-'}</td>
-                              <td className="py-1.5 px-2 text-right text-amber-800">{it.valorOutros ? formatMoney(it.valorOutros) : '-'}</td>
-                              <td className="py-1.5 px-2.5 text-right font-extrabold text-gray-900 whitespace-nowrap">
+                              <td className="px-3 py-2 font-bold text-gray-900">
+                                {it.unidadeNome}
+                              </td>
+                              <td className="px-3 py-2 text-right font-extrabold text-emerald-700 whitespace-nowrap">
                                 {formatMoney(it.valorTotal)}
                               </td>
+                              <td className="px-3 py-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoverDiaFaturamentoDiario(it.dia, it.unidadeNome)}
+                                  title={`Remover lançamento do dia ${diaNum} (${it.unidadeNome})`}
+                                  className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
                             </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="bg-gray-50 font-bold border-t border-gray-200 text-xs">
-                          <tr>
-                            <td className="py-2 px-2.5 text-gray-700">Total Somado:</td>
-                            <td className="py-2 px-2 text-right text-emerald-900">{formatMoney(modalAjusteUnidadeAberta.dinheiroNum || 0)}</td>
-                            <td className="py-2 px-2 text-right text-blue-900">{formatMoney(modalAjusteUnidadeAberta.pixNum || 0)}</td>
-                            <td className="py-2 px-2 text-right text-indigo-900">{formatMoney(modalAjusteUnidadeAberta.debitoNum || 0)}</td>
-                            <td className="py-2 px-2 text-right text-purple-900">{formatMoney(modalAjusteUnidadeAberta.creditoNum || 0)}</td>
-                            <td className="py-2 px-2 text-right text-amber-900">{formatMoney(modalAjusteUnidadeAberta.outrosNum || 0)}</td>
-                            <td className="py-2 px-2.5 text-right font-black text-indigo-900">{formatMoney(modalAjusteUnidadeAberta.totalNum || 0)}</td>
-                          </tr>
-                        </tfoot>
-                      </table>
-                    </div>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={handleLimparFaturamentoDiario}
+                className="px-3 py-1.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Limpar Todos os Dias</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setModalGerenciarDiasAberto(false)}
+                className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE VISUALIZAR MEIOS DE PAGAMENTO (SOMA EM METAS DIÁRIAS) */}
+      {modalAjusteUnidadeAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
+            {/* Cabeçalho do Modal */}
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-sm">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-lg font-extrabold text-gray-900">
+                      Visualizar Meios de Pagamento
+                    </h3>
+                    {modalAjusteUnidadeAberta.temDiario ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        <CalendarDays className="w-3 h-3 text-emerald-600" />
+                        <span>Soma de Metas Diárias ({modalAjusteUnidadeAberta.itensDiarios?.length || 0}d)</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+                        Fechamento Mensal
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap mt-0.5">
+                    <span>Unidade:</span>
+                    <strong className="text-gray-900">{modalAjusteUnidadeAberta.unidadeNome}</strong>
+                    {modalAjusteUnidadeAberta.divisaoNome && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <Users className="w-3 h-3 text-indigo-600" />
+                        <span>{modalAjusteUnidadeAberta.divisaoNome}</span>
+                      </span>
+                    )}
+                    <span>• {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAjusteUnidadeAberta(null)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Conteúdo com Scroll */}
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+              {/* Banner de Total Faturado */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50 border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider block">
+                    Valor Total Faturado (Soma dos Meios)
+                  </span>
+                  <div className="text-2xl font-black text-gray-900 mt-0.5">
+                    {formatMoney(modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total))}
+                  </div>
+                </div>
+                {modalAjusteUnidadeAberta.temDiario ? (
+                  <div className="text-right">
+                    <span className="text-xs font-bold text-indigo-700 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs inline-flex items-center gap-1.5">
+                      <CalendarDays className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Soma consolidada de {modalAjusteUnidadeAberta.itensDiarios?.length || 0} dia(s) em Metas Diárias</span>
+                    </span>
                   </div>
                 ) : (
-                  <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span>Nenhum dia lançado em Metas Diárias ainda para esta unidade neste mês.</span>
+                  <div className="text-right">
+                    <span className="text-xs font-medium text-gray-500 bg-white px-3 py-1.5 rounded-xl border border-gray-200">
+                      Fechamento consolidado do mês
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Cards Resumo dos 5 Meios de Pagamento */}
+              {(() => {
+                const tot = modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total) || 1;
+                const vDin = modalAjusteUnidadeAberta.dinheiroNum || parseCurrencyValue(modalAjusteUnidadeAberta.dinheiro);
+                const vPix = modalAjusteUnidadeAberta.pixNum || parseCurrencyValue(modalAjusteUnidadeAberta.pix);
+                const vDeb = modalAjusteUnidadeAberta.debitoNum || parseCurrencyValue(modalAjusteUnidadeAberta.debito);
+                const vCred = modalAjusteUnidadeAberta.creditoNum || parseCurrencyValue(modalAjusteUnidadeAberta.credito);
+                const vOut = modalAjusteUnidadeAberta.outrosNum || parseCurrencyValue(modalAjusteUnidadeAberta.outros);
+
+                const calcPct = (v: number) => (tot > 0 ? `${Math.round((v / tot) * 100)}%` : '0%');
+
+                return (
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold text-gray-700 block uppercase tracking-wider">
+                      Soma dos Meios de Pagamento {modalAjusteUnidadeAberta.temDiario ? '(Metas Diárias)' : '(Mensal)'}
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-emerald-800 uppercase">
+                          <span>Dinheiro</span>
+                          <span className="text-emerald-700">{calcPct(vDin)}</span>
+                        </div>
+                        <div className="text-sm font-black text-emerald-950 mt-1 whitespace-nowrap">
+                          {formatMoney(vDin)}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-blue-50/80 border border-blue-200/80">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-blue-800 uppercase">
+                          <span>Pix / Transferência</span>
+                          <span className="text-blue-700">{calcPct(vPix)}</span>
+                        </div>
+                        <div className="text-sm font-black text-blue-950 mt-1 whitespace-nowrap">
+                          {formatMoney(vPix)}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200/80">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-indigo-800 uppercase">
+                          <span>Débito</span>
+                          <span className="text-indigo-700">{calcPct(vDeb)}</span>
+                        </div>
+                        <div className="text-sm font-black text-indigo-950 mt-1 whitespace-nowrap">
+                          {formatMoney(vDeb)}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-purple-50/80 border border-purple-200/80">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-purple-800 uppercase">
+                          <span>Crédito</span>
+                          <span className="text-purple-700">{calcPct(vCred)}</span>
+                        </div>
+                        <div className="text-sm font-black text-purple-950 mt-1 whitespace-nowrap">
+                          {formatMoney(vCred)}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200/80 col-span-2 sm:col-span-1">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-amber-800 uppercase">
+                          <span>Outros</span>
+                          <span className="text-amber-700">{calcPct(vOut)}</span>
+                        </div>
+                        <div className="text-sm font-black text-amber-950 mt-1 whitespace-nowrap">
+                          {formatMoney(vOut)}
+                        </div>
+                      </div>
                     </div>
+                  </div>
+                );
+              })()}
+
+              {/* Tabela de Discriminação dos Dias Lançados em Metas Diárias */}
+              {modalAjusteUnidadeAberta.itensDiarios && modalAjusteUnidadeAberta.itensDiarios.length > 0 ? (
+                <div className="space-y-2 pt-2 border-t border-gray-100">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-gray-800 flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-indigo-600" />
+                      <span>Discriminação dos Dias em Metas Diárias ({modalAjusteUnidadeAberta.itensDiarios.length} lançamentos)</span>
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -8360,33 +8325,63 @@ export default function FinanceiroFaturamentoUnidades() {
                         setModoVisao('diario');
                         setModalAjusteUnidadeAberta(null);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 transition cursor-pointer flex items-center gap-1.5 self-start sm:self-center"
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1"
                     >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      <span>Lançar em Metas Diárias</span>
+                      <span>Abrir Calendário Diário</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                )}
 
-                {/* Aviso: Dados controlados exclusivamente pelas Metas Diárias */}
-                <div className="pt-2 border-t border-gray-100">
-                  <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex items-start gap-2.5 text-[11px] text-indigo-900">
-                    <Info className="w-4.5 h-4.5 text-indigo-600 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <span className="font-bold block">
-                        Os valores de faturamento e meios de pagamento são calculados exclusivamente a partir dos lançamentos em <strong>Metas Diárias</strong>.
-                      </span>
-                      <span className="text-indigo-700 block">
-                        Para alterar o faturamento desta unidade, utilize a aba <strong>Metas Diárias</strong> para registrar ou corrigir os caixas diários de cada dia.
-                      </span>
-                    </div>
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs max-h-48 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-gray-50 text-[10px] font-bold uppercase text-gray-500 border-b border-gray-200 sticky top-0">
+                        <tr>
+                          <th className="py-2 px-2.5">Dia</th>
+                          <th className="py-2 px-2 text-right">Dinheiro</th>
+                          <th className="py-2 px-2 text-right">Pix</th>
+                          <th className="py-2 px-2 text-right">Débito</th>
+                          <th className="py-2 px-2 text-right">Crédito</th>
+                          <th className="py-2 px-2 text-right">Outros</th>
+                          <th className="py-2 px-2.5 text-right font-extrabold text-gray-900">Total Dia</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {modalAjusteUnidadeAberta.itensDiarios.map((it) => (
+                          <tr key={it.id} className="hover:bg-indigo-50/30 transition">
+                            <td className="py-1.5 px-2.5 font-bold text-indigo-700 whitespace-nowrap">
+                              Dia {it.dia} ({it.data.split('-').reverse().join('/')})
+                            </td>
+                            <td className="py-1.5 px-2 text-right text-emerald-800">{it.valorDinheiro ? formatMoney(it.valorDinheiro) : '-'}</td>
+                            <td className="py-1.5 px-2 text-right text-blue-800">{it.valorPix ? formatMoney(it.valorPix) : '-'}</td>
+                            <td className="py-1.5 px-2 text-right text-indigo-800">{it.valorDebito ? formatMoney(it.valorDebito) : '-'}</td>
+                            <td className="py-1.5 px-2 text-right text-purple-800">{it.valorCredito ? formatMoney(it.valorCredito) : '-'}</td>
+                            <td className="py-1.5 px-2 text-right text-amber-800">{it.valorOutros ? formatMoney(it.valorOutros) : '-'}</td>
+                            <td className="py-1.5 px-2.5 text-right font-extrabold text-gray-900 whitespace-nowrap">
+                              {formatMoney(it.valorTotal)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-gray-50 font-bold border-t border-gray-200 text-xs">
+                        <tr>
+                          <td className="py-2 px-2.5 text-gray-700">Total Somado:</td>
+                          <td className="py-2 px-2 text-right text-emerald-900">{formatMoney(modalAjusteUnidadeAberta.dinheiroNum || 0)}</td>
+                          <td className="py-2 px-2 text-right text-blue-900">{formatMoney(modalAjusteUnidadeAberta.pixNum || 0)}</td>
+                          <td className="py-2 px-2 text-right text-indigo-900">{formatMoney(modalAjusteUnidadeAberta.debitoNum || 0)}</td>
+                          <td className="py-2 px-2 text-right text-purple-900">{formatMoney(modalAjusteUnidadeAberta.creditoNum || 0)}</td>
+                          <td className="py-2 px-2 text-right text-amber-900">{formatMoney(modalAjusteUnidadeAberta.outrosNum || 0)}</td>
+                          <td className="py-2 px-2.5 text-right font-black text-indigo-900">{formatMoney(modalAjusteUnidadeAberta.totalNum || 0)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
                   </div>
                 </div>
-              </div>
-
-              {/* Rodapé do Modal */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-gray-100 shrink-0">
-                <div className="flex items-center gap-2 flex-wrap">
+              ) : (
+                <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Nenhum dia lançado em Metas Diárias ainda para esta unidade neste mês.</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -8395,1108 +8390,1187 @@ export default function FinanceiroFaturamentoUnidades() {
                       setModoVisao('diario');
                       setModalAjusteUnidadeAberta(null);
                     }}
-                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition cursor-pointer flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 transition cursor-pointer flex items-center gap-1.5 self-start sm:self-center"
                   >
-                    <CalendarDays className="w-4 h-4 text-indigo-600" />
-                    <span>Ir para Metas Diárias</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const u = modalAjusteUnidadeAberta.unidadeNome;
-                      const divId = modalAjusteUnidadeAberta.divisaoId;
-                      const divNom = modalAjusteUnidadeAberta.divisaoNome;
-                      const tot = modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total);
-                      setModalAjusteUnidadeAberta(null);
-                      abrirModalAjustarFaturamentoMes(
-                        u,
-                        anoSelecionado,
-                        mesSelecionado,
-                        tot,
-                        divId,
-                        divNom,
-                        `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
-                      );
-                    }}
-                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition cursor-pointer flex items-center gap-1.5"
-                    title="Substitui integralmente o faturamento deste mês, sem somar"
-                  >
-                    <DollarSign className="w-4 h-4 text-amber-600" />
-                    <span>Ajustar Faturamento Total</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const u = modalAjusteUnidadeAberta.unidadeNome;
-                      const divId = modalAjusteUnidadeAberta.divisaoId;
-                      const divNom = modalAjusteUnidadeAberta.divisaoNome;
-                      handleAbrirLancamentoManualDiario(u, undefined, divId, divNom);
-                    }}
-                    className="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                  >
-                    <CalendarPlus className="w-4 h-4" />
-                    <span>+ Lançar Caixa do Dia</span>
+                    <CalendarPlus className="w-3.5 h-3.5" />
+                    <span>Lançar em Metas Diárias</span>
                   </button>
                 </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => setModalAjusteUnidadeAberta(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                >
-                  Fechar
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODAL DE LANÇAMENTO MANUAL EM METAS DIÁRIAS */}
-        {modalLancamentoManualDiario && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-lg max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
-              {/* Cabeçalho */}
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white shadow-sm">
-                    <CalendarPlus className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-extrabold text-gray-900">
-                      Lançamento em Metas Diárias
-                    </h3>
-                    <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap mt-0.5">
-                      <span>Unidade:</span>
-                      <strong className="text-gray-900">{modalLancamentoManualDiario.unidadeNome}</strong>
-                      {modalLancamentoManualDiario.divisaoNome && (
-                        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                          <Users className="w-3 h-3 text-indigo-600" />
-                          <span>{modalLancamentoManualDiario.divisaoNome}</span>
-                        </span>
-                      )}
-                      <span>• {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalLancamentoManualDiario(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Formulário com Scroll */}
-              <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
-                {/* Seletor do Dia */}
-                <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-3">
-                  <div>
-                    <label htmlFor="lancamento-diario-dia" className="text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider block">
-                      Dia do Mês
-                    </label>
-                    <span className="text-[10px] text-indigo-700 block">
-                      Data correspondente: {modalLancamentoManualDiario.data.split('-').reverse().join('/')}
+              {/* Aviso: Dados controlados exclusivamente pelas Metas Diárias */}
+              <div className="pt-2 border-t border-gray-100">
+                <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 flex items-start gap-2.5 text-[11px] text-indigo-900">
+                  <Info className="w-4.5 h-4.5 text-indigo-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <span className="font-bold block">
+                      Os valores de faturamento e meios de pagamento são calculados exclusivamente a partir dos lançamentos em <strong>Metas Diárias</strong>.
+                    </span>
+                    <span className="text-indigo-700 block">
+                      Para alterar o faturamento desta unidade, utilize a aba <strong>Metas Diárias</strong> para registrar ou corrigir os caixas diários de cada dia.
                     </span>
                   </div>
-                  <div className="w-28">
-                    <select
-                      id="lancamento-diario-dia"
-                      value={modalLancamentoManualDiario.dia}
-                      onChange={(e) => {
-                        const novoDia = parseInt(e.target.value, 10);
-                        const novaData = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}-${String(novoDia).padStart(2, '0')}`;
-                        handleAbrirLancamentoManualDiario(
-                          modalLancamentoManualDiario.unidadeNome,
-                          novaData,
-                          modalLancamentoManualDiario.divisaoId,
-                          modalLancamentoManualDiario.divisaoNome
-                        );
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-black text-indigo-900 text-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 outline-hidden cursor-pointer"
-                    >
-                      {Array.from({ length: new Date(anoSelecionado, mesSelecionado, 0).getDate() }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={d}>
-                          Dia {d}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
                 </div>
-
-                {/* Banner Total Faturado do Dia (ReadOnly) */}
-                <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50 border border-indigo-100 flex items-center justify-between gap-3 shadow-2xs">
-                  <div>
-                    <span className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider block">
-                      Valor Total Faturado do Dia (R$)
-                    </span>
-                    <div className="text-xl font-black text-gray-900 mt-0.5">
-                      R$ {modalLancamentoManualDiario.total}
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-bold text-indigo-700 bg-white px-2.5 py-1 rounded-xl border border-indigo-200">
-                    Soma automática dos 5 meios
-                  </span>
-                </div>
-
-                {/* 5 Meios de Pagamento */}
-                <div className="space-y-3">
-                  <span className="text-[11px] font-bold text-gray-700 block uppercase tracking-wider">
-                    Discriminação dos Meios de Pagamento
-                  </span>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* Dinheiro */}
-                    <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-200/80 space-y-1">
-                      <label htmlFor="lancamento-dinheiro" className="block font-bold text-emerald-950 text-xs">
-                        Dinheiro (Espécie)
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-emerald-600 text-xs">R$</span>
-                        <input
-                          id="lancamento-dinheiro"
-                          type="text"
-                          inputMode="numeric"
-                          value={modalLancamentoManualDiario.dinheiro}
-                          onChange={(e) => handleAtualizarFormaPagamentoManualDiario('dinheiro', e.target.value)}
-                          placeholder="0,00"
-                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-emerald-300 bg-white font-bold text-emerald-950 text-sm focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-hidden"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Pix */}
-                    <div className="p-3 bg-blue-50/50 rounded-2xl border border-blue-200/80 space-y-1">
-                      <label htmlFor="lancamento-pix" className="block font-bold text-blue-950 text-xs">
-                        Pix
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-blue-600 text-xs">R$</span>
-                        <input
-                          id="lancamento-pix"
-                          type="text"
-                          inputMode="numeric"
-                          value={modalLancamentoManualDiario.pix}
-                          onChange={(e) => handleAtualizarFormaPagamentoManualDiario('pix', e.target.value)}
-                          placeholder="0,00"
-                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-blue-300 bg-white font-bold text-blue-950 text-sm focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-hidden"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Cartão de Débito */}
-                    <div className="p-3 bg-indigo-50/50 rounded-2xl border border-indigo-200/80 space-y-1">
-                      <label htmlFor="lancamento-debito" className="block font-bold text-indigo-950 text-xs">
-                        Cartão de Débito
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-indigo-600 text-xs">R$</span>
-                        <input
-                          id="lancamento-debito"
-                          type="text"
-                          inputMode="numeric"
-                          value={modalLancamentoManualDiario.debito}
-                          onChange={(e) => handleAtualizarFormaPagamentoManualDiario('debito', e.target.value)}
-                          placeholder="0,00"
-                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-bold text-indigo-950 text-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 outline-hidden"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Cartão de Crédito */}
-                    <div className="p-3 bg-purple-50/50 rounded-2xl border border-purple-200/80 space-y-1">
-                      <label htmlFor="lancamento-credito" className="block font-bold text-purple-950 text-xs">
-                        Cartão de Crédito
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-purple-600 text-xs">R$</span>
-                        <input
-                          id="lancamento-credito"
-                          type="text"
-                          inputMode="numeric"
-                          value={modalLancamentoManualDiario.credito}
-                          onChange={(e) => handleAtualizarFormaPagamentoManualDiario('credito', e.target.value)}
-                          placeholder="0,00"
-                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-purple-300 bg-white font-bold text-purple-950 text-sm focus:border-purple-600 focus:ring-1 focus:ring-purple-600 outline-hidden"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Outros */}
-                    <div className="p-3 bg-amber-50/50 rounded-2xl border border-amber-200/80 space-y-1 sm:col-span-2">
-                      <label htmlFor="lancamento-outros" className="block font-bold text-amber-950 text-xs">
-                        Outros (Convênios, Cheques, Outras Maneiras)
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-amber-600 text-xs">R$</span>
-                        <input
-                          id="lancamento-outros"
-                          type="text"
-                          inputMode="numeric"
-                          value={modalLancamentoManualDiario.outros}
-                          onChange={(e) => handleAtualizarFormaPagamentoManualDiario('outros', e.target.value)}
-                          placeholder="0,00"
-                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-amber-300 bg-white font-bold text-amber-950 text-sm focus:border-amber-600 focus:ring-1 focus:ring-amber-600 outline-hidden"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Rodapé */}
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalLancamentoManualDiario(null)}
-                  disabled={salvandoLancamentoManualDiario}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSalvarLancamentoManualDiario}
-                  disabled={salvandoLancamentoManualDiario}
-                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
-                >
-                  {salvandoLancamentoManualDiario ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4" />
-                      <span>Salvar Caixa do Dia</span>
-                    </>
-                  )}
-                </button>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* MODAL DE AJUSTAR FATURAMENTO TOTAL DO MÊS ANTERIOR (SUBSTITUI TOTALMENTE, NÃO SOMA) */}
-        {modalAjusteFaturamentoMesAnterior && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col space-y-4">
-              {/* Header */}
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
-                    <DollarSign className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-gray-900">
-                      Ajustar Faturamento
-                    </h3>
-                    <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
-                      <strong className="text-gray-800">{modalAjusteFaturamentoMesAnterior.unidadeNome}</strong>
-                      {modalAjusteFaturamentoMesAnterior.divisaoNome && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">
-                          {modalAjusteFaturamentoMesAnterior.divisaoNome}
-                        </span>
-                      )}
-                      <span>• {modalAjusteFaturamentoMesAnterior.labelPeriodo}</span>
-                    </p>
-                  </div>
-                </div>
+            {/* Rodapé do Modal */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-gray-100 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
+                  onClick={() => {
+                    setUnidadeFoco(modalAjusteUnidadeAberta.unidadeNome);
+                    setTermoBusca(modalAjusteUnidadeAberta.unidadeNome);
+                    setModoVisao('diario');
+                    setModalAjusteUnidadeAberta(null);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition cursor-pointer flex items-center gap-1.5"
                 >
-                  <X className="w-5 h-5" />
+                  <CalendarDays className="w-4 h-4 text-indigo-600" />
+                  <span>Ir para Metas Diárias</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const u = modalAjusteUnidadeAberta.unidadeNome;
+                    const divId = modalAjusteUnidadeAberta.divisaoId;
+                    const divNom = modalAjusteUnidadeAberta.divisaoNome;
+                    const tot = modalAjusteUnidadeAberta.totalNum || parseCurrencyValue(modalAjusteUnidadeAberta.total);
+                    setModalAjusteUnidadeAberta(null);
+                    abrirModalAjustarFaturamentoMes(
+                      u,
+                      anoSelecionado,
+                      mesSelecionado,
+                      tot,
+                      divId,
+                      divNom,
+                      `${mesesNomes[mesSelecionado - 1]} de ${anoSelecionado}`
+                    );
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition cursor-pointer flex items-center gap-1.5"
+                  title="Substitui integralmente o faturamento deste mês, sem somar"
+                >
+                  <DollarSign className="w-4 h-4 text-amber-600" />
+                  <span>Ajustar Faturamento Total</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const u = modalAjusteUnidadeAberta.unidadeNome;
+                    const divId = modalAjusteUnidadeAberta.divisaoId;
+                    const divNom = modalAjusteUnidadeAberta.divisaoNome;
+                    handleAbrirLancamentoManualDiario(u, undefined, divId, divNom);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                >
+                  <CalendarPlus className="w-4 h-4" />
+                  <span>+ Lançar Caixa do Dia</span>
                 </button>
               </div>
 
-              {/* Alerta de Substituição Total */}
-              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
-                <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <span className="font-bold text-amber-900 block">Substituição Total de Faturamento:</span>
-                  <p className="text-[11px] text-amber-800 leading-relaxed">
-                    O valor informado abaixo irá <strong>modificar totalmente o faturamento</strong> desta unidade no período selecionado, <strong>sem se somar ao valor que já está</strong>.
+              <button
+                type="button"
+                onClick={() => setModalAjusteUnidadeAberta(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE LANÇAMENTO MANUAL EM METAS DIÁRIAS */}
+      {modalLancamentoManualDiario && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-lg max-h-[90vh] bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col overflow-hidden space-y-4">
+            {/* Cabeçalho */}
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white shadow-sm">
+                  <CalendarPlus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-extrabold text-gray-900">
+                    Lançamento em Metas Diárias
+                  </h3>
+                  <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap mt-0.5">
+                    <span>Unidade:</span>
+                    <strong className="text-gray-900">{modalLancamentoManualDiario.unidadeNome}</strong>
+                    {modalLancamentoManualDiario.divisaoNome && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        <Users className="w-3 h-3 text-indigo-600" />
+                        <span>{modalLancamentoManualDiario.divisaoNome}</span>
+                      </span>
+                    )}
+                    <span>• {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
                   </p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setModalLancamentoManualDiario(null)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              {/* Comparativo de Valor */}
-              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100 flex items-center justify-between">
+            {/* Formulário com Scroll */}
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+              {/* Seletor do Dia */}
+              <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-3">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
-                    Faturamento Atual Registrado
-                  </span>
-                  <span className="text-sm font-extrabold text-gray-700">
-                    {formatMoney(modalAjusteFaturamentoMesAnterior.valorAtual)}
+                  <label htmlFor="lancamento-diario-dia" className="text-[11px] font-extrabold text-indigo-950 uppercase tracking-wider block">
+                    Dia do Mês
+                  </label>
+                  <span className="text-[10px] text-indigo-700 block">
+                    Data correspondente: {modalLancamentoManualDiario.data.split('-').reverse().join('/')}
                   </span>
                 </div>
-                {modalAjusteFaturamentoMesAnterior.novoValor && (
-                  <div className="text-right">
-                    <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
-                      Diferença
-                    </span>
-                    <span className={`text-xs font-bold ${
-                      parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual
-                        ? 'text-emerald-700'
-                        : 'text-rose-700'
-                    }`}>
-                      {parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual ? '+' : ''}
-                      {formatMoney(parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) - modalAjusteFaturamentoMesAnterior.valorAtual)}
-                    </span>
-                  </div>
-                )}
+                <div className="w-28">
+                  <select
+                    id="lancamento-diario-dia"
+                    value={modalLancamentoManualDiario.dia}
+                    onChange={(e) => {
+                      const novoDia = parseInt(e.target.value, 10);
+                      const novaData = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}-${String(novoDia).padStart(2, '0')}`;
+                      handleAbrirLancamentoManualDiario(
+                        modalLancamentoManualDiario.unidadeNome,
+                        novaData,
+                        modalLancamentoManualDiario.divisaoId,
+                        modalLancamentoManualDiario.divisaoNome
+                      );
+                    }}
+                    className="w-full px-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-black text-indigo-900 text-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 outline-hidden cursor-pointer"
+                  >
+                    {Array.from({ length: new Date(anoSelecionado, mesSelecionado, 0).getDate() }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={d}>
+                        Dia {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {/* Input do Novo Faturamento */}
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Novo Faturamento Total (R$)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
-                    R$
+              {/* Banner Total Faturado do Dia (ReadOnly) */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50 border border-indigo-100 flex items-center justify-between gap-3 shadow-2xs">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider block">
+                    Valor Total Faturado do Dia (R$)
                   </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoFocus
-                    value={modalAjusteFaturamentoMesAnterior.novoValor}
-                    onChange={(e) => {
-                      const novo = formatCurrencyMask(e.target.value);
-                      setModalAjusteFaturamentoMesAnterior({
-                        ...modalAjusteFaturamentoMesAnterior,
-                        novoValor: novo,
-                      });
-                    }}
-                    placeholder="0,00"
-                    className="w-full pl-10 pr-3.5 py-3 rounded-2xl border border-gray-200 bg-white text-base font-black text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
-                  />
+                  <div className="text-xl font-black text-gray-900 mt-0.5">
+                    R$ {modalLancamentoManualDiario.total}
+                  </div>
                 </div>
-                <span className="text-[10px] text-gray-500 mt-1 block">
-                  Informe o valor consolidado correto deste mês.
+                <span className="text-[10px] font-bold text-indigo-700 bg-white px-2.5 py-1 rounded-xl border border-indigo-200">
+                  Soma automática dos 5 meios
                 </span>
               </div>
 
-              {/* Botões de Ação */}
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
-                  disabled={modalAjusteFaturamentoMesAnterior.salvando}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSalvarAjusteFaturamentoMes}
-                  disabled={modalAjusteFaturamentoMesAnterior.salvando}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {modalAjusteFaturamentoMesAnterior.salvando ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Salvar Faturamento</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+              {/* 5 Meios de Pagamento */}
+              <div className="space-y-3">
+                <span className="text-[11px] font-bold text-gray-700 block uppercase tracking-wider">
+                  Discriminação dos Meios de Pagamento
+                </span>
 
-        {/* MODAL DE CONFIGURAÇÃO DE UNIDADES (FATURAMENTO, METAS E VISIBILIDADE) */}
-        {modalConfigUnidadesAberta && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
-              {/* Cabeçalho */}
-              <div className="p-5 border-b border-gray-100 flex items-center justify-between shrink-0 bg-white">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
-                    <SlidersHorizontal className="w-5 h-5" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Dinheiro */}
+                  <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-200/80 space-y-1">
+                    <label htmlFor="lancamento-dinheiro" className="block font-bold text-emerald-950 text-xs">
+                      Dinheiro (Espécie)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-emerald-600 text-xs">R$</span>
+                      <input
+                        id="lancamento-dinheiro"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalLancamentoManualDiario.dinheiro}
+                        onChange={(e) => handleAtualizarFormaPagamentoManualDiario('dinheiro', e.target.value)}
+                        placeholder="0,00"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-emerald-300 bg-white font-bold text-emerald-950 text-sm focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 outline-hidden"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-gray-900">
-                      Configuração das Unidades (Faturamento e Metas)
-                    </h3>
-                    <p className="text-xs text-gray-500">
-                      Ajuste quais unidades operam com faturamento comercial, quais possuem metas, divisão de metas por atendente e quais devem ser exibidas no painel.
-                    </p>
+
+                  {/* Pix */}
+                  <div className="p-3 bg-blue-50/50 rounded-2xl border border-blue-200/80 space-y-1">
+                    <label htmlFor="lancamento-pix" className="block font-bold text-blue-950 text-xs">
+                      Pix
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-blue-600 text-xs">R$</span>
+                      <input
+                        id="lancamento-pix"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalLancamentoManualDiario.pix}
+                        onChange={(e) => handleAtualizarFormaPagamentoManualDiario('pix', e.target.value)}
+                        placeholder="0,00"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-blue-300 bg-white font-bold text-blue-950 text-sm focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-hidden"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Cartão de Débito */}
+                  <div className="p-3 bg-indigo-50/50 rounded-2xl border border-indigo-200/80 space-y-1">
+                    <label htmlFor="lancamento-debito" className="block font-bold text-indigo-950 text-xs">
+                      Cartão de Débito
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-indigo-600 text-xs">R$</span>
+                      <input
+                        id="lancamento-debito"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalLancamentoManualDiario.debito}
+                        onChange={(e) => handleAtualizarFormaPagamentoManualDiario('debito', e.target.value)}
+                        placeholder="0,00"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-bold text-indigo-950 text-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 outline-hidden"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Cartão de Crédito */}
+                  <div className="p-3 bg-purple-50/50 rounded-2xl border border-purple-200/80 space-y-1">
+                    <label htmlFor="lancamento-credito" className="block font-bold text-purple-950 text-xs">
+                      Cartão de Crédito
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-purple-600 text-xs">R$</span>
+                      <input
+                        id="lancamento-credito"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalLancamentoManualDiario.credito}
+                        onChange={(e) => handleAtualizarFormaPagamentoManualDiario('credito', e.target.value)}
+                        placeholder="0,00"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-purple-300 bg-white font-bold text-purple-950 text-sm focus:border-purple-600 focus:ring-1 focus:ring-purple-600 outline-hidden"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Outros */}
+                  <div className="p-3 bg-amber-50/50 rounded-2xl border border-amber-200/80 space-y-1 sm:col-span-2">
+                    <label htmlFor="lancamento-outros" className="block font-bold text-amber-950 text-xs">
+                      Outros (Convênios, Cheques, Outras Maneiras)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-amber-600 text-xs">R$</span>
+                      <input
+                        id="lancamento-outros"
+                        type="text"
+                        inputMode="numeric"
+                        value={modalLancamentoManualDiario.outros}
+                        onChange={(e) => handleAtualizarFormaPagamentoManualDiario('outros', e.target.value)}
+                        placeholder="0,00"
+                        className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-amber-300 bg-white font-bold text-amber-950 text-sm focus:border-amber-600 focus:ring-1 focus:ring-amber-600 outline-hidden"
+                      />
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setModalConfigUnidadesAberta(false)}
-                  className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
               </div>
+            </div>
 
-              {/* Abas de Navegação do Modal: Geral vs Supervisor de Vendas */}
-              <div className="px-5 pt-3 border-b border-gray-100 bg-gray-50/70 flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setAbaModalConfigUnidades('geral')}
-                  className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 ${
-                    abaModalConfigUnidades === 'geral'
-                      ? 'border-[#2952F3] text-[#2952F3] bg-white shadow-2xs'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
-                  }`}
-                >
-                  <Building2 className="w-4 h-4" />
-                  <span>1. Faturamento e Metas Gerais</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAbaModalConfigUnidades('supervisor')}
-                  className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 ${
-                    abaModalConfigUnidades === 'supervisor'
-                      ? 'border-purple-600 text-purple-700 bg-white shadow-2xs'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
-                  }`}
-                >
-                  <Briefcase className="w-4 h-4" />
-                  <span>2. Comissão de Supervisor de Vendas (Aba de Correção)</span>
-                </button>
+            {/* Rodapé */}
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModalLancamentoManualDiario(null)}
+                disabled={salvandoLancamentoManualDiario}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSalvarLancamentoManualDiario}
+                disabled={salvandoLancamentoManualDiario}
+                className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+              >
+                {salvandoLancamentoManualDiario ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Salvar Caixa do Dia</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE AJUSTAR FATURAMENTO TOTAL DO MÊS ANTERIOR (SUBSTITUI TOTALMENTE, NÃO SOMA) */}
+      {modalAjusteFaturamentoMesAnterior && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 flex flex-col space-y-4">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
+                  <DollarSign className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Ajustar Faturamento
+                  </h3>
+                  <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
+                    <strong className="text-gray-800">{modalAjusteFaturamentoMesAnterior.unidadeNome}</strong>
+                    {modalAjusteFaturamentoMesAnterior.divisaoNome && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">
+                        {modalAjusteFaturamentoMesAnterior.divisaoNome}
+                      </span>
+                    )}
+                    <span>• {modalAjusteFaturamentoMesAnterior.labelPeriodo}</span>
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              {/* CONTEÚDO DA ABA 1: GERAL (FATURAMENTO E METAS) */}
-              {abaModalConfigUnidades === 'geral' && (
-                <div className="flex-1 flex flex-col overflow-hidden">
+            {/* Alerta de Substituição Total */}
+            <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <span className="font-bold text-amber-900 block">Substituição Total de Faturamento:</span>
+                <p className="text-[11px] text-amber-800 leading-relaxed">
+                  O valor informado abaixo irá <strong>modificar totalmente o faturamento</strong> desta unidade no período selecionado, <strong>sem se somar ao valor que já está</strong>.
+                </p>
+              </div>
+            </div>
 
-              {/* Aviso quando houver unidades inativas no cadastro geral */}
-              {isMesAtualOuFuturo(anoSelecionado, mesSelecionado) &&
-                unidadesList.some((u) => !isUnidadeAtiva(u) || u.ativo === false) && (
-                  <div className="mx-5 mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs text-amber-900 shrink-0">
+            {/* Comparativo de Valor */}
+            <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-100 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
+                  Faturamento Atual Registrado
+                </span>
+                <span className="text-sm font-extrabold text-gray-700">
+                  {formatMoney(modalAjusteFaturamentoMesAnterior.valorAtual)}
+                </span>
+              </div>
+              {modalAjusteFaturamentoMesAnterior.novoValor && (
+                <div className="text-right">
+                  <span className="text-[10px] font-bold uppercase text-gray-500 tracking-wider block">
+                    Diferença
+                  </span>
+                  <span className={`text-xs font-bold ${parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual
+                    ? 'text-emerald-700'
+                    : 'text-rose-700'
+                    }`}>
+                    {parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) >= modalAjusteFaturamentoMesAnterior.valorAtual ? '+' : ''}
+                    {formatMoney(parseCurrencyValue(modalAjusteFaturamentoMesAnterior.novoValor) - modalAjusteFaturamentoMesAnterior.valorAtual)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Input do Novo Faturamento */}
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Novo Faturamento Total (R$)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400 select-none pointer-events-none">
+                  R$
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoFocus
+                  value={modalAjusteFaturamentoMesAnterior.novoValor}
+                  onChange={(e) => {
+                    const novo = formatCurrencyMask(e.target.value);
+                    setModalAjusteFaturamentoMesAnterior({
+                      ...modalAjusteFaturamentoMesAnterior,
+                      novoValor: novo,
+                    });
+                  }}
+                  placeholder="0,00"
+                  className="w-full pl-10 pr-3.5 py-3 rounded-2xl border border-gray-200 bg-white text-base font-black text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]"
+                />
+              </div>
+              <span className="text-[10px] text-gray-500 mt-1 block">
+                Informe o valor consolidado correto deste mês.
+              </span>
+            </div>
+
+            {/* Botões de Ação */}
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setModalAjusteFaturamentoMesAnterior(null)}
+                disabled={modalAjusteFaturamentoMesAnterior.salvando}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSalvarAjusteFaturamentoMes}
+                disabled={modalAjusteFaturamentoMesAnterior.salvando}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition cursor-pointer shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {modalAjusteFaturamentoMesAnterior.salvando ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Salvar Faturamento</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIGURAÇÃO DE UNIDADES (FATURAMENTO, METAS E VISIBILIDADE) */}
+      {modalConfigUnidadesAberta && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
+            {/* Cabeçalho */}
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between shrink-0 bg-white">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3]">
+                  <SlidersHorizontal className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Configuração das Unidades (Faturamento e Metas)
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Ajuste quais unidades operam com faturamento comercial, quais possuem metas, divisão de metas por atendente e quais devem ser exibidas no painel.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalConfigUnidadesAberta(false)}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Abas de Navegação do Modal: Geral vs Supervisor de Vendas */}
+            <div className="px-5 pt-3 border-b border-gray-100 bg-gray-50/70 flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAbaModalConfigUnidades('geral')}
+                className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 ${abaModalConfigUnidades === 'geral'
+                  ? 'border-[#2952F3] text-[#2952F3] bg-white shadow-2xs'
+                  : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+                  }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>1. Faturamento e Metas Gerais</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbaModalConfigUnidades('supervisor')}
+                className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 ${abaModalConfigUnidades === 'supervisor'
+                  ? 'border-purple-600 text-purple-700 bg-white shadow-2xs'
+                  : 'border-transparent text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+                  }`}
+              >
+                <Briefcase className="w-4 h-4" />
+                <span>2. Comissão de Supervisor de Vendas (Aba de Correção)</span>
+              </button>
+            </div>
+
+            {/* CONTEÚDO DA ABA 1: GERAL (FATURAMENTO E METAS) */}
+            {abaModalConfigUnidades === 'geral' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+
+                {/* Aviso quando houver unidades inativas no cadastro geral */}
+                {isMesAtualOuFuturo(anoSelecionado, mesSelecionado) &&
+                  unidadesList.some((u) => !isUnidadeAtiva(u) || u.ativo === false) && (
+                    <div className="mx-5 mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs text-amber-900 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          Unidades desativadas em <strong>Configurações &gt; Unidades</strong> não são exibidas neste mês atual e posteriores. Ao reativá-las, elas voltam a ser controladas aqui automaticamente.
+                        </span>
+                      </div>
+                      <Link
+                        to="/app/configuracoes/unidades"
+                        className="px-2.5 py-1 rounded-lg bg-amber-200/60 hover:bg-amber-200 text-amber-900 font-bold transition whitespace-nowrap text-[11px]"
+                      >
+                        Gerenciar Unidades
+                      </Link>
+                    </div>
+                  )}
+
+                {/* Banner de Sincronização Dinâmica com Central Worklab (Matriz 8188) */}
+                {ehMatriz8188 && (
+                  <div className="mx-4 mt-3 p-3 rounded-2xl bg-gradient-to-r from-blue-50/90 to-indigo-50/90 border border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900 shrink-0">
                     <div className="flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <FileSpreadsheet className="w-4 h-4 text-blue-600 shrink-0" />
                       <span>
-                        Unidades desativadas em <strong>Configurações &gt; Unidades</strong> não são exibidas neste mês atual e posteriores. Ao reativá-las, elas voltam a ser controladas aqui automaticamente.
+                        <strong>Mapeamento Central Worklab:</strong> Qualquer unidade configurada como <strong>Fatura</strong> é adicionada automaticamente como unidade de captação e lançamento no Worklab.
                       </span>
                     </div>
-                    <Link
-                      to="/app/configuracoes/unidades"
-                      className="px-2.5 py-1 rounded-lg bg-amber-200/60 hover:bg-amber-200 text-amber-900 font-bold transition whitespace-nowrap text-[11px]"
-                    >
-                      Gerenciar Unidades
-                    </Link>
+                    <span className="px-2.5 py-1 rounded-full bg-blue-600 text-white font-extrabold text-[11px] shadow-2xs">
+                      {unidadesWorklabMapeadas.length} Unidades Mapeadas
+                    </span>
                   </div>
                 )}
 
-              {/* Barra de Busca, Ações em Lote e Filtros */}
-              <div className="p-4 border-b border-gray-100 bg-gray-50/60 space-y-3 shrink-0">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={termoBuscaConfigUnidades}
-                      onChange={(e) => setTermoBuscaConfigUnidades(e.target.value)}
-                      placeholder="Buscar unidade na lista de configurações..."
-                      className="w-full pl-9 pr-8 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
-                    />
-                    {termoBuscaConfigUnidades && (
+                {/* Barra de Busca, Ações em Lote e Filtros */}
+                <div className="p-4 border-b border-gray-100 bg-gray-50/60 space-y-3 shrink-0">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={termoBuscaConfigUnidades}
+                        onChange={(e) => setTermoBuscaConfigUnidades(e.target.value)}
+                        placeholder="Buscar unidade na lista de configurações..."
+                        className="w-full pl-9 pr-8 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                      />
+                      {termoBuscaConfigUnidades && (
+                        <button
+                          type="button"
+                          onClick={() => setTermoBuscaConfigUnidades('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Ações em Lote */}
+                    <div className="flex items-center gap-1.5 shrink-0 text-xs">
                       <button
                         type="button"
-                        onClick={() => setTermoBuscaConfigUnidades('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        onClick={() => handleAcaoEmLoteConfig('todas_com_meta')}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-blue-50 hover:text-blue-700 text-[11px] font-bold transition cursor-pointer"
+                        title="Ativar cobrança de metas para todas as unidades"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        Todas com Meta
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => handleAcaoEmLoteConfig('todas_sem_meta')}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-amber-50 hover:text-amber-700 text-[11px] font-bold transition cursor-pointer"
+                        title="Desativar cobrança de metas de todas as unidades"
+                      >
+                        Todas sem Meta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAcaoEmLoteConfig('restaurar_padrao')}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-[11px] font-bold transition cursor-pointer"
+                        title="Restaurar padrão (todas ativas com metas e faturamento)"
+                      >
+                        Restaurar Padrão
+                      </button>
+                    </div>
                   </div>
 
-                  {/* Ações em Lote */}
-                  <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                  {/* Filtros rápidos de visualização */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[11px] font-bold text-gray-500 mr-1">Filtrar:</span>
+                    {(
+                      [
+                        { id: 'todas', label: 'Todas' },
+                        { id: 'com_meta', label: 'Com Metas' },
+                        { id: 'sem_meta', label: 'Sem Metas' },
+                        { id: 'sem_faturamento', label: 'Sem Faturamento' },
+                        { id: 'ocultas', label: 'Ocultas' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setFiltroTipoConfigUnidades(f.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${filtroTipoConfigUnidades === f.id
+                          ? 'bg-[#2952F3] text-white shadow-2xs'
+                          : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+                          }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    <span className="text-[11px] text-gray-400 ml-auto">
+                      Mostrando <strong>{unidadesModalConfigFiltradas.length}</strong> de {nomesUnidades.length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Tabela de Unidades */}
+                <div className="flex-1 overflow-y-auto p-4 max-h-[50vh]">
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-gray-50/90 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider sticky top-0 bg-gray-50 z-10">
+                        <tr>
+                          <th className="py-3 px-4">Unidade</th>
+                          <th className="py-3 px-4 text-center">Faturamento</th>
+                          <th className="py-3 px-4 text-center">Metas</th>
+                          <th className="py-3 px-4 text-center">Divisão de Metas</th>
+                          <th className="py-3 px-4 text-center">Exibir no Painel</th>
+                          <th className="py-3 px-4 text-center">Status</th>
+                        </tr>
+                      </thead>
+                      {unidadesModalConfigFiltradas.length === 0 ? (
+                        <tbody className="divide-y divide-gray-100">
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-gray-400">
+                              <p>Nenhuma unidade encontrada com os filtros selecionados.</p>
+                              {termoBuscaConfigUnidades.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const novoNome = termoBuscaConfigUnidades.trim();
+                                    const uCanonico = obterNomeCanonicoUnidade(novoNome);
+                                    const chaveNorm = normalizarTexto(uCanonico);
+                                    setConfigUnidadesRascunho((prev) => ({
+                                      ...prev,
+                                      [chaveNorm]: {
+                                        unidadeNome: uCanonico,
+                                        temFaturamento: true,
+                                        temMeta: true,
+                                        visivelNoFaturamento: true,
+                                        qtdDivisoes: 1,
+                                        divisoes: [{ id: 'div_1', nome: 'Geral', ordem: 1, temMeta: true, temFaturamento: true }],
+                                      },
+                                    }));
+                                    setTermoBuscaConfigUnidades('');
+                                  }}
+                                  className="mt-3 px-3.5 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-700 transition cursor-pointer shadow-2xs inline-flex items-center gap-1.5"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  Adicionar "{termoBuscaConfigUnidades.trim()}" com Faturamento Ativo (Fatura)
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        </tbody>
+                      ) : (
+                        unidadesModalConfigFiltradas.map((item) => {
+                          const { uCanonico, chaveNorm, cfg } = item;
+                          const isExpandido = unidadeConfigExpandida === chaveNorm;
+                          const qtdDiv = cfg.qtdDivisoes || 1;
+
+                          return (
+                            <tbody key={chaveNorm} className="divide-y divide-gray-100 border-b border-gray-100">
+                              <tr className="hover:bg-blue-50/20 transition">
+                                <td className="py-3 px-4 font-bold text-gray-900">
+                                  <div className="flex items-center gap-2">
+                                    <Building2 className="w-4 h-4 text-gray-400 shrink-0" />
+                                    <span>{uCanonico}</span>
+                                    {qtdDiv > 1 && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-bold">
+                                        {qtdDiv} divisões
+                                      </span>
+                                    )}
+                                    {ehMatriz8188 && cfg.temFaturamento && (
+                                      <span
+                                        className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-bold inline-flex items-center gap-1"
+                                        title="Esta unidade está marcada como 'Fatura' e fará parte do mapeamento da Central Worklab"
+                                      >
+                                        Worklab
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePropUnidade(chaveNorm, 'temFaturamento')}
+                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.temFaturamento
+                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                                      : 'bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200'
+                                      }`}
+                                    title={
+                                      cfg.temFaturamento
+                                        ? 'Clique para desativar faturamento desta unidade'
+                                        : 'Clique para ativar faturamento comercial'
+                                    }
+                                  >
+                                    {cfg.temFaturamento ? (
+                                      <>
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                        <span>Fatura</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <XCircle className="w-3.5 h-3.5 text-gray-400" />
+                                        <span>Não Fatura</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePropUnidade(chaveNorm, 'temMeta')}
+                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.temMeta
+                                      ? 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'
+                                      : 'bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200'
+                                      }`}
+                                    title={
+                                      cfg.temMeta
+                                        ? 'Clique para desativar cobrança de metas desta unidade'
+                                        : 'Clique para ativar metas desta unidade'
+                                    }
+                                  >
+                                    {cfg.temMeta ? (
+                                      <>
+                                        <Target className="w-3.5 h-3.5 text-blue-600" />
+                                        <span>Com Meta</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <XCircle className="w-3.5 h-3.5 text-gray-400" />
+                                        <span>Sem Meta</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setUnidadeConfigExpandida(isExpandido ? null : chaveNorm)
+                                    }
+                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${qtdDiv > 1
+                                      ? 'bg-indigo-100 text-indigo-900 border border-indigo-300 hover:bg-indigo-200 shadow-2xs'
+                                      : isExpandido
+                                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                        : 'bg-gray-100 text-gray-600 border border-gray-200 hover:bg-gray-200'
+                                      }`}
+                                    title="Clique para selecionar em quantas vezes separar as metas e nomear cada divisão/atendente"
+                                  >
+                                    <Users className="w-3.5 h-3.5 text-indigo-600" />
+                                    <span>{qtdDiv > 1 ? `${qtdDiv}x Divisões` : '1x (Única)'}</span>
+                                  </button>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePropUnidade(chaveNorm, 'visivelNoFaturamento')}
+                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.visivelNoFaturamento
+                                      ? 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'
+                                      : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                                      }`}
+                                    title={
+                                      cfg.visivelNoFaturamento
+                                        ? 'Unidade visível na tabela principal'
+                                        : 'Unidade oculta da tabela principal'
+                                    }
+                                  >
+                                    {cfg.visivelNoFaturamento ? (
+                                      <>
+                                        <Eye className="w-3.5 h-3.5 text-purple-600" />
+                                        <span>Visível</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <EyeOff className="w-3.5 h-3.5 text-rose-600" />
+                                        <span>Oculta</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  {!cfg.visivelNoFaturamento ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                                      Oculta
+                                    </span>
+                                  ) : cfg.temFaturamento && cfg.temMeta ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                      Faturamento & Metas
+                                    </span>
+                                  ) : cfg.temFaturamento && !cfg.temMeta ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                      Apenas Faturamento
+                                    </span>
+                                  ) : !cfg.temFaturamento && cfg.temMeta ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                                      Apenas Metas
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600">
+                                      Inativa
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+
+                              {/* Subpainel Expansível de Divisão de Metas */}
+                              {isExpandido && (
+                                <tr className="bg-indigo-50/50 border-b border-indigo-100">
+                                  <td colSpan={6} className="p-4 space-y-3">
+                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-indigo-100">
+                                      <div>
+                                        <h5 className="font-extrabold text-xs text-indigo-950 flex items-center gap-1.5">
+                                          <Users className="w-4 h-4 text-indigo-600" />
+                                          <span>Divisão de Metas e Atendentes: {uCanonico}</span>
+                                        </h5>
+                                        <p className="text-[11px] text-indigo-800 mt-0.5">
+                                          Selecione em quantas vezes separar as metas desta unidade (ex: 2 para a unidade + atendente específica como Serra Negra) e defina o nome de cada uma:
+                                        </p>
+                                      </div>
+                                      <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-indigo-200 shadow-2xs self-start sm:self-center">
+                                        <span className="text-[11px] font-bold text-gray-600 px-2">
+                                          Separar em:
+                                        </span>
+                                        {[1, 2, 3, 4, 5].map((qtd) => (
+                                          <button
+                                            key={qtd}
+                                            type="button"
+                                            onClick={() => handleAlterarQtdDivisoesUnidade(chaveNorm, qtd)}
+                                            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${qtdDiv === qtd
+                                              ? 'bg-indigo-600 text-white shadow-2xs'
+                                              : 'text-gray-600 hover:bg-gray-100'
+                                              }`}
+                                          >
+                                            {qtd === 1 ? '1 (Única)' : `${qtd}x`}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {qtdDiv > 1 ? (
+                                      <div className="space-y-2 pt-1">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                                          {(cfg.divisoes || []).map((div, dIdx) => (
+                                            <div
+                                              key={div.id || dIdx}
+                                              className="p-3 bg-white rounded-2xl border border-indigo-200 shadow-2xs space-y-2"
+                                            >
+                                              <div className="flex items-center justify-between text-[11px] font-bold text-gray-500">
+                                                <span>Divisão #{dIdx + 1}</span>
+                                                <span className="text-indigo-600 font-bold">
+                                                  {dIdx === 0 ? 'Geral / Base' : `Atendente ${dIdx}`}
+                                                </span>
+                                              </div>
+                                              <div>
+                                                <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                                                  Nome da Divisão / Atendente:
+                                                </label>
+                                                <input
+                                                  type="text"
+                                                  value={div.nome || ''}
+                                                  onChange={(e) =>
+                                                    handleAlterarNomeDivisaoUnidade(chaveNorm, dIdx, e.target.value)
+                                                  }
+                                                  placeholder={dIdx === 0 ? 'Ex: Geral / Matriz' : `Ex: Atendente Letícia`}
+                                                  className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                        <p className="text-[10px] text-indigo-700 italic">
+                                          💡 Ao salvar, esta unidade será exibida no Quadro Esquemático com {qtdDiv} linhas independentes, permitindo que cada atendente e a própria unidade tenham suas metas e faturamentos acompanhados separadamente.
+                                        </p>
+                                      </div>
+                                    ) : (
+                                      <div className="text-xs text-gray-500 bg-white/80 p-3 rounded-xl border border-gray-200">
+                                        Esta unidade opera com meta única corporativa (padrão). Clique em <strong>2x, 3x, etc.</strong> acima caso deseje desmembrar metas para atendentes específicos.
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          );
+                        })
+                      )}
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* CONTEÚDO DA ABA 2: COMISSÃO DE SUPERVISOR DE VENDAS (ABA DE CORREÇÃO) */}
+            {abaModalConfigUnidades === 'supervisor' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                {/* Banner Explicativo com Ações em Lote */}
+                <div className="p-4 bg-purple-50/70 border-b border-purple-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shrink-0">
+                  <div className="flex items-start gap-2.5">
+                    <div className="p-2 rounded-xl bg-purple-600 text-white shrink-0 mt-0.5">
+                      <Briefcase className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-black text-purple-950">
+                        Aba de Correção: Participação no Faturamento do Supervisor de Vendas
+                      </h4>
+                      <p className="text-[11px] text-purple-800 leading-relaxed">
+                        Defina quais unidades e filiais fazem parte da base de faturamento para o cálculo da comissão de Supervisor de Vendas.
+                        Por padrão de mercado, a <strong>Matriz é desconsiderada</strong> para remunerar apenas sobre o faturamento das filiais.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Ações em Lote do Supervisor */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => handleAcaoEmLoteConfig('todas_com_meta')}
-                      className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-blue-50 hover:text-blue-700 text-[11px] font-bold transition cursor-pointer"
-                      title="Ativar cobrança de metas para todas as unidades"
+                      onClick={() => handleAcaoEmLoteConfig('supervisor_todas_filiais')}
+                      className="px-2.5 py-1.5 rounded-xl bg-purple-600 text-white text-[11px] font-bold hover:bg-purple-700 transition cursor-pointer shadow-2xs"
+                      title="Marcar todas as filiais como participantes (mantém Matriz de fora)"
                     >
-                      Todas com Meta
+                      Todas as Filiais
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleAcaoEmLoteConfig('todas_sem_meta')}
-                      className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-amber-50 hover:text-amber-700 text-[11px] font-bold transition cursor-pointer"
-                      title="Desativar cobrança de metas de todas as unidades"
+                      onClick={() => handleAcaoEmLoteConfig('supervisor_apenas_com_meta')}
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-purple-200 text-purple-800 text-[11px] font-bold hover:bg-purple-100 transition cursor-pointer"
+                      title="Marcar apenas as filiais que possuem meta definida"
                     >
-                      Todas sem Meta
+                      Apenas com Meta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAcaoEmLoteConfig('supervisor_nenhuma')}
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 text-[11px] font-bold hover:bg-gray-100 transition cursor-pointer"
+                      title="Desmarcar todas as unidades"
+                    >
+                      Nenhuma
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAcaoEmLoteConfig('restaurar_padrao')}
-                      className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 text-[11px] font-bold transition cursor-pointer"
-                      title="Restaurar padrão (todas ativas com metas e faturamento)"
+                      className="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-700 text-[11px] font-bold hover:bg-gray-200 transition cursor-pointer"
+                      title="Restaurar padrão da rede"
                     >
                       Restaurar Padrão
                     </button>
                   </div>
                 </div>
 
-                {/* Filtros rápidos de visualização */}
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-[11px] font-bold text-gray-500 mr-1">Filtrar:</span>
-                  {(
-                    [
-                      { id: 'todas', label: 'Todas' },
-                      { id: 'com_meta', label: 'Com Metas' },
-                      { id: 'sem_meta', label: 'Sem Metas' },
-                      { id: 'sem_faturamento', label: 'Sem Faturamento' },
-                      { id: 'ocultas', label: 'Ocultas' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setFiltroTipoConfigUnidades(f.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${filtroTipoConfigUnidades === f.id
-                          ? 'bg-[#2952F3] text-white shadow-2xs'
-                          : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
-                        }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                  <span className="text-[11px] text-gray-400 ml-auto">
-                    Mostrando <strong>{unidadesModalConfigFiltradas.length}</strong> de {nomesUnidades.length}
-                  </span>
-                </div>
-              </div>
+                {/* Barra de Busca, Resumo de Métricas e Tabela de Correção */}
+                {(() => {
+                  const statsMap = new Map(
+                    (dadosFaturamento.unidadesStats || []).map((s) => [
+                      normalizarTexto(obterNomeCanonicoUnidade(s.unidade)),
+                      s,
+                    ])
+                  );
 
-              {/* Tabela de Unidades */}
-              <div className="flex-1 overflow-y-auto p-4 max-h-[50vh]">
-                <div className="rounded-2xl border border-gray-200 overflow-hidden">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-gray-50/90 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider sticky top-0 bg-gray-50 z-10">
-                      <tr>
-                        <th className="py-3 px-4">Unidade</th>
-                        <th className="py-3 px-4 text-center">Faturamento</th>
-                        <th className="py-3 px-4 text-center">Metas</th>
-                        <th className="py-3 px-4 text-center">Divisão de Metas</th>
-                        <th className="py-3 px-4 text-center">Exibir no Painel</th>
-                        <th className="py-3 px-4 text-center">Status</th>
-                      </tr>
-                    </thead>
-                    {unidadesModalConfigFiltradas.length === 0 ? (
-                      <tbody className="divide-y divide-gray-100">
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-gray-400">
-                            Nenhuma unidade encontrada com os filtros selecionados.
-                          </td>
-                        </tr>
-                      </tbody>
-                    ) : (
-                      unidadesModalConfigFiltradas.map((item) => {
-                        const { uCanonico, chaveNorm, cfg } = item;
-                        const isExpandido = unidadeConfigExpandida === chaveNorm;
-                        const qtdDiv = cfg.qtdDivisoes || 1;
+                  const unidadesSupervisorTotal = nomesUnidades.map((u) => {
+                    const uCanonico = obterNomeCanonicoUnidade(u);
+                    const chaveNorm = normalizarTexto(uCanonico);
+                    const cfg = configUnidadesRascunho[chaveNorm] || {
+                      unidadeNome: uCanonico,
+                      temFaturamento: true,
+                      temMeta: true,
+                      visivelNoFaturamento: true,
+                    };
+                    const stat = statsMap.get(chaveNorm);
+                    const isMatriz = isUnidadeMatriz(uCanonico);
+                    const participa =
+                      cfg.participaSupervisorVendas !== undefined
+                        ? cfg.participaSupervisorVendas
+                        : !isMatriz && cfg.temMeta !== false;
 
-                        return (
-                          <tbody key={chaveNorm} className="divide-y divide-gray-100 border-b border-gray-100">
-                            <tr className="hover:bg-blue-50/20 transition">
-                              <td className="py-3 px-4 font-bold text-gray-900">
-                                <div className="flex items-center gap-2">
-                                  <Building2 className="w-4 h-4 text-gray-400 shrink-0" />
-                                  <span>{uCanonico}</span>
-                                  {qtdDiv > 1 && (
-                                    <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-bold">
-                                      {qtdDiv} divisões
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePropUnidade(chaveNorm, 'temFaturamento')}
-                                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.temFaturamento
-                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200'
-                                    }`}
-                                  title={
-                                    cfg.temFaturamento
-                                      ? 'Clique para desativar faturamento desta unidade'
-                                      : 'Clique para ativar faturamento comercial'
-                                  }
-                                >
-                                  {cfg.temFaturamento ? (
-                                    <>
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                      <span>Fatura</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <XCircle className="w-3.5 h-3.5 text-gray-400" />
-                                      <span>Não Fatura</span>
-                                    </>
-                                  )}
-                                </button>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePropUnidade(chaveNorm, 'temMeta')}
-                                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.temMeta
-                                      ? 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'
-                                      : 'bg-gray-100 text-gray-500 border border-gray-200 hover:bg-gray-200'
-                                    }`}
-                                  title={
-                                    cfg.temMeta
-                                      ? 'Clique para desativar cobrança de metas desta unidade'
-                                      : 'Clique para ativar metas desta unidade'
-                                  }
-                                >
-                                  {cfg.temMeta ? (
-                                    <>
-                                      <Target className="w-3.5 h-3.5 text-blue-600" />
-                                      <span>Com Meta</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <XCircle className="w-3.5 h-3.5 text-gray-400" />
-                                      <span>Sem Meta</span>
-                                    </>
-                                  )}
-                                </button>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setUnidadeConfigExpandida(isExpandido ? null : chaveNorm)
-                                  }
-                                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${qtdDiv > 1
-                                      ? 'bg-indigo-100 text-indigo-900 border border-indigo-300 hover:bg-indigo-200 shadow-2xs'
-                                      : isExpandido
-                                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                        : 'bg-gray-100 text-gray-600 border border-gray-200 hover:bg-gray-200'
-                                    }`}
-                                  title="Clique para selecionar em quantas vezes separar as metas e nomear cada divisão/atendente"
-                                >
-                                  <Users className="w-3.5 h-3.5 text-indigo-600" />
-                                  <span>{qtdDiv > 1 ? `${qtdDiv}x Divisões` : '1x (Única)'}</span>
-                                </button>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePropUnidade(chaveNorm, 'visivelNoFaturamento')}
-                                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 ${cfg.visivelNoFaturamento
-                                      ? 'bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100'
-                                      : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-                                    }`}
-                                  title={
-                                    cfg.visivelNoFaturamento
-                                      ? 'Unidade visível na tabela principal'
-                                      : 'Unidade oculta da tabela principal'
-                                  }
-                                >
-                                  {cfg.visivelNoFaturamento ? (
-                                    <>
-                                      <Eye className="w-3.5 h-3.5 text-purple-600" />
-                                      <span>Visível</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <EyeOff className="w-3.5 h-3.5 text-rose-600" />
-                                      <span>Oculta</span>
-                                    </>
-                                  )}
-                                </button>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                {!cfg.visivelNoFaturamento ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
-                                    Oculta
-                                  </span>
-                                ) : cfg.temFaturamento && cfg.temMeta ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                    Faturamento & Metas
-                                  </span>
-                                ) : cfg.temFaturamento && !cfg.temMeta ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                                    Apenas Faturamento
-                                  </span>
-                                ) : !cfg.temFaturamento && cfg.temMeta ? (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                                    Apenas Metas
-                                  </span>
-                                ) : (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600">
-                                    Inativa
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
+                    return {
+                      uCanonico,
+                      chaveNorm,
+                      cfg,
+                      isMatriz,
+                      participa,
+                      faturamentoAtual: stat?.faturamentoAtual || 0,
+                      meta: stat?.meta || 0,
+                      metaBatida: Boolean(stat?.metaBatida),
+                    };
+                  });
 
-                            {/* Subpainel Expansível de Divisão de Metas */}
-                            {isExpandido && (
-                              <tr className="bg-indigo-50/50 border-b border-indigo-100">
-                                <td colSpan={6} className="p-4 space-y-3">
-                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-indigo-100">
-                                    <div>
-                                      <h5 className="font-extrabold text-xs text-indigo-950 flex items-center gap-1.5">
-                                        <Users className="w-4 h-4 text-indigo-600" />
-                                        <span>Divisão de Metas e Atendentes: {uCanonico}</span>
-                                      </h5>
-                                      <p className="text-[11px] text-indigo-800 mt-0.5">
-                                        Selecione em quantas vezes separar as metas desta unidade (ex: 2 para a unidade + atendente específica como Serra Negra) e defina o nome de cada uma:
-                                      </p>
-                                    </div>
-                                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-indigo-200 shadow-2xs self-start sm:self-center">
-                                      <span className="text-[11px] font-bold text-gray-600 px-2">
-                                        Separar em:
-                                      </span>
-                                      {[1, 2, 3, 4, 5].map((qtd) => (
-                                        <button
-                                          key={qtd}
-                                          type="button"
-                                          onClick={() => handleAlterarQtdDivisoesUnidade(chaveNorm, qtd)}
-                                          className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${qtdDiv === qtd
-                                              ? 'bg-indigo-600 text-white shadow-2xs'
-                                              : 'text-gray-600 hover:bg-gray-100'
-                                            }`}
-                                        >
-                                          {qtd === 1 ? '1 (Única)' : `${qtd}x`}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
+                  const totalParticipantes = unidadesSupervisorTotal.filter((u) => u.participa).length;
+                  const faturamentoParticipantes = unidadesSupervisorTotal
+                    .filter((u) => u.participa)
+                    .reduce((acc, u) => acc + u.faturamentoAtual, 0);
+                  const totalExcluidas = unidadesSupervisorTotal.filter((u) => !u.participa).length;
 
-                                  {qtdDiv > 1 ? (
-                                    <div className="space-y-2 pt-1">
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                        {(cfg.divisoes || []).map((div, dIdx) => (
-                                          <div
-                                            key={div.id || dIdx}
-                                            className="p-3 bg-white rounded-2xl border border-indigo-200 shadow-2xs space-y-2"
-                                          >
-                                            <div className="flex items-center justify-between text-[11px] font-bold text-gray-500">
-                                              <span>Divisão #{dIdx + 1}</span>
-                                              <span className="text-indigo-600 font-bold">
-                                                {dIdx === 0 ? 'Geral / Base' : `Atendente ${dIdx}`}
-                                              </span>
-                                            </div>
-                                            <div>
-                                              <label className="block text-[10px] font-bold text-gray-600 mb-1">
-                                                Nome da Divisão / Atendente:
-                                              </label>
-                                              <input
-                                                type="text"
-                                                value={div.nome || ''}
-                                                onChange={(e) =>
-                                                  handleAlterarNomeDivisaoUnidade(chaveNorm, dIdx, e.target.value)
-                                                }
-                                                placeholder={dIdx === 0 ? 'Ex: Geral / Matriz' : `Ex: Atendente Letícia`}
-                                                className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                              />
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                      <p className="text-[10px] text-indigo-700 italic">
-                                        💡 Ao salvar, esta unidade será exibida no Quadro Esquemático com {qtdDiv} linhas independentes, permitindo que cada atendente e a própria unidade tenham suas metas e faturamentos acompanhados separadamente.
-                                      </p>
-                                    </div>
-                                  ) : (
-                                    <div className="text-xs text-gray-500 bg-white/80 p-3 rounded-xl border border-gray-200">
-                                      Esta unidade opera com meta única corporativa (padrão). Clique em <strong>2x, 3x, etc.</strong> acima caso deseje desmembrar metas para atendentes específicos.
-                                    </div>
-                                  )}
-                                </td>
-                              </tr>
-                            )}
-                          </tbody>
-                        );
-                      })
-                    )}
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
+                  const filtradas = unidadesSupervisorTotal.filter((u) => {
+                    if (!termoBuscaConfigUnidades.trim()) return true;
+                    const t = termoBuscaConfigUnidades.toLowerCase().trim();
+                    return u.uCanonico.toLowerCase().includes(t);
+                  });
 
-          {/* CONTEÚDO DA ABA 2: COMISSÃO DE SUPERVISOR DE VENDAS (ABA DE CORREÇÃO) */}
-          {abaModalConfigUnidades === 'supervisor' && (
-            <div className="flex-1 flex flex-col overflow-hidden">
-              {/* Banner Explicativo com Ações em Lote */}
-              <div className="p-4 bg-purple-50/70 border-b border-purple-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shrink-0">
-                <div className="flex items-start gap-2.5">
-                  <div className="p-2 rounded-xl bg-purple-600 text-white shrink-0 mt-0.5">
-                    <Briefcase className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-purple-950">
-                      Aba de Correção: Participação no Faturamento do Supervisor de Vendas
-                    </h4>
-                    <p className="text-[11px] text-purple-800 leading-relaxed">
-                      Defina quais unidades e filiais fazem parte da base de faturamento para o cálculo da comissão de Supervisor de Vendas.
-                      Por padrão de mercado, a <strong>Matriz é desconsiderada</strong> para remunerar apenas sobre o faturamento das filiais.
-                    </p>
-                  </div>
-                </div>
+                  return (
+                    <div className="flex-1 flex flex-col overflow-hidden">
+                      {/* Indicadores / Resumo em Tempo Real */}
+                      <div className="p-3 bg-white border-b border-gray-100 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold flex items-center gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>{totalParticipantes} filiais participam</span>
+                          </span>
+                          <span className="px-2.5 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200 font-bold flex items-center gap-1.5">
+                            <TrendingUp className="w-3.5 h-3.5 text-purple-700" />
+                            <span>Fat. na Base: {formatMoney(faturamentoParticipantes)}</span>
+                          </span>
+                          <span className="px-2.5 py-1 rounded-xl bg-gray-100 text-gray-700 border border-gray-200 font-bold flex items-center gap-1.5">
+                            <XCircle className="w-3.5 h-3.5 text-gray-400" />
+                            <span>{totalExcluidas} excluídas / não participam</span>
+                          </span>
+                        </div>
 
-                {/* Ações em Lote do Supervisor */}
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleAcaoEmLoteConfig('supervisor_todas_filiais')}
-                    className="px-2.5 py-1.5 rounded-xl bg-purple-600 text-white text-[11px] font-bold hover:bg-purple-700 transition cursor-pointer shadow-2xs"
-                    title="Marcar todas as filiais como participantes (mantém Matriz de fora)"
-                  >
-                    Todas as Filiais
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAcaoEmLoteConfig('supervisor_apenas_com_meta')}
-                    className="px-2.5 py-1.5 rounded-xl bg-white border border-purple-200 text-purple-800 text-[11px] font-bold hover:bg-purple-100 transition cursor-pointer"
-                    title="Marcar apenas as filiais que possuem meta definida"
-                  >
-                    Apenas com Meta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAcaoEmLoteConfig('supervisor_nenhuma')}
-                    className="px-2.5 py-1.5 rounded-xl bg-white border border-gray-200 text-gray-700 text-[11px] font-bold hover:bg-gray-100 transition cursor-pointer"
-                    title="Desmarcar todas as unidades"
-                  >
-                    Nenhuma
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleAcaoEmLoteConfig('restaurar_padrao')}
-                    className="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-700 text-[11px] font-bold hover:bg-gray-200 transition cursor-pointer"
-                    title="Restaurar padrão da rede"
-                  >
-                    Restaurar Padrão
-                  </button>
-                </div>
-              </div>
-
-              {/* Barra de Busca, Resumo de Métricas e Tabela de Correção */}
-              {(() => {
-                const statsMap = new Map(
-                  (dadosFaturamento.unidadesStats || []).map((s) => [
-                    normalizarTexto(obterNomeCanonicoUnidade(s.unidade)),
-                    s,
-                  ])
-                );
-
-                const unidadesSupervisorTotal = nomesUnidades.map((u) => {
-                  const uCanonico = obterNomeCanonicoUnidade(u);
-                  const chaveNorm = normalizarTexto(uCanonico);
-                  const cfg = configUnidadesRascunho[chaveNorm] || {
-                    unidadeNome: uCanonico,
-                    temFaturamento: true,
-                    temMeta: true,
-                    visivelNoFaturamento: true,
-                  };
-                  const stat = statsMap.get(chaveNorm);
-                  const isMatriz = isUnidadeMatriz(uCanonico);
-                  const participa =
-                    cfg.participaSupervisorVendas !== undefined
-                      ? cfg.participaSupervisorVendas
-                      : !isMatriz && cfg.temMeta !== false;
-
-                  return {
-                    uCanonico,
-                    chaveNorm,
-                    cfg,
-                    isMatriz,
-                    participa,
-                    faturamentoAtual: stat?.faturamentoAtual || 0,
-                    meta: stat?.meta || 0,
-                    metaBatida: Boolean(stat?.metaBatida),
-                  };
-                });
-
-                const totalParticipantes = unidadesSupervisorTotal.filter((u) => u.participa).length;
-                const faturamentoParticipantes = unidadesSupervisorTotal
-                  .filter((u) => u.participa)
-                  .reduce((acc, u) => acc + u.faturamentoAtual, 0);
-                const totalExcluidas = unidadesSupervisorTotal.filter((u) => !u.participa).length;
-
-                const filtradas = unidadesSupervisorTotal.filter((u) => {
-                  if (!termoBuscaConfigUnidades.trim()) return true;
-                  const t = termoBuscaConfigUnidades.toLowerCase().trim();
-                  return u.uCanonico.toLowerCase().includes(t);
-                });
-
-                return (
-                  <div className="flex-1 flex flex-col overflow-hidden">
-                    {/* Indicadores / Resumo em Tempo Real */}
-                    <div className="p-3 bg-white border-b border-gray-100 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold flex items-center gap-1.5">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{totalParticipantes} filiais participam</span>
-                        </span>
-                        <span className="px-2.5 py-1 rounded-xl bg-purple-50 text-purple-900 border border-purple-200 font-bold flex items-center gap-1.5">
-                          <TrendingUp className="w-3.5 h-3.5 text-purple-700" />
-                          <span>Fat. na Base: {formatMoney(faturamentoParticipantes)}</span>
-                        </span>
-                        <span className="px-2.5 py-1 rounded-xl bg-gray-100 text-gray-700 border border-gray-200 font-bold flex items-center gap-1.5">
-                          <XCircle className="w-3.5 h-3.5 text-gray-400" />
-                          <span>{totalExcluidas} excluídas / não participam</span>
-                        </span>
+                        <div className="relative w-64 max-w-full">
+                          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={termoBuscaConfigUnidades}
+                            onChange={(e) => setTermoBuscaConfigUnidades(e.target.value)}
+                            placeholder="Buscar unidade na lista..."
+                            className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 text-xs focus:ring-1 focus:ring-purple-600 outline-none"
+                          />
+                          {termoBuscaConfigUnidades && (
+                            <button
+                              type="button"
+                              onClick={() => setTermoBuscaConfigUnidades('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="relative w-64 max-w-full">
-                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={termoBuscaConfigUnidades}
-                          onChange={(e) => setTermoBuscaConfigUnidades(e.target.value)}
-                          placeholder="Buscar unidade na lista..."
-                          className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 text-xs focus:ring-1 focus:ring-purple-600 outline-none"
-                        />
-                        {termoBuscaConfigUnidades && (
-                          <button
-                            type="button"
-                            onClick={() => setTermoBuscaConfigUnidades('')}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Tabela de Correção do Supervisor de Vendas */}
-                    <div className="flex-1 overflow-y-auto p-4 max-h-[50vh]">
-                      <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-gray-50/90 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider sticky top-0 bg-gray-50 z-10">
-                            <tr>
-                              <th className="py-3 px-4">Unidade / Tipo</th>
-                              <th className="py-3 px-4 text-center">Faturamento Mês</th>
-                              <th className="py-3 px-4 text-center">Meta do Mês</th>
-                              <th className="py-3 px-4 text-center">Participa do Supervisor de Vendas?</th>
-                              <th className="py-3 px-4">Impacto na Comissão</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-gray-100">
-                            {filtradas.length === 0 ? (
+                      {/* Tabela de Correção do Supervisor de Vendas */}
+                      <div className="flex-1 overflow-y-auto p-4 max-h-[50vh]">
+                        <div className="rounded-2xl border border-gray-200 overflow-hidden shadow-2xs">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-gray-50/90 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider sticky top-0 bg-gray-50 z-10">
                               <tr>
-                                <td colSpan={5} className="py-8 text-center text-gray-400">
-                                  Nenhuma unidade encontrada com os termos buscados.
-                                </td>
+                                <th className="py-3 px-4">Unidade / Tipo</th>
+                                <th className="py-3 px-4 text-center">Faturamento Mês</th>
+                                <th className="py-3 px-4 text-center">Meta do Mês</th>
+                                <th className="py-3 px-4 text-center">Participa do Supervisor de Vendas?</th>
+                                <th className="py-3 px-4">Impacto na Comissão</th>
                               </tr>
-                            ) : (
-                              filtradas.map((item) => {
-                                const { uCanonico, chaveNorm, isMatriz, participa, faturamentoAtual, meta, metaBatida } = item;
-                                return (
-                                  <tr
-                                    key={chaveNorm}
-                                    className={`transition ${
-                                      participa ? 'hover:bg-purple-50/20' : 'bg-gray-50/40 hover:bg-gray-50 text-gray-500'
-                                    }`}
-                                  >
-                                    <td className="py-3 px-4 font-bold text-gray-900">
-                                      <div className="flex items-center gap-2">
-                                        <Building2 className={`w-4 h-4 ${participa ? 'text-purple-600' : 'text-gray-400'} shrink-0`} />
-                                        <span>{uCanonico}</span>
-                                        {isMatriz ? (
-                                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 font-extrabold">
-                                            Matriz
-                                          </span>
-                                        ) : (
-                                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 font-bold">
-                                            Filial
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-
-                                    <td className="py-3 px-4 text-center font-bold text-gray-800">
-                                      {formatMoney(faturamentoAtual)}
-                                    </td>
-
-                                    <td className="py-3 px-4 text-center">
-                                      {meta > 0 ? (
-                                        <div className="inline-flex flex-col items-center">
-                                          <span className="font-bold text-gray-800">{formatMoney(meta)}</span>
-                                          {metaBatida ? (
-                                            <span className="text-[10px] text-emerald-700 font-bold">Meta Batida</span>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {filtradas.length === 0 ? (
+                                <tr>
+                                  <td colSpan={5} className="py-8 text-center text-gray-400">
+                                    Nenhuma unidade encontrada com os termos buscados.
+                                  </td>
+                                </tr>
+                              ) : (
+                                filtradas.map((item) => {
+                                  const { uCanonico, chaveNorm, isMatriz, participa, faturamentoAtual, meta, metaBatida } = item;
+                                  return (
+                                    <tr
+                                      key={chaveNorm}
+                                      className={`transition ${participa ? 'hover:bg-purple-50/20' : 'bg-gray-50/40 hover:bg-gray-50 text-gray-500'
+                                        }`}
+                                    >
+                                      <td className="py-3 px-4 font-bold text-gray-900">
+                                        <div className="flex items-center gap-2">
+                                          <Building2 className={`w-4 h-4 ${participa ? 'text-purple-600' : 'text-gray-400'} shrink-0`} />
+                                          <span>{uCanonico}</span>
+                                          {isMatriz ? (
+                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 font-extrabold">
+                                              Matriz
+                                            </span>
                                           ) : (
-                                            <span className="text-[10px] text-amber-700 font-semibold">Meta Não Batida</span>
+                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 font-bold">
+                                              Filial
+                                            </span>
                                           )}
                                         </div>
-                                      ) : (
-                                        <span className="text-gray-400 italic text-[11px]">Sem meta</span>
-                                      )}
-                                    </td>
+                                      </td>
 
-                                    <td className="py-3 px-4 text-center">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleTogglePropUnidade(chaveNorm, 'participaSupervisorVendas')}
-                                        className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 shadow-2xs hover:scale-105 active:scale-95 ${
-                                          participa
+                                      <td className="py-3 px-4 text-center font-bold text-gray-800">
+                                        {formatMoney(faturamentoAtual)}
+                                      </td>
+
+                                      <td className="py-3 px-4 text-center">
+                                        {meta > 0 ? (
+                                          <div className="inline-flex flex-col items-center">
+                                            <span className="font-bold text-gray-800">{formatMoney(meta)}</span>
+                                            {metaBatida ? (
+                                              <span className="text-[10px] text-emerald-700 font-bold">Meta Batida</span>
+                                            ) : (
+                                              <span className="text-[10px] text-amber-700 font-semibold">Meta Não Batida</span>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-gray-400 italic text-[11px]">Sem meta</span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleTogglePropUnidade(chaveNorm, 'participaSupervisorVendas')}
+                                          className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 shadow-2xs hover:scale-105 active:scale-95 ${participa
                                             ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                             : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                                        }`}
-                                        title={
-                                          participa
-                                            ? 'Clique para desativar esta unidade do rateio do supervisor'
-                                            : 'Clique para incluir esta unidade no faturamento do supervisor'
-                                        }
-                                      >
-                                        {participa ? (
-                                          <>
-                                            <CheckCircle2 className="w-3.5 h-3.5" />
-                                            <span>SIM (Participa)</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <XCircle className="w-3.5 h-3.5 text-gray-500" />
-                                            <span>NÃO (Não Participa)</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    </td>
+                                            }`}
+                                          title={
+                                            participa
+                                              ? 'Clique para desativar esta unidade do rateio do supervisor'
+                                              : 'Clique para incluir esta unidade no faturamento do supervisor'
+                                          }
+                                        >
+                                          {participa ? (
+                                            <>
+                                              <CheckCircle2 className="w-3.5 h-3.5" />
+                                              <span>SIM (Participa)</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <XCircle className="w-3.5 h-3.5 text-gray-500" />
+                                              <span>NÃO (Não Participa)</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </td>
 
-                                    <td className="py-3 px-4 text-[11px]">
-                                      {participa ? (
-                                        <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                          <span>Faturamento entra na base de apuração do supervisor</span>
-                                        </span>
-                                      ) : isMatriz ? (
-                                        <span className="text-amber-700 font-medium">
-                                          Matriz: desconsiderada por padrão da comissão de filiais
-                                        </span>
-                                      ) : (
-                                        <span className="text-gray-400">
-                                          Unidade desmarcada / faturamento desconsiderado no supervisor
-                                        </span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })
-                            )}
-                          </tbody>
-                        </table>
+                                      <td className="py-3 px-4 text-[11px]">
+                                        {participa ? (
+                                          <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                            <span>Faturamento entra na base de apuração do supervisor</span>
+                                          </span>
+                                        ) : isMatriz ? (
+                                          <span className="text-amber-700 font-medium">
+                                            Matriz: desconsiderada por padrão da comissão de filiais
+                                          </span>
+                                        ) : (
+                                          <span className="text-gray-400">
+                                            Unidade desmarcada / faturamento desconsiderado no supervisor
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })()}
-            </div>
-          )}
+                  );
+                })()}
+              </div>
+            )}
 
             {/* Rodapé do Modal */}
             <div className="p-4 border-t border-gray-100 bg-white flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
@@ -9599,11 +9673,10 @@ export default function FinanceiroFaturamentoUnidades() {
                   return (
                     <div
                       key={chaveNorm}
-                      className={`rounded-2xl border transition-all ${
-                        isSeparado
-                          ? 'border-purple-200 bg-purple-50/20 shadow-xs'
-                          : 'border-gray-200 bg-white hover:border-gray-300'
-                      }`}
+                      className={`rounded-2xl border transition-all ${isSeparado
+                        ? 'border-purple-200 bg-purple-50/20 shadow-xs'
+                        : 'border-gray-200 bg-white hover:border-gray-300'
+                        }`}
                     >
                       {/* Topo da Unidade */}
                       <div className="p-4 flex items-center justify-between gap-3">
@@ -9666,15 +9739,13 @@ export default function FinanceiroFaturamentoUnidades() {
                             role="switch"
                             aria-checked={isSeparado}
                             onClick={() => handleToggleSepararColaboradores(chaveNorm, uCanonico)}
-                            className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 cursor-pointer ${
-                              isSeparado ? 'bg-purple-600' : 'bg-gray-300 hover:bg-gray-400'
-                            }`}
+                            className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors duration-200 cursor-pointer ${isSeparado ? 'bg-purple-600' : 'bg-gray-300 hover:bg-gray-400'
+                              }`}
                             title={isSeparado ? 'Divisão ativa. Clique para desativar' : 'Comissão única. Clique para fazer a divisão'}
                           >
                             <span
-                              className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${
-                                isSeparado ? 'translate-x-5' : 'translate-x-0'
-                              }`}
+                              className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform duration-200 ${isSeparado ? 'translate-x-5' : 'translate-x-0'
+                                }`}
                             />
                           </button>
 
@@ -9688,9 +9759,8 @@ export default function FinanceiroFaturamentoUnidades() {
                               title="Expandir/recolher colaboradores"
                             >
                               <ChevronRight
-                                className={`w-4 h-4 transform transition-transform ${
-                                  isExpandido ? 'rotate-90' : ''
-                                }`}
+                                className={`w-4 h-4 transform transition-transform ${isExpandido ? 'rotate-90' : ''
+                                  }`}
                               />
                             </button>
                           )}
@@ -9790,11 +9860,10 @@ export default function FinanceiroFaturamentoUnidades() {
                                               cargo: colab.cargo === 'Supervisor de Vendas' ? 'Atendente' : colab.cargo,
                                             });
                                           }}
-                                          className={`px-3 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                                            colab.tipoFuncao !== 'supervisor'
-                                              ? 'bg-white text-purple-700 shadow-xs'
-                                              : 'text-gray-600 hover:text-gray-900'
-                                          }`}
+                                          className={`px-3 py-1 rounded-md text-xs font-bold transition cursor-pointer ${colab.tipoFuncao !== 'supervisor'
+                                            ? 'bg-white text-purple-700 shadow-xs'
+                                            : 'text-gray-600 hover:text-gray-900'
+                                            }`}
                                         >
                                           Atendente
                                         </button>
@@ -9808,11 +9877,10 @@ export default function FinanceiroFaturamentoUnidades() {
                                               supervisorPercentualNaoBateuMeta: colab.supervisorPercentualNaoBateuMeta ?? 0.5,
                                             });
                                           }}
-                                          className={`px-3 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                                            colab.tipoFuncao === 'supervisor'
-                                              ? 'bg-purple-600 text-white shadow-xs'
-                                              : 'text-gray-600 hover:text-gray-900'
-                                          }`}
+                                          className={`px-3 py-1 rounded-md text-xs font-bold transition cursor-pointer ${colab.tipoFuncao === 'supervisor'
+                                            ? 'bg-purple-600 text-white shadow-xs'
+                                            : 'text-gray-600 hover:text-gray-900'
+                                            }`}
                                         >
                                           Supervisor de Vendas
                                         </button>
@@ -10092,7 +10160,7 @@ export default function FinanceiroFaturamentoUnidades() {
                   const item = dadosComissoes.lista.find(
                     (it) =>
                       it.unidade.trim().toLowerCase() ===
-                        popoverFormulaAberta.unidadeNome.trim().toLowerCase() &&
+                      popoverFormulaAberta.unidadeNome.trim().toLowerCase() &&
                       (it.divisaoNome || '') === (popoverFormulaAberta.divisaoNome || '')
                   );
                   setPopoverFormulaAberta(null);
@@ -10226,18 +10294,16 @@ export default function FinanceiroFaturamentoUnidades() {
                   </div>
                 </div>
 
-                <div className={`relative overflow-hidden p-4 rounded-2xl border shadow-xs transition ${
-                  modalComissaoAberta.metaBatida
-                    ? 'bg-gradient-to-br from-emerald-50 via-white to-emerald-50/50 border-emerald-300'
-                    : 'bg-gradient-to-br from-amber-50 via-white to-amber-50/50 border-amber-300'
-                }`}>
+                <div className={`relative overflow-hidden p-4 rounded-2xl border shadow-xs transition ${modalComissaoAberta.metaBatida
+                  ? 'bg-gradient-to-br from-emerald-50 via-white to-emerald-50/50 border-emerald-300'
+                  : 'bg-gradient-to-br from-amber-50 via-white to-amber-50/50 border-amber-300'
+                  }`}>
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600">
                       Status da Meta
                     </span>
-                    <div className={`p-1.5 rounded-lg ${
-                      modalComissaoAberta.metaBatida ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-                    }`}>
+                    <div className={`p-1.5 rounded-lg ${modalComissaoAberta.metaBatida ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                      }`}>
                       {modalComissaoAberta.metaBatida
                         ? <CheckCircle2 className="w-4 h-4" />
                         : <AlertCircle className="w-4 h-4" />
@@ -10286,11 +10352,10 @@ export default function FinanceiroFaturamentoUnidades() {
                             prev ? { ...prev, abaAtiva: tab.id as any } : null
                           )
                         }
-                        className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold transition cursor-pointer text-center ${
-                          isActive
-                            ? 'bg-[#2952F3] text-white shadow-sm ring-1 ring-blue-600'
-                            : 'text-gray-600 hover:text-gray-900 hover:bg-white/80'
-                        }`}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold transition cursor-pointer text-center ${isActive
+                          ? 'bg-[#2952F3] text-white shadow-sm ring-1 ring-blue-600'
+                          : 'text-gray-600 hover:text-gray-900 hover:bg-white/80'
+                          }`}
                       >
                         <IconComp className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-gray-500'}`} />
                         <span className="truncate">{tab.label}</span>
@@ -10430,414 +10495,177 @@ export default function FinanceiroFaturamentoUnidades() {
                   </div>
                 )}
 
-              {/* ABA 2: DESCONTO TOXICOLÓGICO */}
-              {modalComissaoAberta.abaAtiva === 'toxicologico' && (
-                <div className="space-y-4 animate-in fade-in duration-150 py-1">
-                  <div className="p-4 bg-gradient-to-r from-amber-50/90 to-orange-50/60 border border-amber-200 rounded-2xl flex items-center gap-3.5">
-                    <div className="p-3 rounded-2xl bg-amber-600 text-white shrink-0 shadow-sm">
-                      <FlaskConical className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-extrabold text-amber-950">
-                        2. Desconto de Exames Toxicológicos na Base de Comissões
-                      </h4>
-                      <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
-                        Quando esta função estiver ativada, o valor total dos exames toxicológicos (Preço × Quantidade realizada no mês) será deduzido do faturamento para apurar a base líquida das <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong>. A Comissão por Faturamento (Aba 3) permanece sobre o faturamento integral.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Switch Ativar / Desativar */}
-                  <div className="p-4 bg-gray-50/90 rounded-2xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <span className="font-extrabold text-gray-900 block text-xs">
-                        Ativar Desconto de Toxicológicos nesta Unidade
-                      </span>
-                      <span className="text-[11px] text-gray-500 block mt-0.5">
-                        Se ativado, deduz o total de exames da base de cálculo das Faixas de Bônus de Meta (Aba 4).
-                      </span>
-                    </div>
-                    <label className="inline-flex items-center gap-2.5 font-bold cursor-pointer text-xs px-3 py-1.5 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 shadow-2xs self-start sm:self-auto">
-                      <span className={`text-xs ${modalComissaoAberta.descontoToxicologicoAtivo ? 'text-amber-800 font-black' : 'text-gray-400 font-semibold'}`}>
-                        {modalComissaoAberta.descontoToxicologicoAtivo ? 'Ativo' : 'Desativado'}
-                      </span>
-                      <input
-                        type="checkbox"
-                        aria-label={modalComissaoAberta.descontoToxicologicoAtivo ? 'Ativo' : 'Desativado'}
-                        checked={modalComissaoAberta.descontoToxicologicoAtivo}
-                        onChange={(e) =>
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, descontoToxicologicoAtivo: e.target.checked } : null
-                          )
-                        }
-                        className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
-                      />
-                    </label>
-                  </div>
-
-                  {/* Inputs: Preço e Quantidade em Grid Espaçoso */}
-                  <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 transition-opacity ${modalComissaoAberta.descontoToxicologicoAtivo ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
-                    <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
-                      <label htmlFor="modal-comissao-preco-toxicologico" className="block font-bold text-gray-800 text-xs">
-                        Preço do Toxicológico (R$)
-                      </label>
-                      <input
-                        id="modal-comissao-preco-toxicologico"
-                        type="text"
-                        inputMode="numeric"
-                        value={garantirMascaraMoeda(modalComissaoAberta.toxicologicoPrecoUnitario)}
-                        onChange={(e) => {
-                          const val = formatCurrencyMask(e.target.value);
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, toxicologicoPrecoUnitario: val } : null
-                          );
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-hidden"
-                        placeholder="0,00"
-                      />
-                      <span className="text-[11px] text-gray-500 block leading-tight">
-                        Valor cobrado por exame toxicológico avulso realizado.
-                      </span>
-                    </div>
-
-                    <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
-                      <label htmlFor="modal-comissao-qtd-toxicologico" className="block font-bold text-gray-800 text-xs">
-                        Quantidade Feita no Mês
-                      </label>
-                      <input
-                        id="modal-comissao-qtd-toxicologico"
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={modalComissaoAberta.toxicologicoQuantidade}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, toxicologicoQuantidade: val } : null
-                          );
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-hidden"
-                        placeholder="0"
-                      />
-                      <span className="text-[11px] text-gray-500 block leading-tight">
-                        Número total de exames toxicológicos executados nesta unidade no mês.
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card de Cálculo em Tempo Real */}
-                  {(() => {
-                    const preco = converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario);
-                    const qtd = parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0;
-                    const totalTox = Math.round((preco * qtd) * 100) / 100;
-                    const fat = modalComissaoAberta.faturamentoAtual;
-                    const baseLiq = modalComissaoAberta.descontoToxicologicoAtivo && totalTox > 0
-                      ? Math.max(0, Math.round((fat - totalTox) * 100) / 100)
-                      : fat;
-
-                    return (
-                      <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50/80 to-orange-50/60 border border-amber-200 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black uppercase text-amber-950 tracking-wider flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-amber-600" />
-                            Demonstrativo do Desconto Toxicológico
-                          </span>
-                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
-                            modalComissaoAberta.descontoToxicologicoAtivo
-                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                              : 'bg-gray-100 text-gray-500 border border-gray-200'
-                          }`}>
-                            {modalComissaoAberta.descontoToxicologicoAtivo ? 'Desconto Aplicado' : 'Função Desativada'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-amber-200/60">
-                          <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
-                            <span className="text-gray-500 block text-[10px] uppercase font-bold">Preço Unitário:</span>
-                            <span className="font-extrabold text-gray-900 text-sm">{formatMoney(preco)}</span>
-                          </div>
-                          <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
-                            <span className="text-gray-500 block text-[10px] uppercase font-bold">Quantidade no Mês:</span>
-                            <span className="font-extrabold text-gray-900 text-sm">{qtd} exames</span>
-                          </div>
-                          <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
-                            <span className="text-gray-500 block text-[10px] uppercase font-bold">Total do Desconto:</span>
-                            <span className="font-black text-rose-700 text-sm">
-                              {totalTox > 0 ? `- ${formatMoney(totalTox)}` : 'R$ 0,00'}
-                            </span>
-                          </div>
-                          <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
-                            <span className="text-gray-500 block text-[10px] uppercase font-bold">Base das Faixas Bônus Meta:</span>
-                            <span className="font-black text-emerald-800 text-sm">{formatMoney(baseLiq)}</span>
-                          </div>
-                        </div>
-
-                        <p className="text-[11px] text-amber-900/90 pt-1 border-t border-amber-200/50 leading-relaxed">
-                          {modalComissaoAberta.descontoToxicologicoAtivo && totalTox > 0 ? (
-                            <>
-                              Com o desconto ativo, apenas as <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong> serão apuradas sobre a base líquida de <strong>{formatMoney(baseLiq)}</strong> (em vez de {formatMoney(fat)}). O Bônus de Meta Padrão e a Comissão por Faturamento (Aba 3) permanecem sobre o faturamento integral sem esse desconto.
-                            </>
-                          ) : !modalComissaoAberta.descontoToxicologicoAtivo ? (
-                            <>A função de desconto toxicológico está <strong>desativada</strong>. O Bônus de Meta padrão será apurado normalmente, as faixas sobre o faturamento integral e a comissão por faturamento sobre o faturamento integral.</>
-                          ) : (
-                            <>Informe o preço e a quantidade de toxicológicos para deduzir da base das Faixas do Bônus Meta.</>
-                          )}
+                {/* ABA 2: DESCONTO TOXICOLÓGICO */}
+                {modalComissaoAberta.abaAtiva === 'toxicologico' && (
+                  <div className="space-y-4 animate-in fade-in duration-150 py-1">
+                    <div className="p-4 bg-gradient-to-r from-amber-50/90 to-orange-50/60 border border-amber-200 rounded-2xl flex items-center gap-3.5">
+                      <div className="p-3 rounded-2xl bg-amber-600 text-white shrink-0 shadow-sm">
+                        <FlaskConical className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-extrabold text-amber-950">
+                          2. Desconto de Exames Toxicológicos na Base de Comissões
+                        </h4>
+                        <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+                          Quando esta função estiver ativada, o valor total dos exames toxicológicos (Preço × Quantidade realizada no mês) será deduzido do faturamento para apurar a base líquida das <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong>. A Comissão por Faturamento (Aba 3) permanece sobre o faturamento integral.
                         </p>
                       </div>
-                    );
-                  })()}
-                </div>
-              )}
+                    </div>
 
-              {/* ABA 3: COMISSÃO POR FATURAMENTO COM FÓRMULAS E FAIXAS DINÂMICAS */}
-              {modalComissaoAberta.abaAtiva === 'comissaoHoje' && (
-                <div className="space-y-4 animate-in fade-in duration-150 py-1">
-                  {modalComissaoAberta.descontoToxicologicoAtivo && (
-                    <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2.5">
-                        <FlaskConical className="w-4 h-4 text-amber-600 shrink-0" />
-                        <div>
-                          <span className="font-bold text-amber-900 block">
-                            Desconto Toxicológico Ativo (Aba 2)
-                          </span>
-                          <span className="text-[11px] text-amber-700">
-                            O desconto toxicológico é deduzido exclusivamente das <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong>. A Comissão por Faturamento é apurada integralmente sobre o faturamento.
-                          </span>
-                        </div>
+                    {/* Switch Ativar / Desativar */}
+                    <div className="p-4 bg-gray-50/90 rounded-2xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <span className="font-extrabold text-gray-900 block text-xs">
+                          Ativar Desconto de Toxicológicos nesta Unidade
+                        </span>
+                        <span className="text-[11px] text-gray-500 block mt-0.5">
+                          Se ativado, deduz o total de exames da base de cálculo das Faixas de Bônus de Meta (Aba 4).
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, abaAtiva: 'toxicologico' } : null
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-800 text-xs font-bold hover:bg-amber-100 transition cursor-pointer shrink-0 shadow-2xs self-start sm:self-auto"
-                      >
-                        Ajustar Toxicológico (Aba 2)
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="p-4 bg-gradient-to-r from-indigo-50/80 to-blue-50/60 border border-indigo-100 rounded-2xl">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-extrabold text-indigo-950 text-xs sm:text-sm flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-indigo-600" />
-                        Configuração de Fórmulas e Faixas Condicionais
-                      </span>
-                      <span className="text-[10px] font-bold text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200 shadow-2xs">
-                        O sistema gera a fórmula automaticamente
-                      </span>
-                    </div>
-                    <p className="text-xs text-indigo-800 mb-2 leading-relaxed">
-                      Você não precisa escrever códigos ou fórmulas manuais: basta adicionar as faixas de faturamento e o valor numérico ganho pela unidade que é somado diretamente ao total.
-                    </p>
-                    {modalComissaoAberta.comissaoHojeFaixas.length > 0 && (
-                      <div className="flex items-center justify-end pt-2 border-t border-indigo-200/60">
-                        <button
-                          type="button"
-                          onClick={() => {
+                      <label className="inline-flex items-center gap-2.5 font-bold cursor-pointer text-xs px-3 py-1.5 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 shadow-2xs self-start sm:self-auto">
+                        <span className={`text-xs ${modalComissaoAberta.descontoToxicologicoAtivo ? 'text-amber-800 font-black' : 'text-gray-400 font-semibold'}`}>
+                          {modalComissaoAberta.descontoToxicologicoAtivo ? 'Ativo' : 'Desativado'}
+                        </span>
+                        <input
+                          type="checkbox"
+                          aria-label={modalComissaoAberta.descontoToxicologicoAtivo ? 'Ativo' : 'Desativado'}
+                          checked={modalComissaoAberta.descontoToxicologicoAtivo}
+                          onChange={(e) =>
                             setModalComissaoAberta((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    comissaoHojeFaixas: [],
-                                    comissaoHojePercentual: '0',
-                                    comissaoHojeFormula: '',
-                                  }
-                                : null
+                              prev ? { ...prev, descontoToxicologicoAtivo: e.target.checked } : null
+                            )
+                          }
+                          className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Inputs: Preço e Quantidade em Grid Espaçoso */}
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 transition-opacity ${modalComissaoAberta.descontoToxicologicoAtivo ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
+                      <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
+                        <label htmlFor="modal-comissao-preco-toxicologico" className="block font-bold text-gray-800 text-xs">
+                          Preço do Toxicológico (R$)
+                        </label>
+                        <input
+                          id="modal-comissao-preco-toxicologico"
+                          type="text"
+                          inputMode="numeric"
+                          value={garantirMascaraMoeda(modalComissaoAberta.toxicologicoPrecoUnitario)}
+                          onChange={(e) => {
+                            const val = formatCurrencyMask(e.target.value);
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, toxicologicoPrecoUnitario: val } : null
                             );
                           }}
-                          className="px-3 py-1 rounded-xl bg-white border border-gray-200 text-gray-600 text-xs font-bold hover:bg-gray-100 cursor-pointer transition shadow-2xs"
-                        >
-                          Limpar Faixas
-                        </button>
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-hidden"
+                          placeholder="0,00"
+                        />
+                        <span className="text-[11px] text-gray-500 block leading-tight">
+                          Valor cobrado por exame toxicológico avulso realizado.
+                        </span>
                       </div>
-                    )}
-                  </div>
 
-                  {/* Lista de Faixas Condicionais de Faturamento */}
-                  <div className="space-y-2.5">
-                    <label className="block font-extrabold text-gray-900 text-xs">
-                      Faixas Condicionais de Faturamento
-                    </label>
-
-                    {modalComissaoAberta.comissaoHojeFaixas.length === 0 ? (
-                      <div className="p-6 text-center rounded-2xl border-2 border-dashed border-gray-200 text-gray-400 bg-gray-50/50 space-y-1">
-                        <p className="font-bold text-xs text-gray-500">Nenhuma faixa condicional adicionada ainda.</p>
-                        <p className="text-[11px] text-gray-400">Clique no botão abaixo para adicionar faixas de escalonamento.</p>
+                      <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
+                        <label htmlFor="modal-comissao-qtd-toxicologico" className="block font-bold text-gray-800 text-xs">
+                          Quantidade Feita no Mês
+                        </label>
+                        <input
+                          id="modal-comissao-qtd-toxicologico"
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={modalComissaoAberta.toxicologicoQuantidade}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, toxicologicoQuantidade: val } : null
+                            );
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-hidden"
+                          placeholder="0"
+                        />
+                        <span className="text-[11px] text-gray-500 block leading-tight">
+                          Número total de exames toxicológicos executados nesta unidade no mês.
+                        </span>
                       </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {modalComissaoAberta.comissaoHojeFaixas.map((fx, idx) => (
-                          <div
-                            key={idx}
-                            className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 bg-gray-50/90 rounded-2xl border border-gray-200 text-xs shadow-2xs transition hover:border-indigo-300"
-                          >
-                            <span className="font-bold text-gray-400 text-xs shrink-0">#{idx + 1}</span>
-                            <select
-                              value={fx.operador || 'maior_igual'}
-                              onChange={(e) => {
-                                const op = e.target.value as 'maior_igual' | 'menor';
-                                const novas = [...modalComissaoAberta.comissaoHojeFaixas];
-                                novas[idx] = { ...novas[idx], operador: op };
-                                const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
-                                setModalComissaoAberta((prev) =>
-                                  prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
-                                );
-                              }}
-                              className="px-3 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-800 text-xs focus:outline-hidden focus:border-indigo-500 cursor-pointer shadow-2xs shrink-0"
-                            >
-                              <option value="maior_igual">Se passar de R$</option>
-                              <option value="menor">Se tiver abaixo de R$</option>
-                            </select>
-                            <div className="relative w-32 shrink-0">
-                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">R$</span>
-                              <input
-                                type="number"
-                                step="500"
-                                value={fx.faturamentoMin}
-                                onChange={(e) => {
-                                  const val = parseFloat(e.target.value) || 0;
-                                  const novas = [...modalComissaoAberta.comissaoHojeFaixas];
-                                  novas[idx] = { ...novas[idx], faturamentoMin: val };
-                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
-                                  );
-                                }}
-                                className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-indigo-500"
-                                placeholder={fx.operador === 'menor' ? '6000' : '10000'}
-                              />
-                            </div>
-                            <span className="font-bold text-gray-600 shrink-0">ganha R$</span>
-                            <div className="relative w-32 shrink-0">
-                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">R$</span>
-                              <input
-                                type="number"
-                                step="50"
-                                value={fx.percentual}
-                                onChange={(e) => {
-                                  const val = parseFloat(e.target.value) || 0;
-                                  const novas = [...modalComissaoAberta.comissaoHojeFaixas];
-                                  novas[idx] = { ...novas[idx], percentual: val };
-                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
-                                  );
-                                }}
-                                className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-indigo-500 text-right"
-                                placeholder={fx.operador === 'menor' ? '0' : '400'}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const novas = modalComissaoAberta.comissaoHojeFaixas.filter((_, i) => i !== idx);
-                                const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
-                                setModalComissaoAberta((prev) =>
-                                  prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
-                                );
-                              }}
-                              className="p-2 rounded-xl text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer ml-auto"
-                              title="Excluir faixa"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                    </div>
+
+                    {/* Card de Cálculo em Tempo Real */}
+                    {(() => {
+                      const preco = converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario);
+                      const qtd = parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0;
+                      const totalTox = Math.round((preco * qtd) * 100) / 100;
+                      const fat = modalComissaoAberta.faturamentoAtual;
+                      const baseLiq = modalComissaoAberta.descontoToxicologicoAtivo && totalTox > 0
+                        ? Math.max(0, Math.round((fat - totalTox) * 100) / 100)
+                        : fat;
+
+                      return (
+                        <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50/80 to-orange-50/60 border border-amber-200 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black uppercase text-amber-950 tracking-wider flex items-center gap-2">
+                              <Sparkles className="w-4 h-4 text-amber-600" />
+                              Demonstrativo do Desconto Toxicológico
+                            </span>
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${modalComissaoAberta.descontoToxicologicoAtivo
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : 'bg-gray-100 text-gray-500 border border-gray-200'
+                              }`}>
+                              {modalComissaoAberta.descontoToxicologicoAtivo ? 'Desconto Aplicado' : 'Função Desativada'}
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const faixas = modalComissaoAberta.comissaoHojeFaixas;
-                        const ult = faixas[faixas.length - 1];
-                        const novoMin = ult ? Math.max(0, ult.faturamentoMin - 2000) : 10000;
-                        const novoVal = ult ? Math.max(0, ult.percentual - 100) : 400;
-                        const novas = [...faixas, { faturamentoMin: novoMin, percentual: novoVal, operador: 'maior_igual' as const }];
-                        const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
-                        setModalComissaoAberta((prev) =>
-                          prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
-                        );
-                      }}
-                      className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-[#2952F3]/40 hover:border-[#2952F3] text-[#2952F3] font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-blue-50/50 transition cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Adicionar Faixa Condicional</span>
-                    </button>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-amber-200/60">
+                            <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
+                              <span className="text-gray-500 block text-[10px] uppercase font-bold">Preço Unitário:</span>
+                              <span className="font-extrabold text-gray-900 text-sm">{formatMoney(preco)}</span>
+                            </div>
+                            <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
+                              <span className="text-gray-500 block text-[10px] uppercase font-bold">Quantidade no Mês:</span>
+                              <span className="font-extrabold text-gray-900 text-sm">{qtd} exames</span>
+                            </div>
+                            <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
+                              <span className="text-gray-500 block text-[10px] uppercase font-bold">Total do Desconto:</span>
+                              <span className="font-black text-rose-700 text-sm">
+                                {totalTox > 0 ? `- ${formatMoney(totalTox)}` : 'R$ 0,00'}
+                              </span>
+                            </div>
+                            <div className="p-2.5 bg-white/80 rounded-xl border border-amber-100">
+                              <span className="text-gray-500 block text-[10px] uppercase font-bold">Base das Faixas Bônus Meta:</span>
+                              <span className="font-black text-emerald-800 text-sm">{formatMoney(baseLiq)}</span>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] text-amber-900/90 pt-1 border-t border-amber-200/50 leading-relaxed">
+                            {modalComissaoAberta.descontoToxicologicoAtivo && totalTox > 0 ? (
+                              <>
+                                Com o desconto ativo, apenas as <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong> serão apuradas sobre a base líquida de <strong>{formatMoney(baseLiq)}</strong> (em vez de {formatMoney(fat)}). O Bônus de Meta Padrão e a Comissão por Faturamento (Aba 3) permanecem sobre o faturamento integral sem esse desconto.
+                              </>
+                            ) : !modalComissaoAberta.descontoToxicologicoAtivo ? (
+                              <>A função de desconto toxicológico está <strong>desativada</strong>. O Bônus de Meta padrão será apurado normalmente, as faixas sobre o faturamento integral e a comissão por faturamento sobre o faturamento integral.</>
+                            ) : (
+                              <>Informe o preço e a quantidade de toxicológicos para deduzir da base das Faixas do Bônus Meta.</>
+                            )}
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
+                )}
 
-                  {/* Valor Base Padrão (Abaixo da menor faixa) */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-gray-50/90 rounded-2xl border border-gray-200 gap-3">
-                    <div>
-                      <span className="font-extrabold text-gray-900 block text-xs">
-                        Valor Base Padrão (se não atingir as faixas acima)
-                      </span>
-                      <span className="text-[11px] text-gray-500">
-                        Valor pago caso o faturamento não alcance nenhuma das faixas condicionais configuradas.
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 bg-white border border-gray-300 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[#2952F3] shadow-2xs self-start sm:self-auto">
-                      <span className="font-bold text-gray-400 text-xs">R$</span>
-                      <input
-                        type="number"
-                        step="50"
-                        value={modalComissaoAberta.comissaoHojePercentual}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const formula = gerarFormulaExcelSe(modalComissaoAberta.comissaoHojeFaixas, parseFloat(val) || 0, false);
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, comissaoHojePercentual: val, comissaoHojeFormula: formula } : null
-                          );
-                        }}
-                        placeholder="0"
-                        className="w-24 text-right font-extrabold text-xs text-gray-900 focus:outline-hidden"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-2 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setModalComissaoAberta((prev) =>
-                          prev ? { ...prev, abaAtiva: 'bonus' } : null
-                        )
-                      }
-                      className="px-4 py-2.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm"
-                    >
-                      <span>Avançar para 4. Bônus Meta & Faixas</span>
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* ABA 4: BÔNUS DE META BATIDA (PADRÃO & FAIXAS CONDICIONAIS DIVIDIDAS) */}
-              {modalComissaoAberta.abaAtiva === 'bonus' && (
-                <div className="space-y-4 animate-in fade-in duration-150 py-1">
-                  {/* Banner de Aviso caso haja Desconto Toxicológico ativo para a unidade */}
-                  {(() => {
-                    const precoTox = converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario);
-                    const qtdTox = parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0;
-                    const totTox = Math.round((precoTox * qtdTox) * 100) / 100;
-                    const isAtivo = modalComissaoAberta.descontoToxicologicoAtivo && totTox > 0;
-                    const baseLiq = Math.max(0, Math.round((modalComissaoAberta.faturamentoAtual - totTox) * 100) / 100);
-
-                    if (!isAtivo) return null;
-
-                    return (
+                {/* ABA 3: COMISSÃO POR FATURAMENTO COM FÓRMULAS E FAIXAS DINÂMICAS */}
+                {modalComissaoAberta.abaAtiva === 'comissaoHoje' && (
+                  <div className="space-y-4 animate-in fade-in duration-150 py-1">
+                    {modalComissaoAberta.descontoToxicologicoAtivo && (
                       <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2.5">
                           <FlaskConical className="w-4 h-4 text-amber-600 shrink-0" />
                           <div>
                             <span className="font-bold text-amber-900 block">
-                              Desconto Toxicológico Ativo (Aba 2): dedução de {formatMoney(totTox)} ({qtdTox} exames a {formatMoney(precoTox)})
+                              Desconto Toxicológico Ativo (Aba 2)
                             </span>
                             <span className="text-[11px] text-amber-700">
-                              Aplicada exclusivamente nas <strong>Faixas Condicionais</strong> (Faturamento: {formatMoney(modalComissaoAberta.faturamentoAtual)} ➔ <strong>Base considerada para as Faixas: {formatMoney(baseLiq)}</strong>). O <strong>Bônus de Meta Padrão</strong> é calculado sobre a meta estabelecida sem esse desconto.
+                              O desconto toxicológico é deduzido exclusivamente das <strong>Faixas Condicionais de Bônus de Meta (Aba 4)</strong>. A Comissão por Faturamento é apurada integralmente sobre o faturamento.
                             </span>
                           </div>
                         </div>
@@ -10853,318 +10681,76 @@ export default function FinanceiroFaturamentoUnidades() {
                           Ajustar Toxicológico (Aba 2)
                         </button>
                       </div>
-                    );
-                  })()}
+                    )}
 
-                  {/* Banner Explicativo de Regras Divididas */}
-                  <div className="p-4 bg-gradient-to-r from-emerald-50/80 via-teal-50/60 to-emerald-50/40 border border-emerald-200 rounded-2xl">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-extrabold text-emerald-950 text-xs sm:text-sm flex items-center gap-2">
-                        <Award className="w-4 h-4 text-emerald-600" />
-                        Bônus de Meta Batida (Meta Estabelecida & Faixas)
-                      </span>
-                      <span className="text-[10px] font-black text-emerald-800 bg-white px-2.5 py-0.5 rounded-lg border border-emerald-300 shadow-2xs">
-                        Duas Comissões Independentes
-                      </span>
-                    </div>
-                    <p className="text-xs text-emerald-900 leading-relaxed">
-                      A unidade conta com <strong>duas modalidades de comissão independentes</strong>:
-                      <br />
-                      <strong>1. Bônus de Meta Padrão:</strong> Percentual configurável calculado sobre a <strong>meta estabelecida</strong> ou sobre o <strong>faturamento</strong> (se bater a meta ganha X% e se não bater ganha X%).
-                      <br />
-                      <strong>2. Faixas Condicionais de Bônus de Meta:</strong> Percentual variável apurado sobre o faturamento alcançado (com desconto toxicológico se ativo), <strong>concedido mesmo se não bater a meta mensal</strong>.
-                    </p>
-                  </div>
-
-                  {/* DIVISÃO 1: BÔNUS DE META PADRÃO (% SOBRE A META ESTABELECIDA COM FAIXA CONDICIONAL) */}
-                  <div className="p-4 bg-emerald-50/50 rounded-2xl border border-emerald-200 space-y-3.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-2 rounded-xl bg-emerald-600 text-white shrink-0 shadow-2xs">
-                          <Target className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <span className="font-extrabold text-emerald-950 text-xs sm:text-sm block">
-                            1. Bônus de Meta Padrão (% sobre a meta estabelecida ao bater a meta)
-                          </span>
-                          <span className="text-[11px] text-emerald-700">
-                            Faixa condicional: ganha um % se bater e outro % se não bater a meta. <strong>Não sofre desconto toxicológico.</strong>
-                          </span>
-                        </div>
+                    <div className="p-4 bg-gradient-to-r from-indigo-50/80 to-blue-50/60 border border-indigo-100 rounded-2xl">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="font-extrabold text-indigo-950 text-xs sm:text-sm flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-indigo-600" />
+                          Configuração de Fórmulas e Faixas Condicionais
+                        </span>
+                        <span className="text-[10px] font-bold text-indigo-700 bg-white px-2.5 py-0.5 rounded-lg border border-indigo-200 shadow-2xs">
+                          O sistema gera a fórmula automaticamente
+                        </span>
                       </div>
-                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-lg border border-emerald-300 self-start sm:self-auto">
-                        Faixa Condicional s/ Meta
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Faixa 1: Se BATER a Meta */}
-                      <div className={`p-4 rounded-2xl border transition shadow-2xs flex flex-col justify-between ${
-                        modalComissaoAberta.metaBatida
-                          ? 'bg-emerald-50/70 border-emerald-300 ring-2 ring-emerald-400/40'
-                          : 'bg-white border-emerald-200/80'
-                      }`}>
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-900 bg-emerald-100/90 px-2.5 py-1 rounded-xl border border-emerald-200">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                              Se BATER a meta (&gt;= 100%)
-                            </span>
-                            {modalComissaoAberta.metaBatida && (
-                              <span className="text-[10px] font-black uppercase text-emerald-800 bg-white px-2 py-0.5 rounded-lg border border-emerald-300 shadow-2xs">
-                                Ativa no Mês
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Seletor da Base de Cálculo ao Bater a Meta */}
-                          <div className="p-2 bg-emerald-100/80 rounded-xl border border-emerald-200 flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-emerald-950">
-                              Base de Cálculo:
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaBaseCalculo: 'meta' } : null
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                                  (modalComissaoAberta.bonusMetaBaseCalculo || 'meta') === 'meta'
-                                    ? 'bg-emerald-700 text-white shadow-xs'
-                                    : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
-                                }`}
-                              >
-                                Pela Meta
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaBaseCalculo: 'faturamento' } : null
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                                  modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
-                                    ? 'bg-emerald-700 text-white shadow-xs'
-                                    : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
-                                }`}
-                              >
-                                Por Faturamento
-                              </button>
-                            </div>
-                          </div>
-
-                          <p className="text-[11px] text-gray-700 leading-tight">
-                            {((modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento' ? modalComissaoAberta.faturamentoAtual : modalComissaoAberta.meta) > 0) ? (
-                              <>
-                                Ganha <strong>{modalComissaoAberta.bonusMetaPercentual || '0'}%</strong> s/{' '}
-                                {modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
-                                  ? `Faturamento de ${formatMoney(modalComissaoAberta.faturamentoAtual)}`
-                                  : `Meta de ${formatMoney(modalComissaoAberta.meta)}`}{' '}
-                                ={' '}
-                                <strong className="text-emerald-800">
-                                  {formatMoney(
-                                    ((modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
-                                      ? modalComissaoAberta.faturamentoAtual
-                                      : modalComissaoAberta.meta) *
-                                      (parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0)) /
-                                      100
-                                  )}
-                                </strong>
-                              </>
-                            ) : (
-                              `% pago sobre ${modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento' ? 'o faturamento' : 'a meta'} ao atingi-la.`
-                            )}
-                          </p>
-                        </div>
-
-                        <div className="relative pt-2">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={modalComissaoAberta.bonusMetaPercentual}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const formula = gerarFormulaExcelSe(modalComissaoAberta.bonusMetaFaixas, parseFloat(val) || 0);
+                      <p className="text-xs text-indigo-800 mb-2 leading-relaxed">
+                        Você não precisa escrever códigos ou fórmulas manuais: basta adicionar as faixas de faturamento e o valor numérico ganho pela unidade que é somado diretamente ao total.
+                      </p>
+                      {modalComissaoAberta.comissaoHojeFaixas.length > 0 && (
+                        <div className="flex items-center justify-end pt-2 border-t border-indigo-200/60">
+                          <button
+                            type="button"
+                            onClick={() => {
                               setModalComissaoAberta((prev) =>
-                                prev ? { ...prev, bonusMetaPercentual: val, bonusMetaFormula: formula } : null
-                              );
-                            }}
-                            className="w-full px-3 py-2 pr-9 rounded-xl border border-emerald-300 font-black bg-white text-gray-900 text-right focus:outline-hidden focus:ring-2 focus:ring-emerald-400 text-sm"
-                            placeholder="1.0"
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-emerald-600 text-xs">%</span>
-                        </div>
-                      </div>
-
-                      {/* Faixa 2: Se NÃO BATER a Meta */}
-                      <div className={`p-4 rounded-2xl border transition shadow-2xs flex flex-col justify-between ${
-                        !modalComissaoAberta.metaBatida
-                          ? 'bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/40'
-                          : 'bg-white border-amber-200/80'
-                      }`}>
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-black text-amber-900 bg-amber-100/90 px-2.5 py-1 rounded-xl border border-amber-200">
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
-                              Se NÃO BATER a meta (&lt; 100%)
-                            </span>
-                            {!modalComissaoAberta.metaBatida && (
-                              <span className="text-[10px] font-black uppercase text-amber-800 bg-white px-2 py-0.5 rounded-lg border border-amber-300 shadow-2xs">
-                                Ativa no Mês
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Seletor da Base de Cálculo ao Não Bater a Meta */}
-                          <div className="p-2 bg-amber-100/80 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-amber-950">
-                              Base de Cálculo:
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaBaseCalculoNaoBateu: 'meta' } : null
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                                  (modalComissaoAberta.bonusMetaBaseCalculoNaoBateu || 'meta') === 'meta'
-                                    ? 'bg-amber-700 text-white shadow-xs'
-                                    : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-200'
-                                }`}
-                              >
-                                Pela Meta
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaBaseCalculoNaoBateu: 'faturamento' } : null
-                                  )
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                                  modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
-                                    ? 'bg-amber-700 text-white shadow-xs'
-                                    : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-200'
-                                }`}
-                              >
-                                Por Faturamento
-                              </button>
-                            </div>
-                          </div>
-
-                          <p className="text-[11px] text-gray-700 leading-tight">
-                            {((modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento' ? modalComissaoAberta.faturamentoAtual : modalComissaoAberta.meta) > 0) ? (
-                              <>
-                                Ganha <strong>{modalComissaoAberta.bonusMetaPercentualNaoBateuMeta || '0'}%</strong> s/{' '}
-                                {modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
-                                  ? `Faturamento de ${formatMoney(modalComissaoAberta.faturamentoAtual)}`
-                                  : `Meta de ${formatMoney(modalComissaoAberta.meta)}`}{' '}
-                                ={' '}
-                                <strong className="text-amber-800">
-                                  {formatMoney(
-                                    ((modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
-                                      ? modalComissaoAberta.faturamentoAtual
-                                      : modalComissaoAberta.meta) *
-                                      (parseFloat(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta) || 0)) /
-                                      100
-                                  )}
-                                </strong>
-                              </>
-                            ) : (
-                              `% pago sobre ${modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento' ? 'o faturamento' : 'a meta'} caso não seja atingida (ou 0% se nenhum).`
-                            )}
-                          </p>
-                        </div>
-
-                        <div className="relative pt-2">
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={modalComissaoAberta.bonusMetaPercentualNaoBateuMeta}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setModalComissaoAberta((prev) =>
-                                prev ? { ...prev, bonusMetaPercentualNaoBateuMeta: val } : null
-                              );
-                            }}
-                            className="w-full px-3 py-2 pr-9 rounded-xl border border-amber-300 font-black bg-white text-gray-900 text-right focus:outline-hidden focus:ring-2 focus:ring-amber-400 text-sm"
-                            placeholder="0.0"
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-amber-600 text-xs">%</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* DIVISÃO 2: FAIXAS CONDICIONAIS DE BÔNUS DE META */}
-                  <div className="p-4 bg-teal-50/50 rounded-2xl border border-teal-200 space-y-3.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="p-2 rounded-xl bg-teal-600 text-white shrink-0 shadow-2xs">
-                          <TrendingUp className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <span className="font-extrabold text-teal-950 text-xs sm:text-sm block">
-                            2. Faixas Condicionais de Bônus de Meta (Escalonamento por Faturamento)
-                          </span>
-                          <span className="text-[11px] text-teal-700">
-                            Apurado sobre o faturamento alcançado, <strong>mesmo se não bater a meta mensal</strong> (deduzido de exames toxicológicos se ativo).
-                          </span>
-                        </div>
-                      </div>
-                      {modalComissaoAberta.bonusMetaFaixas.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModalComissaoAberta((prev) =>
-                              prev
-                                ? {
+                                prev
+                                  ? {
                                     ...prev,
-                                    bonusMetaFaixas: [],
-                                    bonusMetaFormula: '',
+                                    comissaoHojeFaixas: [],
+                                    comissaoHojePercentual: '0',
+                                    comissaoHojeFormula: '',
                                   }
-                                : null
-                            );
-                          }}
-                          className="px-3 py-1 rounded-xl bg-white border border-teal-200 text-teal-700 text-xs font-bold hover:bg-teal-50 cursor-pointer transition shadow-2xs self-start sm:self-auto"
-                        >
-                          Limpar Faixas
-                        </button>
+                                  : null
+                              );
+                            }}
+                            className="px-3 py-1 rounded-xl bg-white border border-gray-200 text-gray-600 text-xs font-bold hover:bg-gray-100 cursor-pointer transition shadow-2xs"
+                          >
+                            Limpar Faixas
+                          </button>
+                        </div>
                       )}
                     </div>
 
-                    {/* Faixas Condicionais dinâmicas */}
-                    <div className="space-y-2">
-                      {modalComissaoAberta.bonusMetaFaixas.length === 0 ? (
-                        <div className="p-6 text-center rounded-2xl border-2 border-dashed border-teal-200 text-gray-400 bg-white space-y-1">
-                          <p className="font-bold text-xs text-gray-500">Nenhuma faixa condicional configurada.</p>
-                          <p className="text-[11px] text-gray-400">O colaborador receberá apenas o Bônus Padrão acima.</p>
+                    {/* Lista de Faixas Condicionais de Faturamento */}
+                    <div className="space-y-2.5">
+                      <label className="block font-extrabold text-gray-900 text-xs">
+                        Faixas Condicionais de Faturamento
+                      </label>
+
+                      {modalComissaoAberta.comissaoHojeFaixas.length === 0 ? (
+                        <div className="p-6 text-center rounded-2xl border-2 border-dashed border-gray-200 text-gray-400 bg-gray-50/50 space-y-1">
+                          <p className="font-bold text-xs text-gray-500">Nenhuma faixa condicional adicionada ainda.</p>
+                          <p className="text-[11px] text-gray-400">Clique no botão abaixo para adicionar faixas de escalonamento.</p>
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          {modalComissaoAberta.bonusMetaFaixas.map((fx, idx) => (
+                          {modalComissaoAberta.comissaoHojeFaixas.map((fx, idx) => (
                             <div
                               key={idx}
-                              className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 bg-white rounded-2xl border border-teal-200 text-xs shadow-2xs transition hover:border-teal-400"
+                              className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 bg-gray-50/90 rounded-2xl border border-gray-200 text-xs shadow-2xs transition hover:border-indigo-300"
                             >
                               <span className="font-bold text-gray-400 text-xs shrink-0">#{idx + 1}</span>
                               <select
                                 value={fx.operador || 'maior_igual'}
                                 onChange={(e) => {
                                   const op = e.target.value as 'maior_igual' | 'menor';
-                                  const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                  const novas = [...modalComissaoAberta.comissaoHojeFaixas];
                                   novas[idx] = { ...novas[idx], operador: op };
-                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
                                   setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                    prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
                                   );
                                 }}
-                                className="px-3 py-2 rounded-xl border border-gray-300 font-bold bg-gray-50 text-gray-800 text-xs focus:outline-hidden focus:border-teal-500 cursor-pointer shadow-2xs shrink-0"
+                                className="px-3 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-800 text-xs focus:outline-hidden focus:border-indigo-500 cursor-pointer shadow-2xs shrink-0"
                               >
                                 <option value="maior_igual">Se passar de R$</option>
                                 <option value="menor">Se tiver abaixo de R$</option>
@@ -11177,44 +10763,44 @@ export default function FinanceiroFaturamentoUnidades() {
                                   value={fx.faturamentoMin}
                                   onChange={(e) => {
                                     const val = parseFloat(e.target.value) || 0;
-                                    const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                    const novas = [...modalComissaoAberta.comissaoHojeFaixas];
                                     novas[idx] = { ...novas[idx], faturamentoMin: val };
-                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
                                     setModalComissaoAberta((prev) =>
-                                      prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                      prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
                                     );
                                   }}
-                                  className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-teal-500"
-                                  placeholder={fx.operador === 'menor' ? '8000' : '10000'}
+                                  className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-indigo-500"
+                                  placeholder={fx.operador === 'menor' ? '6000' : '10000'}
                                 />
                               </div>
-                              <span className="font-bold text-gray-600 shrink-0">bônus de faixa é</span>
-                              <div className="relative w-28 shrink-0">
+                              <span className="font-bold text-gray-600 shrink-0">ganha R$</span>
+                              <div className="relative w-32 shrink-0">
+                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">R$</span>
                                 <input
                                   type="number"
-                                  step="0.1"
+                                  step="50"
                                   value={fx.percentual}
                                   onChange={(e) => {
                                     const val = parseFloat(e.target.value) || 0;
-                                    const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                    const novas = [...modalComissaoAberta.comissaoHojeFaixas];
                                     novas[idx] = { ...novas[idx], percentual: val };
-                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
                                     setModalComissaoAberta((prev) =>
-                                      prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                      prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
                                     );
                                   }}
-                                  className="w-full px-3 py-2 pr-7 rounded-xl border border-gray-300 font-black bg-white text-gray-900 focus:outline-hidden focus:border-teal-500 text-right text-xs"
-                                  placeholder="2"
+                                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-indigo-500 text-right"
+                                  placeholder={fx.operador === 'menor' ? '0' : '400'}
                                 />
-                                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">%</span>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const novas = modalComissaoAberta.bonusMetaFaixas.filter((_, i) => i !== idx);
-                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                  const novas = modalComissaoAberta.comissaoHojeFaixas.filter((_, i) => i !== idx);
+                                  const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
                                   setModalComissaoAberta((prev) =>
-                                    prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                    prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
                                   );
                                 }}
                                 className="p-2 rounded-xl text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer ml-auto"
@@ -11230,278 +10816,750 @@ export default function FinanceiroFaturamentoUnidades() {
                       <button
                         type="button"
                         onClick={() => {
-                          const faixas = modalComissaoAberta.bonusMetaFaixas;
+                          const faixas = modalComissaoAberta.comissaoHojeFaixas;
                           const ult = faixas[faixas.length - 1];
                           const novoMin = ult ? Math.max(0, ult.faturamentoMin - 2000) : 10000;
-                          const novoPct = ult ? Math.max(0.5, ult.percentual - 0.5) : 2.0;
-                          const novas = [...faixas, { faturamentoMin: novoMin, percentual: novoPct, operador: 'maior_igual' as const }];
-                          const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                          const novoVal = ult ? Math.max(0, ult.percentual - 100) : 400;
+                          const novas = [...faixas, { faturamentoMin: novoMin, percentual: novoVal, operador: 'maior_igual' as const }];
+                          const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.comissaoHojePercentual) || 0, false);
                           setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                            prev ? { ...prev, comissaoHojeFaixas: novas, comissaoHojeFormula: formula } : null
                           );
                         }}
-                        className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-teal-500/40 hover:border-teal-600 text-teal-800 font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-teal-50 transition cursor-pointer"
+                        className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-[#2952F3]/40 hover:border-[#2952F3] text-[#2952F3] font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-blue-50/50 transition cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
                         <span>Adicionar Faixa Condicional</span>
                       </button>
                     </div>
-                  </div>
 
-                  {/* DIVISÃO 3: Outros Bônus / Campanha por Faturamento Mínimo */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                    <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
-                      <label className="block font-extrabold text-gray-800 text-xs">
-                        Outros Bônus / Campanha (R$)
-                      </label>
-                      <input
-                        type="number"
-                        step="50"
-                        value={modalComissaoAberta.bonusFaturamentoValor}
-                        onChange={(e) =>
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, bonusFaturamentoValor: e.target.value } : null
-                          )
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20 outline-hidden font-black text-gray-900 text-sm"
-                        placeholder="0"
-                      />
-                      <span className="text-[11px] text-gray-500 block leading-tight">
-                        Premiação pontual concedida ao atingir o faturamento mínimo abaixo.
-                      </span>
-                    </div>
-                    <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
-                      <label className="block font-extrabold text-gray-800 text-xs">
-                        Threshold / Faturamento Mínimo (R$)
-                      </label>
-                      <input
-                        type="number"
-                        step="500"
-                        value={modalComissaoAberta.bonusFaturamentoThreshold}
-                        onChange={(e) =>
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, bonusFaturamentoThreshold: e.target.value } : null
-                          )
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20 outline-hidden font-black text-gray-900 text-sm"
-                        placeholder="0"
-                      />
-                      <span className="text-[11px] text-gray-500 block leading-tight">
-                        Faturamento mínimo necessário para acionar este bônus de campanha.
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ABA 5: COMISSÕES ESPECIAIS CORPORATIVAS (PLANOS DE SAÚDE, PREFEITURAS, ONGS, HOSPITAIS) */}
-              {modalComissaoAberta.abaAtiva === 'especiais' && (
-                <div className="space-y-4 animate-in fade-in duration-150 py-1">
-                  <div className="p-4 bg-gradient-to-r from-blue-50/90 to-indigo-50/60 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-blue-950 text-sm">
-                          Comissões Especiais Corporativas
+                    {/* Valor Base Padrão (Abaixo da menor faixa) */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-gray-50/90 rounded-2xl border border-gray-200 gap-3">
+                      <div>
+                        <span className="font-extrabold text-gray-900 block text-xs">
+                          Valor Base Padrão (se não atingir as faixas acima)
                         </span>
-                        <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 shadow-2xs">
-                          {modalComissaoAberta.comissoesEspeciais.length} {modalComissaoAberta.comissoesEspeciais.length === 1 ? 'contrato' : 'contratos'}
+                        <span className="text-[11px] text-gray-500">
+                          Valor pago caso o faturamento não alcance nenhuma das faixas condicionais configuradas.
                         </span>
                       </div>
-                      <p className="text-xs text-blue-800 mt-0.5 leading-relaxed">
-                        Adicione ou configure comissões específicas por parceiro: planos de saúde, prefeituras, ONGs, hospitais ou médicos parceiros.
+                      <div className="flex items-center gap-1.5 bg-white border border-gray-300 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-[#2952F3] shadow-2xs self-start sm:self-auto">
+                        <span className="font-bold text-gray-400 text-xs">R$</span>
+                        <input
+                          type="number"
+                          step="50"
+                          value={modalComissaoAberta.comissaoHojePercentual}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const formula = gerarFormulaExcelSe(modalComissaoAberta.comissaoHojeFaixas, parseFloat(val) || 0, false);
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, comissaoHojePercentual: val, comissaoHojeFormula: formula } : null
+                            );
+                          }}
+                          placeholder="0"
+                          className="w-24 text-right font-extrabold text-xs text-gray-900 focus:outline-hidden"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalComissaoAberta((prev) =>
+                            prev ? { ...prev, abaAtiva: 'bonus' } : null
+                          )
+                        }
+                        className="px-4 py-2.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm"
+                      >
+                        <span>Avançar para 4. Bônus Meta & Faixas</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* ABA 4: BÔNUS DE META BATIDA (PADRÃO & FAIXAS CONDICIONAIS DIVIDIDAS) */}
+                {modalComissaoAberta.abaAtiva === 'bonus' && (
+                  <div className="space-y-4 animate-in fade-in duration-150 py-1">
+                    {/* Banner de Aviso caso haja Desconto Toxicológico ativo para a unidade */}
+                    {(() => {
+                      const precoTox = converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario);
+                      const qtdTox = parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0;
+                      const totTox = Math.round((precoTox * qtdTox) * 100) / 100;
+                      const isAtivo = modalComissaoAberta.descontoToxicologicoAtivo && totTox > 0;
+                      const baseLiq = Math.max(0, Math.round((modalComissaoAberta.faturamentoAtual - totTox) * 100) / 100);
+
+                      if (!isAtivo) return null;
+
+                      return (
+                        <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <FlaskConical className="w-4 h-4 text-amber-600 shrink-0" />
+                            <div>
+                              <span className="font-bold text-amber-900 block">
+                                Desconto Toxicológico Ativo (Aba 2): dedução de {formatMoney(totTox)} ({qtdTox} exames a {formatMoney(precoTox)})
+                              </span>
+                              <span className="text-[11px] text-amber-700">
+                                Aplicada exclusivamente nas <strong>Faixas Condicionais</strong> (Faturamento: {formatMoney(modalComissaoAberta.faturamentoAtual)} ➔ <strong>Base considerada para as Faixas: {formatMoney(baseLiq)}</strong>). O <strong>Bônus de Meta Padrão</strong> é calculado sobre a meta estabelecida sem esse desconto.
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setModalComissaoAberta((prev) =>
+                                prev ? { ...prev, abaAtiva: 'toxicologico' } : null
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-800 text-xs font-bold hover:bg-amber-100 transition cursor-pointer shrink-0 shadow-2xs self-start sm:self-auto"
+                          >
+                            Ajustar Toxicológico (Aba 2)
+                          </button>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Banner Explicativo de Regras Divididas */}
+                    <div className="p-4 bg-gradient-to-r from-emerald-50/80 via-teal-50/60 to-emerald-50/40 border border-emerald-200 rounded-2xl">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="font-extrabold text-emerald-950 text-xs sm:text-sm flex items-center gap-2">
+                          <Award className="w-4 h-4 text-emerald-600" />
+                          Bônus de Meta Batida (Meta Estabelecida & Faixas)
+                        </span>
+                        <span className="text-[10px] font-black text-emerald-800 bg-white px-2.5 py-0.5 rounded-lg border border-emerald-300 shadow-2xs">
+                          Duas Comissões Independentes
+                        </span>
+                      </div>
+                      <p className="text-xs text-emerald-900 leading-relaxed">
+                        A unidade conta com <strong>duas modalidades de comissão independentes</strong>:
+                        <br />
+                        <strong>1. Bônus de Meta Padrão:</strong> Percentual configurável calculado sobre a <strong>meta estabelecida</strong> ou sobre o <strong>faturamento</strong> (se bater a meta ganha X% e se não bater ganha X%).
+                        <br />
+                        <strong>2. Faixas Condicionais de Bônus de Meta:</strong> Percentual variável apurado sobre o faturamento alcançado (com desconto toxicológico se ativo), <strong>concedido mesmo se não bater a meta mensal</strong>.
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-                        const novoItem: ItemComissaoEspecialForm = {
-                          id: novoId,
-                          categoria: 'plano_saude',
-                          nome: 'UNIMED',
-                          percentual: '5.0',
-                          base: '0,00',
-                        };
-                        setModalComissaoAberta((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                comissoesEspeciais: [...(prev.comissoesEspeciais || []), novoItem],
-                              }
-                            : null
-                        );
-                      }}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white text-xs font-black transition shadow-xs shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Adicionar Comissão</span>
-                    </button>
-                  </div>
-
-                  {/* Resumo somado das comissões especiais */}
-                  {(() => {
-                    const totalBaseEspeciais = (modalComissaoAberta.comissoesEspeciais || []).reduce(
-                      (acc, esp) =>
-                        acc +
-                        normalizarBaseEspecial(esp.base, modalComissaoAberta.faturamentoAtual),
-                      0
-                    );
-                    const totalComissaoEspeciais = (modalComissaoAberta.comissoesEspeciais || []).reduce(
-                      (acc, esp) => {
-                        const b = normalizarBaseEspecial(esp.base, modalComissaoAberta.faturamentoAtual);
-                        const p = converterStringParaNumero(esp.percentual);
-                        return acc + (p > 0 && b > 0 ? (b * p) / 100 : 0);
-                      },
-                      0
-                    );
-
-                    return (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 bg-gray-50/90 rounded-2xl border border-gray-200 text-xs gap-2">
-                        <span className="text-gray-600 font-semibold">
-                          Total em bases corporativas: <strong className="text-gray-900 font-black text-sm">{formatMoney(totalBaseEspeciais)}</strong>
-                        </span>
-                        <span className="text-teal-800 font-bold bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-200 shadow-2xs">
-                          Previsão Comissões Especiais: <strong className="text-teal-950 font-black text-sm">{formatMoney(totalComissaoEspeciais)}</strong>
+                    {/* DIVISÃO 1: BÔNUS DE META PADRÃO (% SOBRE A META ESTABELECIDA COM FAIXA CONDICIONAL) */}
+                    <div className="p-4 bg-emerald-50/50 rounded-2xl border border-emerald-200 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="p-2 rounded-xl bg-emerald-600 text-white shrink-0 shadow-2xs">
+                            <Target className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="font-extrabold text-emerald-950 text-xs sm:text-sm block">
+                              1. Bônus de Meta Padrão (% sobre a meta estabelecida ao bater a meta)
+                            </span>
+                            <span className="text-[11px] text-emerald-700">
+                              Faixa condicional: ganha um % se bater e outro % se não bater a meta. <strong>Não sofre desconto toxicológico.</strong>
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-lg border border-emerald-300 self-start sm:self-auto">
+                          Faixa Condicional s/ Meta
                         </span>
                       </div>
-                    );
-                  })()}
 
-                  {/* Banner de Pagamentos Recebidos de Prefeituras Vinculadas no Mês */}
-                  {(() => {
-                    const resumoPrefModal = calcularPagamentosPrefeiturasPorUnidadeMes(
-                      modalComissaoAberta.unidadeNome,
-                      anoSelecionado,
-                      mesSelecionado,
-                      faturamentosPrefeituras,
-                      vinculosPrefeituras
-                    );
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {/* Faixa 1: Se BATER a Meta */}
+                        <div className={`p-4 rounded-2xl border transition shadow-2xs flex flex-col justify-between ${modalComissaoAberta.metaBatida
+                          ? 'bg-emerald-50/70 border-emerald-300 ring-2 ring-emerald-400/40'
+                          : 'bg-white border-emerald-200/80'
+                          }`}>
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-900 bg-emerald-100/90 px-2.5 py-1 rounded-xl border border-emerald-200">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                                Se BATER a meta (&gt;= 100%)
+                              </span>
+                              {modalComissaoAberta.metaBatida && (
+                                <span className="text-[10px] font-black uppercase text-emerald-800 bg-white px-2 py-0.5 rounded-lg border border-emerald-300 shadow-2xs">
+                                  Ativa no Mês
+                                </span>
+                              )}
+                            </div>
 
-                    const temPrefeiturasVinculadas =
-                      Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
-                      resumoPrefModal.prefeiturasVinculadas.length > 0;
-                    const temPagamentos = (resumoPrefModal?.totalPago || 0) > 0;
-
-                    if (temPagamentos) {
-                      return (
-                        <div className="p-4 bg-gradient-to-r from-purple-50 via-indigo-50/60 to-purple-50/40 border border-purple-200 rounded-2xl space-y-3">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                                <Landmark className="w-5 h-5" />
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-extrabold text-purple-950 text-xs sm:text-sm">
-                                    Pagamentos de Prefeituras Vinculadas ({mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado})
-                                  </span>
-                                  <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                    Total Pago: {formatMoney(resumoPrefModal.totalPago)}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-purple-800 mt-0.5 leading-relaxed">
-                                  Estes pagamentos realizados no mês alimentam automaticamente a base de cálculo da <strong>Comissão Prefeitura (%)</strong>.
-                                </p>
+                            {/* Seletor da Base de Cálculo ao Bater a Meta */}
+                            <div className="p-2 bg-emerald-100/80 rounded-xl border border-emerald-200 flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-emerald-950">
+                                Base de Cálculo:
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaBaseCalculo: 'meta' } : null
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${(modalComissaoAberta.bonusMetaBaseCalculo || 'meta') === 'meta'
+                                    ? 'bg-emerald-700 text-white shadow-xs'
+                                    : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
+                                    }`}
+                                >
+                                  Pela Meta
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaBaseCalculo: 'faturamento' } : null
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
+                                    ? 'bg-emerald-700 text-white shadow-xs'
+                                    : 'bg-white text-emerald-800 hover:bg-emerald-50 border border-emerald-200'
+                                    }`}
+                                >
+                                  Por Faturamento
+                                </button>
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setModalComissaoAberta((prev) => {
-                                  if (!prev) return null;
-                                  const listaAtual = [...(prev.comissoesEspeciais || [])];
-                                  const idxPref = listaAtual.findIndex((e) => e.categoria === 'prefeitura');
-                                  const baseStr = formatMoney(resumoPrefModal.totalPago).replace('R$', '').trim();
-                                  const nomePref =
-                                    resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
-                                    'Prefeitura';
-                                  if (idxPref >= 0) {
-                                    listaAtual[idxPref] = {
-                                      ...listaAtual[idxPref],
-                                      base: baseStr,
-                                      nome: listaAtual[idxPref].nome || nomePref,
-                                    };
-                                  } else {
-                                    listaAtual.push({
-                                      id: 'esp_prefeitura',
-                                      categoria: 'prefeitura',
-                                      nome: nomePref,
-                                      percentual: prev.comissaoPrefeituraPercentual || '5.0',
-                                      base: baseStr,
-                                    });
-                                  }
-                                  return {
-                                    ...prev,
-                                    comissoesEspeciais: listaAtual,
-                                    comissaoPrefeituraBase: baseStr,
-                                  };
-                                });
-                              }}
-                              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition shrink-0 cursor-pointer shadow-xs self-start sm:self-auto"
-                              title="Sincronizar a base de prefeitura com o total de pagamentos recebidos no mês"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              <span>Sincronizar Base Prefeitura</span>
-                            </button>
+                            <p className="text-[11px] text-gray-700 leading-tight">
+                              {((modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento' ? modalComissaoAberta.faturamentoAtual : modalComissaoAberta.meta) > 0) ? (
+                                <>
+                                  Ganha <strong>{modalComissaoAberta.bonusMetaPercentual || '0'}%</strong> s/{' '}
+                                  {modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
+                                    ? `Faturamento de ${formatMoney(modalComissaoAberta.faturamentoAtual)}`
+                                    : `Meta de ${formatMoney(modalComissaoAberta.meta)}`}{' '}
+                                  ={' '}
+                                  <strong className="text-emerald-800">
+                                    {formatMoney(
+                                      ((modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento'
+                                        ? modalComissaoAberta.faturamentoAtual
+                                        : modalComissaoAberta.meta) *
+                                        (parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0)) /
+                                      100
+                                    )}
+                                  </strong>
+                                </>
+                              ) : (
+                                `% pago sobre ${modalComissaoAberta.bonusMetaBaseCalculo === 'faturamento' ? 'o faturamento' : 'a meta'} ao atingi-la.`
+                              )}
+                            </p>
                           </div>
 
-                          {/* Cards detalhados dos pagamentos */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1">
-                            {resumoPrefModal.prefeiturasDetalhadas.map((p, pIdx) => (
-                              <div
-                                key={pIdx}
-                                className="p-3 bg-white/95 rounded-xl border border-purple-100 flex items-center justify-between text-xs shadow-2xs"
-                              >
-                                <div className="truncate mr-2">
-                                  <p className="font-extrabold text-gray-900 truncate" title={p.prefeitura}>
-                                    {p.prefeitura}
-                                  </p>
-                                  <p className="text-[10px] text-gray-500 mt-0.5">
-                                    PGTO: {p.dataPagamento ? p.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'} {p.numeroNotaFiscal ? `• NF ${p.numeroNotaFiscal}` : ''}
-                                  </p>
-                                </div>
-                                <span className="font-black text-emerald-700 shrink-0 text-xs">
-                                  {formatMoney(p.valorPago)}
+                          <div className="relative pt-2">
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={modalComissaoAberta.bonusMetaPercentual}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const formula = gerarFormulaExcelSe(modalComissaoAberta.bonusMetaFaixas, parseFloat(val) || 0);
+                                setModalComissaoAberta((prev) =>
+                                  prev ? { ...prev, bonusMetaPercentual: val, bonusMetaFormula: formula } : null
+                                );
+                              }}
+                              className="w-full px-3 py-2 pr-9 rounded-xl border border-emerald-300 font-black bg-white text-gray-900 text-right focus:outline-hidden focus:ring-2 focus:ring-emerald-400 text-sm"
+                              placeholder="1.0"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-emerald-600 text-xs">%</span>
+                          </div>
+                        </div>
+
+                        {/* Faixa 2: Se NÃO BATER a Meta */}
+                        <div className={`p-4 rounded-2xl border transition shadow-2xs flex flex-col justify-between ${!modalComissaoAberta.metaBatida
+                          ? 'bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/40'
+                          : 'bg-white border-amber-200/80'
+                          }`}>
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-black text-amber-900 bg-amber-100/90 px-2.5 py-1 rounded-xl border border-amber-200">
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                                Se NÃO BATER a meta (&lt; 100%)
+                              </span>
+                              {!modalComissaoAberta.metaBatida && (
+                                <span className="text-[10px] font-black uppercase text-amber-800 bg-white px-2 py-0.5 rounded-lg border border-amber-300 shadow-2xs">
+                                  Ativa no Mês
                                 </span>
+                              )}
+                            </div>
+
+                            {/* Seletor da Base de Cálculo ao Não Bater a Meta */}
+                            <div className="p-2 bg-amber-100/80 rounded-xl border border-amber-200 flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-amber-950">
+                                Base de Cálculo:
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaBaseCalculoNaoBateu: 'meta' } : null
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${(modalComissaoAberta.bonusMetaBaseCalculoNaoBateu || 'meta') === 'meta'
+                                    ? 'bg-amber-700 text-white shadow-xs'
+                                    : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-200'
+                                    }`}
+                                >
+                                  Pela Meta
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaBaseCalculoNaoBateu: 'faturamento' } : null
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
+                                    ? 'bg-amber-700 text-white shadow-xs'
+                                    : 'bg-white text-amber-800 hover:bg-amber-50 border border-amber-200'
+                                    }`}
+                                >
+                                  Por Faturamento
+                                </button>
+                              </div>
+                            </div>
+
+                            <p className="text-[11px] text-gray-700 leading-tight">
+                              {((modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento' ? modalComissaoAberta.faturamentoAtual : modalComissaoAberta.meta) > 0) ? (
+                                <>
+                                  Ganha <strong>{modalComissaoAberta.bonusMetaPercentualNaoBateuMeta || '0'}%</strong> s/{' '}
+                                  {modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
+                                    ? `Faturamento de ${formatMoney(modalComissaoAberta.faturamentoAtual)}`
+                                    : `Meta de ${formatMoney(modalComissaoAberta.meta)}`}{' '}
+                                  ={' '}
+                                  <strong className="text-amber-800">
+                                    {formatMoney(
+                                      ((modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento'
+                                        ? modalComissaoAberta.faturamentoAtual
+                                        : modalComissaoAberta.meta) *
+                                        (parseFloat(modalComissaoAberta.bonusMetaPercentualNaoBateuMeta) || 0)) /
+                                      100
+                                    )}
+                                  </strong>
+                                </>
+                              ) : (
+                                `% pago sobre ${modalComissaoAberta.bonusMetaBaseCalculoNaoBateu === 'faturamento' ? 'o faturamento' : 'a meta'} caso não seja atingida (ou 0% se nenhum).`
+                              )}
+                            </p>
+                          </div>
+
+                          <div className="relative pt-2">
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={modalComissaoAberta.bonusMetaPercentualNaoBateuMeta}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setModalComissaoAberta((prev) =>
+                                  prev ? { ...prev, bonusMetaPercentualNaoBateuMeta: val } : null
+                                );
+                              }}
+                              className="w-full px-3 py-2 pr-9 rounded-xl border border-amber-300 font-black bg-white text-gray-900 text-right focus:outline-hidden focus:ring-2 focus:ring-amber-400 text-sm"
+                              placeholder="0.0"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-amber-600 text-xs">%</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* DIVISÃO 2: FAIXAS CONDICIONAIS DE BÔNUS DE META */}
+                    <div className="p-4 bg-teal-50/50 rounded-2xl border border-teal-200 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="p-2 rounded-xl bg-teal-600 text-white shrink-0 shadow-2xs">
+                            <TrendingUp className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="font-extrabold text-teal-950 text-xs sm:text-sm block">
+                              2. Faixas Condicionais de Bônus de Meta (Escalonamento por Faturamento)
+                            </span>
+                            <span className="text-[11px] text-teal-700">
+                              Apurado sobre o faturamento alcançado, <strong>mesmo se não bater a meta mensal</strong> (deduzido de exames toxicológicos se ativo).
+                            </span>
+                          </div>
+                        </div>
+                        {modalComissaoAberta.bonusMetaFaixas.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalComissaoAberta((prev) =>
+                                prev
+                                  ? {
+                                    ...prev,
+                                    bonusMetaFaixas: [],
+                                    bonusMetaFormula: '',
+                                  }
+                                  : null
+                              );
+                            }}
+                            className="px-3 py-1 rounded-xl bg-white border border-teal-200 text-teal-700 text-xs font-bold hover:bg-teal-50 cursor-pointer transition shadow-2xs self-start sm:self-auto"
+                          >
+                            Limpar Faixas
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Faixas Condicionais dinâmicas */}
+                      <div className="space-y-2">
+                        {modalComissaoAberta.bonusMetaFaixas.length === 0 ? (
+                          <div className="p-6 text-center rounded-2xl border-2 border-dashed border-teal-200 text-gray-400 bg-white space-y-1">
+                            <p className="font-bold text-xs text-gray-500">Nenhuma faixa condicional configurada.</p>
+                            <p className="text-[11px] text-gray-400">O colaborador receberá apenas o Bônus Padrão acima.</p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {modalComissaoAberta.bonusMetaFaixas.map((fx, idx) => (
+                              <div
+                                key={idx}
+                                className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 bg-white rounded-2xl border border-teal-200 text-xs shadow-2xs transition hover:border-teal-400"
+                              >
+                                <span className="font-bold text-gray-400 text-xs shrink-0">#{idx + 1}</span>
+                                <select
+                                  value={fx.operador || 'maior_igual'}
+                                  onChange={(e) => {
+                                    const op = e.target.value as 'maior_igual' | 'menor';
+                                    const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                    novas[idx] = { ...novas[idx], operador: op };
+                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                    );
+                                  }}
+                                  className="px-3 py-2 rounded-xl border border-gray-300 font-bold bg-gray-50 text-gray-800 text-xs focus:outline-hidden focus:border-teal-500 cursor-pointer shadow-2xs shrink-0"
+                                >
+                                  <option value="maior_igual">Se passar de R$</option>
+                                  <option value="menor">Se tiver abaixo de R$</option>
+                                </select>
+                                <div className="relative w-32 shrink-0">
+                                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">R$</span>
+                                  <input
+                                    type="number"
+                                    step="500"
+                                    value={fx.faturamentoMin}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                      novas[idx] = { ...novas[idx], faturamentoMin: val };
+                                      const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                      setModalComissaoAberta((prev) =>
+                                        prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                      );
+                                    }}
+                                    className="w-full pl-8 pr-2.5 py-2 rounded-xl border border-gray-300 font-bold bg-white text-gray-900 focus:outline-hidden focus:border-teal-500"
+                                    placeholder={fx.operador === 'menor' ? '8000' : '10000'}
+                                  />
+                                </div>
+                                <span className="font-bold text-gray-600 shrink-0">bônus de faixa é</span>
+                                <div className="relative w-28 shrink-0">
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    value={fx.percentual}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      const novas = [...modalComissaoAberta.bonusMetaFaixas];
+                                      novas[idx] = { ...novas[idx], percentual: val };
+                                      const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                      setModalComissaoAberta((prev) =>
+                                        prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                      );
+                                    }}
+                                    className="w-full px-3 py-2 pr-7 rounded-xl border border-gray-300 font-black bg-white text-gray-900 focus:outline-hidden focus:border-teal-500 text-right text-xs"
+                                    placeholder="2"
+                                  />
+                                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 font-bold text-gray-400 text-xs">%</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const novas = modalComissaoAberta.bonusMetaFaixas.filter((_, i) => i !== idx);
+                                    const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                                    setModalComissaoAberta((prev) =>
+                                      prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                                    );
+                                  }}
+                                  className="p-2 rounded-xl text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer ml-auto"
+                                  title="Excluir faixa"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
                               </div>
                             ))}
                           </div>
-                        </div>
-                      );
-                    }
+                        )}
 
-                    if (temPrefeiturasVinculadas) {
-                      return (
-                        <div className="p-3.5 bg-purple-50/60 border border-purple-200/70 rounded-2xl flex items-center gap-2.5 text-xs">
-                          <Landmark className="w-4 h-4 text-purple-600 shrink-0" />
-                          <span className="text-purple-900 leading-relaxed">
-                            Prefeituras vinculadas a esta unidade: <strong>{resumoPrefModal.prefeiturasVinculadas.join(', ')}</strong>. Nenhum pagamento registrado com data no mês de {mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado}.
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const faixas = modalComissaoAberta.bonusMetaFaixas;
+                            const ult = faixas[faixas.length - 1];
+                            const novoMin = ult ? Math.max(0, ult.faturamentoMin - 2000) : 10000;
+                            const novoPct = ult ? Math.max(0.5, ult.percentual - 0.5) : 2.0;
+                            const novas = [...faixas, { faturamentoMin: novoMin, percentual: novoPct, operador: 'maior_igual' as const }];
+                            const formula = gerarFormulaExcelSe(novas, parseFloat(modalComissaoAberta.bonusMetaPercentual) || 0);
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, bonusMetaFaixas: novas, bonusMetaFormula: formula } : null
+                            );
+                          }}
+                          className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-teal-500/40 hover:border-teal-600 text-teal-800 font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-teal-50 transition cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Adicionar Faixa Condicional</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* DIVISÃO 3: Outros Bônus / Campanha por Faturamento Mínimo */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                      <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
+                        <label className="block font-extrabold text-gray-800 text-xs">
+                          Outros Bônus / Campanha (R$)
+                        </label>
+                        <input
+                          type="number"
+                          step="50"
+                          value={modalComissaoAberta.bonusFaturamentoValor}
+                          onChange={(e) =>
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, bonusFaturamentoValor: e.target.value } : null
+                            )
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20 outline-hidden font-black text-gray-900 text-sm"
+                          placeholder="0"
+                        />
+                        <span className="text-[11px] text-gray-500 block leading-tight">
+                          Premiação pontual concedida ao atingir o faturamento mínimo abaixo.
+                        </span>
+                      </div>
+                      <div className="p-4 bg-gray-50/80 rounded-2xl border border-gray-200 space-y-2">
+                        <label className="block font-extrabold text-gray-800 text-xs">
+                          Threshold / Faturamento Mínimo (R$)
+                        </label>
+                        <input
+                          type="number"
+                          step="500"
+                          value={modalComissaoAberta.bonusFaturamentoThreshold}
+                          onChange={(e) =>
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, bonusFaturamentoThreshold: e.target.value } : null
+                            )
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20 outline-hidden font-black text-gray-900 text-sm"
+                          placeholder="0"
+                        />
+                        <span className="text-[11px] text-gray-500 block leading-tight">
+                          Faturamento mínimo necessário para acionar este bônus de campanha.
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ABA 5: COMISSÕES ESPECIAIS CORPORATIVAS (PLANOS DE SAÚDE, PREFEITURAS, ONGS, HOSPITAIS) */}
+                {modalComissaoAberta.abaAtiva === 'especiais' && (
+                  <div className="space-y-4 animate-in fade-in duration-150 py-1">
+                    <div className="p-4 bg-gradient-to-r from-blue-50/90 to-indigo-50/60 border border-blue-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-blue-950 text-sm">
+                            Comissões Especiais Corporativas
+                          </span>
+                          <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 shadow-2xs">
+                            {modalComissaoAberta.comissoesEspeciais.length} {modalComissaoAberta.comissoesEspeciais.length === 1 ? 'contrato' : 'contratos'}
                           </span>
                         </div>
-                      );
-                    }
+                        <p className="text-xs text-blue-800 mt-0.5 leading-relaxed">
+                          Adicione ou configure comissões específicas por parceiro: planos de saúde, prefeituras, ONGs, hospitais ou médicos parceiros.
+                        </p>
+                      </div>
 
-                    return null;
-                  })()}
-
-                  {/* Lista Dinâmica de Comissões Especiais em Grid Maximizada */}
-                  {modalComissaoAberta.comissoesEspeciais.length === 0 ? (
-                    <div className="p-8 text-center rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/50 space-y-2">
-                      <p className="text-xs font-bold text-gray-600">
-                        Nenhuma comissão especial corporativa configurada para esta unidade.
-                      </p>
-                      <p className="text-[11px] text-gray-400">
-                        Clique no botão abaixo para adicionar planos de saúde, convênios de prefeitura, ONGs ou hospitais parceiros.
-                      </p>
                       <button
                         type="button"
                         onClick={() => {
                           const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                          const novoItem: ItemComissaoEspecialForm = {
+                            id: novoId,
+                            categoria: 'plano_saude',
+                            nome: 'UNIMED',
+                            percentual: '5.0',
+                            base: '0,00',
+                          };
                           setModalComissaoAberta((prev) =>
                             prev
                               ? {
+                                ...prev,
+                                comissoesEspeciais: [...(prev.comissoesEspeciais || []), novoItem],
+                              }
+                              : null
+                          );
+                        }}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white text-xs font-black transition shadow-xs shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Adicionar Comissão</span>
+                      </button>
+                    </div>
+
+                    {/* Resumo somado das comissões especiais */}
+                    {(() => {
+                      const totalBaseEspeciais = (modalComissaoAberta.comissoesEspeciais || []).reduce(
+                        (acc, esp) =>
+                          acc +
+                          normalizarBaseEspecial(esp.base, modalComissaoAberta.faturamentoAtual),
+                        0
+                      );
+                      const totalComissaoEspeciais = (modalComissaoAberta.comissoesEspeciais || []).reduce(
+                        (acc, esp) => {
+                          const b = normalizarBaseEspecial(esp.base, modalComissaoAberta.faturamentoAtual);
+                          const p = converterStringParaNumero(esp.percentual);
+                          return acc + (p > 0 && b > 0 ? (b * p) / 100 : 0);
+                        },
+                        0
+                      );
+
+                      return (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 bg-gray-50/90 rounded-2xl border border-gray-200 text-xs gap-2">
+                          <span className="text-gray-600 font-semibold">
+                            Total em bases corporativas: <strong className="text-gray-900 font-black text-sm">{formatMoney(totalBaseEspeciais)}</strong>
+                          </span>
+                          <span className="text-teal-800 font-bold bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-200 shadow-2xs">
+                            Previsão Comissões Especiais: <strong className="text-teal-950 font-black text-sm">{formatMoney(totalComissaoEspeciais)}</strong>
+                          </span>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Banner de Pagamentos Recebidos de Prefeituras Vinculadas no Mês */}
+                    {(() => {
+                      const resumoPrefModal = calcularPagamentosPrefeiturasPorUnidadeMes(
+                        modalComissaoAberta.unidadeNome,
+                        anoSelecionado,
+                        mesSelecionado,
+                        faturamentosPrefeituras,
+                        vinculosPrefeituras
+                      );
+
+                      const temPrefeiturasVinculadas =
+                        Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
+                        resumoPrefModal.prefeiturasVinculadas.length > 0;
+                      const temPagamentos = (resumoPrefModal?.totalPago || 0) > 0;
+
+                      if (temPagamentos) {
+                        return (
+                          <div className="p-4 bg-gradient-to-r from-purple-50 via-indigo-50/60 to-purple-50/40 border border-purple-200 rounded-2xl space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                <div className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                                  <Landmark className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-extrabold text-purple-950 text-xs sm:text-sm">
+                                      Pagamentos de Prefeituras Vinculadas ({mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado})
+                                    </span>
+                                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                      Total Pago: {formatMoney(resumoPrefModal.totalPago)}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-purple-800 mt-0.5 leading-relaxed">
+                                    Estes pagamentos realizados no mês alimentam automaticamente a base de cálculo da <strong>Comissão Prefeitura (%)</strong>.
+                                  </p>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalComissaoAberta((prev) => {
+                                    if (!prev) return null;
+                                    const listaAtual = [...(prev.comissoesEspeciais || [])];
+                                    const idxPref = listaAtual.findIndex((e) => e.categoria === 'prefeitura');
+                                    const baseStr = formatMoney(resumoPrefModal.totalPago).replace('R$', '').trim();
+                                    const nomePref =
+                                      resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+                                      'Prefeitura';
+                                    if (idxPref >= 0) {
+                                      listaAtual[idxPref] = {
+                                        ...listaAtual[idxPref],
+                                        base: baseStr,
+                                        nome: listaAtual[idxPref].nome || nomePref,
+                                      };
+                                    } else {
+                                      listaAtual.push({
+                                        id: 'esp_prefeitura',
+                                        categoria: 'prefeitura',
+                                        nome: nomePref,
+                                        percentual: prev.comissaoPrefeituraPercentual || '5.0',
+                                        base: baseStr,
+                                      });
+                                    }
+                                    return {
+                                      ...prev,
+                                      comissoesEspeciais: listaAtual,
+                                      comissaoPrefeituraBase: baseStr,
+                                    };
+                                  });
+                                }}
+                                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition shrink-0 cursor-pointer shadow-xs self-start sm:self-auto"
+                                title="Sincronizar a base de prefeitura com o total de pagamentos recebidos no mês"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Sincronizar Base Prefeitura</span>
+                              </button>
+                            </div>
+
+                            {/* Cards detalhados dos pagamentos */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1">
+                              {resumoPrefModal.prefeiturasDetalhadas.map((p, pIdx) => (
+                                <div
+                                  key={pIdx}
+                                  className="p-3 bg-white/95 rounded-xl border border-purple-100 flex items-center justify-between text-xs shadow-2xs"
+                                >
+                                  <div className="truncate mr-2">
+                                    <p className="font-extrabold text-gray-900 truncate" title={p.prefeitura}>
+                                      {p.prefeitura}
+                                    </p>
+                                    <p className="text-[10px] text-gray-500 mt-0.5">
+                                      PGTO: {p.dataPagamento ? p.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'} {p.numeroNotaFiscal ? `• NF ${p.numeroNotaFiscal}` : ''}
+                                    </p>
+                                  </div>
+                                  <span className="font-black text-emerald-700 shrink-0 text-xs">
+                                    {formatMoney(p.valorPago)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (temPrefeiturasVinculadas) {
+                        return (
+                          <div className="p-3.5 bg-purple-50/60 border border-purple-200/70 rounded-2xl flex items-center gap-2.5 text-xs">
+                            <Landmark className="w-4 h-4 text-purple-600 shrink-0" />
+                            <span className="text-purple-900 leading-relaxed">
+                              Prefeituras vinculadas a esta unidade: <strong>{resumoPrefModal.prefeiturasVinculadas.join(', ')}</strong>. Nenhum pagamento registrado com data no mês de {mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado}.
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      return null;
+                    })()}
+
+                    {/* Lista Dinâmica de Comissões Especiais em Grid Maximizada */}
+                    {modalComissaoAberta.comissoesEspeciais.length === 0 ? (
+                      <div className="p-8 text-center rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/50 space-y-2">
+                        <p className="text-xs font-bold text-gray-600">
+                          Nenhuma comissão especial corporativa configurada para esta unidade.
+                        </p>
+                        <p className="text-[11px] text-gray-400">
+                          Clique no botão abaixo para adicionar planos de saúde, convênios de prefeitura, ONGs ou hospitais parceiros.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                            setModalComissaoAberta((prev) =>
+                              prev
+                                ? {
                                   ...prev,
                                   comissoesEspeciais: [
                                     {
@@ -11513,597 +11571,596 @@ export default function FinanceiroFaturamentoUnidades() {
                                     },
                                   ],
                                 }
-                              : null
-                          );
-                        }}
-                        className="inline-flex items-center gap-2 px-4 py-2 mt-2 rounded-xl bg-blue-50 text-[#2952F3] hover:bg-blue-100 font-bold text-xs transition border border-blue-200 cursor-pointer shadow-2xs"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Adicionar Primeira Comissão Especial</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                        {modalComissaoAberta.comissoesEspeciais.map((itemEsp, idx) => {
-                          const baseNum = normalizarBaseEspecial(
-                            itemEsp.base,
-                            modalComissaoAberta.faturamentoAtual
-                          );
-                          const pctNum = converterStringParaNumero(itemEsp.percentual);
-                          const valorCalc =
-                            pctNum > 0 && baseNum > 0
-                              ? Math.round(((baseNum * pctNum) / 100) * 100) / 100
-                              : 0;
+                                : null
+                            );
+                          }}
+                          className="inline-flex items-center gap-2 px-4 py-2 mt-2 rounded-xl bg-blue-50 text-[#2952F3] hover:bg-blue-100 font-bold text-xs transition border border-blue-200 cursor-pointer shadow-2xs"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Adicionar Primeira Comissão Especial</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                          {modalComissaoAberta.comissoesEspeciais.map((itemEsp, idx) => {
+                            const baseNum = normalizarBaseEspecial(
+                              itemEsp.base,
+                              modalComissaoAberta.faturamentoAtual
+                            );
+                            const pctNum = converterStringParaNumero(itemEsp.percentual);
+                            const valorCalc =
+                              pctNum > 0 && baseNum > 0
+                                ? Math.round(((baseNum * pctNum) / 100) * 100) / 100
+                                : 0;
 
-                          const badgeCores: Record<CategoriaComissaoEspecial, string> = {
-                            plano_saude: 'bg-blue-100 text-blue-800 border-blue-200',
-                            prefeitura: 'bg-purple-100 text-purple-800 border-purple-200',
-                            ong: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-                            hospital: 'bg-cyan-100 text-cyan-800 border-cyan-200',
-                            medico: 'bg-amber-100 text-amber-800 border-amber-200',
-                            outro: 'bg-gray-100 text-gray-800 border-gray-200',
-                          };
+                            const badgeCores: Record<CategoriaComissaoEspecial, string> = {
+                              plano_saude: 'bg-blue-100 text-blue-800 border-blue-200',
+                              prefeitura: 'bg-purple-100 text-purple-800 border-purple-200',
+                              ong: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                              hospital: 'bg-cyan-100 text-cyan-800 border-cyan-200',
+                              medico: 'bg-amber-100 text-amber-800 border-amber-200',
+                              outro: 'bg-gray-100 text-gray-800 border-gray-200',
+                            };
 
-                          const isPlanoSaude = itemEsp.categoria === 'plano_saude';
-                          const isPlanoPadrao = isPlanoSaude && PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any);
+                            const isPlanoSaude = itemEsp.categoria === 'plano_saude';
+                            const isPlanoPadrao = isPlanoSaude && PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any);
 
-                          return (
-                            <div
-                              key={itemEsp.id}
-                              className="p-4 bg-gray-50/90 rounded-2xl border border-gray-200 space-y-3 relative group transition hover:border-blue-300 shadow-2xs"
-                            >
-                              {/* Cabeçalho do Card da Comissão Especial */}
-                              <div className="flex items-center justify-between pb-2 border-b border-gray-200/70">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-extrabold text-gray-400 text-xs">
-                                    #{idx + 1}
-                                  </span>
-                                  <span
-                                    className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
-                                      badgeCores[itemEsp.categoria] || badgeCores.outro
-                                    }`}
-                                  >
-                                    {CATEGORIAS_COMISSAO_ESPECIAL.find((c) => c.id === itemEsp.categoria)?.rotulo ||
-                                      'Comissão Especial'}
-                                  </span>
-                                  <span className="font-black text-gray-900 text-xs truncate max-w-[150px]">
-                                    {itemEsp.nome || 'Novo Contrato'}
-                                  </span>
-                                </div>
+                            return (
+                              <div
+                                key={itemEsp.id}
+                                className="p-4 bg-gray-50/90 rounded-2xl border border-gray-200 space-y-3 relative group transition hover:border-blue-300 shadow-2xs"
+                              >
+                                {/* Cabeçalho do Card da Comissão Especial */}
+                                <div className="flex items-center justify-between pb-2 border-b border-gray-200/70">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-extrabold text-gray-400 text-xs">
+                                      #{idx + 1}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${badgeCores[itemEsp.categoria] || badgeCores.outro
+                                        }`}
+                                    >
+                                      {CATEGORIAS_COMISSAO_ESPECIAL.find((c) => c.id === itemEsp.categoria)?.rotulo ||
+                                        'Comissão Especial'}
+                                    </span>
+                                    <span className="font-black text-gray-900 text-xs truncate max-w-[150px]">
+                                      {itemEsp.nome || 'Novo Contrato'}
+                                    </span>
+                                  </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setModalComissaoAberta((prev) =>
-                                      prev
-                                        ? {
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalComissaoAberta((prev) =>
+                                        prev
+                                          ? {
                                             ...prev,
                                             comissoesEspeciais: prev.comissoesEspeciais.filter(
                                               (it) => it.id !== itemEsp.id
                                             ),
                                           }
-                                        : null
-                                    );
-                                  }}
-                                  className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer"
-                                  title="Remover esta comissão especial"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
-
-                              {/* Campos: Categoria e Nome / Convênio */}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                <div>
-                                  <label className="block font-bold text-gray-700 text-xs mb-1">
-                                    Tipo de Parceiro
-                                  </label>
-                                  <select
-                                    value={itemEsp.categoria}
-                                    onChange={(e) => {
-                                      const novaCat = e.target.value as CategoriaComissaoEspecial;
-                                      let novoNome = itemEsp.nome;
-                                      if (novaCat === 'plano_saude' && !PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any)) {
-                                        novoNome = 'UNIMED';
-                                      } else if (novaCat === 'prefeitura' && (!itemEsp.nome || itemEsp.nome === 'PASC' || itemEsp.nome === 'UNIMED')) {
-                                        novoNome = 'Prefeitura';
-                                      } else if (novaCat === 'ong' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
-                                        novoNome = 'ONG Parceira';
-                                      } else if (novaCat === 'hospital' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
-                                        novoNome = 'Hospital Parceiro';
-                                      } else if (novaCat === 'medico' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
-                                        novoNome = 'Médico Parceiro';
-                                      }
-
-                                      setModalComissaoAberta((prev) => {
-                                        if (!prev) return null;
-                                        const novas = prev.comissoesEspeciais.map((it) =>
-                                          it.id === itemEsp.id ? { ...it, categoria: novaCat, nome: novoNome } : it
-                                        );
-                                        return { ...prev, comissoesEspeciais: novas };
-                                      });
+                                          : null
+                                      );
                                     }}
-                                    className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden cursor-pointer"
+                                    className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 hover:text-red-700 transition cursor-pointer"
+                                    title="Remover esta comissão especial"
                                   >
-                                    {CATEGORIAS_COMISSAO_ESPECIAL.map((cat) => (
-                                      <option key={cat.id} value={cat.id}>
-                                        {cat.rotulo}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
                                 </div>
 
-                                <div>
-                                  <label className="block font-bold text-gray-700 text-xs mb-1">
-                                    {itemEsp.categoria === 'plano_saude'
-                                      ? 'Plano de Saúde (12 opções)'
-                                      : itemEsp.categoria === 'prefeitura'
-                                      ? 'Nome da Prefeitura'
-                                      : itemEsp.categoria === 'ong'
-                                      ? 'Nome da ONG'
-                                      : itemEsp.categoria === 'hospital'
-                                      ? 'Nome do Hospital Parceiro'
-                                      : itemEsp.categoria === 'medico'
-                                      ? 'Médico Parceiro'
-                                      : 'Nome do Convênio / Contrato'}
-                                  </label>
+                                {/* Campos: Categoria e Nome / Convênio */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <div>
+                                    <label className="block font-bold text-gray-700 text-xs mb-1">
+                                      Tipo de Parceiro
+                                    </label>
+                                    <select
+                                      value={itemEsp.categoria}
+                                      onChange={(e) => {
+                                        const novaCat = e.target.value as CategoriaComissaoEspecial;
+                                        let novoNome = itemEsp.nome;
+                                        if (novaCat === 'plano_saude' && !PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any)) {
+                                          novoNome = 'UNIMED';
+                                        } else if (novaCat === 'prefeitura' && (!itemEsp.nome || itemEsp.nome === 'PASC' || itemEsp.nome === 'UNIMED')) {
+                                          novoNome = 'Prefeitura';
+                                        } else if (novaCat === 'ong' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                          novoNome = 'ONG Parceira';
+                                        } else if (novaCat === 'hospital' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                          novoNome = 'Hospital Parceiro';
+                                        } else if (novaCat === 'medico' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                          novoNome = 'Médico Parceiro';
+                                        }
 
-                                  {isPlanoSaude ? (
-                                    <div className="space-y-1.5">
-                                      <select
-                                        value={isPlanoPadrao ? itemEsp.nome : '__outro__'}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          setModalComissaoAberta((prev) => {
-                                            if (!prev) return null;
-                                            const novas = prev.comissoesEspeciais.map((it) =>
-                                              it.id === itemEsp.id
-                                                ? { ...it, nome: val === '__outro__' ? '' : val }
-                                                : it
-                                            );
-                                            return { ...prev, comissoesEspeciais: novas };
-                                          });
-                                        }}
-                                        className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden cursor-pointer"
-                                      >
-                                        {PLANOS_SAUDE_PADRAO.map((plano) => (
-                                          <option key={plano} value={plano}>
-                                            {plano}
-                                          </option>
-                                        ))}
-                                        <option value="__outro__">Outro plano de saúde (digitar)...</option>
-                                      </select>
+                                        setModalComissaoAberta((prev) => {
+                                          if (!prev) return null;
+                                          const novas = prev.comissoesEspeciais.map((it) =>
+                                            it.id === itemEsp.id ? { ...it, categoria: novaCat, nome: novoNome } : it
+                                          );
+                                          return { ...prev, comissoesEspeciais: novas };
+                                        });
+                                      }}
+                                      className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden cursor-pointer"
+                                    >
+                                      {CATEGORIAS_COMISSAO_ESPECIAL.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {cat.rotulo}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
 
-                                      {!isPlanoPadrao && (
-                                        <input
-                                          type="text"
-                                          value={itemEsp.nome}
+                                  <div>
+                                    <label className="block font-bold text-gray-700 text-xs mb-1">
+                                      {itemEsp.categoria === 'plano_saude'
+                                        ? 'Plano de Saúde (12 opções)'
+                                        : itemEsp.categoria === 'prefeitura'
+                                          ? 'Nome da Prefeitura'
+                                          : itemEsp.categoria === 'ong'
+                                            ? 'Nome da ONG'
+                                            : itemEsp.categoria === 'hospital'
+                                              ? 'Nome do Hospital Parceiro'
+                                              : itemEsp.categoria === 'medico'
+                                                ? 'Médico Parceiro'
+                                                : 'Nome do Convênio / Contrato'}
+                                    </label>
+
+                                    {isPlanoSaude ? (
+                                      <div className="space-y-1.5">
+                                        <select
+                                          value={isPlanoPadrao ? itemEsp.nome : '__outro__'}
                                           onChange={(e) => {
                                             const val = e.target.value;
                                             setModalComissaoAberta((prev) => {
                                               if (!prev) return null;
                                               const novas = prev.comissoesEspeciais.map((it) =>
-                                                it.id === itemEsp.id ? { ...it, nome: val } : it
+                                                it.id === itemEsp.id
+                                                  ? { ...it, nome: val === '__outro__' ? '' : val }
+                                                  : it
                                               );
                                               return { ...prev, comissoesEspeciais: novas };
                                             });
                                           }}
-                                          className="w-full px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
-                                          placeholder="Digite o nome do plano de saúde..."
-                                        />
-                                      )}
-                                    </div>
-                                  ) : (
+                                          className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden cursor-pointer"
+                                        >
+                                          {PLANOS_SAUDE_PADRAO.map((plano) => (
+                                            <option key={plano} value={plano}>
+                                              {plano}
+                                            </option>
+                                          ))}
+                                          <option value="__outro__">Outro plano de saúde (digitar)...</option>
+                                        </select>
+
+                                        {!isPlanoPadrao && (
+                                          <input
+                                            type="text"
+                                            value={itemEsp.nome}
+                                            onChange={(e) => {
+                                              const val = e.target.value;
+                                              setModalComissaoAberta((prev) => {
+                                                if (!prev) return null;
+                                                const novas = prev.comissoesEspeciais.map((it) =>
+                                                  it.id === itemEsp.id ? { ...it, nome: val } : it
+                                                );
+                                                return { ...prev, comissoesEspeciais: novas };
+                                              });
+                                            }}
+                                            className="w-full px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
+                                            placeholder="Digite o nome do plano de saúde..."
+                                          />
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <input
+                                        type="text"
+                                        value={itemEsp.nome}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setModalComissaoAberta((prev) => {
+                                            if (!prev) return null;
+                                            const novas = prev.comissoesEspeciais.map((it) =>
+                                              it.id === itemEsp.id ? { ...it, nome: val } : it
+                                            );
+                                            return { ...prev, comissoesEspeciais: novas };
+                                          });
+                                        }}
+                                        className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
+                                        placeholder={
+                                          itemEsp.categoria === 'prefeitura'
+                                            ? 'Ex: Prefeitura Municipal de Patos'
+                                            : itemEsp.categoria === 'ong'
+                                              ? 'Ex: ONG Amigos da Saúde'
+                                              : itemEsp.categoria === 'hospital'
+                                                ? 'Ex: Hospital São Francisco'
+                                                : itemEsp.categoria === 'medico'
+                                                  ? 'Ex: Dr. Marcelo / Cardiologia'
+                                                  : 'Nome da parceria'
+                                        }
+                                      />
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Campos: % de Comissão e Base em R$ */}
+                                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                                  <div>
+                                    <label className="block font-bold text-gray-700 text-xs mb-1">
+                                      Comissão (%)
+                                    </label>
                                     <input
                                       type="text"
-                                      value={itemEsp.nome}
+                                      inputMode="decimal"
+                                      value={itemEsp.percentual}
                                       onChange={(e) => {
                                         const val = e.target.value;
                                         setModalComissaoAberta((prev) => {
                                           if (!prev) return null;
                                           const novas = prev.comissoesEspeciais.map((it) =>
-                                            it.id === itemEsp.id ? { ...it, nome: val } : it
+                                            it.id === itemEsp.id ? { ...it, percentual: val } : it
                                           );
                                           return { ...prev, comissoesEspeciais: novas };
                                         });
                                       }}
-                                      className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
-                                      placeholder={
-                                        itemEsp.categoria === 'prefeitura'
-                                          ? 'Ex: Prefeitura Municipal de Patos'
-                                          : itemEsp.categoria === 'ong'
-                                          ? 'Ex: ONG Amigos da Saúde'
-                                          : itemEsp.categoria === 'hospital'
-                                          ? 'Ex: Hospital São Francisco'
-                                          : itemEsp.categoria === 'medico'
-                                          ? 'Ex: Dr. Marcelo / Cardiologia'
-                                          : 'Nome da parceria'
-                                      }
+                                      className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
+                                      placeholder="5.0"
                                     />
-                                  )}
+                                  </div>
+
+                                  <div>
+                                    <label className="block font-bold text-gray-700 text-xs mb-1">
+                                      Base Faturamento (R$)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={garantirMascaraMoeda(itemEsp.base)}
+                                      onChange={(e) => {
+                                        const val = formatCurrencyMask(e.target.value);
+                                        setModalComissaoAberta((prev) => {
+                                          if (!prev) return null;
+                                          const novas = prev.comissoesEspeciais.map((it) =>
+                                            it.id === itemEsp.id ? { ...it, base: val } : it
+                                          );
+                                          return { ...prev, comissoesEspeciais: novas };
+                                        });
+                                      }}
+                                      className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
+                                      placeholder="0,00"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Demonstrativo em tempo real do item */}
+                                <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between text-xs">
+                                  <div className="flex items-center gap-1.5 text-gray-600">
+                                    <span>Base:</span>
+                                    <span className="font-bold text-gray-900">{formatMoney(baseNum)}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 shadow-2xs">
+                                    <span>Comissão ({pctNum}%):</span>
+                                    <span className="text-emerald-950 font-black">{formatMoney(valorCalc)}</span>
+                                  </div>
                                 </div>
                               </div>
+                            );
+                          })}
+                        </div>
 
-                              {/* Campos: % de Comissão e Base em R$ */}
-                              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                                <div>
-                                  <label className="block font-bold text-gray-700 text-xs mb-1">
-                                    Comissão (%)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={itemEsp.percentual}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      setModalComissaoAberta((prev) => {
-                                        if (!prev) return null;
-                                        const novas = prev.comissoesEspeciais.map((it) =>
-                                          it.id === itemEsp.id ? { ...it, percentual: val } : it
-                                        );
-                                        return { ...prev, comissoesEspeciais: novas };
-                                      });
-                                    }}
-                                    className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
-                                    placeholder="5.0"
-                                  />
-                                </div>
-
-                                <div>
-                                  <label className="block font-bold text-gray-700 text-xs mb-1">
-                                    Base Faturamento (R$)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={garantirMascaraMoeda(itemEsp.base)}
-                                    onChange={(e) => {
-                                      const val = formatCurrencyMask(e.target.value);
-                                      setModalComissaoAberta((prev) => {
-                                        if (!prev) return null;
-                                        const novas = prev.comissoesEspeciais.map((it) =>
-                                          it.id === itemEsp.id ? { ...it, base: val } : it
-                                        );
-                                        return { ...prev, comissoesEspeciais: novas };
-                                      });
-                                    }}
-                                    className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-black text-gray-900 text-sm focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
-                                    placeholder="0,00"
-                                  />
-                                </div>
-                              </div>
-
-                              {/* Demonstrativo em tempo real do item */}
-                              <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between text-xs">
-                                <div className="flex items-center gap-1.5 text-gray-600">
-                                  <span>Base:</span>
-                                  <span className="font-bold text-gray-900">{formatMoney(baseNum)}</span>
-                                </div>
-                                <div className="flex items-center gap-1 text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200 shadow-2xs">
-                                  <span>Comissão ({pctNum}%):</span>
-                                  <span className="text-emerald-950 font-black">{formatMoney(valorCalc)}</span>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Botão de adicionar outra comissão especial */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-                          const novoItem: ItemComissaoEspecialForm = {
-                            id: novoId,
-                            categoria: 'plano_saude',
-                            nome: 'BRADESCO SAÚDE',
-                            percentual: '5.0',
-                            base: '0,00',
-                          };
-                          setModalComissaoAberta((prev) =>
-                            prev
-                              ? {
+                        {/* Botão de adicionar outra comissão especial */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                            const novoItem: ItemComissaoEspecialForm = {
+                              id: novoId,
+                              categoria: 'plano_saude',
+                              nome: 'BRADESCO SAÚDE',
+                              percentual: '5.0',
+                              base: '0,00',
+                            };
+                            setModalComissaoAberta((prev) =>
+                              prev
+                                ? {
                                   ...prev,
                                   comissoesEspeciais: [...(prev.comissoesEspeciais || []), novoItem],
                                 }
-                              : null
-                          );
-                        }}
-                        className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-[#2952F3]/40 hover:border-[#2952F3] text-[#2952F3] font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-blue-50/50 transition cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Adicionar Mais Uma Comissão Especial (Plano / Prefeitura / ONG / Hospital)</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ABA 6: SUPERVISOR DE VENDAS (UNIDADES FILIAIS EXCETO MATRIZ) */}
-              {modalComissaoAberta.abaAtiva === 'supervisor' && (
-                <div className="space-y-4 animate-in fade-in duration-150 py-1">
-                  {/* Banner Explicativo */}
-                  <div className="p-4 bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-100 rounded-2xl flex items-start gap-3.5">
-                    <div className="p-2.5 rounded-xl bg-indigo-600 text-white shrink-0 shadow-xs mt-0.5">
-                      <TrendingUp className="w-5 h-5" />
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="font-extrabold text-indigo-950 text-sm">
-                          Comissão de Supervisor de Vendas
-                        </h4>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
-                          Todas as Filiais (Menos Matriz)
-                        </span>
+                                : null
+                            );
+                          }}
+                          className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-[#2952F3]/40 hover:border-[#2952F3] text-[#2952F3] font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-blue-50/50 transition cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Adicionar Mais Uma Comissão Especial (Plano / Prefeitura / ONG / Hospital)</span>
+                        </button>
                       </div>
-                      <p className="text-xs text-indigo-900 leading-relaxed">
-                        A comissão do Supervisor de Vendas incide sobre o faturamento realizado de cada unidade filial que possua <strong>meta configurada</strong>. Caso a filial <strong>bata a meta</strong> no mês, o supervisor recebe uma porcentagem configurada; se <strong>não bater</strong>, recebe uma porcentagem diferenciada.
-                      </p>
-                      <p className="text-[11px] text-indigo-700/80">
-                        * Apenas unidades com meta definida aparecem no demonstrativo. As metas e os faturamentos são extraídos em tempo real dos lançamentos do mês selecionado.
-                      </p>
-                    </div>
+                    )}
                   </div>
+                )}
 
-                  {/* Switch para Ativar Regra de Supervisor nesta Unidade/Colaborador */}
-                  <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs flex items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <span className="font-extrabold text-gray-900 text-xs flex items-center gap-2">
-                        <Award className="w-4 h-4 text-indigo-600" />
-                        Ativar Regra de Supervisor de Vendas
-                      </span>
-                      <p className="text-[11px] text-gray-500">
-                        Marque se esta unidade ou colaborador possui remuneração por supervisão sobre as filiais.
-                      </p>
+                {/* ABA 6: SUPERVISOR DE VENDAS (UNIDADES FILIAIS EXCETO MATRIZ) */}
+                {modalComissaoAberta.abaAtiva === 'supervisor' && (
+                  <div className="space-y-4 animate-in fade-in duration-150 py-1">
+                    {/* Banner Explicativo */}
+                    <div className="p-4 bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-100 rounded-2xl flex items-start gap-3.5">
+                      <div className="p-2.5 rounded-xl bg-indigo-600 text-white shrink-0 shadow-xs mt-0.5">
+                        <TrendingUp className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-extrabold text-indigo-950 text-sm">
+                            Comissão de Supervisor de Vendas
+                          </h4>
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            Todas as Filiais (Menos Matriz)
+                          </span>
+                        </div>
+                        <p className="text-xs text-indigo-900 leading-relaxed">
+                          A comissão do Supervisor de Vendas incide sobre o faturamento realizado de cada unidade filial que possua <strong>meta configurada</strong>. Caso a filial <strong>bata a meta</strong> no mês, o supervisor recebe uma porcentagem configurada; se <strong>não bater</strong>, recebe uma porcentagem diferenciada.
+                        </p>
+                        <p className="text-[11px] text-indigo-700/80">
+                          * Apenas unidades com meta definida aparecem no demonstrativo. As metas e os faturamentos são extraídos em tempo real dos lançamentos do mês selecionado.
+                        </p>
+                      </div>
                     </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        aria-label="Ativar Regra de Supervisor de Vendas"
-                        checked={modalComissaoAberta.supervisorVendasAtivo}
-                        onChange={(e) => {
-                          const ativo = e.target.checked;
-                          setModalComissaoAberta((prev) =>
-                            prev ? { ...prev, supervisorVendasAtivo: ativo } : null
-                          );
-                        }}
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-gray-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                    </label>
-                  </div>
 
-                  {!modalComissaoAberta.supervisorVendasAtivo ? (
-                    <div className="p-8 text-center rounded-2xl border border-dashed border-gray-200 bg-gray-50/60 space-y-2">
-                      <TrendingUp className="w-8 h-8 text-gray-300 mx-auto" />
-                      <p className="font-bold text-gray-700 text-xs">
-                        Regra de Supervisor Desativada para esta apuração
-                      </p>
-                      <p className="text-[11px] text-gray-500 max-w-md mx-auto">
-                        Ative a opção acima para configurar as porcentagens mutáveis e visualizar o rateio de comissão sobre cada filial da rede.
-                      </p>
+                    {/* Switch para Ativar Regra de Supervisor nesta Unidade/Colaborador */}
+                    <div className="p-4 rounded-2xl border border-gray-200 bg-white shadow-2xs flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <span className="font-extrabold text-gray-900 text-xs flex items-center gap-2">
+                          <Award className="w-4 h-4 text-indigo-600" />
+                          Ativar Regra de Supervisor de Vendas
+                        </span>
+                        <p className="text-[11px] text-gray-500">
+                          Marque se esta unidade ou colaborador possui remuneração por supervisão sobre as filiais.
+                        </p>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          aria-label="Ativar Regra de Supervisor de Vendas"
+                          checked={modalComissaoAberta.supervisorVendasAtivo}
+                          onChange={(e) => {
+                            const ativo = e.target.checked;
+                            setModalComissaoAberta((prev) =>
+                              prev ? { ...prev, supervisorVendasAtivo: ativo } : null
+                            );
+                          }}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                      </label>
                     </div>
-                  ) : (
-                    (() => {
-                      const pBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta);
-                      const pNaoBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta);
-                      const apuracao = calcularApuracaoSupervisorVendas(
-                        dadosFaturamento.unidadesStats,
-                        pBateuNum,
-                        pNaoBateuNum
-                      );
 
-                      return (
-                        <div className="space-y-4">
-                          {/* Configuração das Porcentagens Mutáveis */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-gray-50/90 rounded-2xl border border-gray-200">
-                            <div>
-                              <label className="block font-extrabold text-gray-800 text-xs mb-1.5">
-                                Porcentagem se a filial BATER a meta (%)
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={modalComissaoAberta.supervisorPercentualBateuMeta}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setModalComissaoAberta((prev) =>
-                                      prev ? { ...prev, supervisorPercentualBateuMeta: val } : null
-                                    );
-                                  }}
-                                  className="w-full px-3.5 py-2.5 pr-8 rounded-xl border border-emerald-300 bg-white font-black text-emerald-950 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-400/20 outline-hidden"
-                                  placeholder="1.0"
-                                />
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-emerald-600 text-xs">
-                                  %
+                    {!modalComissaoAberta.supervisorVendasAtivo ? (
+                      <div className="p-8 text-center rounded-2xl border border-dashed border-gray-200 bg-gray-50/60 space-y-2">
+                        <TrendingUp className="w-8 h-8 text-gray-300 mx-auto" />
+                        <p className="font-bold text-gray-700 text-xs">
+                          Regra de Supervisor Desativada para esta apuração
+                        </p>
+                        <p className="text-[11px] text-gray-500 max-w-md mx-auto">
+                          Ative a opção acima para configurar as porcentagens mutáveis e visualizar o rateio de comissão sobre cada filial da rede.
+                        </p>
+                      </div>
+                    ) : (
+                      (() => {
+                        const pBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta);
+                        const pNaoBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta);
+                        const apuracao = calcularApuracaoSupervisorVendas(
+                          dadosFaturamento.unidadesStats,
+                          pBateuNum,
+                          pNaoBateuNum
+                        );
+
+                        return (
+                          <div className="space-y-4">
+                            {/* Configuração das Porcentagens Mutáveis */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-gray-50/90 rounded-2xl border border-gray-200">
+                              <div>
+                                <label className="block font-extrabold text-gray-800 text-xs mb-1.5">
+                                  Porcentagem se a filial BATER a meta (%)
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={modalComissaoAberta.supervisorPercentualBateuMeta}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setModalComissaoAberta((prev) =>
+                                        prev ? { ...prev, supervisorPercentualBateuMeta: val } : null
+                                      );
+                                    }}
+                                    className="w-full px-3.5 py-2.5 pr-8 rounded-xl border border-emerald-300 bg-white font-black text-emerald-950 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-400/20 outline-hidden"
+                                    placeholder="1.0"
+                                  />
+                                  <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-emerald-600 text-xs">
+                                    %
+                                  </span>
+                                </div>
+                                <span className="text-[10px] text-gray-500 mt-1 block">
+                                  Aplicada sobre o faturamento de cada filial que atingiu 100% da meta.
                                 </span>
                               </div>
-                              <span className="text-[10px] text-gray-500 mt-1 block">
-                                Aplicada sobre o faturamento de cada filial que atingiu 100% da meta.
-                              </span>
-                            </div>
 
-                            <div>
-                              <label className="block font-extrabold text-gray-800 text-xs mb-1.5">
-                                Porcentagem se a filial NÃO BATER a meta (%)
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={modalComissaoAberta.supervisorPercentualNaoBateuMeta}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setModalComissaoAberta((prev) =>
-                                      prev ? { ...prev, supervisorPercentualNaoBateuMeta: val } : null
-                                    );
-                                  }}
-                                  className="w-full px-3.5 py-2.5 pr-8 rounded-xl border border-amber-300 bg-white font-black text-amber-950 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-400/20 outline-hidden"
-                                  placeholder="0.5"
-                                />
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-amber-600 text-xs">
-                                  %
+                              <div>
+                                <label className="block font-extrabold text-gray-800 text-xs mb-1.5">
+                                  Porcentagem se a filial NÃO BATER a meta (%)
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={modalComissaoAberta.supervisorPercentualNaoBateuMeta}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setModalComissaoAberta((prev) =>
+                                        prev ? { ...prev, supervisorPercentualNaoBateuMeta: val } : null
+                                      );
+                                    }}
+                                    className="w-full px-3.5 py-2.5 pr-8 rounded-xl border border-amber-300 bg-white font-black text-amber-950 text-sm focus:border-amber-500 focus:ring-2 focus:ring-amber-400/20 outline-hidden"
+                                    placeholder="0.5"
+                                  />
+                                  <span className="absolute right-3 top-1/2 -translate-y-1/2 font-black text-amber-600 text-xs">
+                                    %
+                                  </span>
+                                </div>
+                                <span className="text-[10px] text-gray-500 mt-1 block">
+                                  Aplicada sobre o faturamento de cada filial que não alcançou a meta.
                                 </span>
                               </div>
-                              <span className="text-[10px] text-gray-500 mt-1 block">
-                                Aplicada sobre o faturamento de cada filial que não alcançou a meta.
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Cards de Métricas Consolidadas da Supervisão */}
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <div className="p-3.5 bg-white rounded-2xl border border-gray-200 shadow-2xs">
-                              <span className="text-[10px] font-bold text-gray-500 uppercase block">
-                                Filiais no Cálculo
-                              </span>
-                              <p className="text-base font-black text-gray-900 mt-0.5">
-                                {apuracao.itens.length} filiais
-                              </p>
-                              <span className="text-[9px] text-gray-400">
-                                Matriz excluída da apuração
-                              </span>
                             </div>
 
-                            <div className="p-3.5 bg-white rounded-2xl border border-emerald-200 shadow-2xs">
-                              <span className="text-[10px] font-bold text-emerald-700 uppercase block">
-                                Metas Batidas
-                              </span>
-                              <p className="text-base font-black text-emerald-800 mt-0.5">
-                                {apuracao.qtdBatidas} filiais 🎯
-                              </p>
-                              <span className="text-[9px] text-emerald-600 font-semibold">
-                                {apuracao.qtdNaoBatidas} filiais abaixo da meta
-                              </span>
-                            </div>
-
-                            <div className="p-3.5 bg-white rounded-2xl border border-gray-200 shadow-2xs">
-                              <span className="text-[10px] font-bold text-gray-500 uppercase block">
-                                Faturamento Filiais
-                              </span>
-                              <p className="text-base font-black text-gray-900 mt-0.5">
-                                {formatMoney(apuracao.totalFaturamento)}
-                              </p>
-                              <span className="text-[9px] text-gray-400">
-                                Base total apurada no mês
-                              </span>
-                            </div>
-
-                            <div className="p-3.5 bg-indigo-50 rounded-2xl border border-indigo-200 shadow-2xs">
-                              <span className="text-[10px] font-black text-indigo-700 uppercase block">
-                                Total Comissão Supervisor
-                              </span>
-                              <p className="text-base font-black text-indigo-900 mt-0.5">
-                                {formatMoney(apuracao.totalComissao)}
-                              </p>
-                              <span className="text-[9px] text-indigo-600 font-bold">
-                                Somada ao salário total
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Tabela Demonstrativa em Tempo Real de Todas as Filiais Maximizada */}
-                          <div className="rounded-2xl border border-gray-200 overflow-hidden bg-white shadow-2xs">
-                            <div className="p-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <Building2 className="w-4 h-4 text-indigo-600" />
-                                <span className="font-extrabold text-gray-900 text-xs">
-                                  Demonstrativo por Unidade Filial (Mês Atual)
+                            {/* Cards de Métricas Consolidadas da Supervisão */}
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                              <div className="p-3.5 bg-white rounded-2xl border border-gray-200 shadow-2xs">
+                                <span className="text-[10px] font-bold text-gray-500 uppercase block">
+                                  Filiais no Cálculo
+                                </span>
+                                <p className="text-base font-black text-gray-900 mt-0.5">
+                                  {apuracao.itens.length} filiais
+                                </p>
+                                <span className="text-[9px] text-gray-400">
+                                  Matriz excluída da apuração
                                 </span>
                               </div>
-                              <span className="text-[10px] font-bold text-gray-500">
-                                {apuracao.itens.length} filiais com meta
-                              </span>
+
+                              <div className="p-3.5 bg-white rounded-2xl border border-emerald-200 shadow-2xs">
+                                <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                                  Metas Batidas
+                                </span>
+                                <p className="text-base font-black text-emerald-800 mt-0.5">
+                                  {apuracao.qtdBatidas} filiais 🎯
+                                </p>
+                                <span className="text-[9px] text-emerald-600 font-semibold">
+                                  {apuracao.qtdNaoBatidas} filiais abaixo da meta
+                                </span>
+                              </div>
+
+                              <div className="p-3.5 bg-white rounded-2xl border border-gray-200 shadow-2xs">
+                                <span className="text-[10px] font-bold text-gray-500 uppercase block">
+                                  Faturamento Filiais
+                                </span>
+                                <p className="text-base font-black text-gray-900 mt-0.5">
+                                  {formatMoney(apuracao.totalFaturamento)}
+                                </p>
+                                <span className="text-[9px] text-gray-400">
+                                  Base total apurada no mês
+                                </span>
+                              </div>
+
+                              <div className="p-3.5 bg-indigo-50 rounded-2xl border border-indigo-200 shadow-2xs">
+                                <span className="text-[10px] font-black text-indigo-700 uppercase block">
+                                  Total Comissão Supervisor
+                                </span>
+                                <p className="text-base font-black text-indigo-900 mt-0.5">
+                                  {formatMoney(apuracao.totalComissao)}
+                                </p>
+                                <span className="text-[9px] text-indigo-600 font-bold">
+                                  Somada ao salário total
+                                </span>
+                              </div>
                             </div>
 
-                            <div className="overflow-x-auto max-h-[300px] overflow-y-auto">
-                              <table className="w-full text-left text-xs border-collapse">
-                                <thead className="bg-gray-100/90 text-[10px] font-extrabold uppercase text-gray-600 sticky top-0 z-10 backdrop-blur-xs">
-                                  <tr>
-                                    <th className="py-2.5 px-3.5">Filial</th>
-                                    <th className="py-2.5 px-3 text-right">Faturamento Atual</th>
-                                    <th className="py-2.5 px-3 text-right">Meta da Filial</th>
-                                    <th className="py-2.5 px-3 text-center">Status</th>
-                                    <th className="py-2.5 px-3 text-center">% Aplicada</th>
-                                    <th className="py-2.5 px-3.5 text-right">Comissão Gerada</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-100 text-xs">
-                                  {apuracao.itens.length === 0 ? (
+                            {/* Tabela Demonstrativa em Tempo Real de Todas as Filiais Maximizada */}
+                            <div className="rounded-2xl border border-gray-200 overflow-hidden bg-white shadow-2xs">
+                              <div className="p-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <Building2 className="w-4 h-4 text-indigo-600" />
+                                  <span className="font-extrabold text-gray-900 text-xs">
+                                    Demonstrativo por Unidade Filial (Mês Atual)
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-bold text-gray-500">
+                                  {apuracao.itens.length} filiais com meta
+                                </span>
+                              </div>
+
+                              <div className="overflow-x-auto max-h-[300px] overflow-y-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                  <thead className="bg-gray-100/90 text-[10px] font-extrabold uppercase text-gray-600 sticky top-0 z-10 backdrop-blur-xs">
                                     <tr>
-                                      <td colSpan={6} className="py-6 text-center text-gray-400">
-                                        Nenhuma filial com meta configurada encontrada neste mês.
-                                      </td>
+                                      <th className="py-2.5 px-3.5">Filial</th>
+                                      <th className="py-2.5 px-3 text-right">Faturamento Atual</th>
+                                      <th className="py-2.5 px-3 text-right">Meta da Filial</th>
+                                      <th className="py-2.5 px-3 text-center">Status</th>
+                                      <th className="py-2.5 px-3 text-center">% Aplicada</th>
+                                      <th className="py-2.5 px-3.5 text-right">Comissão Gerada</th>
                                     </tr>
-                                  ) : (
-                                    apuracao.itens.map((filial, fIdx) => (
-                                      <tr key={`${filial.unidadeNome}_${fIdx}`} className="hover:bg-indigo-50/40 transition-colors">
-                                        <td className="py-2.5 px-3.5 font-bold text-gray-900">
-                                          {filial.unidadeNome}
-                                        </td>
-                                        <td className="py-2.5 px-3 text-right font-semibold text-gray-900">
-                                          {formatMoney(filial.faturamento)}
-                                        </td>
-                                        <td className="py-2.5 px-3 text-right text-gray-600">
-                                          {formatMoney(filial.meta)}
-                                        </td>
-                                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                                          {filial.bateuMeta ? (
-                                            <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">
-                                              Bateu Meta 🎯
-                                            </span>
-                                          ) : (
-                                            <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
-                                              Não Bateu 🛡️
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="py-2.5 px-3 text-center font-bold text-indigo-700">
-                                          {filial.percentualAplicado.toString().replace('.', ',')}%
-                                        </td>
-                                        <td className="py-2.5 px-3.5 text-right font-black text-emerald-700">
-                                          {formatMoney(filial.valorComissao)}
+                                  </thead>
+                                  <tbody className="divide-y divide-gray-100 text-xs">
+                                    {apuracao.itens.length === 0 ? (
+                                      <tr>
+                                        <td colSpan={6} className="py-6 text-center text-gray-400">
+                                          Nenhuma filial com meta configurada encontrada neste mês.
                                         </td>
                                       </tr>
-                                    ))
+                                    ) : (
+                                      apuracao.itens.map((filial, fIdx) => (
+                                        <tr key={`${filial.unidadeNome}_${fIdx}`} className="hover:bg-indigo-50/40 transition-colors">
+                                          <td className="py-2.5 px-3.5 font-bold text-gray-900">
+                                            {filial.unidadeNome}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-right font-semibold text-gray-900">
+                                            {formatMoney(filial.faturamento)}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-right text-gray-600">
+                                            {formatMoney(filial.meta)}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                            {filial.bateuMeta ? (
+                                              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">
+                                                Bateu Meta 🎯
+                                              </span>
+                                            ) : (
+                                              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
+                                                Não Bateu 🛡️
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center font-bold text-indigo-700">
+                                            {filial.percentualAplicado.toString().replace('.', ',')}%
+                                          </td>
+                                          <td className="py-2.5 px-3.5 text-right font-black text-emerald-700">
+                                            {formatMoney(filial.valorComissao)}
+                                          </td>
+                                        </tr>
+                                      ))
+                                    )}
+                                  </tbody>
+                                  {apuracao.itens.length > 0 && (
+                                    <tfoot className="bg-gray-50/90 border-t-2 border-gray-200 font-black text-xs">
+                                      <tr>
+                                        <td className="py-3 px-3.5 uppercase text-gray-900">
+                                          Total Filiais ({apuracao.itens.length})
+                                        </td>
+                                        <td className="py-3 px-3 text-right text-gray-900">
+                                          {formatMoney(apuracao.totalFaturamento)}
+                                        </td>
+                                        <td className="py-3 px-3 text-right text-gray-500">—</td>
+                                        <td className="py-3 px-3 text-center text-emerald-700">
+                                          {apuracao.qtdBatidas} bat.
+                                        </td>
+                                        <td className="py-3 px-3 text-center text-gray-400">—</td>
+                                        <td className="py-3 px-3.5 text-right text-indigo-950 font-black text-sm">
+                                          {formatMoney(apuracao.totalComissao)}
+                                        </td>
+                                      </tr>
+                                    </tfoot>
                                   )}
-                                </tbody>
-                                {apuracao.itens.length > 0 && (
-                                  <tfoot className="bg-gray-50/90 border-t-2 border-gray-200 font-black text-xs">
-                                    <tr>
-                                      <td className="py-3 px-3.5 uppercase text-gray-900">
-                                        Total Filiais ({apuracao.itens.length})
-                                      </td>
-                                      <td className="py-3 px-3 text-right text-gray-900">
-                                        {formatMoney(apuracao.totalFaturamento)}
-                                      </td>
-                                      <td className="py-3 px-3 text-right text-gray-500">—</td>
-                                      <td className="py-3 px-3 text-center text-emerald-700">
-                                        {apuracao.qtdBatidas} bat.
-                                      </td>
-                                      <td className="py-3 px-3 text-center text-gray-400">—</td>
-                                      <td className="py-3 px-3.5 text-right text-indigo-950 font-black text-sm">
-                                        {formatMoney(apuracao.totalComissao)}
-                                      </td>
-                                    </tr>
-                                  </tfoot>
-                                )}
-                              </table>
+                                </table>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })()
-                  )}
-                </div>
-              )}
+                        );
+                      })()
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Simulação em Tempo Real — RESUMO SALARIAL (Colunas M, N, O, P da Planilha NFSYSTEM) */}
+            {/* Simulação em Tempo Real — RESUMO SALARIAL (Colunas M, N, O, P da Planilha NFSYSTEM) */}
             {(() => {
               const ps = modalComissaoAberta.desativarPortoSeguro
                 ? 0
@@ -12127,10 +12184,10 @@ export default function FinanceiroFaturamentoUnidades() {
 
               const apuracaoSupervisorSimulada = modalComissaoAberta.supervisorVendasAtivo
                 ? calcularApuracaoSupervisorVendas(
-                    dadosFaturamento.unidadesStats,
-                    converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
-                    converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta)
-                  )
+                  dadosFaturamento.unidadesStats,
+                  converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
+                  converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta)
+                )
                 : null;
 
               const simulacaoCalc = calcularComissaoUnidade(
@@ -12190,7 +12247,7 @@ export default function FinanceiroFaturamentoUnidades() {
                   toxicologicoValorTotal: Math.round(
                     (converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario) *
                       (parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0)) *
-                      100
+                    100
                   ) / 100,
                   supervisorVendasAtivo: Boolean(modalComissaoAberta.supervisorVendasAtivo),
                   supervisorPercentualBateuMeta: converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
@@ -12244,8 +12301,8 @@ export default function FinanceiroFaturamentoUnidades() {
                         {simulacaoCalc.salarioBaseValor > 0
                           ? formatMoney(simulacaoCalc.salarioBaseValor)
                           : simulacaoCalc.portoSeguroAtivo
-                          ? formatMoney(simulacaoCalc.portoSeguroValor)
-                          : 'Inativo'}
+                            ? formatMoney(simulacaoCalc.portoSeguroValor)
+                            : 'Inativo'}
                       </span>
                       {simulacaoCalc.portoSeguroAtivo && simulacaoCalc.salarioBaseValor > 0 && (
                         <span className="block text-[9px] text-blue-600 font-semibold" title={`Garantia mínima (Porto Seguro) garantida: ${formatMoney(simulacaoCalc.portoSeguroValor)}`}>
@@ -12261,61 +12318,61 @@ export default function FinanceiroFaturamentoUnidades() {
                     simulacaoCalc.comissaoPrefeituraValor > 0 ||
                     (simulacaoCalc.descontoToxicologicoAtivo && simulacaoCalc.toxicologicoValorTotal > 0) ||
                     (simulacaoCalc.supervisorVendasAtivo && (simulacaoCalc.supervisorValorTotal > 0 || (apuracaoSupervisorSimulada?.itens?.length || 0) > 0))) && (
-                    <div className="pt-2 border-t border-blue-200/60 flex flex-wrap items-center gap-2 text-[11px]">
-                      {simulacaoCalc.descontoToxicologicoAtivo && simulacaoCalc.toxicologicoValorTotal > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100/90 text-amber-950 font-bold border border-amber-300">
-                          <FlaskConical className="w-3 h-3 text-amber-700" />
-                          Toxicológicos: - {formatMoney(simulacaoCalc.toxicologicoValorTotal)} ({simulacaoCalc.toxicologicoQuantidade} un • Deduzido exclusivamente das Faixas de Bônus Meta)
-                        </span>
-                      )}
-                      {simulacaoCalc.supervisorVendasAtivo && (simulacaoCalc.supervisorValorTotal > 0 || (apuracaoSupervisorSimulada?.itens?.length || 0) > 0) && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-100/90 text-indigo-950 font-bold border border-indigo-300">
-                          <TrendingUp className="w-3.5 h-3.5 text-indigo-600" />
-                          Supervisor de Vendas: + {formatMoney(simulacaoCalc.supervisorValorTotal)} ({apuracaoSupervisorSimulada?.qtdBatidas || 0} batidas • {apuracaoSupervisorSimulada?.qtdNaoBatidas || 0} ñ batidas)
-                        </span>
-                      )}
-                      {simulacaoCalc.comissoesEspeciais && simulacaoCalc.comissoesEspeciais.length > 0 ? (
-                        <>
-                          {simulacaoCalc.comissoesEspeciais.some(e => (e.valorCalculado || 0) > 0) && (
-                            <span className="text-blue-900 font-bold text-[10px]">Comissões Especiais:</span>
-                          )}
-                          {simulacaoCalc.comissoesEspeciais
-                            .filter((e) => (e.valorCalculado || 0) > 0)
-                            .map((e) => (
-                              <span
-                                key={e.id}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-100/80 text-teal-950 font-bold border border-teal-300"
-                              >
-                                {e.nome} ({e.percentual}% de {formatMoney(e.base)}): {formatMoney(e.valorCalculado || 0)}
+                      <div className="pt-2 border-t border-blue-200/60 flex flex-wrap items-center gap-2 text-[11px]">
+                        {simulacaoCalc.descontoToxicologicoAtivo && simulacaoCalc.toxicologicoValorTotal > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100/90 text-amber-950 font-bold border border-amber-300">
+                            <FlaskConical className="w-3 h-3 text-amber-700" />
+                            Toxicológicos: - {formatMoney(simulacaoCalc.toxicologicoValorTotal)} ({simulacaoCalc.toxicologicoQuantidade} un • Deduzido exclusivamente das Faixas de Bônus Meta)
+                          </span>
+                        )}
+                        {simulacaoCalc.supervisorVendasAtivo && (simulacaoCalc.supervisorValorTotal > 0 || (apuracaoSupervisorSimulada?.itens?.length || 0) > 0) && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-100/90 text-indigo-950 font-bold border border-indigo-300">
+                            <TrendingUp className="w-3.5 h-3.5 text-indigo-600" />
+                            Supervisor de Vendas: + {formatMoney(simulacaoCalc.supervisorValorTotal)} ({apuracaoSupervisorSimulada?.qtdBatidas || 0} batidas • {apuracaoSupervisorSimulada?.qtdNaoBatidas || 0} ñ batidas)
+                          </span>
+                        )}
+                        {simulacaoCalc.comissoesEspeciais && simulacaoCalc.comissoesEspeciais.length > 0 ? (
+                          <>
+                            {simulacaoCalc.comissoesEspeciais.some(e => (e.valorCalculado || 0) > 0) && (
+                              <span className="text-blue-900 font-bold text-[10px]">Comissões Especiais:</span>
+                            )}
+                            {simulacaoCalc.comissoesEspeciais
+                              .filter((e) => (e.valorCalculado || 0) > 0)
+                              .map((e) => (
+                                <span
+                                  key={e.id}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-100/80 text-teal-950 font-bold border border-teal-300"
+                                >
+                                  {e.nome} ({e.percentual}% de {formatMoney(e.base)}): {formatMoney(e.valorCalculado || 0)}
+                                </span>
+                              ))}
+                          </>
+                        ) : (
+                          <>
+                            {(simulacaoCalc.comissaoPascValor > 0 ||
+                              simulacaoCalc.comissaoMedicoValor > 0 ||
+                              simulacaoCalc.comissaoPrefeituraValor > 0) && (
+                                <span className="text-blue-900 font-bold text-[10px]">Comissões Especiais:</span>
+                              )}
+                            {simulacaoCalc.comissaoPascValor > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-100/80 text-teal-950 font-bold border border-teal-300">
+                                PASC ({simulacaoCalc.comissaoPascPercentual}% de {formatMoney(simulacaoCalc.comissaoPascBase)}): {formatMoney(simulacaoCalc.comissaoPascValor)}
                               </span>
-                            ))}
-                        </>
-                      ) : (
-                        <>
-                          {(simulacaoCalc.comissaoPascValor > 0 ||
-                            simulacaoCalc.comissaoMedicoValor > 0 ||
-                            simulacaoCalc.comissaoPrefeituraValor > 0) && (
-                            <span className="text-blue-900 font-bold text-[10px]">Comissões Especiais:</span>
-                          )}
-                          {simulacaoCalc.comissaoPascValor > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-100/80 text-teal-950 font-bold border border-teal-300">
-                              PASC ({simulacaoCalc.comissaoPascPercentual}% de {formatMoney(simulacaoCalc.comissaoPascBase)}): {formatMoney(simulacaoCalc.comissaoPascValor)}
-                            </span>
-                          )}
-                          {simulacaoCalc.comissaoMedicoValor > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-100/80 text-blue-950 font-bold border border-blue-300">
-                              Médico ({simulacaoCalc.comissaoMedicoPercentual}% de {formatMoney(simulacaoCalc.comissaoMedicoBase)}): {formatMoney(simulacaoCalc.comissaoMedicoValor)}
-                            </span>
-                          )}
-                          {simulacaoCalc.comissaoPrefeituraValor > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-100/80 text-purple-950 font-bold border border-purple-300">
-                              Prefeitura ({simulacaoCalc.comissaoPrefeituraPercentual}% de {formatMoney(simulacaoCalc.comissaoPrefeituraBase)}): {formatMoney(simulacaoCalc.comissaoPrefeituraValor)}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
+                            )}
+                            {simulacaoCalc.comissaoMedicoValor > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-100/80 text-blue-950 font-bold border border-blue-300">
+                                Médico ({simulacaoCalc.comissaoMedicoPercentual}% de {formatMoney(simulacaoCalc.comissaoMedicoBase)}): {formatMoney(simulacaoCalc.comissaoMedicoValor)}
+                              </span>
+                            )}
+                            {simulacaoCalc.comissaoPrefeituraValor > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-100/80 text-purple-950 font-bold border border-purple-300">
+                                Prefeitura ({simulacaoCalc.comissaoPrefeituraPercentual}% de {formatMoney(simulacaoCalc.comissaoPrefeituraBase)}): {formatMoney(simulacaoCalc.comissaoPrefeituraValor)}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                 </div>
               );
             })()}
@@ -12342,10 +12399,10 @@ export default function FinanceiroFaturamentoUnidades() {
                         abaAtual === 'portoSeguro'
                           ? 'toxicologico'
                           : abaAtual === 'toxicologico'
-                          ? 'comissaoHoje'
-                          : abaAtual === 'comissaoHoje'
-                          ? 'bonus'
-                          : 'especiais';
+                            ? 'comissaoHoje'
+                            : abaAtual === 'comissaoHoje'
+                              ? 'bonus'
+                              : 'especiais';
                       setModalComissaoAberta((prev) => (prev ? { ...prev, abaAtiva: proxima } : null));
                     }}
                     className="px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2952F3] border border-blue-200 text-xs font-bold transition cursor-pointer shadow-2xs flex items-center gap-1.5"

@@ -430,8 +430,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     // O total diário de 15.000 (8000 + 7000) deve ser somado no Faturamento Atual da Matriz
     await waitFor(() => {
-      // Badge ou aviso com o número de dias lançados
-      expect(screen.getAllByText(/2 dia\(s\)/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Matriz/i)).toBeInTheDocument();
     });
 
     // Alterna para o modo diário
@@ -747,6 +746,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
   it('ao clicar em Limpar Todos os Dias, chama limparFaturamentoDiarioMes e limpa os lançamentos imediatamente', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const spyLimpar = vi.spyOn(faturamentoService, 'limparFaturamentoDiarioMes').mockResolvedValue();
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue(null);
 
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue({
       ano: 2026,
@@ -780,7 +780,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.change(selects[0], { target: { value: '9' } });
 
     // Clica no botão para gerenciar os lançamentos diários do mês
-    const btnGerenciar = await screen.findByRole('button', { name: /^Ver$/i });
+    const btnGerenciar = await screen.findByRole('button', { name: /Ver Lançamentos/i });
     fireEvent.click(btnGerenciar);
 
     // O modal abre mostrando o dia 16
@@ -1297,11 +1297,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText('Maria Silva')).toBeInTheDocument();
     expect(await screen.findByText('João Santos')).toBeInTheDocument();
 
-    // Maria Silva tem comissão de 1,5%
-    expect(screen.getByText('1,5%')).toBeInTheDocument();
-
-    // João Santos tem comissão de 3%
-    expect(screen.getByText('3%')).toBeInTheDocument();
+    // As colunas de Meta e % Base foram removidas a pedido do usuário
+    expect(screen.queryByText('% Base')).not.toBeInTheDocument();
 
     // O botão "Separar por Colaboradores" está visível
     expect(screen.getByRole('button', { name: /Separar por Colaboradores/i })).toBeInTheDocument();

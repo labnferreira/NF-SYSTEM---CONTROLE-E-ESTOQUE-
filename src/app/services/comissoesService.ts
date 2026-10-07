@@ -1111,11 +1111,13 @@ export const obterRegrasComissaoMes = async (
 ): Promise<MapaRegrasComissao> => {
   const storageKey = obterStorageKey(ano, mes);
   let cacheLocal: MapaRegrasComissao = {};
+  let tsLocal = 0;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const cacheLocalStr = localStorage.getItem(storageKey);
       if (cacheLocalStr) {
         cacheLocal = JSON.parse(cacheLocalStr);
+        tsLocal = Number((cacheLocal as any)._atualizadoEm || 0);
       }
     }
   } catch (err) {
@@ -1127,6 +1129,10 @@ export const obterRegrasComissaoMes = async (
   }
 
   const escopos = obterEscoposMatrizFaturamento();
+  let remotoMelhor: MapaRegrasComissao | null = null;
+  let tsRemotoMax = 0;
+  let maxRegrasRemotas = 0;
+
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKey(ano, mes, escopo);
@@ -1149,11 +1155,19 @@ export const obterRegrasComissaoMes = async (
       if (Array.isArray(data) && data.length > 0 && data[0].value) {
         const remoto: MapaRegrasComissao =
           typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
-          if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.setItem(storageKey, JSON.stringify(remoto));
+        if (remoto && typeof remoto === 'object') {
+          const ts = Number((remoto as any)._atualizadoEm || 0);
+          const qtdRegras = Object.keys(remoto).filter((k) => !k.startsWith('_')).length;
+
+          if (
+            !remotoMelhor ||
+            ts > tsRemotoMax ||
+            (ts === tsRemotoMax && qtdRegras > maxRegrasRemotas)
+          ) {
+            remotoMelhor = remoto;
+            tsRemotoMax = ts;
+            maxRegrasRemotas = qtdRegras;
           }
-          return remoto;
         }
       }
     } catch {
@@ -1161,7 +1175,26 @@ export const obterRegrasComissaoMes = async (
     }
   }
 
-  return cacheLocal || {};
+  // Mescla inteligente: NUNCA descarta regras presentes no cacheLocal mais recente!
+  const consolidado: MapaRegrasComissao = {
+    ...(remotoMelhor || {}),
+  };
+
+  for (const [chave, regraLocal] of Object.entries(cacheLocal)) {
+    if (chave === '_atualizadoEm') continue;
+    const regraRemota = consolidado[chave];
+    if (!regraRemota || tsLocal >= tsRemotoMax) {
+      consolidado[chave] = regraLocal;
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.localStorage && Object.keys(consolidado).length > 0) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(consolidado));
+    } catch {}
+  }
+
+  return consolidado;
 };
 
 /**
@@ -1172,17 +1205,21 @@ export const salvarRegrasComissaoMes = async (
   mes: number,
   mapa: MapaRegrasComissao
 ): Promise<MapaRegrasComissao> => {
+  const agora = Date.now();
+  const mapaNormalizado: MapaRegrasComissao = { ...mapa };
+  (mapaNormalizado as any)._atualizadoEm = agora;
+
   const storageKey = obterStorageKey(ano, mes);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(mapa));
+      localStorage.setItem(storageKey, JSON.stringify(mapaNormalizado));
     } catch (err) {
       console.warn('Falha ao salvar comissões no localStorage:', err);
     }
   }
 
   if (isTestEnvSemMockFetch()) {
-    return mapa;
+    return mapaNormalizado;
   }
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
@@ -1200,7 +1237,7 @@ export const salvarRegrasComissaoMes = async (
           },
           body: JSON.stringify({
             key: supabaseKey,
-            value: mapa,
+            value: mapaNormalizado,
           }),
         });
         if (!res.ok) {
@@ -1212,7 +1249,7 @@ export const salvarRegrasComissaoMes = async (
     })
   );
 
-  return mapa;
+  return mapaNormalizado;
 };
 
 /**
@@ -1225,13 +1262,14 @@ export const copiarRegrasComissaoMesAnterior = async (
   mesDestino: number
 ): Promise<MapaRegrasComissao> => {
   const regrasOrigem = await obterRegrasComissaoMes(anoOrigem, mesOrigem);
-  if (!regrasOrigem || Object.keys(regrasOrigem).length === 0) {
+  const chavesValidas = Object.entries(regrasOrigem).filter(([k]) => !k.startsWith('_'));
+  if (chavesValidas.length === 0) {
     throw new Error('Nenhuma regra encontrada no mês de origem para cópia.');
   }
 
   // Clona as regras para o mês destino
   const regrasDestino: MapaRegrasComissao = {};
-  for (const [chave, regra] of Object.entries(regrasOrigem)) {
+  for (const [chave, regra] of chavesValidas) {
     regrasDestino[chave] = {
       ...regra,
       valorAjusteManual: 0,
@@ -1250,15 +1288,17 @@ const obterSupabaseKeyColaboradores = (escopoCustom?: string): string => {
 };
 
 /**
- * Carrega a configuração de colaboradores por unidade para o módulo de comissões com busca multiescopo
+ * Carrega a configuração de colaboradores por unidade para o módulo de comissões com busca multiescopo e mescla segura
  */
 export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConfiguracaoColaboradoresComissao> => {
   let cacheLocal: MapaConfiguracaoColaboradoresComissao = {};
+  let tsLocal = 0;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const cacheLocalStr = localStorage.getItem(STORAGE_KEY_CONFIG_COLABORADORES);
       if (cacheLocalStr) {
         cacheLocal = JSON.parse(cacheLocalStr);
+        tsLocal = Number((cacheLocal as any)._atualizadoEm || 0);
       }
     }
   } catch (err) {
@@ -1270,6 +1310,10 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
   }
 
   const escopos = obterEscoposMatrizFaturamento();
+  let remotoMelhor: MapaConfiguracaoColaboradoresComissao | null = null;
+  let tsRemotoMax = 0;
+  let maxUnidadesRemotas = 0;
+
   for (const escopo of escopos) {
     try {
       const supabaseKey = obterSupabaseKeyColaboradores(escopo);
@@ -1292,11 +1336,21 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
       if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
         const remoto: MapaConfiguracaoColaboradoresComissao =
           typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
-          if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(remoto));
+        if (remoto && typeof remoto === 'object') {
+          const ts = Number((remoto as any)._atualizadoEm || 0);
+          const qtdUnidadesAtivas = Object.values(remoto).filter(
+            (c) => c && typeof c === 'object' && (c as any).separarPorColaboradores
+          ).length;
+
+          if (
+            !remotoMelhor ||
+            ts > tsRemotoMax ||
+            (ts === tsRemotoMax && qtdUnidadesAtivas > maxUnidadesRemotas)
+          ) {
+            remotoMelhor = remoto;
+            tsRemotoMax = ts;
+            maxUnidadesRemotas = qtdUnidadesAtivas;
           }
-          return remoto;
         }
       }
     } catch {
@@ -1304,25 +1358,54 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
     }
   }
 
-  return cacheLocal || {};
+  // Mescla inteligente: NUNCA descarta unidades com separação ativa ou colaboradores configurados localmente
+  const consolidado: MapaConfiguracaoColaboradoresComissao = {
+    ...(remotoMelhor || {}),
+  };
+
+  // Se o cache local tem unidades com separação ativa ou mais colaboradores, preserva com prioridade
+  for (const [chave, itemLocal] of Object.entries(cacheLocal)) {
+    if (chave === '_atualizadoEm') continue;
+    const itemRemoto = consolidado[chave];
+    if (
+      !itemRemoto ||
+      (itemLocal.separarPorColaboradores && !itemRemoto.separarPorColaboradores) ||
+      (itemLocal.colaboradores && itemLocal.colaboradores.length > (itemRemoto.colaboradores?.length || 0)) ||
+      tsLocal >= tsRemotoMax
+    ) {
+      consolidado[chave] = itemLocal;
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.localStorage && Object.keys(consolidado).length > 0) {
+    try {
+      localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(consolidado));
+    } catch {}
+  }
+
+  return consolidado;
 };
 
 /**
- * Salva a configuração de colaboradores por unidade para o módulo de comissões com replicação multiescopo
+ * Salva a configuração de colaboradores por unidade para o módulo de comissões com replicação multiescopo e timestamp
  */
 export const salvarConfiguracaoColaboradoresComissao = async (
   config: MapaConfiguracaoColaboradoresComissao
 ): Promise<MapaConfiguracaoColaboradoresComissao> => {
+  const agora = Date.now();
+  const configNormalizada: MapaConfiguracaoColaboradoresComissao = { ...config };
+  (configNormalizada as any)._atualizadoEm = agora;
+
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
-      localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(config));
+      localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(configNormalizada));
     } catch (err) {
       console.warn('Falha ao salvar configuração de colaboradores no cache local:', err);
     }
   }
 
   if (isTestEnvSemMockFetch()) {
-    return config;
+    return configNormalizada;
   }
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
@@ -1340,7 +1423,7 @@ export const salvarConfiguracaoColaboradoresComissao = async (
           },
           body: JSON.stringify({
             key: supabaseKey,
-            value: config,
+            value: configNormalizada,
           }),
         });
         if (!res.ok) {
@@ -1352,5 +1435,5 @@ export const salvarConfiguracaoColaboradoresComissao = async (
     })
   );
 
-  return config;
+  return configNormalizada;
 };
