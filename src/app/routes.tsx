@@ -28,6 +28,7 @@ import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnid
 import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
 import FinanceiroFaturamentoPlanosSaude from './pages/app/FinanceiroFaturamentoPlanosSaude';
 import FinanceiroContasPagar from './pages/app/FinanceiroContasPagar';
+import FinanceiroContasReceber from './pages/app/FinanceiroContasReceber';
 import FinanceiroArquivosDigitaisPagos from './pages/app/FinanceiroArquivosDigitaisPagos';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroDespesasDashboard from './pages/app/FinanceiroDespesasDashboard';
@@ -294,6 +295,22 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'financeiro/contas-a-receber',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroContasReceber />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/contas-receber',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/contas-a-receber" replace />
+          </RequireRole>
+        ),
+      },
+      {
         path: 'financeiro/arquivos-digitais-pagos',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
@@ -305,7 +322,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/arquivos-digitais',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/contas-a-pagar" replace />
+            <Navigate to="/app/financeiro?visao=contas" replace />
           </RequireRole>
         ),
       },
@@ -321,7 +338,7 @@ export const router = createBrowserRouter([
         path: 'financeiro/contas',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/contas-a-pagar" replace />
+            <Navigate to="/app/financeiro?visao=contas" replace />
           </RequireRole>
         ),
       },

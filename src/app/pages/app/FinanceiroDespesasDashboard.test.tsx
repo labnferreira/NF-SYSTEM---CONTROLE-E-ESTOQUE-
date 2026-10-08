@@ -126,4 +126,50 @@ describe('FinanceiroDespesasDashboardView', () => {
     // Deve estar com destaque de botão ativo
     expect(btn1Semestre.className).toContain('bg-[#2952F3]');
   });
+
+  it('conta despesas repetidas (mesma data, descrição, valor e unidade) como apenas uma conta e unifica o total', () => {
+    const despesasComDuplicatas: FinanceiroDespesa[] = [
+      {
+        id: 10,
+        tipo: 'ENERGIA',
+        unidade: 'Matriz',
+        valor: 1200,
+        data_transacao: '2026-05-10',
+        descricao: 'Conta de Energia Elétrica',
+      },
+      {
+        id: 11,
+        tipo: 'ENERGIA',
+        unidade: 'Matriz',
+        valor: 1200,
+        data_transacao: '2026-05-10',
+        descricao: 'Conta de Energia Elétrica',
+      },
+      {
+        id: 12,
+        tipo: 'INTERNET',
+        unidade: 'Matriz',
+        valor: 300,
+        data_transacao: '2026-05-12',
+        descricao: 'Provedor de Fibra',
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <FinanceiroDespesasDashboardView
+          despesas={despesasComDuplicatas}
+          unidadesOptions={['Matriz']}
+        />
+      </MemoryRouter>,
+    );
+
+    // Soma correta (1200 + 300 = 1500, e NÃO 1200+1200+300 = 2700)
+    expect(screen.getAllByText(/1\.500,00/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/2\.700,00/i)).not.toBeInTheDocument();
+
+    // Contagem de 2 contas registradas (e 1 duplicata unificada)
+    expect(screen.getByText(/2 lançamento\(s\) registrado\(s\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 duplicada\(s\) unificada\(s\) \(1 conta\)/i)).toBeInTheDocument();
+  });
 });

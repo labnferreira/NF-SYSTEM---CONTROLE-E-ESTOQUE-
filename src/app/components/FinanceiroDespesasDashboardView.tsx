@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowRightLeft,
@@ -39,11 +39,24 @@ import {
 } from 'recharts';
 import type { FinanceiroCatalogos, FinanceiroDespesa } from '../utils/financeiroApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../utils/unidadesOficiais';
+import { extrairDataDespesa, unificarDespesasRepetidas } from '../utils/financeiroDeduplicacao';
+
+export interface FinanceiroDashboardFiltros {
+  dataInicio?: string;
+  dataFim?: string;
+  unidade?: string;
+  tipo?: string;
+  custo?: string;
+  fonteFinanceira?: string;
+  buscaTexto?: string;
+}
 
 interface FinanceiroDespesasDashboardViewProps {
   despesas: FinanceiroDespesa[];
   unidadesOptions?: string[];
   catalogos?: FinanceiroCatalogos;
+  filtrosIniciais?: FinanceiroDashboardFiltros;
+  onFiltrosChange?: (filtros: FinanceiroDashboardFiltros) => void;
   onNovaDespesa?: () => void;
   onExportarPlanilha?: () => void;
 }
@@ -84,20 +97,66 @@ export default function FinanceiroDespesasDashboardView({
   despesas,
   unidadesOptions = [],
   catalogos,
+  filtrosIniciais,
+  onFiltrosChange,
   onNovaDespesa,
   onExportarPlanilha,
 }: FinanceiroDespesasDashboardViewProps) {
   const anoAtual = new Date().getFullYear();
 
-  // Filtros - por padrão sem restrição de data para exibir todo o histórico
-  const [dataInicio, setDataInicio] = useState<string>('');
-  const [dataFim, setDataFim] = useState<string>('');
+  // Filtros - sincronizados com filtrosIniciais (se fornecido) ou sem restrição por padrão
+  const [dataInicio, setDataInicio] = useState<string>(() => filtrosIniciais?.dataInicio || '');
+  const [dataFim, setDataFim] = useState<string>(() => filtrosIniciais?.dataFim || '');
   const [atalhoAtivo, setAtalhoAtivo] = useState<string | null>(null);
-  const [unidadeFiltro, setUnidadeFiltro] = useState<string>('TODAS');
-  const [tipoFiltro, setTipoFiltro] = useState<string>('TODOS');
-  const [custoFiltro, setCustoFiltro] = useState<string>('TODOS');
-  const [fonteFiltro, setFonteFiltro] = useState<string>('TODAS');
-  const [buscaTexto, setBuscaTexto] = useState<string>('');
+  const [unidadeFiltro, setUnidadeFiltro] = useState<string>(() =>
+    filtrosIniciais?.unidade ? filtrosIniciais.unidade : 'TODAS',
+  );
+  const [tipoFiltro, setTipoFiltro] = useState<string>(() =>
+    filtrosIniciais?.tipo ? filtrosIniciais.tipo : 'TODOS',
+  );
+  const [custoFiltro, setCustoFiltro] = useState<string>(() =>
+    filtrosIniciais?.custo ? filtrosIniciais.custo : 'TODOS',
+  );
+  const [fonteFiltro, setFonteFiltro] = useState<string>(() =>
+    filtrosIniciais?.fonteFinanceira ? filtrosIniciais.fonteFinanceira : 'TODAS',
+  );
+  const [buscaTexto, setBuscaTexto] = useState<string>(() => filtrosIniciais?.buscaTexto || '');
+
+  // Sincroniza estados de filtro caso receba atualizações externas
+  useEffect(() => {
+    if (!filtrosIniciais) return;
+    if (filtrosIniciais.dataInicio !== undefined) setDataInicio(filtrosIniciais.dataInicio);
+    if (filtrosIniciais.dataFim !== undefined) setDataFim(filtrosIniciais.dataFim);
+    if (filtrosIniciais.unidade !== undefined) setUnidadeFiltro(filtrosIniciais.unidade || 'TODAS');
+    if (filtrosIniciais.tipo !== undefined) setTipoFiltro(filtrosIniciais.tipo || 'TODOS');
+    if (filtrosIniciais.custo !== undefined) setCustoFiltro(filtrosIniciais.custo || 'TODOS');
+    if (filtrosIniciais.fonteFinanceira !== undefined) setFonteFiltro(filtrosIniciais.fonteFinanceira || 'TODAS');
+    if (filtrosIniciais.buscaTexto !== undefined) setBuscaTexto(filtrosIniciais.buscaTexto);
+  }, [
+    filtrosIniciais?.dataInicio,
+    filtrosIniciais?.dataFim,
+    filtrosIniciais?.unidade,
+    filtrosIniciais?.tipo,
+    filtrosIniciais?.custo,
+    filtrosIniciais?.fonteFinanceira,
+    filtrosIniciais?.buscaTexto,
+  ]);
+
+  const notificarFiltros = (parciais: Partial<FinanceiroDashboardFiltros>) => {
+    if (!onFiltrosChange) return;
+    onFiltrosChange({
+      dataInicio: parciais.dataInicio !== undefined ? parciais.dataInicio : dataInicio,
+      dataFim: parciais.dataFim !== undefined ? parciais.dataFim : dataFim,
+      unidade: parciais.unidade !== undefined ? parciais.unidade : (unidadeFiltro === 'TODAS' ? '' : unidadeFiltro),
+      tipo: parciais.tipo !== undefined ? parciais.tipo : (tipoFiltro === 'TODOS' ? '' : tipoFiltro),
+      custo: parciais.custo !== undefined ? parciais.custo : (custoFiltro === 'TODOS' ? '' : custoFiltro),
+      fonteFinanceira:
+        parciais.fonteFinanceira !== undefined
+          ? parciais.fonteFinanceira
+          : (fonteFiltro === 'TODAS' ? '' : fonteFiltro),
+      buscaTexto: parciais.buscaTexto !== undefined ? parciais.buscaTexto : buscaTexto,
+    });
+  };
 
   // Atalhos de período
   const aplicarAtalho = (tipo: string) => {
@@ -106,58 +165,65 @@ export default function FinanceiroDespesasDashboardView({
     const a = hoje.getFullYear();
     const m = hoje.getMonth() + 1;
 
+    let novoInicio = '';
+    let novoFim = '';
+
     switch (tipo) {
       case 'mes_atual': {
         const dFimMes = new Date(a, m, 0).getDate();
-        setDataInicio(`${a}-${String(m).padStart(2, '0')}-01`);
-        setDataFim(`${a}-${String(m).padStart(2, '0')}-${String(dFimMes).padStart(2, '0')}`);
+        novoInicio = `${a}-${String(m).padStart(2, '0')}-01`;
+        novoFim = `${a}-${String(m).padStart(2, '0')}-${String(dFimMes).padStart(2, '0')}`;
         break;
       }
       case 'mes_anterior': {
         const mA = m === 1 ? 12 : m - 1;
         const aA = m === 1 ? a - 1 : a;
         const dFimMes = new Date(aA, mA, 0).getDate();
-        setDataInicio(`${aA}-${String(mA).padStart(2, '0')}-01`);
-        setDataFim(`${aA}-${String(mA).padStart(2, '0')}-${String(dFimMes).padStart(2, '0')}`);
+        novoInicio = `${aA}-${String(mA).padStart(2, '0')}-01`;
+        novoFim = `${aA}-${String(mA).padStart(2, '0')}-${String(dFimMes).padStart(2, '0')}`;
         break;
       }
       case 'ultimos_30': {
         const d30 = new Date();
         d30.setDate(d30.getDate() - 30);
-        setDataInicio(d30.toISOString().slice(0, 10));
-        setDataFim(hoje.toISOString().slice(0, 10));
+        novoInicio = d30.toISOString().slice(0, 10);
+        novoFim = hoje.toISOString().slice(0, 10);
         break;
       }
       case 'ultimos_90': {
         const d90 = new Date();
         d90.setDate(d90.getDate() - 90);
-        setDataInicio(d90.toISOString().slice(0, 10));
-        setDataFim(hoje.toISOString().slice(0, 10));
+        novoInicio = d90.toISOString().slice(0, 10);
+        novoFim = hoje.toISOString().slice(0, 10);
         break;
       }
       case 's1': {
-        setDataInicio(`${a}-01-01`);
-        setDataFim(`${a}-06-30`);
+        novoInicio = `${a}-01-01`;
+        novoFim = `${a}-06-30`;
         break;
       }
       case 's2': {
-        setDataInicio(`${a}-07-01`);
-        setDataFim(`${a}-12-31`);
+        novoInicio = `${a}-07-01`;
+        novoFim = `${a}-12-31`;
         break;
       }
       case 'ano_todo': {
-        setDataInicio(`${a}-01-01`);
-        setDataFim(`${a}-12-31`);
+        novoInicio = `${a}-01-01`;
+        novoFim = `${a}-12-31`;
         break;
       }
       case 'ano_anterior': {
-        setDataInicio(`${a - 1}-01-01`);
-        setDataFim(`${a - 1}-12-31`);
+        novoInicio = `${a - 1}-01-01`;
+        novoFim = `${a - 1}-12-31`;
         break;
       }
       default:
         break;
     }
+
+    setDataInicio(novoInicio);
+    setDataFim(novoFim);
+    notificarFiltros({ dataInicio: novoInicio, dataFim: novoFim });
   };
 
   const limparFiltros = () => {
@@ -169,6 +235,15 @@ export default function FinanceiroDespesasDashboardView({
     setCustoFiltro('TODOS');
     setFonteFiltro('TODAS');
     setBuscaTexto('');
+    notificarFiltros({
+      dataInicio: '',
+      dataFim: '',
+      unidade: '',
+      tipo: '',
+      custo: '',
+      fonteFinanceira: '',
+      buscaTexto: '',
+    });
   };
 
   // Opções consolidadas para os selects
@@ -201,12 +276,17 @@ export default function FinanceiroDespesasDashboardView({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [catalogos, despesas]);
 
-  // Itens filtrados
+  // Unifica despesas repetidas: cada despesa repetida (mesma data, descrição, valor e unidade) conta apenas como UMA conta
+  const despesasUnificadas = useMemo(() => {
+    return unificarDespesasRepetidas(despesas);
+  }, [despesas]);
+
+  // Itens filtrados baseados nas contas unificadas
   const despesasFiltradas = useMemo(() => {
     const buscaNorm = normalizeText(buscaTexto);
 
-    return despesas.filter((d) => {
-      const data = String(d.data_transacao || d.vencimento || '').slice(0, 10);
+    return despesasUnificadas.filter((d) => {
+      const data = extrairDataDespesa(d);
       if (dataInicio && data && data < dataInicio) return false;
       if (dataFim && data && data > dataFim) return false;
       if (dataInicio && !data) return false;
@@ -242,13 +322,15 @@ export default function FinanceiroDespesasDashboardView({
 
       return true;
     });
-  }, [despesas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, buscaTexto]);
+  }, [despesasUnificadas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, buscaTexto]);
 
   // KPIs
   const kpis = useMemo(() => {
     const total = despesasFiltradas.reduce((acc, d) => acc + (Number(d.valor) || 0), 0);
     const qtd = despesasFiltradas.length;
     const ticketMedio = qtd > 0 ? total / qtd : 0;
+    const totalRegistrosOriginais = despesasFiltradas.reduce((acc, d) => acc + (d.quantidadeIguais || 1), 0);
+    const totalDuplicadas = totalRegistrosOriginais - qtd;
 
     let maiorDespesa: FinanceiroDespesa | null = null;
     const mapaUnidades = new Map<string, number>();
@@ -267,7 +349,7 @@ export default function FinanceiroDespesasDashboardView({
       const t = (d.tipo && d.tipo.trim().toUpperCase()) || 'DIVERSOS';
       mapaTipos.set(t, (mapaTipos.get(t) || 0) + val);
 
-      const dt = String(d.data_transacao || '').slice(0, 7);
+      const dt = extrairDataDespesa(d).slice(0, 7);
       if (dt) mesesComValor.add(dt);
     });
 
@@ -308,6 +390,7 @@ export default function FinanceiroDespesasDashboardView({
     return {
       total,
       qtd,
+      totalDuplicadas,
       ticketMedio,
       maiorDespesa,
       gastosMatriz,
@@ -324,7 +407,7 @@ export default function FinanceiroDespesasDashboardView({
     const nomesMeses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
     despesasFiltradas.forEach((d) => {
-      const dt = String(d.data_transacao || d.vencimento || '').slice(0, 7);
+      const dt = extrairDataDespesa(d).slice(0, 7);
       if (!dt || dt.length < 7) return;
       const cur = map.get(dt) || { total: 0, qtd: 0 };
       cur.total += Number(d.valor) || 0;
@@ -478,13 +561,13 @@ export default function FinanceiroDespesasDashboardView({
       let somaComp = 0;
       let countComp = 0;
 
-      despesas.forEach((d) => {
+      despesasUnificadas.forEach((d) => {
         const u = normalizarNomeUnidade(d.unidade, d.descricao);
         if (unidadeComp !== 'TODAS' && u.toUpperCase() !== unidadeComp.toUpperCase()) {
           return;
         }
 
-        const dt = String(d.data_transacao || d.vencimento || '').slice(0, 10);
+        const dt = extrairDataDespesa(d);
         if (!dt) return;
 
         const val = Number(d.valor) || 0;
@@ -543,7 +626,7 @@ export default function FinanceiroDespesasDashboardView({
       mediaBase: Math.round((totalAnoBase / 12) * 100) / 100,
       mediaComp: Math.round((totalAnoComp / 12) * 100) / 100,
     };
-  }, [despesas, anoBaseComp, anoComparadoComp, unidadeComp]);
+  }, [despesasUnificadas, anoBaseComp, anoComparadoComp, unidadeComp]);
 
   // Formatação customizada para Tooltip do Recharts
   const CustomTooltipCurrency = ({ active, payload, label }: any) => {
@@ -661,6 +744,7 @@ export default function FinanceiroDespesasDashboardView({
               onChange={(e) => {
                 setDataInicio(e.target.value);
                 setAtalhoAtivo(null);
+                notificarFiltros({ dataInicio: e.target.value });
               }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             />
@@ -678,6 +762,7 @@ export default function FinanceiroDespesasDashboardView({
               onChange={(e) => {
                 setDataFim(e.target.value);
                 setAtalhoAtivo(null);
+                notificarFiltros({ dataFim: e.target.value });
               }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             />
@@ -691,7 +776,11 @@ export default function FinanceiroDespesasDashboardView({
             <select
               id="filtro-unidade"
               value={unidadeFiltro}
-              onChange={(e) => setUnidadeFiltro(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setUnidadeFiltro(val);
+                notificarFiltros({ unidade: val === 'TODAS' ? '' : val });
+              }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             >
               <option value="TODAS">Todas as Unidades</option>
@@ -711,7 +800,11 @@ export default function FinanceiroDespesasDashboardView({
             <select
               id="filtro-tipo"
               value={tipoFiltro}
-              onChange={(e) => setTipoFiltro(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setTipoFiltro(val);
+                notificarFiltros({ tipo: val === 'TODOS' ? '' : val });
+              }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             >
               <option value="TODOS">Todos os Tipos</option>
@@ -731,7 +824,11 @@ export default function FinanceiroDespesasDashboardView({
             <select
               id="filtro-custo"
               value={custoFiltro}
-              onChange={(e) => setCustoFiltro(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCustoFiltro(val);
+                notificarFiltros({ custo: val === 'TODOS' ? '' : val });
+              }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             >
               <option value="TODOS">Fixo & Variável</option>
@@ -752,7 +849,11 @@ export default function FinanceiroDespesasDashboardView({
                   type="text"
                   placeholder="Pesquisar..."
                   value={buscaTexto}
-                  onChange={(e) => setBuscaTexto(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setBuscaTexto(val);
+                    notificarFiltros({ buscaTexto: val });
+                  }}
                   className="w-full rounded-xl border border-slate-300 bg-white pl-8 pr-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
                 />
               </div>
@@ -783,7 +884,14 @@ export default function FinanceiroDespesasDashboardView({
             <div className="text-xl font-extrabold text-blue-950 truncate" title={formatMoney(kpis.total)}>
               {formatMoney(kpis.total)}
             </div>
-            <p className="text-xs text-blue-700 font-medium">{kpis.qtd} lançamento(s) registrado(s)</p>
+            <p className="text-xs text-blue-700 font-medium">
+              {kpis.qtd} lançamento(s) registrado(s)
+              {kpis.totalDuplicadas > 0 && (
+                <span className="block text-[11px] text-amber-700 font-semibold mt-0.5">
+                  • {kpis.totalDuplicadas} duplicada(s) unificada(s) (1 conta)
+                </span>
+              )}
+            </p>
           </div>
         </div>
 

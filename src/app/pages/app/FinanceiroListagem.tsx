@@ -15,6 +15,7 @@ import {
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
+import { extrairDataDespesa, unificarDespesasRepetidas } from '../../utils/financeiroDeduplicacao';
 
 const formatMoney = (value?: number | null) => {
   if (value == null || Number.isNaN(value)) return '—';
@@ -187,57 +188,24 @@ export default function FinanceiroListagem() {
     const descricaoFiltro = normalizeText(filtros.descricao);
     const filtrados = [...items]
       .filter((item) => {
-        const dataTransacao = String(item.data_transacao || '').trim();
+        const dataTransacao = extrairDataDespesa(item);
         if (filtros.dataInicio && dataTransacao && dataTransacao < filtros.dataInicio) return false;
         if (filtros.dataFim && dataTransacao && dataTransacao > filtros.dataFim) return false;
         if (filtros.dataInicio && !dataTransacao) return false;
-        if (filtros.unidade && normalizarNomeUnidade(item.unidade, item.descricao) !== filtros.unidade) return false;
-        if (filtros.tipo && String(item.tipo || '').trim() !== filtros.tipo) return false;
-        if (filtros.custo && String(item.custo || '').trim() !== filtros.custo) return false;
-        if (filtros.fonteFinanceira && String(item.fonte_financeira || '').trim() !== filtros.fonteFinanceira) return false;
+        if (filtros.unidade && normalizarNomeUnidade(item.unidade, item.descricao).toUpperCase() !== filtros.unidade.toUpperCase()) return false;
+        if (filtros.tipo && String(item.tipo || '').trim().toUpperCase() !== filtros.tipo.toUpperCase()) return false;
+        if (filtros.custo && String(item.custo || '').trim().toUpperCase() !== filtros.custo.toUpperCase()) return false;
+        if (filtros.fonteFinanceira && String(item.fonte_financeira || '').trim().toUpperCase() !== filtros.fonteFinanceira.toUpperCase()) return false;
         if (descricaoFiltro && !normalizeText(item.descricao).includes(descricaoFiltro)) return false;
         return true;
       })
       .sort((a, b) => {
-        const compData = String(b.data_transacao || '').localeCompare(String(a.data_transacao || ''));
+        const compData = extrairDataDespesa(b).localeCompare(extrairDataDespesa(a));
         if (compData !== 0) return compData;
         return String(a.descricao || '').localeCompare(String(b.descricao || ''), 'pt-BR');
       });
 
-    // Unifica itens iguais (mesma descrição, exatamente igual, mesmo valor e mesma data viram um só)
-    const mapaUnificados = new Map<
-      string,
-      FinanceiroDespesa & { idsAgrupados: number[]; quantidadeIguais: number }
-    >();
-
-    for (const item of filtrados) {
-      const dataChave = String(item.data_transacao || '').trim();
-      const descChave = String(item.descricao || '').trim();
-      const valorNum = Number(item.valor || 0);
-      const valorChave = Number.isFinite(valorNum) ? valorNum.toFixed(2) : '0.00';
-      const chave = `${dataChave}___${descChave}___${valorChave}`;
-
-      const existente = mapaUnificados.get(chave);
-      if (!existente) {
-        mapaUnificados.set(chave, {
-          ...item,
-          idsAgrupados: [item.id],
-          quantidadeIguais: 1,
-        });
-      } else {
-        existente.idsAgrupados.push(item.id);
-        existente.quantidadeIguais += 1;
-        // Preserva campos complementares caso o primeiro estivesse com algum campo nulo/vazio
-        if (!existente.unidade && item.unidade) existente.unidade = item.unidade;
-        if (!existente.tipo && item.tipo) existente.tipo = item.tipo;
-        if (!existente.custo && item.custo) existente.custo = item.custo;
-        if (!existente.fonte_financeira && item.fonte_financeira) existente.fonte_financeira = item.fonte_financeira;
-        if (!existente.forma_pagamento && item.forma_pagamento) existente.forma_pagamento = item.forma_pagamento;
-        if (!existente.competencia && item.competencia) existente.competencia = item.competencia;
-      }
-    }
-
-    return Array.from(mapaUnificados.values());
+    return unificarDespesasRepetidas(filtrados);
   }, [filtros, items, temFiltroAtivo]);
 
   const total = useMemo(
@@ -457,6 +425,29 @@ export default function FinanceiroListagem() {
       {modoVisao === 'dashboard' ? (
         <FinanceiroDespesasDashboardView
           despesas={items}
+          filtrosIniciais={{
+            dataInicio: filtros.dataInicio,
+            dataFim: filtros.dataFim,
+            unidade: filtros.unidade,
+            tipo: filtros.tipo,
+            custo: filtros.custo,
+            fonteFinanceira: filtros.fonteFinanceira,
+            buscaTexto: filtros.descricao,
+          }}
+          onFiltrosChange={(novos) => {
+            setFiltros((prev) => ({
+              ...prev,
+              ...(novos.dataInicio !== undefined ? { dataInicio: novos.dataInicio } : {}),
+              ...(novos.dataFim !== undefined ? { dataFim: novos.dataFim } : {}),
+              ...(novos.unidade !== undefined ? { unidade: novos.unidade === 'TODAS' ? '' : novos.unidade } : {}),
+              ...(novos.tipo !== undefined ? { tipo: novos.tipo === 'TODOS' ? '' : novos.tipo } : {}),
+              ...(novos.custo !== undefined ? { custo: novos.custo === 'TODOS' ? '' : novos.custo } : {}),
+              ...(novos.fonteFinanceira !== undefined
+                ? { fonteFinanceira: novos.fonteFinanceira === 'TODAS' ? '' : novos.fonteFinanceira }
+                : {}),
+              ...(novos.buscaTexto !== undefined ? { descricao: novos.buscaTexto } : {}),
+            }));
+          }}
           unidadesOptions={unidadesOptions}
           catalogos={catalogos}
           onExportarPlanilha={() => setModalExportarAberto(true)}

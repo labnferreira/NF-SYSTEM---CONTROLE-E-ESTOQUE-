@@ -211,4 +211,58 @@ describe('FinanceiroListagem', () => {
     expect(financeiroExcluirDespesa).toHaveBeenCalledWith(101);
     expect(financeiroExcluirDespesa).toHaveBeenCalledWith(102);
   });
+
+  it('garante que os valores no dashboard e na tabela detalhada sejam rigorosamente iguais com despesas repetidas', async () => {
+    const { financeiroListarDespesas } = await import('../../utils/financeiroApi');
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 201,
+        data_transacao: '2026-10-05',
+        descricao: 'Internet Fibra Óptica',
+        valor: 400.0,
+        unidade: 'Matriz',
+        tipo: 'TI',
+      },
+      {
+        id: 202,
+        data_transacao: '2026-10-05',
+        descricao: 'Internet Fibra Óptica',
+        valor: 400.0,
+        unidade: 'Matriz',
+        tipo: 'TI',
+      },
+      {
+        id: 203,
+        data_transacao: '2026-10-05',
+        descricao: 'Água Mineral',
+        valor: 100.0,
+        unidade: 'Matriz',
+        tipo: 'Alimentação',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Aplica filtro por data para exibir a tabela
+    const inputsDate = document.querySelectorAll('input[type="date"]');
+    fireEvent.change(inputsDate[0], { target: { value: '2026-10-01' } });
+
+    // Na tabela detalhada: total deve ser 400 + 100 = 500 (e não 400+400+100=900)
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(screen.getByText(/R\$\s*500,00/i)).toBeInTheDocument();
+
+    // Alterna para o Dashboard
+    const btnDashboard = screen.getByRole('button', { name: /Dashboard e Gráficos/i });
+    fireEvent.click(btnDashboard);
+
+    // No dashboard, com os filtros sincronizados, o total no período também deve ser exatamente 500,00 e contar 2 contas
+    expect(screen.getByText('Dashboard Analítico de Despesas')).toBeInTheDocument();
+    expect(screen.getAllByText(/500,00/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/900,00/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/2 lançamento\(s\) registrado\(s\)/i)).toBeInTheDocument();
+  });
 });
