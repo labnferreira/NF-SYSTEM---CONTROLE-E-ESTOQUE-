@@ -117,6 +117,7 @@ describe('FinanceiroFaturamentoPlanosSaude', () => {
     // A tabela deve exibir o item e o rodapé de totais
     expect(await screen.findAllByText(/UNIMED/i)).toBeDefined();
     expect(screen.getByText(/TOTAL DO FILTRO/i)).toBeInTheDocument();
+    expect(screen.getByText('Status da Meta')).toBeInTheDocument();
   }, 15000);
 
   it('permite abrir o modal de Novo Lançamento e cadastrar um novo faturamento de plano de saúde vinculado a uma unidade', async () => {

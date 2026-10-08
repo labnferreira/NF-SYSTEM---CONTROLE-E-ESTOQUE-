@@ -495,6 +495,56 @@ describe('FinanceiroContasPagar', () => {
     expect(selectMesRetorno).toBeDefined();
   });
 
+  it('mantém as contas daquele mês carregadas na tela ao sair e entrar novamente sem esperar recarregar', async () => {
+    const contaMaio = {
+      ...contaMock,
+      id: 'cp-maio-1',
+      mesCompetencia: '05',
+      anoCompetencia: '2025',
+      arquivoConta: { nome: 'fatura_maio_2025.pdf', url: '#' },
+    };
+
+    // 1. Simula que as contas e filtros de maio/2025 já foram carregados na sessão
+    sessionStorage.setItem(
+      'financeiro_contas_pagar_filtros',
+      JSON.stringify({
+        filtroAno: '2025',
+        filtroMes: '05',
+        filtroUnidade: 'todas',
+        filtroTipoConta: 'todos',
+        filtroStatus: 'todos',
+        termoBusca: '',
+      })
+    );
+    sessionStorage.setItem(
+      'financeiro_contas_pagar_sessao_cache',
+      JSON.stringify([contaMaio])
+    );
+
+    // 2. Renderiza a tela (como se estivesse entrando de novo)
+    const { unmount } = render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // As contas de maio/2025 devem estar visíveis de imediato sem esperar loading
+    expect(screen.getByText('fatura_maio_2025.pdf')).toBeInTheDocument();
+
+    // 3. Sai da página (desmonta)
+    unmount();
+
+    // 4. Entra de novo (remonta)
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Continuam imediatamente carregadas na tela
+    expect(screen.getByText('fatura_maio_2025.pdf')).toBeInTheDocument();
+  });
+
   it('restringe o cadastro de novas contas para permitir apenas do mês atual em diante', async () => {
     render(
       <MemoryRouter>

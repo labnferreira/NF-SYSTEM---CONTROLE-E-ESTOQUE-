@@ -97,6 +97,36 @@ function useSafeSidebar() {
 // Chave do sessionStorage para persistir filtros durante a sessão do navegador
 export const SESSION_KEY_FILTROS_CONTAS_PAGAR = 'financeiro_contas_pagar_filtros';
 
+// Chave do sessionStorage para persistir o cache de contas carregadas durante a sessão
+export const SESSION_KEY_CACHE_CONTAS_PAGAR = 'financeiro_contas_pagar_sessao_cache';
+
+export function obterContasSessaoCache(): ContaPagarItem[] {
+  try {
+    if (typeof window !== 'undefined') {
+      const raw = sessionStorage.getItem(SESSION_KEY_CACHE_CONTAS_PAGAR);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // fallback seguro
+  }
+  return [];
+}
+
+export function salvarContasSessaoCache(contas: ContaPagarItem[]): void {
+  try {
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem(SESSION_KEY_CACHE_CONTAS_PAGAR, JSON.stringify(contas));
+    }
+  } catch {
+    // fallback seguro
+  }
+}
+
 export interface FiltrosSessionContasPagar {
   filtroAno: string;
   filtroMes: string;
@@ -182,13 +212,23 @@ export default function FinanceiroContasPagar() {
       setAbaAtiva('deposito');
     }
   }, [searchParams]);
-  const [contas, setContas] = useState<ContaPagarItem[]>([]);
+
+  // Recupera contas salvas na sessão para retenção instantânea entre navegações
+  const contasIniciaisSessao = useMemo(() => obterContasSessaoCache(), []);
+  const [contas, setContas] = useState<ContaPagarItem[]>(contasIniciaisSessao);
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
   const [tiposConta, setTiposConta] = useState<string[]>(listarTiposConta());
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(contasIniciaisSessao.length === 0);
   const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+
+  // Sincroniza o cache da sessão sempre que contas forem atualizadas
+  useEffect(() => {
+    if (contas.length > 0) {
+      salvarContasSessaoCache(contas);
+    }
+  }, [contas]);
 
   // Modal de Backup e Segurança da Nuvem
   const [modalBackupAberto, setModalBackupAberto] = useState(false);
@@ -596,22 +636,32 @@ export default function FinanceiroContasPagar() {
     void sincronizarTiposCatalogoOficial();
   }, [sincronizarTiposCatalogoOficial]);
 
-  // Carregar e sincronizar dados com o Supabase
+  // Carregar e sincronizar dados com o Supabase de forma paralela e fluida
   useEffect(() => {
+    let ativo = true;
+
     const carregar = async () => {
       try {
-        setLoading(true);
-        const listaContas = await carregarContasPagarDoSupabase();
-        setContas(listaContas);
+        const [resultadoContas, resultadoUnidades] = await Promise.allSettled([
+          carregarContasPagarDoSupabase(),
+          listarUnidades(),
+        ]);
 
-        try {
-          const listaUnidades = await listarUnidades();
+        if (!ativo) return;
+
+        if (resultadoContas.status === 'fulfilled' && Array.isArray(resultadoContas.value)) {
+          if (resultadoContas.value.length > 0 || contasIniciaisSessao.length === 0) {
+            setContas(resultadoContas.value);
+            salvarContasSessaoCache(resultadoContas.value);
+          }
+        }
+
+        if (resultadoUnidades.status === 'fulfilled' && Array.isArray(resultadoUnidades.value)) {
+          const listaUnidades = resultadoUnidades.value;
           setUnidades(listaUnidades);
           if (listaUnidades.length > 0 && !formNovaConta.unidadeNome) {
             setFormNovaConta((prev) => ({ ...prev, unidadeNome: listaUnidades[0].nome }));
           }
-        } catch {
-          // fallback se API de unidades falhar
         }
 
         // Sincroniza tipos de conta com o catálogo oficial
@@ -619,11 +669,17 @@ export default function FinanceiroContasPagar() {
       } catch (e: any) {
         setErro(e?.message || 'Erro ao carregar contas a pagar.');
       } finally {
-        setLoading(false);
+        if (ativo) {
+          setLoading(false);
+        }
       }
     };
 
-    carregar();
+    void carregar();
+
+    return () => {
+      ativo = false;
+    };
   }, []);
 
   // Limpar automaticamente mensagens de feedback rápidas após 1,5 segundos (exclusão, backup, novo tipo de conta)
@@ -1288,10 +1344,15 @@ export default function FinanceiroContasPagar() {
     setModalCarregandoAberto(true);
 
     try {
-      // Se não houver contas na memória, carrega da nuvem
+      // Se não houver contas na memória, aproveita o cache local ou busca da nuvem
       if (contas.length === 0) {
-        const listaAtualizada = await carregarContasPagarDoSupabase();
-        setContas(listaAtualizada);
+        const contasLocais = listarContasPagar();
+        if (contasLocais.length > 0) {
+          setContas(contasLocais);
+        } else {
+          const listaAtualizada = await carregarContasPagarDoSupabase();
+          setContas(listaAtualizada);
+        }
       }
 
       // Aplica os filtros ativos
@@ -1320,8 +1381,8 @@ export default function FinanceiroContasPagar() {
         termoBusca: fBusca,
       });
 
-      // Animação visual ultra rápida e fluida de apenas 180ms
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      // Transição visual ultra rápida e fluida de apenas 60ms
+      await new Promise((resolve) => setTimeout(resolve, 60));
     } catch (err: any) {
       setErro(err?.message || 'Erro ao carregar e filtrar contas.');
     } finally {
@@ -1340,7 +1401,7 @@ export default function FinanceiroContasPagar() {
       setContas(lista);
       setFeedback(`Sincronização concluída! ${lista.length} registros atualizados da nuvem Supabase.`);
       setTimeout(() => setFeedback(null), 2500);
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await new Promise((resolve) => setTimeout(resolve, 150));
     } catch (err: any) {
       setErro(err?.message || 'Falha ao sincronizar com a nuvem.');
     } finally {

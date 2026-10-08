@@ -99,6 +99,8 @@ const calcularDiasEmissao = (
 export default function FinanceiroContasReceber() {
   const dataAtual = new Date();
   const dataHojeStr = dataAtual.toISOString().slice(0, 10);
+  const mesAtualPadrao = String(dataAtual.getMonth() + 1).padStart(2, '0');
+  const anoAtualPadrao = String(dataAtual.getFullYear());
 
   // Filtros de busca (Tabela de conferência e acompanhamento)
   const [filtroUnidade, setFiltroUnidade] = useState<string>(() => {
@@ -125,20 +127,32 @@ export default function FinanceiroContasReceber() {
     return 'todos';
   });
 
+  // Mês de filtragem padrão baseado no calendário atual (ex: 10 de 2026)
   const [filtroMes, setFiltroMes] = useState<string>(() => {
     try {
       const s = sessionStorage.getItem(SESSION_KEY_FILTROS_CONTAS_RECEBER);
-      if (s) return JSON.parse(s).filtroMes || 'todos';
+      if (s) {
+        const parsed = JSON.parse(s);
+        if (typeof parsed.filtroMes === 'string' && parsed.filtroMes) {
+          return parsed.filtroMes;
+        }
+      }
     } catch {}
-    return 'todos';
+    return mesAtualPadrao;
   });
 
+  // Ano de filtragem padrão baseado no calendário atual
   const [filtroAno, setFiltroAno] = useState<string>(() => {
     try {
       const s = sessionStorage.getItem(SESSION_KEY_FILTROS_CONTAS_RECEBER);
-      if (s) return JSON.parse(s).filtroAno || 'todos';
+      if (s) {
+        const parsed = JSON.parse(s);
+        if (typeof parsed.filtroAno === 'string' && parsed.filtroAno) {
+          return parsed.filtroAno;
+        }
+      }
     } catch {}
-    return 'todos';
+    return anoAtualPadrao;
   });
 
   const [termoBusca, setTermoBusca] = useState<string>(() => {
@@ -520,13 +534,13 @@ export default function FinanceiroContasReceber() {
     }
   };
 
-  // Limpar Filtros
+  // Limpar Filtros (Restaura o mês e ano do calendário atual como padrão)
   const handleLimparFiltros = () => {
     setFiltroUnidade('todas');
     setFiltroOrigem('todas');
     setFiltroStatus('todos');
-    setFiltroMes('todos');
-    setFiltroAno('todos');
+    setFiltroMes(mesAtualPadrao);
+    setFiltroAno(anoAtualPadrao);
     setTermoBusca('');
   };
 
@@ -725,7 +739,7 @@ export default function FinanceiroContasReceber() {
               onChange={(e) => setFiltroUnidade(e.target.value)}
               className="text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-gray-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[240px] sm:max-w-[280px] truncate"
             >
-              <option value="todas">Todas as Unidades (incluindo Matriz)</option>
+              <option value="todas">Todas as Unidades</option>
               {unidades.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.nome}
@@ -877,6 +891,20 @@ export default function FinanceiroContasReceber() {
           </div>
 
           <div className="flex items-center gap-2 self-end sm:self-auto">
+            {(filtroMes !== mesAtualPadrao || filtroAno !== anoAtualPadrao) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroMes(mesAtualPadrao);
+                  setFiltroAno(anoAtualPadrao);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold transition cursor-pointer border border-blue-200"
+                title="Voltar para o mês corrente do calendário"
+              >
+                <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                Mês Atual ({mesAtualPadrao}/{anoAtualPadrao})
+              </button>
+            )}
             <button
               type="button"
               onClick={handleLimparFiltros}

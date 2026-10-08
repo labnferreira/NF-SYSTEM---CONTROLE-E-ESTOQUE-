@@ -285,22 +285,22 @@ export default function FinanceiroHome() {
                 {/* 1. Faturamento das Prefeituras -> /app/financeiro/faturamento-prefeituras */}
                 <Link
                   to="/app/financeiro/faturamento-prefeituras"
-                  className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
+                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
                   <div className="flex items-center justify-between w-full">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
                       <Landmark className="w-5 h-5" />
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
+                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
                       Público
                     </span>
                   </div>
-                  <div className="mt-2">
+                  <div className="mt-4">
                     <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
                       Faturamento das Prefeituras
                     </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-1">
+                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
                       Contratos, valores pagos e pendentes
                     </span>
                   </div>
@@ -309,22 +309,22 @@ export default function FinanceiroHome() {
                 {/* 2. Faturamento das Unidades -> /app/financeiro/faturamento/unidades */}
                 <Link
                   to="/app/financeiro/faturamento/unidades"
-                  className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
+                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
                   <div className="flex items-center justify-between w-full">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
                       <Building2 className="w-5 h-5" />
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
+                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
                       Rede Própria
                     </span>
                   </div>
-                  <div className="mt-2">
+                  <div className="mt-4">
                     <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
                       Faturamento das Unidades
                     </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-1">
+                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
                       Metas mensais, diárias e comparativos
                     </span>
                   </div>
@@ -333,22 +333,22 @@ export default function FinanceiroHome() {
                 {/* 3. Faturamento dos Planos de Saúde -> /app/financeiro/faturamento-planos-saude */}
                 <Link
                   to="/app/financeiro/faturamento-planos-saude"
-                  className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left sm:col-span-2 lg:col-span-1"
+                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left sm:col-span-2 lg:col-span-1"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
                   <div className="flex items-center justify-between w-full">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
                       <CreditCard className="w-5 h-5" />
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
+                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
                       Convênios
                     </span>
                   </div>
-                  <div className="mt-2">
+                  <div className="mt-4">
                     <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
                       Faturamento dos Planos de Saúde
                     </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-1">
+                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
                       Guias TISS, convênios e operadoras de saúde
                     </span>
                   </div>

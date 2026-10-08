@@ -653,7 +653,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       'Pendentes (R$)',
       'Vencimento',
       'Data Pagamento',
-      'Status',
+      'Status da Meta',
       'Forma Pagamento',
       'Banco / Fonte Financeira',
     ];
@@ -1091,7 +1091,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                 </th>
                 <th className="py-3 px-2 text-center min-w-[80px]">Vencimento</th>
                 <th className="py-3 px-2 text-center min-w-[80px]">Data Pgto</th>
-                <th className="py-3 px-2 text-center min-w-[75px]">Status</th>
+                <th className="py-3 px-2 text-center min-w-[95px]">Status da Meta</th>
                 <th className="py-3 px-2 min-w-[80px]">Forma</th>
                 <th className="py-3 px-2 min-w-[70px]">Banco</th>
                 <th className="py-3 px-2 text-center min-w-[50px]">Ações</th>

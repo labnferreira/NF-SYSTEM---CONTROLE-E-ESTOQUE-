@@ -391,80 +391,115 @@ export const sincronizarTodasContasPagasComDespesas = async (): Promise<{ totalP
   };
 };
 
+// Cache de promessa em andamento para deduplicar requisições concorrentes
+let promessaCarregamentoEmAndamento: Promise<ContaPagarItem[]> | null = null;
+
 /**
- * Consulta o Supabase e sincroniza todos os registros da matriz com o banco em nuvem
+ * Consulta registros de contas a pagar de um tenant específico com timeout ágil
+ */
+const consultarContasPorTenant = async (
+  tenant: string,
+  timeoutMs = 3500
+): Promise<ContaPagarItem[]> => {
+  const prefix = `tenant:${tenant}:financeiro:contas_pagar:`;
+  const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        apikey: publicAnonKey,
+        Authorization: `Bearer ${publicAnonKey}`,
+        'Range-Unit': 'items',
+        Range: '0-999',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) return [];
+
+    const data = (await res.json()) as Array<{ value: ContaPagarItem }>;
+    if (Array.isArray(data) && data.length > 0) {
+      return data.map((d) => d.value).filter(Boolean);
+    }
+    return [];
+  } catch {
+    clearTimeout(timer);
+    return [];
+  }
+};
+
+/**
+ * Consulta o Supabase e sincroniza todos os registros da matriz com o banco em nuvem de forma ultra rápida
  */
 export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]> => {
-  const session = getSession();
-  const escoposParaConsultar = Array.from(
-    new Set(
-      [
-        session?.matrizSlug,
-        session?.matrizCodigo,
-        'laboratorio-teste',
-        '8188',
-        'matriz-padrao',
-      ].filter(Boolean) as string[]
-    )
-  );
+  if (promessaCarregamentoEmAndamento) {
+    return promessaCarregamentoEmAndamento;
+  }
 
-  for (const tenant of escoposParaConsultar) {
-    const prefix = `tenant:${tenant}:financeiro:contas_pagar:`;
-
+  promessaCarregamentoEmAndamento = (async () => {
     try {
-      const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
-      
-      const todasContas: ContaPagarItem[] = [];
-      const pageSize = 1000;
-      let offset = 0;
-      let continuar = true;
-      let consultaSucesso = false;
+      const session = getSession();
+      const tenantPrincipal = obterEscopoMatrizTenant();
 
-      while (continuar) {
-        const res = await fetch(url, {
-          headers: {
-            apikey: publicAnonKey,
-            Authorization: `Bearer ${publicAnonKey}`,
-            'Range-Unit': 'items',
-            Range: `${offset}-${offset + pageSize - 1}`,
-          },
-        });
-
-        if (!res.ok) {
-          break;
-        }
-
-        consultaSucesso = true;
-        const data = (await res.json()) as Array<{ value: ContaPagarItem }>;
-        if (Array.isArray(data) && data.length > 0) {
-          const itens = data.map((d) => d.value).filter(Boolean);
-          todasContas.push(...itens);
-          if (data.length < pageSize) {
-            continuar = false;
-          } else {
-            offset += pageSize;
-          }
-        } else {
-          continuar = false;
-        }
-      }
-
-      if (consultaSucesso && todasContas.length > 0) {
+      // 1. Tenta PRIMEIRO o tenant principal ativo (retorna em 1 único request rápido se houver contas)
+      const contasPrincipal = await consultarContasPorTenant(tenantPrincipal, 3000);
+      if (contasPrincipal.length > 0) {
         try {
-          salvarContasPagar(todasContas);
+          salvarContasPagar(contasPrincipal);
         } catch {
           // falha de cache local nunca impede o retorno dos dados da nuvem
         }
-        return todasContas;
+        return contasPrincipal;
       }
-    } catch (err) {
-      console.warn(`Erro ao consultar contas do tenant ${tenant}:`, err);
-    }
-  }
 
-  // Se a nuvem não retornou contas para nenhum escopo, limpa cache local
-  salvarContasPagar([]);
-  return [];
+      // 2. Se o tenant principal não tiver contas, consulta os escopos legados em PARALELO
+      const outrosEscopos = Array.from(
+        new Set(
+          [
+            session?.matrizSlug,
+            session?.matrizCodigo,
+            'laboratorio-teste',
+            '8188',
+            'matriz-padrao',
+          ].filter(Boolean) as string[]
+        )
+      ).filter((t) => t !== tenantPrincipal);
+
+      if (outrosEscopos.length > 0) {
+        const resultados = await Promise.allSettled(
+          outrosEscopos.map((t) => consultarContasPorTenant(t, 2500))
+        );
+
+        for (const res of resultados) {
+          if (res.status === 'fulfilled' && res.value.length > 0) {
+            try {
+              salvarContasPagar(res.value);
+            } catch {
+              // falha de cache local nunca impede o retorno dos dados da nuvem
+            }
+            return res.value;
+          }
+        }
+      }
+
+      // 3. Se a nuvem não retornou itens (ou está offline), aproveita os dados locais em vez de zerar
+      const local = listarContasPagar();
+      if (local.length > 0) {
+        return local;
+      }
+
+      salvarContasPagar([]);
+      return [];
+    } finally {
+      promessaCarregamentoEmAndamento = null;
+    }
+  })();
+
+  return promessaCarregamentoEmAndamento;
 };
 
 /**

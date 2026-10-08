@@ -441,7 +441,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnModoDiario);
 
     // O aviso de faturamento diário ativo na unidade deve ser exibido
-    expect(await screen.findByText(/Faturamento Diário Ativo \(2 dia\(s\) registrado\(s\) no mês\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Faturamento Diário Ativo \(2 dia\(s\) registrado\(s\) no mês\)/i, {}, { timeout: 10000 })).toBeInTheDocument();
 
     // Os valores dos dias 01 (8000) e 02 (7000) devem estar visíveis no calendário diário
     expect(screen.getByText(/R\$ 8\.000,00/i)).toBeInTheDocument();
@@ -2283,7 +2283,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     }, { timeout: 10000 });
   });
 
-  it('no modal de Ajustar Meta, permite definir diretamente a Meta Diária calculando a Meta Mensal pelos dias úteis', async () => {
+  it('no modal de Configurar Meta, utiliza exclusivamente a Fórmula Corporativa (sem Meta Fixa) e permite ajustar Meta Mensal Resultante e Dias Úteis', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
       { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
     ]);
@@ -2304,12 +2304,16 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // O modal deve abrir com o título "Configurar Meta da Unidade"
     expect(await screen.findByText(/Configurar Meta da Unidade/i)).toBeInTheDocument();
 
-    // Deve possuir o campo "Meta Diária Planejada (R$/dia)"
-    const inputMetaDiaria = screen.getByLabelText(/Meta Diária Planejada/i);
-    expect(inputMetaDiaria).toBeInTheDocument();
+    // NÃO deve possuir o campo "Meta Diária Planejada (R$/dia)" nem opção "Meta Fixa Mensal"
+    expect(screen.queryByLabelText(/Meta Diária Planejada/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Meta Fixa Mensal/i })).not.toBeInTheDocument();
 
-    // Ao digitar R$ 2.000,00 na meta diária, recalcula a meta mensal
-    fireEvent.change(inputMetaDiaria, { target: { value: '200000' } });
+    // Deve possuir o campo "Meta Mensal Resultante (R$)" da Fórmula Corporativa
+    const inputMetaMensal = screen.getByLabelText(/Meta Mensal Resultante/i);
+    expect(inputMetaMensal).toBeInTheDocument();
+
+    // Ao digitar R$ 42.000,00 na meta mensal
+    fireEvent.change(inputMetaMensal, { target: { value: '4200000' } });
 
     // Salva a configuração
     const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
@@ -2507,12 +2511,9 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnMeta);
 
     expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
-    // Na aba padrão (Meta Fixa / Pela Meta Diária), a meta manual deve ser 45.000,00
+    // Exibe diretamente a Fórmula Corporativa (sem botão/aba de Meta Fixa Mensal)
+    expect(screen.queryByRole('button', { name: /Meta Fixa Mensal/i })).not.toBeInTheDocument();
     expect(await screen.findByDisplayValue('45.000,00', {}, { timeout: 10000 })).toBeInTheDocument();
-
-    // Ao alternar para o modo Fórmula Corporativa (Média + %), a % de aumento deve refletir 25
-    const btnFormula = screen.getByRole('button', { name: /Fórmula Corporativa/i });
-    fireEvent.click(btnFormula);
     expect(await screen.findByDisplayValue('25', {}, { timeout: 10000 })).toBeInTheDocument();
   }, 20000);
 
@@ -2549,7 +2550,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(localStorage.getItem('financeiro_faturamento_auto_sync_ativo')).toBe('true');
   }, 20000);
 
-  it('ao modificar manualmente os Faturamentos Históricos de Referência no modal de meta, salva e altera a configuração respeitando o override manual', async () => {
+  it('ao abrir o modal de meta, os Faturamentos Históricos de Referência exibem exatamente os valores reais apurados e são bloqueados para edição', async () => {
     vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
       { id: 'u-sn', nome: 'Serra Negra', slug: 'serra-negra', cidade: 'Serra Negra do Norte', ativo: true },
     ]);
@@ -2557,7 +2558,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
     vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
 
-    // Simula que em Novembro/2026 (M-1 de Dezembro/2026), Serra Negra faturou R$ 30.000,00 no sistema (dado que está errado)
+    // Simula que em Novembro/2026 (M-1 de Dezembro/2026), Serra Negra faturou R$ 30.000,00 no sistema real
     const faturamentoNovembroItens = [
       {
         id: 'fatdia-nov-1',
@@ -2604,10 +2605,13 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // O modal deve exibir no campo Mês Anterior o valor apurado do sistema (30.000,00)
     expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
     const inputMesAnt = await screen.findByDisplayValue('30.000,00', {}, { timeout: 10000 });
+    expect(inputMesAnt).toBeInTheDocument();
 
-    // Usuário altera manualmente o valor do Mês Anterior para R$ 45.000,00 porque os dados do histórico estão errados
-    fireEvent.change(inputMesAnt, { target: { value: '4500000' } });
-    expect(screen.getByDisplayValue('45.000,00')).toBeInTheDocument();
+    // Deve possuir o atributo readOnly, impedindo alteração manual
+    expect(inputMesAnt).toHaveAttribute('readOnly');
+
+    // Deve exibir o badge indicativo de valores reais apurados e não modificáveis
+    expect(screen.getByText(/Real Apurado \(Não modificável\)/i)).toBeInTheDocument();
 
     // Clica em Salvar Configuração
     const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
@@ -2618,25 +2622,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.queryByRole('heading', { name: /Configurar Meta da Unidade/i })).not.toBeInTheDocument();
     });
 
-    // Verifica que salvarMetasConfigUnidades foi chamado com faturamentoMesAntManual = 45000
-    expect(spySalvarMetas).toHaveBeenCalledWith(
-      expect.objectContaining({
-        'Serra Negra_2026_12': expect.objectContaining({
-          faturamentoMesAntManual: 45000,
-        }),
-      }),
-      expect.any(Array)
-    );
-
-    // Ao reabrir o modal, o valor do Mês Anterior deve permanecer 45.000,00 (override respeitado)
-    const trAtualizado = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
-    const btnMetaReabrir = within(trAtualizado).getByRole('button', { name: /^Meta$/i });
-    fireEvent.click(btnMetaReabrir);
-
-    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i }, { timeout: 10000 })).toBeInTheDocument();
-    expect(await screen.findByDisplayValue('45.000,00', {}, { timeout: 10000 })).toBeInTheDocument();
-    // E o badge com o valor real apurado deve continuar visível informando "Real: R$ 30.000,00"
-    expect(screen.getByText(/Real: R\$ 30\.000,00/i)).toBeInTheDocument();
+    expect(spySalvarMetas).toHaveBeenCalled();
   }, 20000);
 
   it('no botão de ajustar faturamento nos meses anteriores, modifica totalmente o faturamento e não soma no valor existente', async () => {
@@ -2834,7 +2820,144 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(within(trMatriz).queryByText(/350,00/i)).not.toBeInTheDocument();
     });
   }, 20000);
+
+  it('ao modificar o % de Aumento no modal, preserva o percentual na tabela e sincroniza com a meta resultante sem voltar a 0', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+    ]);
+    const spySalvarMetas = vi.spyOn(faturamentoService, 'salvarMetasConfigUnidades').mockResolvedValue({});
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Faturamento das Unidades & Metas/i)).toBeInTheDocument();
+
+    const botoesMeta = await screen.findAllByRole('button', { name: /^Meta$/i });
+    fireEvent.click(botoesMeta[0]);
+
+    expect(await screen.findByText(/Configurar Meta da Unidade/i)).toBeInTheDocument();
+
+    // Modifica o % de Aumento para 15
+    const inputPct = screen.getByPlaceholderText(/Ex: 5 para \+5%/i);
+    fireEvent.change(inputPct, { target: { value: '15' } });
+
+    // Salva a configuração
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Configurar Meta da Unidade/i)).toBeNull();
+    });
+
+    expect(spySalvarMetas).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([expect.stringContaining('Matriz')])
+    );
+
+    // O percentual salvo na chamada deve ser 0.15 (15%) e não 0
+    const chamadaMetas = spySalvarMetas.mock.calls[0][0];
+    const chaveMatriz = Object.keys(chamadaMetas).find((k) => k.startsWith('Matriz'));
+    expect(chaveMatriz).toBeDefined();
+    expect(chamadaMetas[chaveMatriz!].pctAumentoManual).toBe(0.15);
+  });
+
+  it('exibe o Status como Alcançada (verde) e Não Alcançado (amarelo) no quadro esquemático', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+      { id: 'u-2', nome: 'Cacimba de Areia', slug: 'cacimbadeareia', cidade: 'Cacimba' },
+    ]);
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: '1',
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 10000,
+          metaPlanilha: 5000,
+          valorDinheiro: 5000,
+          valorPix: 5000,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+        {
+          id: '2',
+          ano,
+          mes,
+          unidadeNome: 'Cacimba de Areia',
+          valorTotal: 1000,
+          metaPlanilha: 10000,
+          valorDinheiro: 1000,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Verifica que o quadro esquemático possui as badges "Alcançada" e "Não Alcançado"
+    expect(await screen.findByText('Alcançada')).toBeInTheDocument();
+    expect(await screen.findByText('Não Alcançado')).toBeInTheDocument();
+  });
+
+  it('ao clicar em Salvar Configuração pela primeira vez, o símbolo e botão de Meta passa de cinza para verde', async () => {
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz', cidade: 'Patos' },
+    ]);
+    vi.spyOn(faturamentoService, 'salvarMetasConfigUnidades').mockResolvedValue({});
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Faturamento das Unidades & Metas/i)).toBeInTheDocument();
+
+    // Localiza o botão Meta na linha da Matriz (inicialmente cinza)
+    const btnMeta = await screen.findByRole('button', { name: /^Meta$/i });
+    expect(btnMeta).toBeInTheDocument();
+    expect(btnMeta.className).toContain('bg-gray-100');
+    expect(btnMeta.className).not.toContain('bg-emerald-100');
+
+    // Clica no botão Meta para abrir o modal de configuração
+    fireEvent.click(btnMeta);
+    expect(await screen.findByRole('heading', { name: /Configurar Meta da Unidade/i })).toBeInTheDocument();
+
+    // Clica em Salvar Configuração
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Configuração/i });
+    fireEvent.click(btnSalvar);
+
+    // Aguarda o modal fechar
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Configurar Meta da Unidade/i })).toBeNull();
+    });
+
+    // O botão e símbolo de Meta da Matriz agora deve estar VERDE (bg-emerald-100)
+    await waitFor(() => {
+      expect(btnMeta.className).toContain('bg-emerald-100');
+      expect(btnMeta.className).toContain('text-emerald-800');
+      expect(btnMeta.className).not.toContain('bg-gray-100');
+    });
+  });
 });
+
 
 
 

@@ -145,7 +145,7 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
 
     expect(await screen.findByText('Contas a Receber')).toBeInTheDocument();
     expect(
-      screen.getByRole('option', { name: /Todas as Unidades \(incluindo Matriz\)/i })
+      screen.getByRole('option', { name: /^Todas as Unidades$/i })
     ).toBeInTheDocument();
 
     // Unidades vindas de listarUnidades aparecem no seletor
