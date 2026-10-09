@@ -3,6 +3,7 @@ import {
   formatarPalavrasChaveString,
   matchGrupoComPalavrasChave,
   normalizarPalavrasChave,
+  quebrarFraseEmPalavrasChave,
   EstoqueGrupo,
 } from './estoqueConfiguracoesApi';
 
@@ -83,5 +84,45 @@ describe('Palavras-chave de Grupos - Utilidades e Busca', () => {
     };
 
     expect(matchGrupoComPalavrasChave(grupo, 'nenhum-limitador')).toBe(true);
+  });
+
+  it('quebra frases completas em palavras-chave limpas ignorando stopwords', () => {
+    const frase = 'frasco para coleta de urina e fezes descartável';
+    const palavras = quebrarFraseEmPalavrasChave(frase);
+    expect(palavras).toEqual(['frasco', 'coleta', 'urina', 'fezes', 'descartável']);
+
+    const comPontuacao = 'agulha 25x7; estéril / descartável (procedimento)';
+    const palavrasPont = quebrarFraseEmPalavrasChave(comPontuacao);
+    expect(palavrasPont).toContain('agulha');
+    expect(palavrasPont).toContain('25x7');
+    expect(palavrasPont).toContain('estéril');
+    expect(palavrasPont).toContain('descartável');
+    expect(palavrasPont).toContain('procedimento');
+  });
+
+  it('permite buscar grupos cadastrados com frases completas por qualquer uma de suas palavras', () => {
+    const grupoComFrase: EstoqueGrupo = {
+      id: 'grp-frase',
+      nome: 'Frascos Coletores',
+      estoqueMinimo: 0,
+      palavrasChave: ['frasco para coleta de urina e fezes estéril'],
+    };
+
+    // Palavras individuais da frase
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'urina')).toBe(true);
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'coleta')).toBe(true);
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'fezes')).toBe(true);
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'esteril')).toBe(true);
+
+    // Combinações de termos não-contíguos
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'frasco urina')).toBe(true);
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'coleta fezes')).toBe(true);
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'urina esteril')).toBe(true);
+
+    // Produto com nome da nota
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'FRASCO COLETOR URINA 80ML')).toBe(true);
+
+    // Termo inexistente
+    expect(matchGrupoComPalavrasChave(grupoComFrase, 'algodao')).toBe(false);
   });
 });

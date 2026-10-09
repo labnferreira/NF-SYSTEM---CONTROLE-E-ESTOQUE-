@@ -70,8 +70,49 @@ export function formatarPalavrasChaveString(palavras?: string[] | string): strin
 }
 
 /**
+ * Divide uma frase ou texto com várias palavras em uma lista de palavras-chave individuais limpas,
+ * ignorando stopwords comuns (como "de", "para", "e", "com") e duplicatas.
+ */
+export function quebrarFraseEmPalavrasChave(texto: unknown): string[] {
+  if (!texto) return [];
+  const partes: string[] = [];
+  if (Array.isArray(texto)) {
+    for (const item of texto) {
+      if (typeof item === 'string') {
+        partes.push(...item.split(/[\s,;./\\|\-_+()\[\]{}'"`:?!=]+/));
+      }
+    }
+  } else if (typeof texto === 'string') {
+    partes.push(...texto.split(/[\s,;./\\|\-_+()\[\]{}'"`:?!=]+/));
+  }
+
+  const stopwords = new Set([
+    'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas', 'nos',
+    'para', 'pra', 'com', 'por', 'sem', 'ou', 'e', 'a', 'o', 'as', 'os',
+    'um', 'uma', 'uns', 'umas', 'que', 'se', 'ao', 'aos', 'pelo', 'pela',
+  ]);
+
+  const vistas = new Set<string>();
+  const resultado: string[] = [];
+  for (const parte of partes) {
+    const limpo = parte.trim();
+    if (!limpo || limpo.length <= 1) continue;
+    const chave = limpo
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    if (stopwords.has(chave)) continue;
+    if (!vistas.has(chave)) {
+      vistas.add(chave);
+      resultado.push(limpo);
+    }
+  }
+  return resultado;
+}
+
+/**
  * Avalia se um grupo atende a um determinado termo de pesquisa considerando nome,
- * descrição, classificação e todas as suas palavras-chave cadastradas
+ * descrição, classificação e todas as suas palavras-chave cadastradas (sejam frases completas ou termos individuais)
  */
 export function matchGrupoComPalavrasChave(
   grupo: EstoqueGrupo | null | undefined,
@@ -104,13 +145,54 @@ export function matchGrupoComPalavrasChave(
   if (classifNorm.includes(termoNorm)) return true;
 
   const palavras = normalizarPalavrasChave(grupo.palavrasChave);
-  return palavras.some((palavra) => {
+  if (palavras.length === 0) return false;
+
+  // 1. Match direto como substring (termo na palavra/frase cadastrada ou vice-versa)
+  const matchDireto = palavras.some((palavra) => {
     const palavraNorm = palavra
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
     return palavraNorm.includes(termoNorm) || termoNorm.includes(palavraNorm);
   });
+  if (matchDireto) return true;
+
+  // 2. Match por tokens / palavras da busca e palavras do grupo (para frases completas)
+  const tokensBusca = termoNorm
+    .split(/[\s,;./\\|\-_+()\[\]{}'"`:?!=]+/)
+    .filter((t) => t.length > 1);
+  if (tokensBusca.length === 0) return false;
+
+  // Extrai tokens de todas as palavras/frases cadastradas no grupo
+  const tokensGrupo = new Set<string>();
+  for (const palavra of palavras) {
+    const pNorm = palavra
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    pNorm.split(/[\s,;./\\|\-_+()\[\]{}'"`:?!=]+/).forEach((tk) => {
+      if (tk.length > 1) tokensGrupo.add(tk);
+    });
+  }
+
+  // Verifica se todos os tokens da busca batem em algum token do grupo
+  const todosTokensBatem = tokensBusca.every((tBusca) => {
+    for (const tGrupo of tokensGrupo) {
+      if (tGrupo.includes(tBusca) || tBusca.includes(tGrupo)) return true;
+    }
+    return false;
+  });
+  if (todosTokensBatem) return true;
+
+  // Se o termo buscado for uma descrição ou nome de produto mais longo,
+  // verifica se qualquer token chave do grupo (com 3+ letras) está contido no termo buscado
+  for (const tGrupo of tokensGrupo) {
+    if (tGrupo.length >= 3 && termoNorm.includes(tGrupo)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export type EstoqueConfiguracao = {
