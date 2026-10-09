@@ -108,6 +108,14 @@ describe('estoque_config', () => {
 
     expect(normalizePalavrasChave(null)).toEqual([]);
     expect(normalizePalavrasChave(undefined)).toEqual([]);
+
+    const palavraLonga = 'palavra-chave-com-muitos-caracteres-que-ultrapassa-oitenta-caracteres-para-validar-que-nao-ha-limitador-de-tamanho-configurado-no-grupo';
+    expect(palavraLonga.length).toBeGreaterThan(80);
+    const grupoComPalavraLonga = normalizeEstoqueGrupo({
+      nome: 'Grupo Longo',
+      palavrasChave: [palavraLonga],
+    });
+    expect(grupoComPalavraLonga.palavrasChave).toEqual([palavraLonga]);
   });
 
   it('rejeita grupos duplicados', () => {

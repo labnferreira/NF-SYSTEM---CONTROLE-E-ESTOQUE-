@@ -66,4 +66,22 @@ describe('Palavras-chave de Grupos - Utilidades e Busca', () => {
     expect(matchGrupoComPalavrasChave(grupo, '')).toBe(true);
     expect(matchGrupoComPalavrasChave(grupo, '   ')).toBe(true);
   });
+
+  it('permite palavras-chave com qualquer quantidade de caracteres sem truncar', () => {
+    const palavraSuperLonga = 'palavra-chave-com-muitos-caracteres-sem-nenhum-limitador-de-tamanho-para-grupos-personalizados-do-estoque-central';
+    expect(palavraSuperLonga.length).toBeGreaterThan(100);
+
+    const normalizadas = normalizarPalavrasChave([palavraSuperLonga]);
+    expect(normalizadas[0]).toBe(palavraSuperLonga);
+    expect(normalizadas[0].length).toBe(palavraSuperLonga.length);
+
+    const grupo: EstoqueGrupo = {
+      id: 'grp-longo',
+      nome: 'Grupo Teste',
+      estoqueMinimo: 0,
+      palavrasChave: [palavraSuperLonga],
+    };
+
+    expect(matchGrupoComPalavrasChave(grupo, 'nenhum-limitador')).toBe(true);
+  });
 });

@@ -45,8 +45,7 @@ const normalizeNumber = (value: unknown) => {
 
 export const normalizePalavrasChave = (
   valor: unknown,
-  maxTags = 50,
-  maxTagLen = 80,
+  maxTags = 100,
 ): string[] => {
   if (!valor) return [];
   const listaBruta: string[] = [];
@@ -63,7 +62,7 @@ export const normalizePalavrasChave = (
   const vistas = new Set<string>();
   const resultado: string[] = [];
   for (const item of listaBruta) {
-    const limpo = item.trim().slice(0, maxTagLen);
+    const limpo = item.trim();
     const chave = limpo
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
@@ -71,7 +70,7 @@ export const normalizePalavrasChave = (
     if (limpo && !vistas.has(chave)) {
       vistas.add(chave);
       resultado.push(limpo);
-      if (resultado.length >= maxTags) break;
+      if (typeof maxTags === "number" && maxTags > 0 && resultado.length >= maxTags) break;
     }
   }
   return resultado;

@@ -146,14 +146,14 @@ export default function EstoqueGrupoPalavrasChaveInput({
         {tags.map((tag) => (
           <span
             key={tag}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs group"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 shadow-2xs group max-w-full"
           >
-            <span>{tag}</span>
+            <span className="break-all">{tag}</span>
             {!disabled && (
               <button
                 type="button"
                 onClick={() => removerTag(tag)}
-                className="text-blue-400 hover:text-blue-800 font-bold focus:outline-hidden cursor-pointer leading-none text-sm"
+                className="text-blue-400 hover:text-blue-800 font-bold focus:outline-hidden cursor-pointer leading-none text-sm shrink-0"
                 aria-label={`Remover palavra-chave ${tag}`}
               >
                 ×
