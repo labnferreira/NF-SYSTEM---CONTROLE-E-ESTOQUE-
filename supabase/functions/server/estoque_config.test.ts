@@ -5,6 +5,7 @@ import {
   normalizeEstoqueClassificacao,
   normalizeEstoqueConfigItem,
   normalizeEstoqueGrupo,
+  normalizePalavrasChave,
   validateEstoqueClassificacoes,
   validateEstoqueConfigItems,
   validateEstoqueGrupos,
@@ -77,6 +78,7 @@ describe('estoque_config', () => {
     expect(grupo.classificacao).toBe('Coleta');
     expect(grupo.padraoReferencia).toBe('Seringa 5 ml');
     expect(grupo.estoqueMinimo).toBe(10);
+    expect(grupo.palavrasChave).toEqual([]);
 
     expect(
       validateEstoqueGrupos([
@@ -84,6 +86,28 @@ describe('estoque_config', () => {
         { id: 'g2', nome: 'Agulhas 25x7', estoqueMinimo: 5 },
       ]),
     ).toBe('');
+  });
+
+  it('preserva e normaliza palavrasChave cadastradas no grupo', () => {
+    const grupoArray = normalizeEstoqueGrupo({
+      nome: 'Tubos de Coleta',
+      palavrasChave: ['citrato', 'coagulação', 'EDTA', 'citrato'],
+    });
+    expect(grupoArray.palavrasChave).toEqual(['citrato', 'coagulação', 'EDTA']);
+
+    const grupoString = normalizeEstoqueGrupo({
+      nome: 'Tubos de Coleta',
+      palavrasChave: 'luva nitrílica, luva cirúrgica; procedimento\nlátex',
+    });
+    expect(grupoString.palavrasChave).toEqual([
+      'luva nitrílica',
+      'luva cirúrgica',
+      'procedimento',
+      'látex',
+    ]);
+
+    expect(normalizePalavrasChave(null)).toEqual([]);
+    expect(normalizePalavrasChave(undefined)).toEqual([]);
   });
 
   it('rejeita grupos duplicados', () => {

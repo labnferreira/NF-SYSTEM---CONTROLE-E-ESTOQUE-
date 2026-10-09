@@ -100,16 +100,16 @@ export default function FinanceiroHome() {
                   Painel Financeiro
                 </h2>
                 <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Selecione o fluxo operacional para gerenciar despesas, contas, receitas e faturamento do laboratório.
+                  Selecione o fluxo operacional para gerenciar despesas, arquivos digitais, receitas e faturamento do laboratório.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 w-full max-w-4xl">
-                {/* CONTAS (Abre HUB de Contas) */}
+                {/* ARQUIVOS DIGITAIS (Abre HUB de Arquivos Digitais / Contas) */}
                 <button
                   type="button"
                   onClick={() => mudarVisao('contas')}
-                  aria-label="CONTAS"
+                  aria-label="ARQUIVOS DIGITAIS"
                   className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
                 >
                   <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -118,7 +118,7 @@ export default function FinanceiroHome() {
                   </div>
                   <div className="flex-1 text-center px-2">
                     <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
-                      CONTAS
+                      ARQUIVOS DIGITAIS
                     </span>
                   </div>
                   <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
@@ -191,16 +191,16 @@ export default function FinanceiroHome() {
                 </button>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-xs font-medium">
                   <Sparkles className="w-3.5 h-3.5" />
-                  Módulo de Contas
+                  Módulo de Arquivos Digitais
                 </div>
               </div>
 
               <div className="text-center space-y-2">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#1D2939]">
-                  Hub de Contas
+                  Hub de Arquivos Digitais
                 </h2>
                 <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Selecione a operação para gerenciar contas a pagar, arquivos digitais ou previsão de contas a receber.
+                  Selecione a operação para gerenciar contas a pagar, arquivos digitais ou despesas previstas.
                 </p>
               </div>
 
@@ -229,7 +229,7 @@ export default function FinanceiroHome() {
                   </div>
                 </Link>
 
-                {/* 2. Contas a Receber -> ainda não criada */}
+                {/* 2. Despesas Previstas */}
                 <Link
                   to="/app/financeiro/contas-a-receber"
                   className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
@@ -240,15 +240,15 @@ export default function FinanceiroHome() {
                       <Wallet className="w-5 h-5" />
                     </div>
                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/30 text-[10px] font-bold text-emerald-100 uppercase tracking-wider backdrop-blur-xs border border-emerald-300/30">
-                      Recebíveis
+                      Previsão
                     </span>
                   </div>
                   <div className="mt-2">
                     <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Contas a Receber
+                      Despesas Previstas
                     </span>
                     <span className="text-xs text-blue-100/90 font-medium block mt-1">
-                      Previsão de recebíveis, faturas e entradas financeiras
+                      Previsão de despesas, faturas e saídas programadas
                     </span>
                   </div>
                 </Link>

@@ -1779,7 +1779,7 @@ export default function FinanceiroContasPagar() {
             type="button"
             onClick={() => navigate('/app/financeiro?visao=contas')}
             className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer shadow-2xs"
-            title="Voltar ao Hub de Contas"
+            title="Voltar ao Hub de Arquivos Digitais"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>

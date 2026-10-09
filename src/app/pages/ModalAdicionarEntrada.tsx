@@ -19,9 +19,13 @@ import { extrairValidadeELoteDoTexto } from '../utils/validade';
 import {
   isApresentacaoUnitariaDireta,
   calcularTotalConsolidadoItens,
-  calcularTotalItemConsolidado,
-  normalizarUnidadeConteudo,
+  calcularTotalItemConsolidado as calcularTotalItemConsolidadoUtil,
+  normalizarUnidadeConteudo as normalizarUnidadeConteudoUtil,
 } from '../utils/conteudo';
+import {
+  matchGrupoComPalavrasChave,
+  normalizarPalavrasChave,
+} from '../utils/estoqueConfiguracoesApi';
 
 function ComboboxGrupoLinhaTabela({
   grupoId,
@@ -76,12 +80,7 @@ function ComboboxGrupoLinhaTabela({
   const gruposFiltrados = useMemo(() => {
     const termo = normalizarBusca(termoBusca);
     if (!termo) return grupos || [];
-    return (grupos || []).filter((g: any) => {
-      const nomeNorm = normalizarBusca(g?.nome);
-      const classifNorm = normalizarBusca(g?.classificacao);
-      const descNorm = normalizarBusca(g?.descricao);
-      return nomeNorm.includes(termo) || classifNorm.includes(termo) || descNorm.includes(termo);
-    });
+    return (grupos || []).filter((g: any) => matchGrupoComPalavrasChave(g, termoBusca));
   }, [grupos, termoBusca]);
 
   const selecionar = (novoId: string) => {
@@ -202,7 +201,11 @@ function ComboboxGrupoLinhaTabela({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-xs text-gray-900">{g.nome}</p>
-                    {g.descricao ? (
+                    {normalizarPalavrasChave(g.palavrasChave).length > 0 ? (
+                      <p className="text-[10px] text-blue-600 truncate">
+                        🏷️ {normalizarPalavrasChave(g.palavrasChave).join(', ')}
+                      </p>
+                    ) : g.descricao ? (
                       <p className="text-[10px] text-gray-400 truncate">{g.descricao}</p>
                     ) : null}
                   </div>
@@ -260,7 +263,7 @@ export default function ModalAdicionarEntrada(vars: any) {
   adicionarProdutoManual,
   atualizarGrupoFormManual,
   atualizarGrupoProdutoLeitura,
-  calcularTotalItemConsolidado,
+  calcularTotalItemConsolidado: propCalcularTotalItemConsolidado,
   calcularTotalPorApresentacao,
   canManageStock,
   classificacao,
@@ -272,18 +275,16 @@ export default function ModalAdicionarEntrada(vars: any) {
   finalizarEntrada,
   processandoEntrada,
   statusProcessamentoEntrada,
-  formManual,
+  formManual: formManualProp,
   formatarValidadeInput,
   gruposPersonalizadosDisponiveis,
   handleProdutoEncontrado,
   handleVariosProdutosEncontrados,
   id,
   idx,
-  itensComGrupoSemClassificacao,
-  itensMovimentoInvalidos,
   labelApresentacao,
   mostrarFormManual,
-  normalizarUnidadeConteudo,
+  normalizarUnidadeConteudo: propNormalizarUnidadeConteudo,
   obterEstadoClassificacaoGrupo,
   pedidoRecebimentoSelecionado,
   pedidoRecebimentoSelecionadoId,
@@ -293,7 +294,7 @@ export default function ModalAdicionarEntrada(vars: any) {
   prod,
   produto,
   produtos,
-  produtosLeitura,
+  produtosLeitura: produtosLeituraProp,
   removerProdutoLeitura,
   setErrosManual,
   setEtapaModalAdicionarProduto,
@@ -303,7 +304,6 @@ export default function ModalAdicionarEntrada(vars: any) {
   setPedidoRecebimentoSelecionadoId,
   setProdutosLeitura,
   target,
-  totalItensMovimento,
   trocarAba,
   type,
   valorUnitario,
@@ -314,6 +314,13 @@ export default function ModalAdicionarEntrada(vars: any) {
   etapa3MensagemErro,
   setEtapa3MensagemErro,
 } = vars;
+  const calcularTotalItemConsolidado = typeof propCalcularTotalItemConsolidado === 'function' ? propCalcularTotalItemConsolidado : calcularTotalItemConsolidadoUtil;
+  const normalizarUnidadeConteudo = typeof propNormalizarUnidadeConteudo === 'function' ? propNormalizarUnidadeConteudo : normalizarUnidadeConteudoUtil;
+  const produtosLeitura = Array.isArray(produtosLeituraProp) ? produtosLeituraProp : [];
+  const formManual = formManualProp || {};
+  const totalItensMovimento = Number(vars.totalItensMovimento) || 0;
+  const itensMovimentoInvalidos = Array.isArray(vars.itensMovimentoInvalidos) ? vars.itensMovimentoInvalidos : [];
+  const itensComGrupoSemClassificacao = Array.isArray(vars.itensComGrupoSemClassificacao) ? vars.itensComGrupoSemClassificacao : [];
   function formatarNumeroCompacto(n) {
     const v = Number(n) || 0;
     const abs = Math.abs(v);
@@ -354,7 +361,7 @@ export default function ModalAdicionarEntrada(vars: any) {
     const erros: string[] = [];
     const qtd = Number(p && (p.quantidade || p.qCom || 0)) || 0;
     const qtdPor = Number(p && (p.qtdPorApresentacao || 0)) || 0;
-    const unidPor = (p && (p.unidadesPorConteudo || '')) || '';
+    const unidPor = (p && (p.unidadesPorConteudo || 'UN')) || 'UN';
     const grupoId = (p && (p.grupoId || '')) || '';
     const classificacao = (p && (p.classificacao || '')) || '';
     const lote = (p && (p.lote || p.nLote || '')) || '';
@@ -422,7 +429,7 @@ export default function ModalAdicionarEntrada(vars: any) {
         const qtdPor = Number(p && (p.qtdPorApresentacao || 0)) || 0;
         return !(qtdPor > 0);
       }
-      case 'unidPor': return !p?.unidadesPorConteudo;
+      case 'unidPor': return false;
       case 'lote': return !String((p?.lote || p?.nLote) || '').trim();
       case 'validade': {
         if (Boolean(p?.semValidade)) return false;
@@ -481,12 +488,7 @@ export default function ModalAdicionarEntrada(vars: any) {
   const gruposFiltradosPorBusca = useMemo(() => {
     const termo = normalizarBuscaTexto(termoBuscaGrupoManual);
     if (!termo) return gruposDisponiveisParaSelecao;
-    return gruposDisponiveisParaSelecao.filter((g: any) => {
-      const nomeNorm = normalizarBuscaTexto(g?.nome);
-      const classifNorm = normalizarBuscaTexto(g?.classificacao);
-      const descNorm = normalizarBuscaTexto(g?.descricao);
-      return nomeNorm.includes(termo) || classifNorm.includes(termo) || descNorm.includes(termo);
-    });
+    return gruposDisponiveisParaSelecao.filter((g: any) => matchGrupoComPalavrasChave(g, termoBuscaGrupoManual));
   }, [gruposDisponiveisParaSelecao, termoBuscaGrupoManual]);
 
   const selecionarGrupoManual = (grupoId: string) => {
@@ -1072,7 +1074,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                             }
                                           }
                                         }}
-                                        placeholder="Pesquisar ou escolher grupo..."
+                                        placeholder="Pesquisar grupo ou palavras-chave..."
                                         className="w-full rounded-lg border border-[#CBD5E1] pl-9 pr-8 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] bg-white transition"
                                       />
 
@@ -1136,7 +1138,11 @@ export default function ModalAdicionarEntrada(vars: any) {
                                               >
                                                 <div className="min-w-0 flex-1">
                                                   <p className="truncate text-sm">{g.nome}</p>
-                                                  {g.descricao ? (
+                                                  {normalizarPalavrasChave(g.palavrasChave).length > 0 ? (
+                                                    <p className="text-[11px] text-blue-600 truncate">
+                                                      🏷️ {normalizarPalavrasChave(g.palavrasChave).join(', ')}
+                                                    </p>
+                                                  ) : g.descricao ? (
                                                     <p className="text-[11px] text-gray-400 truncate">{g.descricao}</p>
                                                   ) : null}
                                                 </div>
@@ -1281,13 +1287,11 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 <div>
                                   <label className="block text-xs font-medium text-gray-600 mb-1">Unid. por Apres.</label>
                                   <select
-                                    value={formManual.unidadesPorConteudo || ''}
-                                    onChange={(e) => setFormManual((prev: any) => ({ ...prev, unidadesPorConteudo: e.target.value || undefined }))}
-                                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] bg-white"
+                                    value="UN"
+                                    onChange={(e) => setFormManual((prev: any) => ({ ...prev, unidadesPorConteudo: 'UN' }))}
+                                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm outline-none focus:border-[#4169E1] focus:ring-2 focus:ring-[#4169E133] bg-white font-medium"
                                   >
-                                    <option value="">—</option>
                                     <option value="UN">Unidade (UN)</option>
-                                    <option value="ML">Mililitro (mL)</option>
                                   </select>
                                 </div>
                                 <div>
@@ -1519,7 +1523,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                     </thead>
                                     <tbody className="divide-y divide-[#F1F3F9]">
                                       {produtosLeitura.map((p, idx) => {
-                                        const estadoGrupoLinha = obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId);
+                                        const estadoGrupoLinha = typeof obterEstadoClassificacaoGrupo === 'function' ? obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId) : null;
                                         const qtd = Number(p.quantidade || p.qCom || 0) || 0;
                                         const por = Number(p.qtdPorApresentacao || 0) || 0;
                                         const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo, p.unidade ?? p.uCom);
@@ -1681,20 +1685,18 @@ export default function ModalAdicionarEntrada(vars: any) {
                                             </td>
                                             <td className="px-2.5 py-2">
                                               <select
-                                                value={p.unidadesPorConteudo || ''}
+                                                value={p.unidadesPorConteudo || 'UN'}
                                                 onChange={(e) => {
                                                   const v = e.target.value;
                                                   setProdutosLeitura((prev) =>
                                                     prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, unidadesPorConteudo: v || undefined } : prod,
+                                                      i === idx ? { ...prod, unidadesPorConteudo: v || 'UN' } : prod,
                                                     ),
                                                   );
                                                 }}
-                                                className={`w-24 border rounded px-2 py-1 text-xs text-center outline-none ${unidPorErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+                                                className="w-24 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] font-medium"
                                               >
-                                                <option value="">—</option>
-                                                <option value="UN">Unidade</option>
-                                                <option value="ML">mL</option>
+                                                <option value="UN">Unidade (UN)</option>
                                               </select>
                                             </td>
                                             <td className="px-2.5 py-2 text-xs text-gray-700 whitespace-nowrap font-medium">{fmtTot}</td>

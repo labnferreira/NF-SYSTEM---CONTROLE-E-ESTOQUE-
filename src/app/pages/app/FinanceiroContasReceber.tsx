@@ -470,7 +470,7 @@ export default function FinanceiroContasReceber() {
   const handleSalvarConta = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formDescricao.trim()) {
-      alert('Informe a descrição da conta a receber.');
+      alert('Informe a descrição da despesa prevista.');
       return;
     }
 
@@ -511,7 +511,7 @@ export default function FinanceiroContasReceber() {
       await carregarDados();
       setModalCadastroAberto(false);
     } catch (err) {
-      console.error('Erro ao salvar conta a receber:', err);
+      console.error('Erro ao salvar despesa prevista:', err);
       alert('Ocorreu um erro ao salvar o registro.');
     } finally {
       setSalvando(false);
@@ -603,21 +603,21 @@ export default function FinanceiroContasReceber() {
           <Link
             to="/app/financeiro?visao=contas"
             className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer shadow-2xs"
-            title="Voltar ao Hub de Contas"
+            title="Voltar ao Hub de Arquivos Digitais"
           >
             <ArrowLeft className="w-5 h-5 text-gray-700" />
           </Link>
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                Contas a Receber
+                Despesas Previstas
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 Conferência & Acompanhamento
               </span>
             </div>
             <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-              Tabela de conferência e acompanhamento de contas de todas as unidades e matriz.
+              Tabela de conferência e acompanhamento de despesas previstas de todas as unidades e matriz.
             </p>
           </div>
         </div>
@@ -637,18 +637,18 @@ export default function FinanceiroContasReceber() {
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold transition shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Nova Conta a Receber</span>
+            <span>Nova Despesa Prevista</span>
           </button>
         </div>
       </div>
 
       {/* 2. CARDS DE KPIS / ACOMPANHAMENTO DAS 3 DEPENDÊNCIAS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total de Contas em Acompanhamento */}
+        {/* Total de Despesas Previstas em Acompanhamento */}
         <div className="rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50/60 to-white p-5 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-blue-900/70 uppercase tracking-wider">
-              Total de Contas
+              Total Previsto
             </span>
             <div className="p-2 rounded-xl bg-blue-100/80 text-blue-700">
               <Wallet className="w-5 h-5" />
@@ -659,7 +659,7 @@ export default function FinanceiroContasReceber() {
               {metricas.totalQtd}
             </span>
             <span className="text-xs text-gray-500 font-medium mt-1 block">
-              {metricas.totalQtd === 1 ? 'conta em acompanhamento' : 'contas em acompanhamento'}
+              {metricas.totalQtd === 1 ? 'despesa em acompanhamento' : 'despesas em acompanhamento'}
             </span>
           </div>
         </div>
@@ -680,7 +680,7 @@ export default function FinanceiroContasReceber() {
               {metricas.qtdCadastrado}
             </span>
             <span className="text-xs text-emerald-700 font-medium mt-1 block">
-              {metricas.qtdCadastrado === 1 ? 'conta em Contas a Pagar' : 'contas em Contas a Pagar'}
+              {metricas.qtdCadastrado === 1 ? 'despesa em Contas a Pagar' : 'despesas em Contas a Pagar'}
             </span>
           </div>
         </div>
@@ -701,7 +701,7 @@ export default function FinanceiroContasReceber() {
               {metricas.qtdPendente}
             </span>
             <span className="text-xs text-amber-700 font-medium mt-1 block">
-              {metricas.qtdPendente === 1 ? 'conta pendente (no prazo)' : 'contas pendentes (no prazo)'}
+              {metricas.qtdPendente === 1 ? 'despesa pendente (no prazo)' : 'despesas pendentes (no prazo)'}
             </span>
           </div>
         </div>
@@ -722,7 +722,7 @@ export default function FinanceiroContasReceber() {
               {metricas.qtdAtrasado}
             </span>
             <span className="text-xs text-rose-700 font-medium mt-1 block">
-              {metricas.qtdAtrasado === 1 ? 'conta com data passada' : 'contas com data passada'}
+              {metricas.qtdAtrasado === 1 ? 'despesa com data passada' : 'despesas com data passada'}
             </span>
           </div>
         </div>
@@ -922,7 +922,7 @@ export default function FinanceiroContasReceber() {
         {carregando ? (
           <div className="p-12 text-center text-gray-500 space-y-3">
             <RefreshCw className="w-6 h-6 animate-spin mx-auto text-blue-600" />
-            <p className="text-sm font-semibold">Carregando contas a receber...</p>
+            <p className="text-sm font-semibold">Carregando despesas previstas...</p>
           </div>
         ) : contasFiltradas.length === 0 ? (
           <div className="p-12 text-center space-y-4">
@@ -930,9 +930,9 @@ export default function FinanceiroContasReceber() {
               <Wallet className="w-8 h-8" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-gray-800">Nenhum recebível encontrado</h3>
+              <h3 className="text-base font-bold text-gray-800">Nenhuma despesa prevista encontrada</h3>
               <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-                Não há contas cadastradas com os filtros atuais ou ainda não foram adicionadas contas a receber.
+                Não há despesas cadastradas com os filtros atuais ou ainda não foram adicionadas despesas previstas.
               </p>
             </div>
             <button
@@ -941,7 +941,7 @@ export default function FinanceiroContasReceber() {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-blue-700 transition cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              Cadastrar Primeira Conta
+              Cadastrar Primeira Despesa Prevista
             </button>
           </div>
         ) : (
@@ -1090,10 +1090,10 @@ export default function FinanceiroContasReceber() {
         <DialogContent className="max-w-lg p-6 bg-white rounded-3xl">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-gray-900">
-              {formId ? 'Editar Conta a Receber' : 'Nova Conta a Receber'}
+              {formId ? 'Editar Despesa Prevista' : 'Nova Despesa Prevista'}
             </DialogTitle>
             <DialogDescription className="text-xs text-gray-500">
-              Preencha os dados da conta a receber para conferência e acompanhamento.
+              Preencha os dados da despesa prevista para conferência e acompanhamento.
             </DialogDescription>
           </DialogHeader>
 
@@ -1253,7 +1253,7 @@ export default function FinanceiroContasReceber() {
                     <span>Salvando...</span>
                   </>
                 ) : (
-                  <span>Salvar Conta a Receber</span>
+                  <span>Salvar Despesa Prevista</span>
                 )}
               </button>
             </DialogFooter>
@@ -1266,7 +1266,7 @@ export default function FinanceiroContasReceber() {
         <DialogContent className="max-w-md p-6 bg-white rounded-3xl">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-gray-900">
-              Detalhes da Conta a Receber
+              Detalhes da Despesa Prevista
             </DialogTitle>
             <DialogDescription className="text-xs text-gray-500">
               Informações do título para conferência e acompanhamento.
@@ -1347,11 +1347,11 @@ export default function FinanceiroContasReceber() {
         <DialogContent className="max-w-sm p-6 bg-white rounded-3xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-gray-900">
-              Excluir Conta a Receber?
+              Excluir Despesa Prevista?
             </DialogTitle>
             <DialogDescription className="text-xs text-gray-500 space-y-2">
               <span className="block">
-                Tem certeza que deseja excluir a conta de{' '}
+                Tem certeza que deseja excluir a despesa prevista de{' '}
                 <strong className="text-gray-800">
                   {contaSelecionada?.descricao || contaSelecionada?.clienteDevedor}
                 </strong>

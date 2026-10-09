@@ -10,6 +10,7 @@ import {
 } from './ui/dialog';
 import EstoqueClassificacaoDialog from './EstoqueClassificacaoDialog';
 import EstoqueGrupoDialog from './EstoqueGrupoDialog';
+import EstoqueTransferirGrupoDialog from './EstoqueTransferirGrupoDialog';
 import { formatarErro } from '../utils/formatarErro';
 import {
   EstoqueConfiguracao,
@@ -17,7 +18,10 @@ import {
   EstoqueGrupo,
   listarConfiguracoesEstoque,
   salvarConfiguracoesEstoque,
+  normalizarPalavrasChave,
+  matchGrupoComPalavrasChave,
 } from '../utils/estoqueConfiguracoesApi';
+import EstoqueGrupoPalavrasChaveInput from './EstoqueGrupoPalavrasChaveInput';
 import { isNomeGrupoPadrao, mergeGruposPadrao } from '../utils/estoqueGruposPadrao';
 
 type ProdutoBase = {
@@ -46,6 +50,7 @@ type EstoqueConfiguracoesTabProps = {
   grupoParaAutoAbrirId?: string | null;
   onGrupoAutoAberto?: () => void;
   onClassificacaoRenomeada?: (antigoNome: string, novoNome: string) => Promise<void> | void;
+  onGrupoUnificado?: (grupoOrigemId: string, grupoDestinoId: string) => Promise<void> | void;
 };
 
 const novoGrupo = (): EstoqueGrupo => ({
@@ -55,6 +60,7 @@ const novoGrupo = (): EstoqueGrupo => ({
   classificacao: '',
   padraoReferencia: '',
   estoqueMinimo: 0,
+  palavrasChave: [],
 });
 
 const inputBaseClassName =
@@ -68,6 +74,7 @@ const criarSnapshotGrupo = (grupo: EstoqueGrupo) =>
     classificacao: String(grupo.classificacao || '').trim(),
     padraoReferencia: String(grupo.padraoReferencia || '').trim(),
     estoqueMinimo: Number(grupo.estoqueMinimo || 0),
+    palavrasChave: normalizarPalavrasChave(grupo.palavrasChave).sort(),
   });
 
 const mergeClassificacoes = (classificacoes: string[], itens: EstoqueConfiguracaoItem[]) => {
@@ -143,7 +150,8 @@ const countItensByGrupo = (
 
     const vinculadoDireto = Boolean(
       (prodGrupoId && prodGrupoId === grupoIdAlvo) ||
-      (prodGrupoId && (prodGrupoId.toLowerCase() === grupoNomeAlvo || (grupoPadraoRef && prodGrupoId.toLowerCase() === grupoPadraoRef)))
+      (prodGrupoId && (prodGrupoId.toLowerCase() === grupoNomeAlvo || (grupoPadraoRef && prodGrupoId.toLowerCase() === grupoPadraoRef))) ||
+      (!prodGrupoId && prodNome && (prodNome === grupoNomeAlvo || (grupoPadraoRef && prodNome === grupoPadraoRef) || (grupoNomeAlvo.length >= 4 && prodNome.includes(grupoNomeAlvo))))
     );
     const vinculadoPorCatalogo = Boolean(
       (prodCodigo && codigosVinculados.has(prodCodigo)) ||
@@ -181,10 +189,13 @@ export default function EstoqueConfiguracoesTab({
   grupoParaAutoAbrirId,
   onGrupoAutoAberto,
   onClassificacaoRenomeada,
+  onGrupoUnificado,
 }: EstoqueConfiguracoesTabProps) {
   const lastSavedSnapshotRef = useRef('');
   const lastSavedGroupSnapshotsRef = useRef<Record<string, string>>({});
   const groupSaveTimersRef = useRef<Record<string, number>>({});
+  const flushPalavrasEditandoRef = useRef<(() => string[]) | null>(null);
+  const flushPalavrasNovoRef = useRef<(() => string[]) | null>(null);
   // #region debug-point A:reporter
   const reportDebug = (hypothesisId: string, msg: string, data: Record<string, unknown> = {}, traceId?: string) =>
     fetch('http://127.0.0.1:7777/event', {
@@ -215,6 +226,9 @@ export default function EstoqueConfiguracoesTab({
   const [novoGrupoDraft, setNovoGrupoDraft] = useState<EstoqueGrupo>(() => novoGrupo());
   const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
   const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
+  const [modalUnificarGrupoAberto, setModalUnificarGrupoAberto] = useState(false);
+  const [grupoParaUnificar, setGrupoParaUnificar] = useState<EstoqueGrupo | null>(null);
+  const [unificandoGrupo, setUnificandoGrupo] = useState(false);
   const [pesquisaGrupo, setPesquisaGrupo] = useState('');
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -280,14 +294,10 @@ export default function EstoqueConfiguracoesTab({
     [grupos],
   );
   const gruposFiltrados = useMemo(() => {
-    const termo = pesquisaGrupo.trim().toLowerCase();
+    const termo = pesquisaGrupo.trim();
     if (!termo) return gruposOrdenados;
 
-    return gruposOrdenados.filter((grupo) =>
-      [grupo.nome, grupo.classificacao, grupo.descricao]
-        .map((value) => String(value || '').trim().toLowerCase())
-        .some((value) => value.includes(termo)),
-    );
+    return gruposOrdenados.filter((grupo) => matchGrupoComPalavrasChave(grupo, termo));
   }, [gruposOrdenados, pesquisaGrupo]);
 
   const atualizarGrupo = (id: string, patch: Partial<EstoqueGrupo>) => {
@@ -478,6 +488,119 @@ export default function EstoqueConfiguracoesTab({
     }
   };
 
+  const executarUnificacaoGrupo = async ({
+    grupoOrigemId,
+    grupoDestinoId,
+    mesclarPalavrasChave,
+  }: {
+    grupoOrigemId: string;
+    grupoDestinoId: string;
+    mesclarPalavrasChave: boolean;
+  }) => {
+    const grupoOrigem = grupos.find((g) => g.id === grupoOrigemId);
+    const grupoDestino = grupos.find((g) => g.id === grupoDestinoId);
+    if (!grupoOrigem || !grupoDestino) {
+      throw new Error('Grupo de origem ou grupo de destino não foi encontrado.');
+    }
+
+    // 1. Limpar timers de autosave pendentes para o grupo de origem (que será excluído)
+    if (groupSaveTimersRef.current[grupoOrigemId]) {
+      window.clearTimeout(groupSaveTimersRef.current[grupoOrigemId]);
+      delete groupSaveTimersRef.current[grupoOrigemId];
+    }
+    delete lastSavedGroupSnapshotsRef.current[grupoOrigemId];
+
+    setUnificandoGrupo(true);
+    setErro(null);
+
+    try {
+      // 2. Mesclar palavras-chave no grupo destino (se ativado)
+      const palavrasOrigem = normalizarPalavrasChave(grupoOrigem.palavrasChave);
+      const palavrasDestino = normalizarPalavrasChave(grupoDestino.palavrasChave);
+      const novasPalavrasDestino = mesclarPalavrasChave
+        ? Array.from(new Set([...palavrasDestino, ...palavrasOrigem]))
+        : palavrasDestino;
+
+      const grupoDestinoAtualizado: EstoqueGrupo = {
+        ...grupoDestino,
+        palavrasChave: novasPalavrasDestino,
+      };
+
+      // 3. Exclui o grupo de origem e atualiza o grupo destino
+      const novosGrupos = grupos
+        .filter((g) => g.id !== grupoOrigemId)
+        .map((g) => (g.id === grupoDestinoId ? grupoDestinoAtualizado : g));
+
+      // 4. Todos os itens do catálogo vinculados ao grupo de origem tornam-se parte do grupo de destino
+      const novosItens = itens.map((item) => {
+        if (item.grupoId === grupoOrigemId) {
+          return {
+            ...item,
+            grupoId: grupoDestinoId,
+            classificacao: item.classificacao || grupoDestinoAtualizado.classificacao || undefined,
+          };
+        }
+        return item;
+      });
+
+      const classificacoesNorm = normalizarClassificacoes(classificacoes);
+
+      // 5. Atualizar snapshots
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(novosItens, novosGrupos, classificacoesNorm);
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        novosGrupos.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+
+      // 6. Atualizar estado local
+      setGrupos(novosGrupos);
+      setItens(novosItens);
+
+      // 7. Persistir alteração de configuração no backend
+      const response = await salvarConfiguracoesEstoque(novosItens, novosGrupos, classificacoesNorm);
+      const config = response.configuracao;
+      const gruposAtualizados = config?.grupos || novosGrupos;
+      const itensAtualizados = config?.itens || novosItens;
+      const classificacoesAtualizadas = config?.classificacoes || classificacoes;
+
+      lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
+        itensAtualizados,
+        gruposAtualizados,
+        normalizarClassificacoes(classificacoesAtualizadas),
+      );
+      lastSavedGroupSnapshotsRef.current = Object.fromEntries(
+        gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
+      );
+
+      setGrupos(gruposAtualizados);
+      setItens(itensAtualizados);
+      setClassificacoes(classificacoesAtualizadas);
+      setUpdatedAt(config?.updatedAt || new Date().toISOString());
+
+      // 8. Se houver integração com produtos em estoque, propagar atualização
+      if (typeof onGrupoUnificado === 'function') {
+        await onGrupoUnificado(grupoOrigemId, grupoDestinoId);
+      }
+
+      onConfiguracaoAtualizada?.(
+        config
+          ? { ...config, itens: itensAtualizados, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
+          : null,
+      );
+
+      setFeedback(
+        `Grupo "${grupoOrigem.nome}" unificado com sucesso em "${grupoDestino.nome}". Todos os itens agora pertencem ao novo grupo.`,
+      );
+      setModalUnificarGrupoAberto(false);
+      setGrupoParaUnificar(null);
+    } catch (e) {
+      setErro(formatarErro(e));
+      await carregarConfiguracoes();
+      throw e;
+    } finally {
+      setUnificandoGrupo(false);
+    }
+  };
+
   const removerClassificacao = (nome: string) => {
     const itensVinculados = countItensByClassificacao(itens, produtosBase, nome);
     if (itensVinculados > 0) {
@@ -550,12 +673,18 @@ export default function EstoqueConfiguracoesTab({
       return;
     }
 
+    const palavrasDoFlush = flushPalavrasNovoRef.current ? flushPalavrasNovoRef.current() : null;
+    const palavrasFinais = palavrasDoFlush && palavrasDoFlush.length > 0
+      ? palavrasDoFlush
+      : normalizarPalavrasChave(novoGrupoDraft.palavrasChave);
+
     const grupo: EstoqueGrupo = {
       ...novoGrupoDraft,
       nome,
       descricao,
       classificacao: classificacao || undefined,
       estoqueMinimo,
+      palavrasChave: palavrasFinais,
     };
 
     setErro(null);
@@ -568,9 +697,17 @@ export default function EstoqueConfiguracoesTab({
       gruposDepoisCount: grupos.length + 1,
     });
     // #endregion
-    setFeedback('Grupo criado. O salvamento automático será concluído em instantes.');
-    setGrupos((prev) => [...prev, grupo]);
+    const novosGrupos = [...grupos, grupo];
+    lastSavedGroupSnapshotsRef.current[grupo.id] = criarSnapshotGrupo(grupo);
+
+    if (groupSaveTimersRef.current[grupo.id]) {
+      window.clearTimeout(groupSaveTimersRef.current[grupo.id]);
+      delete groupSaveTimersRef.current[grupo.id];
+    }
+    setFeedback('Salvando grupo...');
+    setGrupos(novosGrupos);
     fecharModalNovoGrupo();
+    void salvarGrupo(grupo.id, novosGrupos);
   };
 
   const salvarEdicaoGrupo = () => {
@@ -605,23 +742,36 @@ export default function EstoqueConfiguracoesTab({
       return;
     }
 
+    const palavrasDoFlush = flushPalavrasEditandoRef.current ? flushPalavrasEditandoRef.current() : null;
+    const palavrasFinais = palavrasDoFlush && palavrasDoFlush.length > 0
+      ? palavrasDoFlush
+      : normalizarPalavrasChave(grupoEditandoDraft.palavrasChave);
+
     setErro(null);
-    setFeedback('Grupo atualizado. O salvamento automático será concluído em instantes.');
-    setGrupos((prev) =>
-      prev.map((grupo) =>
-        grupo.id === grupoEditandoDraft.id
-          ? {
-              ...grupo,
-              ...grupoEditandoDraft,
-              nome,
-              descricao,
-              classificacao: classificacao || undefined,
-              estoqueMinimo,
-            }
-          : grupo,
-      ),
+    const grupoAtualizado: EstoqueGrupo = {
+      ...grupoEditandoDraft,
+      nome,
+      descricao,
+      classificacao: classificacao || undefined,
+      estoqueMinimo,
+      palavrasChave: palavrasFinais,
+    };
+
+    const novosGrupos = grupos.map((grupo) =>
+      grupo.id === grupoEditandoDraft.id ? grupoAtualizado : grupo,
     );
+
+    lastSavedGroupSnapshotsRef.current[grupoEditandoDraft.id] = criarSnapshotGrupo(grupoAtualizado);
+
+    if (groupSaveTimersRef.current[grupoEditandoDraft.id]) {
+      window.clearTimeout(groupSaveTimersRef.current[grupoEditandoDraft.id]);
+      delete groupSaveTimersRef.current[grupoEditandoDraft.id];
+    }
+
+    setFeedback('Salvando alterações do grupo...');
+    setGrupos(novosGrupos);
     fecharModalEditarGrupo();
+    void salvarGrupo(grupoEditandoDraft.id, novosGrupos);
   };
 
   const adicionarClassificacao = () => {
@@ -775,7 +925,7 @@ export default function EstoqueConfiguracoesTab({
     }
   };
 
-  const salvarGrupo = async (grupoId: string) => {
+  const salvarGrupo = async (grupoId: string, gruposOverride?: EstoqueGrupo[]) => {
     const validationError = validarGruposEClassificacoes();
     if (validationError) {
       // #region debug-point A:group-save-validation
@@ -795,7 +945,8 @@ export default function EstoqueConfiguracoesTab({
 
     try {
       const traceId = `group-${grupoId}-${Date.now()}`;
-      const grupoAtual = grupos.find((grupo) => grupo.id === grupoId) || null;
+      const gruposParaSalvar = gruposOverride || grupos;
+      const grupoAtual = gruposParaSalvar.find((grupo) => grupo.id === grupoId) || null;
       // #region debug-point A:group-save-click
       void reportDebug(
         'A',
@@ -839,16 +990,27 @@ export default function EstoqueConfiguracoesTab({
         {
           grupoId,
           itensPersistidosCount: itensPersistidos.length,
-          gruposCount: grupos.length,
+          gruposCount: gruposParaSalvar.length,
           classificacoesCount: classificacoesNormalizadas.length,
         },
         traceId,
       );
       // #endregion
-      const response = await salvarConfiguracoesEstoque(itensPersistidos, grupos, classificacoesNormalizadas);
+      const response = await salvarConfiguracoesEstoque(itensPersistidos, gruposParaSalvar, classificacoesNormalizadas);
       const config = response.configuracao;
-      const gruposAtualizados = config?.grupos || [];
+      const gruposRemotos = config?.grupos || [];
       const classificacoesAtualizadas = config?.classificacoes || [];
+
+      const gruposAtualizados = (gruposRemotos.length > 0 ? gruposRemotos : gruposParaSalvar).map((gRemoto) => {
+        const gEnviado = gruposParaSalvar.find((g) => g.id === gRemoto.id);
+        if (!gEnviado) return gRemoto;
+        const kwRemoto = normalizarPalavrasChave(gRemoto.palavrasChave);
+        const kwEnviado = normalizarPalavrasChave(gEnviado.palavrasChave);
+        return {
+          ...gRemoto,
+          palavrasChave: kwRemoto.length > 0 ? kwRemoto : kwEnviado,
+        };
+      });
 
       lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
         itens,
@@ -1175,8 +1337,33 @@ export default function EstoqueConfiguracoesTab({
                           Estoque mínimo: {Number(grupo.estoqueMinimo || 0)}
                           {grupo.descricao ? ` • ${grupo.descricao}` : ''}
                         </p>
+                        {normalizarPalavrasChave(grupo.palavrasChave).length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                            <span className="text-[11px] font-medium text-gray-400">Palavras-chave:</span>
+                            {normalizarPalavrasChave(grupo.palavrasChave).map((palavra) => (
+                              <span
+                                key={palavra}
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200"
+                              >
+                                {palavra}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGrupoParaUnificar(grupo);
+                            setModalUnificarGrupoAberto(true);
+                          }}
+                          disabled={!canManageStock || salvando || unificandoGrupo}
+                          className="px-3 py-2 rounded-xl border border-[#D7DDEA] bg-white text-gray-700 hover:bg-[#EEF2FF] hover:text-[#4338CA] hover:border-[#C7D2FE] transition text-xs font-medium cursor-pointer inline-flex items-center gap-1.5"
+                          title="Unificar este grupo com outro (todos os itens passarão para o grupo de destino e este será excluído)"
+                        >
+                          <span>⇄</span> Unificar
+                        </button>
                         <button
                           type="button"
                           onClick={() => abrirModalEditarGrupo(grupo)}
@@ -1189,11 +1376,22 @@ export default function EstoqueConfiguracoesTab({
                           type="button"
                           onClick={() => {
                             const nomeGrupo = grupo.nome || 'este grupo';
+                            const vinculados = countItensByGrupo(itens, produtosBase, grupo);
+                            if (vinculados > 0) {
+                              const querUnificar = window.confirm(
+                                `O grupo "${nomeGrupo}" possui ${vinculados} item(ns) vinculado(s).\n\nPara não deixar materiais sem grupo, é recomendável Unificar este grupo com outro.\n\nDeseja abrir o assistente de Unificação agora?`
+                              );
+                              if (querUnificar) {
+                                setGrupoParaUnificar(grupo);
+                                setModalUnificarGrupoAberto(true);
+                                return;
+                              }
+                            }
                             if (window.confirm(`Deseja realmente excluir o grupo "${nomeGrupo}"?`)) {
                               void removerGrupo(grupo.id);
                             }
                           }}
-                          disabled={!canManageStock || salvando}
+                          disabled={!canManageStock || salvando || unificandoGrupo}
                           className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 transition text-xs font-medium cursor-pointer"
                         >
                           Excluir
@@ -1221,6 +1419,7 @@ export default function EstoqueConfiguracoesTab({
         canManageStock={canManageStock}
         onConfirm={adicionarGrupo}
         error={erro}
+        onFlushRef={flushPalavrasNovoRef}
       />
       <EstoqueClassificacaoDialog
         open={modalNovaClassificacaoAberto}
@@ -1357,6 +1556,15 @@ export default function EstoqueConfiguracoesTab({
                 </select>
               </div>
 
+              <EstoqueGrupoPalavrasChaveInput
+                palavrasChave={grupoEditandoDraft.palavrasChave}
+                onChange={(palavras) =>
+                  setGrupoEditandoDraft((prev) => (prev ? { ...prev, palavrasChave: palavras } : prev))
+                }
+                disabled={!canManageStock}
+                onFlushRef={flushPalavrasEditandoRef}
+              />
+
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700">Descrição</label>
                 <textarea
@@ -1399,41 +1607,90 @@ export default function EstoqueConfiguracoesTab({
             </div>
           ) : null}
 
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => {
-                if (grupoEditandoDraft) {
-                  const nomeGrupo = grupoEditandoDraft.nome || 'este grupo';
-                  if (window.confirm(`Deseja realmente excluir o grupo "${nomeGrupo}"?`)) {
-                    void removerGrupo(grupoEditandoDraft.id);
+          <DialogFooter className="gap-2 sm:gap-0 flex-wrap">
+            <div className="flex items-center gap-2 mr-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  if (grupoEditandoDraft) {
+                    const g = grupos.find((item) => item.id === grupoEditandoDraft.id) || grupoEditandoDraft;
                     fecharModalEditarGrupo();
+                    setGrupoParaUnificar(g);
+                    setModalUnificarGrupoAberto(true);
                   }
-                }
-              }}
-              disabled={!canManageStock || !grupoEditandoDraft || salvando}
-              className="mr-auto px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 transition cursor-pointer"
-            >
-              Excluir grupo
-            </button>
-            <button
-              type="button"
-              onClick={fecharModalEditarGrupo}
-              className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={salvarEdicaoGrupo}
-              disabled={!canManageStock || !grupoEditandoDraft}
-              className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-sm font-medium text-white hover:bg-[#3558C8] disabled:opacity-60 transition"
-            >
-              Salvar alterações
-            </button>
+                }}
+                disabled={!canManageStock || salvando || unificandoGrupo}
+                className="px-4 py-2.5 rounded-xl border border-[#D7DDEA] bg-white text-sm font-medium text-gray-700 hover:bg-[#EEF2FF] hover:text-[#4338CA] transition cursor-pointer inline-flex items-center gap-1.5"
+                title="Unificar este grupo com outro"
+              >
+                <span>⇄</span> Unificar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (grupoEditandoDraft) {
+                    const nomeGrupo = grupoEditandoDraft.nome || 'este grupo';
+                    const vinculados = countItensByGrupo(itens, produtosBase, grupoEditandoDraft);
+                    if (vinculados > 0) {
+                      const querUnificar = window.confirm(
+                        `O grupo "${nomeGrupo}" possui ${vinculados} item(ns) vinculado(s).\n\nPara não deixar materiais sem grupo, é recomendável Unificar este grupo com outro.\n\nDeseja abrir o assistente de Unificação agora?`
+                      );
+                      if (querUnificar) {
+                        fecharModalEditarGrupo();
+                        const g = grupos.find((item) => item.id === grupoEditandoDraft.id) || grupoEditandoDraft;
+                        setGrupoParaUnificar(g);
+                        setModalUnificarGrupoAberto(true);
+                        return;
+                      }
+                    }
+                    if (window.confirm(`Deseja realmente excluir o grupo "${nomeGrupo}"?`)) {
+                      void removerGrupo(grupoEditandoDraft.id);
+                      fecharModalEditarGrupo();
+                    }
+                  }
+                }}
+                disabled={!canManageStock || !grupoEditandoDraft || salvando || unificandoGrupo}
+                className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-sm font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 transition cursor-pointer"
+              >
+                Excluir grupo
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={fecharModalEditarGrupo}
+                className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={salvarEdicaoGrupo}
+                disabled={!canManageStock || !grupoEditandoDraft}
+                className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-sm font-medium text-white hover:bg-[#3558C8] disabled:opacity-60 transition"
+              >
+                Salvar alterações
+              </button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <EstoqueTransferirGrupoDialog
+        open={modalUnificarGrupoAberto}
+        onOpenChange={(open) => {
+          setModalUnificarGrupoAberto(open);
+          if (!open) setGrupoParaUnificar(null);
+        }}
+        grupoOrigem={grupoParaUnificar}
+        grupos={grupos}
+        itensCatalogo={itens}
+        produtosBase={produtosBase}
+        canManageStock={canManageStock}
+        onConfirmarTransferencia={executarUnificacaoGrupo}
+        loading={unificandoGrupo}
+        error={erro}
+      />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -7,6 +8,7 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import type { EstoqueGrupo } from '../utils/estoqueConfiguracoesApi';
+import EstoqueGrupoPalavrasChaveInput from './EstoqueGrupoPalavrasChaveInput';
 
 type EstoqueGrupoDialogProps = {
   open: boolean;
@@ -20,6 +22,7 @@ type EstoqueGrupoDialogProps = {
   description?: string;
   confirmLabel?: string;
   error?: string | null;
+  onFlushRef?: { current: (() => string[]) | null };
 };
 
 const inputBaseClassName =
@@ -37,7 +40,18 @@ export default function EstoqueGrupoDialog({
   description = 'Crie o grupo em um modal e, se quiser, já vincule uma classificação a ele.',
   confirmLabel = 'Criar grupo',
   error,
+  onFlushRef,
 }: EstoqueGrupoDialogProps) {
+  const internalFlushRef = useRef<(() => string[]) | null>(null);
+  const activeFlushRef = onFlushRef || internalFlushRef;
+
+  const handleConfirm = () => {
+    if (activeFlushRef.current) {
+      const palavras = activeFlushRef.current();
+      onDraftChange({ ...draft, palavrasChave: palavras });
+    }
+    onConfirm();
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
@@ -87,6 +101,13 @@ export default function EstoqueGrupoDialog({
             </select>
           </div>
 
+          <EstoqueGrupoPalavrasChaveInput
+            palavrasChave={draft.palavrasChave}
+            onChange={(palavras) => onDraftChange({ ...draft, palavrasChave: palavras })}
+            disabled={!canManageStock}
+            onFlushRef={activeFlushRef}
+          />
+
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700">Descrição</label>
             <textarea
@@ -128,7 +149,7 @@ export default function EstoqueGrupoDialog({
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={handleConfirm}
             disabled={!canManageStock}
             className="px-4 py-2.5 rounded-xl bg-[#4169E1] text-sm font-medium text-white hover:bg-[#3558C8] disabled:opacity-60 transition"
           >

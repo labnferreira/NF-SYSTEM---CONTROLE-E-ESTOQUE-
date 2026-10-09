@@ -5,10 +5,14 @@ import EstoqueConfiguracoesTab from './EstoqueConfiguracoesTab';
 const listarConfiguracoesEstoqueMock = vi.fn();
 const salvarConfiguracoesEstoqueMock = vi.fn();
 
-vi.mock('../utils/estoqueConfiguracoesApi', () => ({
-  listarConfiguracoesEstoque: () => listarConfiguracoesEstoqueMock(),
-  salvarConfiguracoesEstoque: (...args: unknown[]) => salvarConfiguracoesEstoqueMock(...args),
-}));
+vi.mock('../utils/estoqueConfiguracoesApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/estoqueConfiguracoesApi')>();
+  return {
+    ...actual,
+    listarConfiguracoesEstoque: () => listarConfiguracoesEstoqueMock(),
+    salvarConfiguracoesEstoque: (...args: unknown[]) => salvarConfiguracoesEstoqueMock(...args),
+  };
+});
 
 vi.mock('../utils/supabaseResilience', () => ({
   reportDebug: vi.fn(),
@@ -317,5 +321,115 @@ describe('EstoqueConfiguracoesTab', () => {
         'Bioquímica & Sorologia',
       );
     });
+  });
+
+  it('permite unificar um grupo com outro pelo botão Unificar, movendo itens, mesclando palavras-chave e excluindo o grupo antigo', async () => {
+    const onGrupoUnificadoMock = vi.fn();
+
+    listarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:00:00Z',
+        classificacoes: ['Descartáveis'],
+        grupos: [
+          {
+            id: 'grp-origem',
+            nome: 'Agulhas Avulsas',
+            classificacao: 'Descartáveis',
+            estoqueMinimo: 10,
+            palavrasChave: ['agulha'],
+          },
+          {
+            id: 'grp-destino',
+            nome: 'Seringas e Agulhas',
+            classificacao: 'Descartáveis',
+            estoqueMinimo: 20,
+            palavrasChave: ['seringa'],
+          },
+        ],
+        itens: [
+          {
+            id: 'item-1',
+            codigo: 'AG-10',
+            produto: 'Agulha 25x7',
+            classificacao: 'Descartáveis',
+            grupoId: 'grp-origem',
+          },
+        ],
+      },
+      permissions: { canManageStock: true },
+    });
+
+    salvarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        updatedAt: '2026-08-26T10:05:00Z',
+        classificacoes: ['Descartáveis'],
+        grupos: [
+          {
+            id: 'grp-destino',
+            nome: 'Seringas e Agulhas',
+            classificacao: 'Descartáveis',
+            estoqueMinimo: 20,
+            palavrasChave: ['seringa', 'agulha'],
+          },
+        ],
+        itens: [
+          {
+            id: 'item-1',
+            codigo: 'AG-10',
+            produto: 'Agulha 25x7',
+            classificacao: 'Descartáveis',
+            grupoId: 'grp-destino',
+          },
+        ],
+      },
+      permissions: { canManageStock: true },
+    });
+
+    render(
+      <EstoqueConfiguracoesTab
+        produtosBase={[]}
+        canManageStock={true}
+        onGrupoUnificado={onGrupoUnificadoMock}
+      />,
+    );
+
+    expect(await screen.findByText('Agulhas Avulsas')).toBeInTheDocument();
+    expect(screen.getByText('Seringas e Agulhas')).toBeInTheDocument();
+
+    const cardOrigem = screen.getByText('Agulhas Avulsas').closest('.rounded-2xl') as HTMLElement;
+    const btnUnificar = within(cardOrigem).getByRole('button', { name: /Unificar/i });
+    fireEvent.click(btnUnificar);
+
+    // Modal de unificação aberto
+    expect(await screen.findByRole('heading', { name: 'Unificar grupo' })).toBeInTheDocument();
+
+    // Seleciona o grupo destino
+    const select = screen.getByRole('combobox');
+    fireEvent.change(select, { target: { value: 'grp-destino' } });
+
+    // Clica em Confirmar unificação
+    const btnConfirmar = screen.getByRole('button', { name: 'Confirmar unificação' });
+    fireEvent.click(btnConfirmar);
+
+    await waitFor(() => {
+      expect(salvarConfiguracoesEstoqueMock).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: 'item-1', grupoId: 'grp-destino' })],
+        [
+          expect.objectContaining({
+            id: 'grp-destino',
+            palavrasChave: expect.arrayContaining(['seringa', 'agulha']),
+          }),
+        ],
+        expect.arrayContaining(['Descartáveis']),
+      );
+
+      expect(onGrupoUnificadoMock).toHaveBeenCalledWith('grp-origem', 'grp-destino');
+    });
+
+    // O grupo de origem não deve mais estar na tela
+    expect(screen.queryByText('Agulhas Avulsas')).not.toBeInTheDocument();
+    expect(screen.getByText('Seringas e Agulhas')).toBeInTheDocument();
   });
 });

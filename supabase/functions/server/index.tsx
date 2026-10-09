@@ -4834,7 +4834,14 @@ app.put("/server/estoque-configuracoes", async (c) => {
     if (validationError) return c.json({ error: validationError }, 400);
 
     const updatedAt = new Date().toISOString();
-    const gruposNormalizados = grupos.map((grupo: any) => normalizeEstoqueGrupo(grupo, updatedAt));
+    const configExistente = await store.get(estoqueCatalogoKey(matrizSlug));
+    const gruposExistentes = Array.isArray(configExistente?.grupos) ? configExistente.grupos : [];
+    const gruposNormalizados = grupos.map((grupo: any) => {
+      const existente = gruposExistentes.find((g: any) => g.id === grupo.id);
+      const palavrasEnviadas = grupo.palavrasChave;
+      const palavrasFinais = palavrasEnviadas !== undefined ? palavrasEnviadas : existente?.palavrasChave;
+      return normalizeEstoqueGrupo({ ...grupo, palavrasChave: palavrasFinais }, updatedAt);
+    });
     const grupoIds = new Set(gruposNormalizados.map((grupo: any) => String(grupo.id || "")));
     const classificacoesNormalizadas = classificacoes.map((classificacao: string) =>
       normalizeEstoqueClassificacao(classificacao),

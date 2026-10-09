@@ -10,12 +10,12 @@ const { itensTeste } = vi.hoisted(() => {
   const hoje = new Date();
   const hojeStr = hoje.toISOString().slice(0, 10);
 
-  const dataPendente = new Date(hoje);
-  dataPendente.setDate(dataPendente.getDate() - 7);
+  // Pendente: data no mês corrente (ainda não passou)
+  const dataPendente = new Date(hoje.getFullYear(), hoje.getMonth(), Math.min(28, hoje.getDate() + 5));
   const dataPendenteStr = dataPendente.toISOString().slice(0, 10);
 
-  const dataAtrasado = new Date(hoje);
-  dataAtrasado.setDate(dataAtrasado.getDate() - 45);
+  // Atrasado: data no mês corrente (já passou)
+  const dataAtrasado = new Date(hoje.getFullYear(), hoje.getMonth(), Math.max(1, hoje.getDate() - 2));
   const dataAtrasadoStr = dataAtrasado.toISOString().slice(0, 10);
 
   return {
@@ -98,11 +98,11 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
     );
 
     // Título e cabeçalho
-    expect(await screen.findByText('Contas a Receber')).toBeInTheDocument();
+    expect(await screen.findByText('Despesas Previstas')).toBeInTheDocument();
     expect(screen.getByText('Conferência & Acompanhamento')).toBeInTheDocument();
 
     // 4 Cards de Métricas
-    expect(screen.getByText('Total de Contas')).toBeInTheDocument();
+    expect(screen.getByText('Total Previsto')).toBeInTheDocument();
     expect(screen.getAllByText(/Cadastrado \(Em Contas a Pagar\)/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Pendente \(Data Não Passou\)/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Atrasada \(Data Já Passou\)/i).length).toBeGreaterThan(0);
@@ -143,7 +143,7 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Contas a Receber')).toBeInTheDocument();
+    expect(await screen.findByText('Despesas Previstas')).toBeInTheDocument();
     expect(
       screen.getByRole('option', { name: /^Todas as Unidades$/i })
     ).toBeInTheDocument();
@@ -171,20 +171,20 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
     expect(screen.queryByText('Unimed Regional Saúde')).not.toBeInTheDocument();
   });
 
-  it('ajusta Nova Conta a Receber: Unidade com lista de unidades e remoção das caixas de texto solicitadas', async () => {
+  it('ajusta Nova Despesa Prevista: Unidade com lista de unidades e remoção das caixas de texto solicitadas', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasReceber />
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Contas a Receber')).toBeInTheDocument();
+    expect(await screen.findByText('Despesas Previstas')).toBeInTheDocument();
 
-    const btnNova = screen.getByRole('button', { name: /Nova Conta a Receber/i });
+    const btnNova = screen.getByRole('button', { name: /Nova Despesa Prevista/i });
     fireEvent.click(btnNova);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Nova Conta a Receber/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Nova Despesa Prevista/i })).toBeInTheDocument();
     });
 
     // 1. Unidade é campo com autocompletar das unidades de /app/configuracoes/unidades
@@ -259,6 +259,25 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
     });
   });
 
+  it('define o mês e ano corrente do calendário como valor padrão dos filtros ao abrir a página', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasReceber />
+      </MemoryRouter>
+    );
+
+    const selectMes = (await screen.findByTestId('filtro-mes')) as HTMLSelectElement;
+    const selectAno = screen.getByTestId('filtro-ano') as HTMLSelectElement;
+
+    const dataAtual = new Date();
+    const mesAtualEsperado = String(dataAtual.getMonth() + 1).padStart(2, '0');
+    const anoAtualEsperado = String(dataAtual.getFullYear());
+
+    // O mês de filtragem padrão sempre é o mês que estivermos (ex: se hoje for 08/10 -> mês 10 e ano 2026)
+    expect(selectMes.value).toBe(mesAtualEsperado);
+    expect(selectAno.value).toBe(anoAtualEsperado);
+  });
+
   it('permite filtrar por Mês e Ano aplicando a regra: conta cadastrada no mês adicionado aparece nele e cópias vão para os meses seguintes', async () => {
     const contaCadastradaNoMes1: any = {
       id: 'cr-cadastrada-mes-1',
@@ -284,19 +303,19 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
       </MemoryRouter>
     );
 
-    // Aparece inicialmente com filtro "Todos" (o mês adicionado + 4 cópias subsequentes = 5)
-    const itensIniciais = await screen.findAllByText('Energisa Matriz (Cadastrada no Mês 1)');
-    expect(itensIniciais.length).toBe(5);
-
-    // Filtros de Mês e Ano existem
-    const selectMes = screen.getByTestId('filtro-mes') as HTMLSelectElement;
+    const selectMes = (await screen.findByTestId('filtro-mes')) as HTMLSelectElement;
     const selectAno = screen.getByTestId('filtro-ano') as HTMLSelectElement;
-    expect(selectMes).toBeInTheDocument();
-    expect(selectAno).toBeInTheDocument();
+    const dataAtual = new Date();
+    const mesAtualEsperado = String(dataAtual.getMonth() + 1).padStart(2, '0');
+    const anoAtualEsperado = String(dataAtual.getFullYear());
+
+    // Padrão inicial é o mês corrente do calendário
+    expect(selectMes.value).toBe(mesAtualEsperado);
+    expect(selectAno.value).toBe(anoAtualEsperado);
 
     // 1. Ao filtrar por Mês 01 (Janeiro), a conta adicionada DEVE aparecer!
     fireEvent.change(selectMes, { target: { value: '01' } });
-    expect(screen.getByText('Energisa Matriz (Cadastrada no Mês 1)')).toBeInTheDocument();
+    expect(await screen.findByText('Energisa Matriz (Cadastrada no Mês 1)')).toBeInTheDocument();
 
     // 2. Ao filtrar por Mês 02 (Fevereiro), a cópia subsequente DEVE aparecer!
     fireEvent.change(selectMes, { target: { value: '02' } });
@@ -310,11 +329,15 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
     fireEvent.change(selectMes, { target: { value: '12' } });
     expect(screen.queryByText('Energisa Matriz (Cadastrada no Mês 1)')).not.toBeInTheDocument();
 
-    // 5. Ao clicar em Limpar Filtros, o seletor de mês volta a 'todos' e todas as 5 reaparecem
+    // 5. Ao selecionar 'todos', todas as 5 instâncias aparecem
+    fireEvent.change(selectMes, { target: { value: 'todos' } });
+    expect(screen.getAllByText('Energisa Matriz (Cadastrada no Mês 1)').length).toBe(5);
+
+    // 6. Ao clicar em Limpar Filtros, o seletor de mês volta ao padrão do calendário atual
     const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
     fireEvent.click(btnLimpar);
-    expect(selectMes.value).toBe('todos');
-    expect(screen.getAllByText('Energisa Matriz (Cadastrada no Mês 1)').length).toBe(5);
+    expect(selectMes.value).toBe(mesAtualEsperado);
+    expect(selectAno.value).toBe(anoAtualEsperado);
   });
 
   it('ordena a tabela com atrasados para cima, seguidos pelos pendentes em ordem de data, e os registrados no final da tabela', async () => {

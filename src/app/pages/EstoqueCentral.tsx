@@ -22,7 +22,10 @@ import {
   EstoqueConfiguracao,
   EstoqueConfiguracaoItem,
   EstoqueGrupo,
+  formatarPalavrasChaveString,
   listarConfiguracoesEstoque,
+  matchGrupoComPalavrasChave,
+  normalizarPalavrasChave,
   salvarConfiguracoesEstoque,
 } from '../utils/estoqueConfiguracoesApi';
 import {
@@ -207,9 +210,58 @@ const resolveEstoqueConfigItem = (produto: Produto, lookup: EstoqueItemLookup) =
   return null;
 };
 
-const getProdutoGrupoId = (produto: Produto, lookup: EstoqueItemLookup) => {
+const getProdutoGrupoId = (
+  produto: Produto,
+  lookup: EstoqueItemLookup,
+  grupos?: EstoqueGrupo[],
+) => {
   const itemConfigurado = resolveEstoqueConfigItem(produto, lookup);
-  return String(itemConfigurado?.grupoId || produto.grupoId || produto.nfeDetails?.grupoId || '').trim();
+  const direto = String(itemConfigurado?.grupoId || produto.grupoId || produto.nfeDetails?.grupoId || '').trim();
+  if (direto) return direto;
+
+  if (grupos && grupos.length > 0) {
+    const nomeProd = String(produto.nome || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (nomeProd) {
+      // 1. Match exato do nome do grupo
+      const grupoExato = grupos.find((g) => {
+        const nomeG = String(g.nome || '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        return nomeG && nomeProd === nomeG;
+      });
+      if (grupoExato?.id) return grupoExato.id;
+
+      // 2. Match por padrão de referência do grupo
+      const grupoRef = grupos.find((g) => {
+        const ref = String(g.padraoReferencia || '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        return ref && (nomeProd === ref || (ref.length >= 3 && nomeProd.includes(ref)));
+      });
+      if (grupoRef?.id) return grupoRef.id;
+
+      // 3. Match inteligente se o nome do grupo estiver contido no nome do produto
+      const grupoContido = grupos.find((g) => {
+        const nomeG = String(g.nome || '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        return Boolean(nomeG && nomeG.length >= 4 && nomeProd.includes(nomeG));
+      });
+      if (grupoContido?.id) return grupoContido.id;
+    }
+  }
+
+  return '';
 };
 
 const mapGrupoStatusToProdutoStatus = (status: 'ok' | 'proximo' | 'baixo' | 'zerado'): ProdutoStatus => {
@@ -403,6 +455,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [abaAtiva, setAbaAtiva] = useState<AbaEstoque>(() => {
     return normalizarAbaEstoque(searchParams.get('aba'));
   });
+  const abaNavegadaRef = useRef<AbaEstoque | null>(null);
   const [abaResumoAtiva, setAbaResumoAtiva] = useState<'reposicao' | 'validade'>('reposicao');
   const [modal, setModal] = useState<ModalTipo>(null);
   const [inspecaoModalAberta, setInspecaoModalAberta] = useState(false);
@@ -1413,6 +1466,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           descricao,
           classificacao: classificacao || undefined,
           estoqueMinimo,
+          palavrasChave: novoGrupoDraft.palavrasChave ?? gruposAtualizados[indexExistente].palavrasChave,
           updatedAt: new Date().toISOString(),
         };
       } else {
@@ -1425,6 +1479,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             descricao,
             classificacao: classificacao || undefined,
             estoqueMinimo,
+            palavrasChave: novoGrupoDraft.palavrasChave,
             updatedAt: new Date().toISOString(),
           },
         ];
@@ -1509,31 +1564,40 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   };
 
   const trocarAba = (aba: AbaEstoque) => {
+    abaNavegadaRef.current = aba;
     setAbaAtiva(aba);
-    const nextParams = new URLSearchParams(searchParams);
-    if (aba === 'estoque') {
-      nextParams.delete('aba');
-    } else {
-      nextParams.set('aba', aba);
-    }
-    setSearchParams(nextParams, { replace: true });
+    setSearchParams((prev) => {
+      const nextParams = new URLSearchParams(prev);
+      if (aba === 'estoque') {
+        nextParams.delete('aba');
+      } else {
+        nextParams.set('aba', aba);
+      }
+      return nextParams;
+    }, { replace: true });
   };
 
   const fecharModalInspecao = () => {
     setInspecaoModalAberta(false);
-    const nextParams = new URLSearchParams(searchParams);
-    if (normalizarAbaEstoque(nextParams.get('aba')) === 'inspecao') {
-      nextParams.delete('aba');
-      setSearchParams(nextParams, { replace: true });
-    }
+    abaNavegadaRef.current = 'estoque';
+    setAbaAtiva('estoque');
+    setSearchParams((prev) => {
+      const nextParams = new URLSearchParams(prev);
+      if (normalizarAbaEstoque(nextParams.get('aba')) === 'inspecao') {
+        nextParams.delete('aba');
+      }
+      return nextParams;
+    }, { replace: true });
   };
 
   useEffect(() => {
     const abaDaUrl = normalizarAbaEstoque(searchParams.get('aba'));
-    if (abaDaUrl !== abaAtiva) {
-      setAbaAtiva(abaDaUrl);
+    if (abaNavegadaRef.current === abaDaUrl) {
+      abaNavegadaRef.current = null;
+      return;
     }
-  }, [abaAtiva, searchParams]);
+    setAbaAtiva(abaDaUrl);
+  }, [searchParams]);
 
   const salvarLote = async (produtosParaSalvar?: Produto[], auditPayload?: EstoqueHistoricoAuditPayload) => {
     try {
@@ -1740,6 +1804,114 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setProdutoDetalheSelecionado((prev) => {
       if (prev && String(prev.classificacao || '').trim().toLowerCase() === antigoLower) {
         return { ...prev, classificacao: novoTrim };
+      }
+      return prev;
+    });
+  };
+
+  const handleGrupoUnificado = async (grupoOrigemId: string, grupoDestinoId: string) => {
+    const origemId = String(grupoOrigemId || '').trim();
+    const destinoId = String(grupoDestinoId || '').trim();
+    if (!origemId || !destinoId || origemId === destinoId) return;
+
+    let produtosAfetados = 0;
+
+    // 1. Atualizar todos os produtos do estado local que estavam no grupo de origem
+    const produtosAtualizados = produtos.map((p) => {
+      const pGrupoId = String(p.grupoId || '').trim();
+      const nfeGrupoId = String(p.nfeDetails?.grupoId || '').trim();
+      const bateuProd = pGrupoId === origemId;
+      const bateuNfe = nfeGrupoId === origemId;
+
+      if (bateuProd || bateuNfe) {
+        produtosAfetados++;
+        return {
+          ...p,
+          grupoId: bateuProd ? destinoId : p.grupoId,
+          ...(p.nfeDetails
+            ? {
+                nfeDetails: {
+                  ...p.nfeDetails,
+                  grupoId: bateuNfe ? destinoId : p.nfeDetails.grupoId,
+                },
+              }
+            : {}),
+        };
+      }
+      return p;
+    });
+
+    setProdutos(produtosAtualizados);
+
+    // 2. Persistir no backend via salvarLote se houver produtos afetados
+    if (produtosAfetados > 0) {
+      try {
+        await salvarLote(produtosAtualizados, {
+          type: 'movimentacao',
+          movimento: 'ajuste',
+          justificativa: `Grupo unificado (${produtosAfetados} produto(s) transferidos para o grupo destino)`,
+        });
+      } catch (err) {
+        console.warn('[EstoqueCentral] Erro ao persistir lote de produtos com grupo unificado:', err);
+      }
+    }
+
+    // 3. Atualizar estoques locais no localStorage em cache
+    if (typeof localStorage !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && (key.startsWith('estoque-unidade-') || key.startsWith('estoque-central-') || key === STORAGE_KEY)) {
+            const raw = localStorage.getItem(key);
+            if (raw && raw.includes(origemId)) {
+              try {
+                const itensStorage = JSON.parse(raw);
+                if (Array.isArray(itensStorage)) {
+                  let alterouStorage = false;
+                  const itensAtualizadosStorage = itensStorage.map((it: any) => {
+                    const itGid = String(it?.grupoId || '').trim();
+                    const nfeGid = String(it?.nfeDetails?.grupoId || '').trim();
+                    if (itGid === origemId || nfeGid === origemId) {
+                      alterouStorage = true;
+                      return {
+                        ...it,
+                        grupoId: itGid === origemId ? destinoId : it.grupoId,
+                        ...(it.nfeDetails && nfeGid === origemId
+                          ? { nfeDetails: { ...it.nfeDetails, grupoId: destinoId } }
+                          : {}),
+                      };
+                    }
+                    return it;
+                  });
+                  if (alterouStorage) {
+                    localStorage.setItem(key, JSON.stringify(itensAtualizadosStorage));
+                  }
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 4. Atualizar detalhes de produto selecionado se aberto
+    setProdutoDetalheSelecionado((prev) => {
+      if (!prev) return prev;
+      const pGid = String(prev.grupoId || '').trim();
+      const nfeGid = String(prev.nfeDetails?.grupoId || '').trim();
+      if (pGid === origemId || nfeGid === origemId) {
+        return {
+          ...prev,
+          grupoId: pGid === origemId ? destinoId : prev.grupoId,
+          ...(prev.nfeDetails
+            ? {
+                nfeDetails: {
+                  ...prev.nfeDetails,
+                  grupoId: nfeGid === origemId ? destinoId : prev.nfeDetails.grupoId,
+                },
+              }
+            : {}),
+        };
       }
       return prev;
     });
@@ -2558,7 +2730,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   );
   const getStatusProduto = (produto: Produto) =>
     getStatus(produto, {
-      grupoId: getProdutoGrupoId(produto, itensConfiguracaoLookup),
+      grupoId: getProdutoGrupoId(produto, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis),
       statusPorGrupoId,
     });
 
@@ -2572,10 +2744,32 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     [produtos],
   );
 
+  const gruposPersonalizadosDisponiveis = useMemo(
+    () =>
+      [...(catalogoConfig?.grupos || [])].sort((a, b) =>
+        String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'),
+      ),
+    [catalogoConfig?.grupos],
+  );
+
+  const gruposMapPorId = useMemo(() => {
+    const map = new Map<string, EstoqueGrupo>();
+    for (const g of catalogoConfig?.grupos || []) {
+      if (g.id) map.set(g.id, g);
+    }
+    return map;
+  }, [catalogoConfig?.grupos]);
+
   const filtradosBase = produtosComSaldo.filter(p => {
-    const matchSearch = p.nome.toLowerCase().includes(search.toLowerCase()) || p.codigo.toLowerCase().includes(search.toLowerCase());
+    const grupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+    const grupoObj = grupoId ? gruposMapPorId.get(grupoId) : undefined;
+    const matchKeywords = grupoObj && search.trim() ? matchGrupoComPalavrasChave(grupoObj, search) : false;
+    const matchSearch =
+      !search.trim() ||
+      p.nome.toLowerCase().includes(search.toLowerCase()) ||
+      p.codigo.toLowerCase().includes(search.toLowerCase()) ||
+      matchKeywords;
     const matchCat = filtroClassificacao === 'Todas' || (p.classificacao || '') === filtroClassificacao;
-    const grupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
     const matchGrupo =
       filtroGrupo === 'Todos' ||
       (filtroGrupo === '__sem_grupo__' ? !grupoId : grupoId === filtroGrupo);
@@ -2599,6 +2793,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     return produtosInspecaoBase.filter((produto) => {
       const detalhe = produto.nfeDetails;
       if (detalhe?.aprovacaoUso === 'Aprovado') return false;
+      const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+      const grupoObj = grupoId ? gruposMapPorId.get(grupoId) : undefined;
+      const matchKeywords = grupoObj && termo ? matchGrupoComPalavrasChave(grupoObj, termo) : false;
       const campos = [
         produto.nome,
         produto.codigo,
@@ -2610,9 +2807,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       ]
         .map((valor) => String(valor || '').toLowerCase())
         .join(' ');
-      return !termo || campos.includes(termo);
+      return !termo || campos.includes(termo) || matchKeywords;
     });
-  }, [produtosInspecaoBase, search]);
+  }, [produtosInspecaoBase, search, gruposMapPorId, itensConfiguracaoLookup]);
   const inspecoesAprovadas = produtosInspecaoBase.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Aprovado').length;
   const inspecoesPendentes = produtosInspecao.filter((produto) => !produto.nfeDetails?.aprovacaoUso || produto.nfeDetails?.aprovacaoUso === 'Pendente').length;
   const inspecoesReprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Reprovado').length;
@@ -2670,37 +2867,36 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     () => ['Todas', ...classificacoesDisponiveis],
     [classificacoesDisponiveis],
   );
-  const gruposPersonalizadosDisponiveis = useMemo(
-    () =>
-      [...(catalogoConfig?.grupos || [])].sort((a, b) =>
-        String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'),
-      ),
-    [catalogoConfig?.grupos],
-  );
   const opcoesFiltroGrupo = useMemo(() => {
-    const gruposMap = new Map<string, string>();
+    const gruposMap = new Map<string, { nome: string; palavrasChaveStr?: string }>();
 
     for (const grupo of gruposPersonalizadosDisponiveis) {
       const grupoId = String(grupo.id || '').trim();
       const grupoNome = String(grupo.nome || '').trim();
       if (!grupoId || !grupoNome) continue;
-      gruposMap.set(grupoId, grupoNome);
+      const kwStr = formatarPalavrasChaveString(grupo.palavrasChave);
+      gruposMap.set(grupoId, { nome: grupoNome, palavrasChaveStr: kwStr });
     }
 
     for (const produto of produtosComSaldo) {
-      const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup);
+      const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
       if (!grupoId || gruposMap.has(grupoId)) continue;
-      gruposMap.set(grupoId, 'Grupo sem nome');
+      gruposMap.set(grupoId, { nome: 'Grupo sem nome' });
     }
 
-    const hasSemGrupo = produtosComSaldo.some((produto) => !getProdutoGrupoId(produto, itensConfiguracaoLookup));
+    const hasSemGrupo = produtosComSaldo.some((produto) => !getProdutoGrupoId(produto, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis));
     const opcoes = Array.from(gruposMap.entries())
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+      .map(([value, info]) => ({
+        value,
+        label: info.palavrasChaveStr ? `${info.nome} (🏷️ ${info.palavrasChaveStr})` : info.nome,
+        nome: info.nome,
+        palavrasChaveStr: info.palavrasChaveStr,
+      }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
     return [
-      { value: 'Todos', label: 'Todos os grupos' },
-      ...(hasSemGrupo ? [{ value: '__sem_grupo__', label: 'Sem grupo' }] : []),
+      { value: 'Todos', label: 'Todos os grupos', nome: 'Todos os grupos' },
+      ...(hasSemGrupo ? [{ value: '__sem_grupo__', label: 'Sem grupo', nome: 'Sem grupo' }] : []),
       ...opcoes,
     ];
   }, [gruposPersonalizadosDisponiveis, produtosComSaldo, itensConfiguracaoLookup]);
@@ -3947,6 +4143,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 grupoParaAutoAbrirId={grupoEditarGlobalId}
                 onGrupoAutoAberto={onGrupoAutoAbertoHandler}
                 onClassificacaoRenomeada={handleClassificacaoRenomeada}
+                onGrupoUnificado={handleGrupoUnificado}
               />
             </TabsContent>
           </Tabs>
@@ -4242,7 +4439,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             if ((p.qtdDisponivel || 0) <= 0 || pTotalItens <= 0) return false;
 
             // Filtro por Grupo
-            const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup);
+            const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+            const grupoObj = pGrupoId ? gruposMapPorId.get(pGrupoId) : undefined;
+
             if (saidaFiltroGrupo !== 'Todos') {
               if (saidaFiltroGrupo === '__sem_grupo__') {
                 if (pGrupoId) return false;
@@ -4251,11 +4450,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               }
             } else if (saidaGrupoTextoBusca.trim()) {
               // Se nenhum grupo foi fixado (saidaFiltroGrupo === 'Todos') mas o usuário digitou no campo de grupo
-              const termoGrupoDigitado = saidaGrupoTextoBusca.trim().toLowerCase();
-              const grupoObj = catalogoConfig?.grupos?.find(g => g.id === pGrupoId);
-              const nomeGrupo = (grupoObj?.nome || (pGrupoId ? 'Grupo sem nome' : 'Sem grupo')).toLowerCase();
-              if (!nomeGrupo.includes(termoGrupoDigitado)) {
-                return false;
+              const termoGrupoDigitado = saidaGrupoTextoBusca.trim();
+              if (grupoObj) {
+                if (!matchGrupoComPalavrasChave(grupoObj, termoGrupoDigitado)) {
+                  return false;
+                }
+              } else {
+                const nomeGrupo = (pGrupoId ? 'grupo sem nome' : 'sem grupo').toLowerCase();
+                if (!nomeGrupo.includes(termoGrupoDigitado.toLowerCase())) {
+                  return false;
+                }
               }
             }
 
@@ -4265,7 +4469,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             const codigo = (p.codigo || '').toLowerCase();
             const lote = (p.lote || '').toLowerCase();
             const categoria = (p.categoria || '').toLowerCase();
-            return nome.includes(termoBusca) || codigo.includes(termoBusca) || lote.includes(termoBusca) || categoria.includes(termoBusca);
+            const matchKeywords = grupoObj ? matchGrupoComPalavrasChave(grupoObj, termoBusca) : false;
+            return (
+              nome.includes(termoBusca) ||
+              codigo.includes(termoBusca) ||
+              lote.includes(termoBusca) ||
+              categoria.includes(termoBusca) ||
+              matchKeywords
+            );
           })
           .sort((a, b) => {
             const valA = parseValidade(a.validade);
@@ -4400,8 +4611,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
                   {/* Dropdown Flutuante de Grupos ao Digitar / Focar */}
                   {saidaGrupoDropdownAberto && (() => {
-                    const termoGrupo = saidaGrupoTextoBusca.trim().toLowerCase();
-                    const opcoesFiltradas = opcoesFiltroGrupo.filter(g => g.label.toLowerCase().includes(termoGrupo));
+                    const termoGrupo = saidaGrupoTextoBusca.trim();
+                    const opcoesFiltradas = opcoesFiltroGrupo.filter(g => {
+                      if (!termoGrupo) return true;
+                      if (g.label.toLowerCase().includes(termoGrupo.toLowerCase())) return true;
+                      const grupoObj = catalogoConfig?.grupos?.find(grp => grp.id === g.value);
+                      return grupoObj ? matchGrupoComPalavrasChave(grupoObj, termoGrupo) : false;
+                    });
 
                     return (
                       <>
@@ -4423,7 +4639,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   type="button"
                                   onClick={() => {
                                     setSaidaFiltroGrupo(g.value);
-                                    setSaidaGrupoTextoBusca(g.value === 'Todos' ? '' : g.label);
+                                    setSaidaGrupoTextoBusca(g.value === 'Todos' ? '' : (g.nome || g.label));
                                     setSaidaGrupoDropdownAberto(false);
                                     setSaidaDropdownAberto(true);
                                   }}
@@ -4431,9 +4647,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                     isSelected ? 'bg-red-50/80 text-[#DC2626] font-semibold' : 'text-gray-700'
                                   }`}
                                 >
-                                  <span>{g.label}</span>
+                                  <div className="flex-1 min-w-0 pr-2">
+                                    <span className="block truncate">{g.nome || g.label}</span>
+                                    {g.palavrasChaveStr ? (
+                                      <span className="block text-[10px] text-gray-400 font-normal truncate">
+                                        🏷️ {g.palavrasChaveStr}
+                                      </span>
+                                    ) : null}
+                                  </div>
                                   {isSelected && (
-                                    <svg className="w-4 h-4 text-[#DC2626]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <svg className="w-4 h-4 text-[#DC2626] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                                     </svg>
                                   )}
@@ -4540,9 +4763,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <p className="text-xs font-semibold text-gray-900 group-hover:text-[#DC2626] transition">
                                     {p.nome}
                                   </p>
-                                  <p className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5">
+                                  <p className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                                     <span>Código: <span className="font-mono text-gray-700">{p.codigo || 'S/C'}</span></span>
                                     {p.lote ? <span>• Lote: {p.lote}</span> : null}
+                                    {(() => {
+                                      const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+                                      const pGrupo = pGrupoId ? gruposMapPorId.get(pGrupoId) : undefined;
+                                      if (!pGrupo) return null;
+                                      const kwStr = formatarPalavrasChaveString(pGrupo.palavrasChave);
+                                      return (
+                                        <span className="inline-flex items-center gap-1 text-[10px] bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded font-medium border border-purple-100">
+                                          📁 {pGrupo.nome}
+                                          {kwStr ? <span className="text-purple-500 font-normal">({kwStr})</span> : null}
+                                        </span>
+                                      );
+                                    })()}
                                   </p>
                                   {p.validade && (
                                     <span className={`inline-flex items-center text-[10px] font-semibold mt-1 px-1.5 py-0.5 rounded ${

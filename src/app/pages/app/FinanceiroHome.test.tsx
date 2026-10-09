@@ -14,8 +14,8 @@ describe('FinanceiroHome', () => {
     // Barra de abas não deve estar presente na home do financeiro
     expect(screen.queryByLabelText('Navegação do financeiro')).not.toBeInTheDocument();
 
-    // Botões principais presentes
-    expect(screen.getByText('CONTAS')).toBeInTheDocument();
+    // Botões principais presentes (incluindo ARQUIVOS DIGITAIS no lugar de CONTAS)
+    expect(screen.getByText('ARQUIVOS DIGITAIS')).toBeInTheDocument();
     expect(screen.getByText('DESPESAS')).toBeInTheDocument();
     expect(screen.getByText('RECEITA')).toBeInTheDocument();
     expect(screen.getByText('FATURAMENTO')).toBeInTheDocument();
@@ -28,22 +28,22 @@ describe('FinanceiroHome', () => {
     expect(receitaLink).toHaveAttribute('href', '/app/financeiro/receita');
   });
 
-  it('abre o Hub de Contas ao clicar em CONTAS, exibindo os dois botões no padrão do Hub de Faturamento', async () => {
+  it('abre o Hub de Arquivos Digitais ao clicar em ARQUIVOS DIGITAIS, exibindo os dois botões no padrão do Hub de Faturamento', async () => {
     render(
       <MemoryRouter>
         <FinanceiroHome />
       </MemoryRouter>,
     );
 
-    const btnContas = screen.getByRole('button', { name: /CONTAS/i });
-    fireEvent.click(btnContas);
+    const btnArquivosDigitais = screen.getByRole('button', { name: /ARQUIVOS DIGITAIS/i });
+    fireEvent.click(btnArquivosDigitais);
 
-    // Deve exibir o título do Hub de Contas
-    expect(await screen.findByText('Hub de Contas')).toBeInTheDocument();
+    // Deve exibir o título do Hub de Arquivos Digitais
+    expect(await screen.findByText('Hub de Arquivos Digitais')).toBeInTheDocument();
     expect(
-      screen.getByText(/Selecione a operação para gerenciar contas a pagar, arquivos digitais ou previsão de contas a receber/i)
+      screen.getByText(/Selecione a operação para gerenciar contas a pagar, arquivos digitais ou despesas previstas/i)
     ).toBeInTheDocument();
-    expect(screen.getByText('Módulo de Contas')).toBeInTheDocument();
+    expect(screen.getByText('Módulo de Arquivos Digitais')).toBeInTheDocument();
 
     // 1. Botão Contas a Pagar
     const linkContasPagar = screen.getByRole('link', { name: /Contas a Pagar/i });
@@ -51,12 +51,12 @@ describe('FinanceiroHome', () => {
     expect(linkContasPagar).toHaveAttribute('href', '/app/financeiro/contas-a-pagar');
     expect(screen.getByText('Boletos, arquivos digitais, depósitos e comprovantes')).toBeInTheDocument();
 
-    // 2. Botão Contas a Receber (Recebíveis)
-    const linkContasReceber = screen.getByRole('link', { name: /Contas a Receber/i });
-    expect(linkContasReceber).toBeInTheDocument();
-    expect(linkContasReceber).toHaveAttribute('href', '/app/financeiro/contas-a-receber');
-    expect(screen.getByText('Recebíveis')).toBeInTheDocument();
-    expect(screen.getByText('Previsão de recebíveis, faturas e entradas financeiras')).toBeInTheDocument();
+    // 2. Botão Despesas Previstas
+    const linkDespesasPrevistas = screen.getByRole('link', { name: /Despesas Previstas/i });
+    expect(linkDespesasPrevistas).toBeInTheDocument();
+    expect(linkDespesasPrevistas).toHaveAttribute('href', '/app/financeiro/contas-a-receber');
+    expect(screen.getByText('Previsão')).toBeInTheDocument();
+    expect(screen.getByText('Previsão de despesas, faturas e saídas programadas')).toBeInTheDocument();
 
     // Botão de retorno ao Painel Financeiro
     const btnVoltar = screen.getByRole('button', { name: /Voltar ao Painel Financeiro/i });
@@ -64,19 +64,19 @@ describe('FinanceiroHome', () => {
     expect(screen.getByText('Painel Financeiro')).toBeInTheDocument();
   });
 
-  it('carrega diretamente o Hub de Contas quando acessado com ?visao=contas', () => {
+  it('carrega diretamente o Hub de Arquivos Digitais quando acessado com ?visao=contas', () => {
     render(
       <MemoryRouter initialEntries={['/app/financeiro?visao=contas']}>
         <FinanceiroHome />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('Hub de Contas')).toBeInTheDocument();
+    expect(screen.getByText('Hub de Arquivos Digitais')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Contas a Pagar/i })).toHaveAttribute(
       'href',
       '/app/financeiro/contas-a-pagar'
     );
-    expect(screen.getByRole('link', { name: /Contas a Receber/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Despesas Previstas/i })).toHaveAttribute(
       'href',
       '/app/financeiro/contas-a-receber'
     );

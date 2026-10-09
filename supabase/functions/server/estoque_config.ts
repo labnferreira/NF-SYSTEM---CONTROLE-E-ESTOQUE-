@@ -22,6 +22,7 @@ export type EstoqueGrupoInput = {
   classificacao?: string;
   padraoReferencia?: string;
   estoqueMinimo?: number | string;
+  palavrasChave?: string[] | string;
 };
 
 export type EstoqueClassificacaoInput = string;
@@ -40,6 +41,40 @@ const normalizeNumber = (value: unknown) => {
       : parseFloat(String(value ?? "").replace(",", ".").trim());
   if (!Number.isFinite(parsed)) return 0;
   return Math.round(parsed * 100) / 100;
+};
+
+export const normalizePalavrasChave = (
+  valor: unknown,
+  maxTags = 50,
+  maxTagLen = 80,
+): string[] => {
+  if (!valor) return [];
+  const listaBruta: string[] = [];
+  if (Array.isArray(valor)) {
+    for (const item of valor) {
+      if (typeof item === "string") {
+        item.split(/[,;\n]+/).forEach((parte) => listaBruta.push(parte.trim()));
+      }
+    }
+  } else if (typeof valor === "string") {
+    valor.split(/[,;\n]+/).forEach((parte) => listaBruta.push(parte.trim()));
+  }
+
+  const vistas = new Set<string>();
+  const resultado: string[] = [];
+  for (const item of listaBruta) {
+    const limpo = item.trim().slice(0, maxTagLen);
+    const chave = limpo
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    if (limpo && !vistas.has(chave)) {
+      vistas.add(chave);
+      resultado.push(limpo);
+      if (resultado.length >= maxTags) break;
+    }
+  }
+  return resultado;
 };
 
 export const estoqueConfiguracaoKey = (unidadeId: string) =>
@@ -91,6 +126,7 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
   const classificacao = normalizeText(grupo?.classificacao, 80);
   const padraoReferencia = normalizeText(grupo?.padraoReferencia, 120);
   const estoqueMinimo = Math.max(0, normalizeNumber(grupo?.estoqueMinimo));
+  const palavrasChave = normalizePalavrasChave(grupo?.palavrasChave);
   const id =
     normalizeText(grupo?.id, 80) ||
     crypto.randomUUID();
@@ -102,6 +138,7 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
     classificacao: classificacao || undefined,
     padraoReferencia: padraoReferencia || undefined,
     estoqueMinimo,
+    palavrasChave,
     updatedAt: now,
   };
 };
