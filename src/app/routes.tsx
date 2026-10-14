@@ -4,6 +4,7 @@ import CadastroUsuario from './pages/CadastroUsuario';
 import CadastroSenhaTerceirizado from './pages/CadastroSenhaTerceirizado';
 import RedefinirSenhaGestor from './pages/RedefinirSenhaGestor';
 import ConsultaEquipamentoPublico from './pages/ConsultaEquipamentoPublico';
+import DownloadFichaTecnica from './pages/DownloadFichaTecnica';
 import Solicitacoes from './pages/Solicitacoes';
 import Separacao from './pages/Separacao';
 import NovaSolicitacao from './pages/NovaSolicitacao';
@@ -70,6 +71,14 @@ export const router = createBrowserRouter([
   {
     path: '/consulta-equipamento/:patrimonio',
     element: <ConsultaEquipamentoPublico />,
+  },
+  {
+    path: '/download-ficha-tecnica/:patrimonio',
+    element: <DownloadFichaTecnica />,
+  },
+  {
+    path: '/fichas/:patrimonio',
+    element: <DownloadFichaTecnica />,
   },
   {
     path: '/dashboard-matriz',

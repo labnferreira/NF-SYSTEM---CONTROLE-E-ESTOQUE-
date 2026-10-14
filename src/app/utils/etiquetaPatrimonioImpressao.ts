@@ -39,49 +39,60 @@ export const gerarQrCodeDataUrl = async (texto: string): Promise<string> => {
 };
 
 /**
- * Obtém a URL base pública (Vercel / Produção) para os links de QR Code das etiquetas
+ * Obtém a URL base pública (Vercel / Produção / Rede Local) para os links de QR Code das etiquetas
  */
 export const obterUrlBasePublica = (urlConfig?: string): string => {
-  // 1. Se informada explicitamente nas configurações do sistema
-  if (urlConfig && urlConfig.trim()) {
+  // Ignora URLs fantasmas ou placeholders que não existem na Vercel e causam 404 DEPLOYMENT_NOT_FOUND
+  const ehInvalida = (url?: string) =>
+    !url ||
+    url.includes('trae-drp9pmul') ||
+    url.includes('sua-aplicacao.vercel.app') ||
+    url.trim() === '';
+
+  // 1. Se informada explicitamente nas configurações do sistema (e for válida)
+  if (urlConfig && urlConfig.trim() && !ehInvalida(urlConfig)) {
     const limpa = urlConfig.trim().replace(/\/+$/, '');
     return limpa.startsWith('http') ? limpa : `https://${limpa}`;
   }
 
-  // 2. Se informada via variável de ambiente (Vite / Vercel)
+  // 2. Se informada via variável de ambiente (Vite / Vercel) e for válida
   const envUrl = (
     import.meta.env.VITE_PUBLIC_APP_URL ||
     import.meta.env.VITE_VERCEL_URL ||
     ''
   ).trim();
-  if (envUrl) {
+  if (envUrl && !ehInvalida(envUrl)) {
     const limpa = envUrl.replace(/\/+$/, '');
     return limpa.startsWith('http') ? limpa : `https://${limpa}`;
   }
 
-  // 3. Se estiver rodando no navegador em domínio de produção (Vercel ou domínio próprio)
-  if (typeof window !== 'undefined') {
-    const { hostname, origin } = window.location;
-    const isLocal =
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '0.0.0.0' ||
-      hostname.endsWith('.local');
-    if (!isLocal && origin && origin !== 'null') {
-      return origin.replace(/\/+$/, '');
-    }
+  // 3. Se estiver rodando no navegador (produção na Vercel ou desenvolvimento local)
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return window.location.origin.replace(/\/+$/, '');
   }
 
-  // 4. Fallback padrão quando rodando em ambiente local de desenvolvimento
-  return 'https://trae-drp9pmul.vercel.app';
+  return 'http://127.0.0.1:5173';
 };
 
 /**
- * Monta a URL de consulta pública para o QR Code (direcionando para a Vercel)
+ * Monta a URL de consulta pública para o QR Code (direcionando para a página pública)
  */
 export const obterUrlConsultaPublica = (patrimonio: string, urlConfig?: string): string => {
   const base = obterUrlBasePublica(urlConfig);
   return `${base}/consulta-equipamento/${encodeURIComponent(patrimonio)}`;
+};
+
+/**
+ * Monta a URL de download direto do PDF para codificação no QR Code
+ */
+export const obterUrlDownloadPdf = (
+  patrimonio: string,
+  urlConfig?: string,
+  token?: string,
+): string => {
+  const base = obterUrlBasePublica(urlConfig);
+  const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${base}/download-ficha-tecnica/${encodeURIComponent(patrimonio.trim().toUpperCase())}${tokenParam}`;
 };
 
 /**
@@ -250,17 +261,53 @@ import { obterLogoMatrizSalvaLocal } from './matrizConfiguracoesApi';
 import { getSession } from './session';
 
 /**
+ * Monta o texto puro da ficha do produto para gravação direta no QR Code (leitura offline sem link)
+ */
+export const montarTextoQrCodeProduto = (
+  eq: Partial<Equipamento>,
+  empresaNome?: string,
+): string => {
+  const partes: string[] = [
+    `PATRIMÔNIO: ${eq.patrimonio || '000001'}`,
+    `PRODUTO: ${eq.descricao || 'Equipamento'}`,
+  ];
+  if (eq.responsavelNome) {
+    partes.push(`RESPONSÁVEL: ${eq.responsavelNome}`);
+  }
+  const local = eq.localTipo === 'unidade' ? eq.unidadeNome || 'Unidade' : (empresaNome || 'Matriz');
+  partes.push(`LOCAL: ${local}${eq.setor ? ` - ${eq.setor}` : ''}`);
+  if (eq.marca || eq.modelo) {
+    partes.push(`MARCA/MOD: ${[eq.marca, eq.modelo].filter(Boolean).join(' ')}`);
+  }
+  if (eq.numeroSerie) {
+    partes.push(`SÉRIE: ${eq.numeroSerie}`);
+  }
+  if (eq.status) {
+    partes.push(`STATUS: ${eq.status.toUpperCase()}`);
+  }
+  return partes.join('\n');
+};
+
+import { gerarTokenDownloadSeguro } from './qrCodeDownloadPdf';
+
+/**
  * Dispara a impressão térmica de 1 etiqueta via iframe invisível
  */
 export const imprimirEtiquetaPatrimonio50x25 = async (
-  equipamento: Pick<Equipamento, 'patrimonio' | 'descricao' | 'categoria'>,
+  equipamento: Partial<Equipamento> & { patrimonio: string; descricao: string; categoria: string },
   config?: EquipamentosConfig,
   matrizInfo?: { nome?: string; logoUrl?: string },
 ): Promise<boolean> => {
   if (typeof window === 'undefined') return false;
 
-  const urlConsulta = obterUrlConsultaPublica(equipamento.patrimonio, config?.urlBasePublica);
-  const qrCodeDataUrl = await gerarQrCodeDataUrl(urlConsulta);
+  // Codifica o link direto de download do PDF no QR Code da etiqueta
+  const token = gerarTokenDownloadSeguro(
+    equipamento.patrimonio,
+    (equipamento as any).id,
+    (equipamento as any).criadoEm,
+  );
+  const linkQrCode = obterUrlDownloadPdf(equipamento.patrimonio, config?.urlBasePublica, token);
+  const qrCodeDataUrl = await gerarQrCodeDataUrl(linkQrCode);
 
   // Prioridade da Identificação Visual (herdada de /app/configuracoes):
   // 1. MatrizInfo (carregado diretamente de /app/configuracoes)
@@ -287,7 +334,7 @@ export const imprimirEtiquetaPatrimonio50x25 = async (
     categoria: equipamento.categoria,
     logoDataUrl: logoEfetiva,
     nomeEmpresa: nomeEfetivo,
-    urlQrCode: urlConsulta,
+    urlQrCode: linkQrCode,
   };
 
   const html = gerarHtmlEtiquetaPatrimonio50x25(dados, qrCodeDataUrl);

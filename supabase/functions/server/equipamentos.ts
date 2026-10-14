@@ -60,7 +60,7 @@ export type EquipamentosConfig = {
 export const CONFIG_PADRAO: EquipamentosConfig = {
   prefixo: '',
   digitos: 6,
-  urlBasePublica: 'https://trae-drp9pmul.vercel.app',
+  urlBasePublica: '',
   tamanhoEtiqueta: '50x25',
   estiloEtiqueta: 'qrcode',
   categoriasPersonalizadas: [],
@@ -110,6 +110,10 @@ export type Equipamento = {
   etiquetaImpressaEm?: string;
   dadosBaixa?: DadosBaixaEquipamento;
   dadosDescarte?: DadosDescarteEquipamento;
+  fichaTecnicaPdfPath?: string;
+  urlDownloadPdf?: string;
+  downloadToken?: string;
+  qrCodeDownloadUrl?: string;
   criadoEm: string;
   atualizadoEm: string;
   criadoPor?: string;
@@ -431,6 +435,16 @@ export type EquipamentoPublico = {
   local: string;
   status: StatusEquipamento;
   garantiaAte?: string;
+  setor?: string;
+  responsavelNome?: string;
+  dataAquisicao?: string;
+  valorAquisicao?: number;
+  fornecedor?: string;
+  notaFiscal?: string;
+  observacoes?: string;
+  criadoEm?: string;
+  dadosBaixa?: DadosBaixaEquipamento;
+  dadosDescarte?: DadosDescarteEquipamento;
   empresaNome?: string;
   logoUrl?: string;
 };
@@ -448,10 +462,24 @@ export const formatarEquipamentoPublico = (
   numeroSerie: eq.numeroSerie,
   especificacoes: eq.especificacoes || {},
   local: descreverLocal(eq),
+  setor: eq.setor,
+  responsavelNome: eq.responsavelNome,
   status: eq.status,
   garantiaAte: eq.garantiaAte,
+  dataAquisicao: eq.dataAquisicao,
+  valorAquisicao: eq.valorAquisicao,
+  fornecedor: eq.fornecedor,
+  notaFiscal: eq.notaFiscal,
+  observacoes: eq.observacoes,
+  criadoEm: eq.criadoEm,
+  dadosBaixa: eq.dadosBaixa,
+  dadosDescarte: eq.dadosDescarte,
   empresaNome: matrizInfo?.nome || config?.nomeEmpresa || 'Laboratório / Empresa',
   logoUrl: matrizInfo?.logoUrl || config?.logoDataUrl,
+  id: eq.id,
+  urlDownloadPdf: eq.urlDownloadPdf,
+  qrCodeDownloadUrl: eq.qrCodeDownloadUrl,
+  fichaTecnicaPdfPath: eq.fichaTecnicaPdfPath,
 });
 
 // ── Especificações Técnicas para Descarte Ambientalmente Correto ────────────

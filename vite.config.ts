@@ -31,6 +31,7 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
     // proxy removido: backend de importação de PDF/IA foi descontinuado
   },
   preview: {

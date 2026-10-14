@@ -45,7 +45,12 @@ import {
   ShieldAlert,
   User,
   MapPin,
+  Download,
 } from 'lucide-react';
+import {
+  baixarFichaTecnicaEquipamentoPdf,
+  exportarTodasFichasTecnicasPdf,
+} from '../../utils/fichaTecnicaEquipamentoPdf';
 import { toast } from 'sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import {
@@ -95,6 +100,7 @@ import {
   obterLogoMatrizSalvaLocal,
 } from '../../utils/matrizConfiguracoesApi';
 import { getSession } from '../../utils/session';
+import ModalExportarQrCode from './ModalExportarQrCode';
 
 const statusBadgeClasses: Record<
   StatusEquipamento,
@@ -201,6 +207,8 @@ function BotoesAcaoEquipamento({
   onBaixa,
   onDescarte,
   onExcluir,
+  onBaixarPdf,
+  onExportarQr,
 }: {
   item: Equipamento;
   onImprimir: (item: Equipamento) => void;
@@ -211,10 +219,74 @@ function BotoesAcaoEquipamento({
   onBaixa: (item: Equipamento) => void;
   onDescarte: (item: Equipamento) => void;
   onExcluir: (item: Equipamento) => void;
+  onBaixarPdf?: (item: Equipamento) => void;
+  onExportarQr?: (item: Equipamento) => void;
 }) {
   return (
     <TooltipProvider delayDuration={150}>
       <div className="flex items-center justify-end gap-1 w-full">
+        {onBaixarPdf && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => onBaixarPdf(item)}
+                aria-label="Baixar Ficha Técnica em PDF"
+                className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent
+              side="top"
+              sideOffset={8}
+              className="bg-slate-900/95 backdrop-blur border border-slate-700 text-white shadow-2xl rounded-xl p-3 max-w-[240px] text-left pointer-events-none z-50"
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-white mb-1">
+                <FileText className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Ficha Técnica (PDF)</span>
+                <span className="ml-auto text-[10px] font-medium px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded border border-emerald-500/30">
+                  Download
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Baixa imediatamente a ficha técnica do produto em PDF com especificações e dados do responsável.
+              </p>
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        {onExportarQr && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => onExportarQr(item)}
+                aria-label="Exportar QR Code de Download"
+                className="p-1.5 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+              >
+                <QrCode className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent
+              side="top"
+              sideOffset={8}
+              className="bg-slate-900/95 backdrop-blur border border-slate-700 text-white shadow-2xl rounded-xl p-3 max-w-[240px] text-left pointer-events-none z-50"
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-white mb-1">
+                <QrCode className="h-3.5 w-3.5 text-indigo-400" />
+                <span>QR Code de Download</span>
+                <span className="ml-auto text-[10px] font-medium px-1.5 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
+                  PNG/SVG
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Gera o código QR com link de download direto do PDF, permitindo exportar em PNG 1024px ou SVG.
+              </p>
+            </TooltipContent>
+          </Tooltip>
+        )}
+
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -537,6 +609,14 @@ export default function Equipamentos() {
   const [eventosDetalhe, setEventosDetalhe] = useState<EventoEquipamento[]>([]);
   const [carregandoEventos, setCarregandoEventos] = useState(false);
 
+  const [modalQrAberto, setModalQrAberto] = useState(false);
+  const [equipamentoQr, setEquipamentoQr] = useState<Equipamento | null>(null);
+
+  const abrirExportacaoQr = (item: Equipamento) => {
+    setEquipamentoQr(item);
+    setModalQrAberto(true);
+  };
+
   // Carregar dados
   const carregarDados = async () => {
     setCarregando(true);
@@ -680,6 +760,77 @@ export default function Equipamentos() {
     }
   };
 
+  // Ação: Baixar Ficha Técnica Oficial de um Equipamento em PDF
+  const lidarComBaixarPdf = async (item: Equipamento) => {
+    try {
+      toast.info(`Gerando Ficha Técnica em PDF do patrimônio ${item.patrimonio}...`);
+      await baixarFichaTecnicaEquipamentoPdf({
+        patrimonio: item.patrimonio,
+        descricao: item.descricao,
+        categoria: item.categoria,
+        marca: item.marca,
+        modelo: item.modelo,
+        numeroSerie: item.numeroSerie,
+        especificacoes: item.especificacoes || {},
+        local: item.localTipo === 'unidade' ? item.unidadeNome || 'Unidade' : `Matriz (${matrizInfo.nome || 'Sede'})`,
+        setor: item.setor,
+        responsavelNome: item.responsavelNome,
+        status: item.status,
+        garantiaAte: item.garantiaAte,
+        dataAquisicao: item.dataAquisicao,
+        valorAquisicao: item.valorAquisicao,
+        fornecedor: item.fornecedor,
+        notaFiscal: item.notaFiscal,
+        observacoes: item.observacoes,
+        criadoEm: item.criadoEm,
+        dadosBaixa: item.dadosBaixa,
+        dadosDescarte: item.dadosDescarte,
+        empresaNome: matrizInfo.nome,
+      });
+      toast.success(`Ficha Técnica do patrimônio ${item.patrimonio} baixada com sucesso!`);
+    } catch (err: any) {
+      toast.error('Erro ao gerar Ficha Técnica em PDF.');
+    }
+  };
+
+  // Ação: Exportar TODAS as Fichas Técnicas dos equipamentos cadastrados em um único PDF
+  const lidarComExportarTodasFichasPdf = async () => {
+    if (equipamentos.length === 0) {
+      toast.error('Nenhum equipamento cadastrado no momento para exportar.');
+      return;
+    }
+    try {
+      toast.info(`Gerando dossiê em PDF com ${equipamentos.length} fichas técnicas...`);
+      const listaFormatada = equipamentos.map((item) => ({
+        patrimonio: item.patrimonio,
+        descricao: item.descricao,
+        categoria: item.categoria,
+        marca: item.marca,
+        modelo: item.modelo,
+        numeroSerie: item.numeroSerie,
+        especificacoes: item.especificacoes || {},
+        local: item.localTipo === 'unidade' ? item.unidadeNome || 'Unidade' : `Matriz (${matrizInfo.nome || 'Sede'})`,
+        setor: item.setor,
+        responsavelNome: item.responsavelNome,
+        status: item.status,
+        garantiaAte: item.garantiaAte,
+        dataAquisicao: item.dataAquisicao,
+        valorAquisicao: item.valorAquisicao,
+        fornecedor: item.fornecedor,
+        notaFiscal: item.notaFiscal,
+        observacoes: item.observacoes,
+        criadoEm: item.criadoEm,
+        dadosBaixa: item.dadosBaixa,
+        dadosDescarte: item.dadosDescarte,
+        empresaNome: matrizInfo.nome,
+      }));
+      await exportarTodasFichasTecnicasPdf(listaFormatada);
+      toast.success('Dossiê com todas as Fichas Técnicas baixado em PDF com sucesso!');
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao exportar fichas técnicas em PDF.');
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12">
       {/* Topo do Módulo */}
@@ -701,7 +852,7 @@ export default function Equipamentos() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={carregarDados}
@@ -711,6 +862,16 @@ export default function Equipamentos() {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${carregando ? 'animate-spin' : ''}`} />
               Atualizar
+            </button>
+
+            <button
+              type="button"
+              onClick={lidarComExportarTodasFichasPdf}
+              className="inline-flex items-center justify-center gap-1.5 flex-1 sm:flex-none px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition shadow-xs"
+              title="Baixar todas as fichas técnicas dos equipamentos em um único documento PDF"
+            >
+              <Download className="h-3.5 w-3.5 text-indigo-600" />
+              Baixar Fichas (PDF)
             </button>
 
             <button
@@ -940,6 +1101,8 @@ export default function Equipamentos() {
                             setModalDescarteAberto(true);
                           }}
                           onExcluir={lidarComExclusao}
+                          onBaixarPdf={lidarComBaixarPdf}
+                          onExportarQr={abrirExportacaoQr}
                         />
                       </div>
                     </div>
@@ -1056,6 +1219,8 @@ export default function Equipamentos() {
                                     setModalDescarteAberto(true);
                                   }}
                                   onExcluir={lidarComExclusao}
+                                  onBaixarPdf={lidarComBaixarPdf}
+                                  onExportarQr={abrirExportacaoQr}
                                 />
                               </div>
                             </td>
@@ -1265,6 +1430,7 @@ export default function Equipamentos() {
           <ConfiguracoesPainel
             config={config}
             matrizInfo={matrizInfo}
+            equipamentos={equipamentos}
             onPreviewConfig={(parcial) => {
               setConfig((prev) => ({ ...prev, ...parcial }));
             }}
@@ -1311,11 +1477,17 @@ export default function Equipamentos() {
               if (equipamentoEdicao) {
                 await atualizarEquipamento(equipamentoEdicao.id, payload);
                 toast.success('Equipamento atualizado com sucesso!');
+                if (baixarPdfApos) {
+                  await lidarComBaixarPdf({ ...equipamentoEdicao, ...payload });
+                }
               } else {
                 const criado = await criarEquipamento(payload);
                 toast.success(`Equipamento cadastrado! Patrimônio: ${criado.patrimonio}`);
                 if (imprimirApos) {
                   await lidarComImpressaoEtiqueta(criado);
+                }
+                if (baixarPdfApos) {
+                  await lidarComBaixarPdf(criado);
                 }
               }
               if (!manterAberto) {
@@ -1413,12 +1585,27 @@ export default function Equipamentos() {
           matrizNome={matrizInfo.nome}
           urlBasePublica={config.urlBasePublica}
           onImprimir={() => lidarComImpressaoEtiqueta(equipamentoDetalhe)}
+          onExportarQr={abrirExportacaoQr}
           onConfigurar={(eq) => {
             setModalDetalheAberto(false);
             setEquipamentoEdicao(eq);
             setModalNovoAberto(true);
           }}
           onFechar={() => setModalDetalheAberto(false)}
+        />
+      )}
+
+      {/* MODAL EXPORTAR QR CODE DE DOWNLOAD DO PDF */}
+      {modalQrAberto && equipamentoQr && (
+        <ModalExportarQrCode
+          aberto={modalQrAberto}
+          equipamento={equipamentoQr}
+          config={config}
+          matrizInfo={matrizInfo}
+          onFechar={() => {
+            setModalQrAberto(false);
+            setEquipamentoQr(null);
+          }}
         />
       )}
     </div>
@@ -1431,6 +1618,7 @@ export default function Equipamentos() {
 function ConfiguracoesPainel({
   config,
   matrizInfo,
+  equipamentos = [],
   onRecarregarMatriz,
   onSalvar,
   onPreviewConfig,
@@ -1443,15 +1631,13 @@ function ConfiguracoesPainel({
     cnpj?: string;
     gestorNome?: string;
   };
+  equipamentos?: Equipamento[];
   onRecarregarMatriz?: () => void;
   onSalvar: (cfg: Partial<EquipamentosConfig>) => Promise<void>;
   onPreviewConfig?: (cfg: Partial<EquipamentosConfig>) => void;
 }) {
   const [prefixo, setPrefixo] = useState(config.prefixo || '');
   const [digitos, setDigitos] = useState(config.digitos || 6);
-  const [urlBasePublica, setUrlBasePublica] = useState(
-    config.urlBasePublica || obterUrlBasePublica(),
-  );
   const [salvando, setSalvando] = useState(false);
   const [statusAoVivo, setStatusAoVivo] = useState<'salvo' | 'salvando' | 'ocioso'>('salvo');
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -1474,13 +1660,11 @@ function ConfiguracoesPainel({
     setStatusAoVivo('salvando');
     const prefixoFormatado = prefixo.trim().toUpperCase();
     const digitosNum = Number(digitos) || 6;
-    const urlLimpa = urlBasePublica.trim().replace(/\/+$/, '');
 
     // Notifica preview instantâneo no inventário imediatamente
     onPreviewConfig?.({
       prefixo: prefixoFormatado,
       digitos: digitosNum,
-      urlBasePublica: urlLimpa,
       categoriasPersonalizadas: personalizadas,
     });
 
@@ -1490,7 +1674,6 @@ function ConfiguracoesPainel({
         await onSalvar({
           prefixo: prefixoFormatado,
           digitos: digitosNum,
-          urlBasePublica: urlLimpa,
           categoriasPersonalizadas: personalizadas,
         });
         setStatusAoVivo('salvo');
@@ -1502,7 +1685,7 @@ function ConfiguracoesPainel({
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [prefixo, digitos, urlBasePublica, personalizadas]);
+  }, [prefixo, digitos, personalizadas]);
 
   const adicionarTipo = () => {
     const nome = novoTipoNome.trim();
@@ -1546,11 +1729,10 @@ function ConfiguracoesPainel({
       await onSalvar({
         prefixo: prefixo.trim().toUpperCase(),
         digitos: Number(digitos) || 6,
-        urlBasePublica: urlBasePublica.trim().replace(/\/+$/, ''),
         categoriasPersonalizadas: personalizadas,
       });
       setStatusAoVivo('salvo');
-      toast.success('Configurações salvas e patrimônios sincronizados na nuvem!');
+      toast.success('Configurações salvas e sincronizadas!');
     } finally {
       setSalvando(false);
     }
@@ -1572,7 +1754,7 @@ function ConfiguracoesPainel({
               </span>
             </div>
             <p className="text-xs text-gray-500 mt-1">
-              A Logo, o Nome da Matriz e dados cadastrais são centralizados nas Configurações Gerais para manter a mesma identidade nas etiquetas térmicas 50x25 mm e na consulta pública de QR Code.
+              A Logo, o Nome da Matriz e dados cadastrais são centralizados nas Configurações Gerais para manter a mesma identidade nas etiquetas térmicas 50x25 mm e nas Fichas Técnicas em PDF.
             </p>
           </div>
 
@@ -1614,7 +1796,7 @@ function ConfiguracoesPainel({
           </div>
 
           <div className="flex-1 space-y-1">
-            <div className="text-xs text-gray-500 font-medium">Nome exibido na Etiqueta e no QR Code:</div>
+            <div className="text-xs text-gray-500 font-medium">Nome exibido na Etiqueta e nas Fichas Técnicas:</div>
             <div className="text-base font-bold text-gray-900">
               {matrizInfo.nome || 'Matriz do Laboratório'}
             </div>
@@ -1642,80 +1824,78 @@ function ConfiguracoesPainel({
         </div>
       </div>
 
-      {/* Bloco: URL Pública dos QR Codes de Patrimônio (Vercel) */}
+      {/* Bloco 2: Central de Fichas Técnicas em PDF (100% Desvinculado de Sites/Links) */}
       <div className="bg-white border border-[#E5E8F0] rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-indigo-600" />
+              <FileText className="h-5 w-5 text-indigo-600" />
               <h2 className="text-base font-bold text-gray-900">
-                Página da Vercel para Leitura dos QR Codes
+                Central de Prontuários & Fichas Técnicas (PDF)
               </h2>
             </div>
             <p className="text-xs text-gray-500 mt-1">
-              Esta é a URL que será impressa nos QR Codes das etiquetas térmicas. Ao ser escaneado por qualquer câmera de celular, o link carregará diretamente a página pública da Vercel.
+              Os dados dos patrimônios são gerados diretamente em arquivos PDF oficiais no seu dispositivo (com especificações completas, dados do responsável e histórico), sem depender de internet, sites ou URLs externas.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                const url = `${urlBasePublica.trim().replace(/\/+$/, '')}/consulta-equipamento/000001`;
-                window.open(url, '_blank');
+              onClick={async () => {
+                if (equipamentos.length === 0) {
+                  toast.error('Nenhum equipamento cadastrado no momento para exportar.');
+                  return;
+                }
+                try {
+                  toast.info(`Gerando dossiê em PDF com ${equipamentos.length} fichas técnicas...`);
+                  const listaPublica = equipamentos.map((eq) => ({
+                    patrimonio: eq.patrimonio,
+                    descricao: eq.descricao,
+                    categoria: eq.categoria,
+                    marca: eq.marca,
+                    modelo: eq.modelo,
+                    numeroSerie: eq.numeroSerie,
+                    especificacoes: eq.especificacoes || {},
+                    local: eq.localTipo === 'unidade' ? eq.unidadeNome || 'Unidade' : `Matriz (${matrizInfo.nome || 'Sede'})`,
+                    setor: eq.setor,
+                    responsavelNome: eq.responsavelNome,
+                    status: eq.status,
+                    garantiaAte: eq.garantiaAte,
+                    dataAquisicao: eq.dataAquisicao,
+                    valorAquisicao: eq.valorAquisicao,
+                    fornecedor: eq.fornecedor,
+                    notaFiscal: eq.notaFiscal,
+                    observacoes: eq.observacoes,
+                    criadoEm: eq.criadoEm,
+                    dadosBaixa: eq.dadosBaixa,
+                    dadosDescarte: eq.dadosDescarte,
+                    empresaNome: matrizInfo.nome,
+                  }));
+                  await exportarTodasFichasTecnicasPdf(listaPublica);
+                  toast.success('Dossiê com todas as Fichas Técnicas baixado em PDF com sucesso!');
+                } catch (err: any) {
+                  toast.error(err?.message || 'Erro ao gerar exportação em PDF.');
+                }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-slate-50 transition shadow-xs"
-              title="Testar abertura da página na Vercel"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-xs"
+              title="Baixar todas as fichas técnicas em um único arquivo PDF"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-indigo-600" />
-              Testar na Vercel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setUrlBasePublica('https://trae-drp9pmul.vercel.app');
-                toast.info('Restaurado para o padrão da Vercel');
-              }}
-              className="text-xs font-medium text-slate-500 hover:text-slate-800 underline px-2"
-            >
-              Restaurar Padrão
+              <Download className="h-4 w-4 text-emerald-400" />
+              Baixar Todas as Fichas ({equipamentos.length} em PDF)
             </button>
           </div>
         </div>
 
-        <div className="space-y-3">
-          <div>
-            <label className="text-xs font-medium text-gray-700 block mb-1">
-              URL Base da Aplicação na Vercel (Produção)
-            </label>
-            <input
-              type="url"
-              placeholder="https://sua-aplicacao.vercel.app"
-              value={urlBasePublica}
-              onChange={(e) => setUrlBasePublica(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/10 focus:border-indigo-600 font-mono"
-            />
-          </div>
-
-          <div className="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-            <div className="space-y-0.5">
-              <span className="font-semibold text-indigo-950 flex items-center gap-1.5">
-                <QrCode className="h-3.5 w-3.5 text-indigo-600" />
-                Link codificado no QR Code das etiquetas:
-              </span>
-              <span className="font-mono text-indigo-700 text-[11px] break-all">
-                {urlBasePublica.trim().replace(/\/+$/, '')}/consulta-equipamento/000001
-              </span>
-            </div>
-            {typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? (
-              <span className="shrink-0 text-[11px] px-2.5 py-1 rounded-full font-medium bg-amber-100 border border-amber-200 text-amber-800">
-                ⚡ Modo Local: As etiquetas usarão o link da Vercel acima
-              </span>
-            ) : (
-              <span className="shrink-0 text-[11px] px-2.5 py-1 rounded-full font-medium bg-emerald-100 border border-emerald-200 text-emerald-800">
-                ✓ Ambiente de Produção Ativo
-              </span>
-            )}
+        <div className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/50 flex items-start gap-3 text-xs text-indigo-950">
+          <QrCode className="h-5 w-5 text-indigo-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <span className="font-bold block">
+              Códigos QR com Link de Download Direto da Ficha Técnica (PDF)
+            </span>
+            <p className="text-[11.5px] text-indigo-800 leading-relaxed">
+              Ao escanear a etiqueta térmica ou a imagem do QR Code com qualquer leitor ou câmera de smartphone, o link codificado aciona diretamente o download do arquivo PDF oficial da Ficha Técnica do patrimônio, contendo todas as especificações técnicas completas, dados do responsável e rastreabilidade.
+            </p>
           </div>
         </div>
       </div>
@@ -1930,7 +2110,7 @@ function ModalNovoEquipamento({
   unidades: UnidadeResumo[];
   matrizNome?: string;
   onFechar: () => void;
-  onSalvar: (dados: any, imprimirApos?: boolean, manterAberto?: boolean) => Promise<void>;
+  onSalvar: (dados: any, imprimirApos?: boolean, manterAberto?: boolean, baixarPdfApos?: boolean) => Promise<void>;
 }) {
   const todasCategorias = [...CATEGORIAS_PADRAO, ...(config.categoriasPersonalizadas || [])];
 
@@ -1975,7 +2155,7 @@ function ModalNovoEquipamento({
     return `${catNome}`;
   }, [descricao, marca, modelo, categoria, todasCategorias]);
 
-  const executarSalvar = async (imprimirApos = false, manterAberto = false) => {
+  const executarSalvar = async (imprimirApos = false, manterAberto = false, baixarPdfApos = false) => {
     const descFinal = descricao.trim() || autoDescricao;
 
     if (!descFinal) {
@@ -2016,6 +2196,7 @@ function ModalNovoEquipamento({
         },
         imprimirApos,
         manterAberto,
+        baixarPdfApos,
       );
 
       if (manterAberto) {
@@ -2499,6 +2680,17 @@ function ModalNovoEquipamento({
                 Salvar e +1 Outro
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={() => executarSalvar(false, false, true)}
+              className="px-4 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 font-semibold text-xs transition flex items-center gap-1.5 disabled:opacity-50"
+              title="Salva o equipamento e já baixa imediatamente a Ficha Técnica em PDF"
+            >
+              <Download className="h-3.5 w-3.5 text-indigo-600" />
+              {equipamento ? 'Salvar e Baixar PDF' : 'Salvar e Baixar Ficha (PDF)'}
+            </button>
 
             <button
               type="button"
@@ -3437,6 +3629,7 @@ function ModalDetalhes({
   matrizNome?: string;
   urlBasePublica?: string;
   onImprimir?: () => void;
+  onExportarQr?: (equipamento: Equipamento) => void;
   onConfigurar?: (equipamento: Equipamento) => void;
   onFechar: () => void;
 }) {
@@ -3470,39 +3663,71 @@ function ModalDetalhes({
             </div>
           </div>
 
-          {/* Consulta Pública Vercel */}
-          <div className="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-            <div className="space-y-0.5 min-w-0 w-full sm:w-auto">
+          {/* Ficha Técnica Oficial em PDF (Sem necessidade de links) */}
+          <div className="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5">
               <span className="font-semibold text-indigo-950 flex items-center gap-1.5">
-                <QrCode className="h-4 w-4 text-indigo-600 shrink-0" />
-                Página Pública do QR Code (Vercel)
+                <FileText className="h-4 w-4 text-indigo-600 shrink-0" />
+                Ficha Técnica Oficial do Produto (PDF)
               </span>
-              <span className="text-[11px] text-indigo-700 block font-mono truncate max-w-md">
-                {urlPublica}
+              <span className="text-[11px] text-indigo-700 block">
+                Prontuário patrimonial oficial com especificações técnicas e responsável pelo aparelho.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(urlPublica);
-                  toast.success('Link da Vercel copiado!');
+                onClick={async () => {
+                  try {
+                    toast.info('Gerando Ficha Técnica em PDF...');
+                    await baixarFichaTecnicaEquipamentoPdf({
+                      patrimonio: equipamento.patrimonio,
+                      descricao: equipamento.descricao,
+                      categoria: equipamento.categoria,
+                      marca: equipamento.marca,
+                      modelo: equipamento.modelo,
+                      numeroSerie: equipamento.numeroSerie,
+                      especificacoes: equipamento.especificacoes || {},
+                      local:
+                        equipamento.localTipo === 'unidade'
+                          ? equipamento.unidadeNome || 'Unidade'
+                          : `Matriz (${matrizNome || 'Sede'})`,
+                      setor: equipamento.setor,
+                      responsavelNome: equipamento.responsavelNome,
+                      status: equipamento.status,
+                      garantiaAte: equipamento.garantiaAte,
+                      dataAquisicao: equipamento.dataAquisicao,
+                      valorAquisicao: equipamento.valorAquisicao,
+                      fornecedor: equipamento.fornecedor,
+                      notaFiscal: equipamento.notaFiscal,
+                      observacoes: equipamento.observacoes,
+                      criadoEm: equipamento.criadoEm,
+                      dadosBaixa: equipamento.dadosBaixa,
+                      dadosDescarte: equipamento.dadosDescarte,
+                      empresaNome: matrizNome,
+                    });
+                    toast.success('Ficha Técnica baixada com sucesso!');
+                  } catch (err: any) {
+                    toast.error('Erro ao gerar PDF.');
+                  }
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50 font-medium transition text-[11px] shadow-2xs"
-                title="Copiar link"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-xs"
               >
-                <Copy className="h-3 w-3" />
-                Copiar
+                <Download className="h-3.5 w-3.5 text-emerald-400" />
+                Baixar Ficha (PDF)
               </button>
-              <button
-                type="button"
-                onClick={() => window.open(urlPublica, '_blank')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 font-medium transition text-[11px] shadow-2xs"
-                title="Abrir página pública da Vercel em nova aba"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Abrir na Vercel
-              </button>
+
+              {onExportarQr && (
+                <button
+                  type="button"
+                  onClick={() => onExportarQr(equipamento)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-indigo-700 font-semibold text-xs hover:bg-indigo-50 transition shadow-xs cursor-pointer"
+                  title="Ver e exportar QR Code de Download do PDF"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  QR Code (Download)
+                </button>
+              )}
             </div>
           </div>
 
@@ -3681,6 +3906,48 @@ function ModalDetalhes({
 
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-3 border-t">
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  toast.info('Gerando Ficha Técnica oficial em PDF...');
+                  await baixarFichaTecnicaEquipamentoPdf({
+                    patrimonio: equipamento.patrimonio,
+                    descricao: equipamento.descricao,
+                    categoria: equipamento.categoria,
+                    marca: equipamento.marca,
+                    modelo: equipamento.modelo,
+                    numeroSerie: equipamento.numeroSerie,
+                    especificacoes: equipamento.especificacoes || {},
+                    local:
+                      equipamento.localTipo === 'unidade'
+                        ? equipamento.unidadeNome || 'Unidade'
+                        : `Matriz (${matrizNome || 'Sede'})`,
+                    setor: equipamento.setor,
+                    responsavelNome: equipamento.responsavelNome,
+                    status: equipamento.status,
+                    garantiaAte: equipamento.garantiaAte,
+                    dataAquisicao: equipamento.dataAquisicao,
+                    valorAquisicao: equipamento.valorAquisicao,
+                    fornecedor: equipamento.fornecedor,
+                    notaFiscal: equipamento.notaFiscal,
+                    observacoes: equipamento.observacoes,
+                    criadoEm: equipamento.criadoEm,
+                    dadosBaixa: equipamento.dadosBaixa,
+                    dadosDescarte: equipamento.dadosDescarte,
+                    empresaNome: matrizNome,
+                  }, { urlBasePublica });
+                  toast.success('Ficha Técnica em PDF baixada com sucesso!');
+                } catch (err: any) {
+                  toast.error('Erro ao gerar Ficha Técnica em PDF.');
+                }
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition shadow-xs"
+              title="Baixar Ficha Técnica do Produto em formato PDF"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-400" />
+              Ficha Técnica (PDF)
+            </button>
             {onImprimir && (
               <button
                 type="button"

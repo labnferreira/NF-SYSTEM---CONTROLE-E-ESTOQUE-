@@ -70,6 +70,10 @@ export type Equipamento = {
   etiquetaImpressaEm?: string;
   dadosBaixa?: DadosBaixaEquipamento;
   dadosDescarte?: DadosDescarteEquipamento;
+  fichaTecnicaPdfPath?: string;
+  urlDownloadPdf?: string;
+  downloadToken?: string;
+  qrCodeDownloadUrl?: string;
   criadoEm: string;
   atualizadoEm: string;
   criadoPor?: string;
@@ -124,8 +128,23 @@ export type EquipamentoPublico = {
   numeroSerie?: string;
   especificacoes: Record<string, string>;
   local: string;
+  setor?: string;
+  responsavelNome?: string;
   status: StatusEquipamento;
   garantiaAte?: string;
+  dataAquisicao?: string;
+  valorAquisicao?: number;
+  fornecedor?: string;
+  notaFiscal?: string;
+  observacoes?: string;
+  criadoEm?: string;
+  dadosBaixa?: DadosBaixaEquipamento;
+  dadosDescarte?: DadosDescarteEquipamento;
   empresaNome?: string;
   logoUrl?: string;
+  id?: string;
+  urlDownloadPdf?: string;
+  qrCodeDownloadUrl?: string;
+  fichaTecnicaPdfPath?: string;
 };
+

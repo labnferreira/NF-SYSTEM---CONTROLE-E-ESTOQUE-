@@ -3,8 +3,12 @@ import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/re
 import { MemoryRouter } from 'react-router';
 import Equipamentos from './Equipamentos';
 import * as equipamentosApi from '../../utils/equipamentosApi';
-import * as matrizConfigApi from '../../utils/matrizConfiguracoesApi';
-import { obterUrlConsultaPublica } from '../../utils/etiquetaPatrimonioImpressao';
+import {
+  obterUrlConsultaPublica,
+  montarTextoQrCodeProduto,
+  obterUrlDownloadPdf,
+} from '../../utils/etiquetaPatrimonioImpressao';
+import { criarFichaTecnicaEquipamentoPdf } from '../../utils/fichaTecnicaEquipamentoPdf';
 
 const listarEquipamentosMock = vi.fn();
 const obterMetricasEquipamentosMock = vi.fn();
@@ -208,14 +212,58 @@ describe('Equipamentos Component', () => {
       expect(screen.getByText('Laboratório Matriz Central')).toBeInTheDocument();
       expect(screen.getByText('São Paulo')).toBeInTheDocument();
       expect(screen.getByText('12.345.678/0001-90')).toBeInTheDocument();
-      expect(screen.getByText(/Página da Vercel para Leitura dos QR Codes/i)).toBeInTheDocument();
+      expect(screen.getByText(/Central de Prontuários & Fichas Técnicas \(PDF\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Códigos QR com Link de Download Direto da Ficha Técnica \(PDF\)/i)).toBeInTheDocument();
     });
   });
 
-  it('gera url pública da Vercel para o QR Code em vez de localhost', () => {
-    const url = obterUrlConsultaPublica('000001');
-    expect(url).toContain('.vercel.app/consulta-equipamento/000001');
-    expect(url).not.toContain('localhost');
+  it('monta link seguro de download direto codificado no QR Code', () => {
+    const urlDownload = obterUrlDownloadPdf('000001', 'https://meu-laboratorio.com.br', 'sec_teste123');
+    expect(urlDownload).toBe('https://meu-laboratorio.com.br/download-ficha-tecnica/000001?token=sec_teste123');
+  });
+
+  it('monta dados em texto puro para gravação direta no QR Code quando necessário', () => {
+    const textoQr = montarTextoQrCodeProduto({
+      patrimonio: '000001',
+      descricao: 'Notebook Dell Latitude 5420',
+      responsavelNome: 'Dra. Ana Silva',
+      localTipo: 'matriz',
+      setor: 'TI',
+      marca: 'Dell',
+      modelo: 'Latitude 5420',
+      numeroSerie: 'BRG123456X',
+      status: 'em_uso',
+    }, 'Laboratório Central');
+
+    expect(textoQr).toContain('PATRIMÔNIO: 000001');
+    expect(textoQr).toContain('PRODUTO: Notebook Dell Latitude 5420');
+    expect(textoQr).toContain('RESPONSÁVEL: Dra. Ana Silva');
+    expect(textoQr).toContain('LOCAL: Laboratório Central - TI');
+    expect(textoQr).toContain('MARCA/MOD: Dell Latitude 5420');
+    expect(textoQr).toContain('SÉRIE: BRG123456X');
+    expect(textoQr).toContain('STATUS: EM_USO');
+  });
+
+  it('gera documento PDF da ficha técnica do produto com informações completas e campos do responsável', async () => {
+    const pdf = await criarFichaTecnicaEquipamentoPdf({
+      patrimonio: '000001',
+      descricao: 'Notebook Dell Latitude 5420',
+      categoria: 'notebook',
+      marca: 'Dell',
+      modelo: 'Latitude 5420',
+      numeroSerie: 'BRG123456X',
+      responsavelNome: 'Dra. Ana Silva',
+      local: 'Matriz - TI',
+      setor: 'TI',
+      status: 'em_uso',
+      especificacoes: {
+        Processador: 'Intel Core i7 11ª Gen',
+        'Memória RAM': '16 GB DDR4',
+      },
+    }, { incluirQrCode: false });
+
+    expect(pdf).toBeDefined();
+    expect(pdf.internal.pages.length).toBeGreaterThanOrEqual(1);
   });
 
   it('atualiza o código de patrimônio no inventário quando há prefixo configurado', async () => {
