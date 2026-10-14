@@ -37,6 +37,29 @@ import {
   obterStatusConvertApi,
   ConvertApiError,
 } from "./convertapi.ts";
+import {
+  geminiGenerateContent,
+  geminiGetEmbedding,
+  getGeminiApiKey,
+  GeminiApiError,
+} from "./gemini_client.ts";
+import {
+  classificarItensEmLote,
+  ItemEntradaXml,
+} from "./grupos_ia/classificador.ts";
+import {
+  registrarFeedbackMemoria,
+} from "./grupos_ia/memoria.ts";
+import {
+  removerAcentosELimpar,
+} from "./grupos_ia/normalizador.ts";
+import {
+  pontuarCompatibilidadeGrupo,
+} from "./grupos_ia/regras.ts";
+import {
+  obterMetricasIaTenant,
+  registrarAuditoriaIa,
+} from "./grupos_ia/metricas.ts";
 
 const app = new Hono();
 
@@ -6117,4 +6140,863 @@ app.delete("/server/produtos/:id", async (c) => {
   }
 });
 
+// ── ROTAS DE IA / GEMINI (SERVIÇO SEGURO BACKEND) ─────────────────────────────
+app.get("/server/ai/status", (c) => {
+  const configured = Boolean(getGeminiApiKey());
+  return c.json({
+    configured,
+    provider: "Google Gemini",
+    models: {
+      generation: "gemini-2.5-flash",
+      embedding: "text-embedding-004",
+    },
+  });
+});
+
+app.post("/server/ai/pdf-extract", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const tipo = String(body?.tipo || 'itens').trim();
+    const textoBruto = String(body?.textoBruto || '').trim();
+
+    if (!textoBruto) {
+      return c.json({
+        sucesso: false,
+        itens: [],
+        mensagem: "Texto bruto para extração de IA não fornecido.",
+      }, 400);
+    }
+
+    if (tipo === 'itens') {
+      const prompt = `Você é um especialista em extração de dados de cotações e orçamentos farmacêuticos e hospitalares.
+Extraia ESTRITAMENTE os itens/produtos da cotação do texto fornecido abaixo (originado de um PDF). 
+Ignore cabeçalhos da empresa, totalizadores finais da nota, e informações de rodapé. Foque apenas na tabela de produtos.
+
+Devolva a resposta EXCLUSIVAMENTE como um array JSON válido de objetos, sem formatação markdown (como \`\`\`json) e sem explicações.
+
+Para cada produto encontrado, crie um objeto com exatamente estas chaves:
+- "codigo": string (código do produto no fornecedor, se houver, senão "")
+- "nomeProduto": string (nome do produto e sua apresentação/miligramagem)
+- "fabricante": string (nome da marca ou laboratório, ex: MEDQUIM, EMS, DESCARPACK. Use "" se não encontrar)
+- "quantidade": string (apenas os números da quantidade, ex: "100" ou "50")
+- "unidade": string (a sigla da unidade de medida, ex: "UN", "CX", "AMP", "FR")
+- "valorUnitario": string (apenas o valor numérico em reais, ex: "1.250,50" ou "5,00")
+- "valorTotal": string (apenas o valor numérico em reais, ex: "500,00")
+- "lote": string (se houver lote indicado na linha, senão "")
+- "validade": string (se houver data de validade, senão "")
+
+Texto do PDF:
+${textoBruto.substring(0, 30000)}`;
+
+      const { parsedJson, text } = await geminiGenerateContent(prompt, {
+        responseMimeType: "application/json",
+      });
+
+      const itens = Array.isArray(parsedJson) ? parsedJson : [];
+      return c.json({
+        sucesso: true,
+        itens,
+        mensagem: `IA extraiu ${itens.length} itens com sucesso via backend seguro.`,
+      });
+    }
+
+    if (tipo === 'apoio') {
+      const produtos = Array.isArray(body?.produtos) ? body.produtos : [];
+      if (produtos.length === 0) {
+        return c.json({
+          sucesso: true,
+          itens: [],
+          mensagem: "Nenhum produto enviado para enriquecimento da IA.",
+        });
+      }
+
+      const prompt = `Você é um especialista em conciliação de dados farmacêuticos e hospitalares.
+Abaixo, você tem um texto bruto extraído de um PDF de cotação/orçamento de fornecedor.
+Você também receberá uma lista de produtos (em JSON) que foram detectados pelo nosso sistema nesse PDF.
+
+Sua tarefa única é analisar o texto do PDF e retornar, para cada produto da lista, os seguintes campos:
+1. "fabricante": O nome da marca, fabricante ou laboratório (ex: EMS, MEDLEY, CRISTALIA, EUROFARMA, BIOLAB, DESCARPACK, etc.). Retorne string vazia "" se não encontrar.
+2. "unidadeConteudo": A quantidade por embalagem/unidade comercial (ex: "c/100", "c/50", "10 testes", "100ml", "10 amp", "CX C/100", etc.). Retorne string vazia "" se não encontrar.
+
+Regras importantes:
+- Não tente criar novos produtos ou mudar os dados dos produtos existentes.
+- A resposta deve ser estritamente um array JSON válido de objetos, contendo exatamente as chaves:
+  - "nomeProdutoOriginal": O exato nome do produto que passamos na lista.
+  - "fabricante": O fabricante correspondente encontrado no texto do PDF.
+  - "unidadeConteudo": A quantidade unitária (qtd por unit) correspondente encontrada no texto do PDF.
+- Retorne APENAS o array JSON válido, sem qualquer tipo de formatação de bloco de código markdown (NÃO use \`\`\`json ou \`\`\`) e sem explicações.
+
+Lista de produtos:
+${JSON.stringify(produtos.map((p: any) => ({ nomeProdutoOriginal: p.nomeProduto, codigo: p.codigo || "" })), null, 2)}
+
+Texto do PDF:
+${textoBruto.substring(0, 30000)}`;
+
+      const { parsedJson } = await geminiGenerateContent(prompt, {
+        responseMimeType: "application/json",
+      });
+
+      const itens = Array.isArray(parsedJson) ? parsedJson : [];
+      return c.json({
+        sucesso: true,
+        itens,
+        mensagem: `IA de apoio identificou fabricante/embalagem para ${itens.length} produtos via backend.`,
+      });
+    }
+
+    return c.json({ sucesso: false, erro: "Tipo de extração de IA inválido." }, 400);
+  } catch (err: any) {
+    console.error("Erro na rota de IA:", err);
+    return c.json({
+      sucesso: false,
+      itens: [],
+      mensagem: `Falha na IA: ${err?.message || String(err)}`,
+    }, 500);
+  }
+});
+
+// ── ROTAS DE IA / VÍNCULO AUTOMÁTICO DE GRUPOS DE ESTOQUE ──────────────────────
+app.post("/server/estoque/grupos/sugerir", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+
+    const body = await c.req.json().catch(() => ({}));
+    const itens = Array.isArray(body?.itens) ? (body.itens as ItemEntradaXml[]) : [];
+
+    if (itens.length === 0) {
+      return c.json({ sucesso: true, itens: [] });
+    }
+
+    // Busca grupos configurados no catálogo da matriz
+    const configuracao = await store.get(estoqueCatalogoKey(matrizSlug));
+    let grupos = Array.isArray(configuracao?.grupos) ? configuracao.grupos : [];
+
+    // Se a matriz ainda não tiver grupos salvos, utiliza a lista fornecida no body se houver
+    if (grupos.length === 0 && Array.isArray(body?.gruposFallback)) {
+      grupos = body.gruposFallback;
+    }
+
+    // Executa classificação em cascata
+    const sugestoes = await classificarItensEmLote(matrizSlug, itens, grupos, store);
+
+    return c.json({
+      sucesso: true,
+      tenantId: matrizSlug,
+      total: sugestoes.length,
+      itens: sugestoes,
+    });
+  } catch (err: any) {
+    console.error("Erro na rota /estoque/grupos/sugerir:", err);
+    return c.json({
+      sucesso: false,
+      itens: [],
+      error: `Erro ao sugerir grupos: ${err?.message || String(err)}`,
+    }, 500);
+  }
+});
+
+app.post("/server/estoque/grupos/feedback", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+
+    const body = await c.req.json().catch(() => ({}));
+    const feedbacks = Array.isArray(body?.feedbacks) ? body.feedbacks : [];
+
+    if (feedbacks.length === 0) {
+      return c.json({ sucesso: true, processados: 0 });
+    }
+
+    // Registra feedbacks na memória e no log de auditoria
+    for (const fb of feedbacks) {
+      if (fb.xProd && fb.grupoIdEscolhido) {
+        await registrarFeedbackMemoria(
+          matrizSlug,
+          {
+            cnpjEmitente: fb.cnpjEmitente,
+            cProd: fb.cProd,
+            cEAN: fb.cEAN,
+            descricao: fb.xProd,
+            grupoIdEscolhido: fb.grupoIdEscolhido,
+            grupoIdSugeridoAnteriormente: fb.grupoIdSugerido,
+          },
+          store
+        );
+
+        const foiConfirmado =
+          !fb.grupoIdSugerido || fb.grupoIdSugerido === fb.grupoIdEscolhido;
+
+        await registrarAuditoriaIa(
+          matrizSlug,
+          {
+            descricao: fb.xProd,
+            grupoSugeridoId: fb.grupoIdSugerido,
+            grupoSugeridoNome: fb.grupoNomeSugerido,
+            grupoFinalId: fb.grupoIdEscolhido,
+            grupoFinalNome: fb.grupoNomeEscolhido,
+            confianca: Number(fb.confianca || 0.95),
+            camada: fb.camada || 'memoria',
+            faixa: fb.faixa || 'auto',
+            acao: foiConfirmado ? 'aceitou' : 'trocou',
+          },
+          store
+        );
+      }
+    }
+
+    return c.json({ sucesso: true, processados: feedbacks.length });
+  } catch (err: any) {
+    console.error("Erro na rota /estoque/grupos/feedback:", err);
+    return c.json({
+      sucesso: false,
+      error: `Erro ao salvar feedback: ${err?.message || String(err)}`,
+    }, 500);
+  }
+});
+
+app.get("/server/estoque/grupos/metricas", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+
+    const metricas = await obterMetricasIaTenant(matrizSlug, store);
+    return c.json(metricas);
+  } catch (err: any) {
+    console.error("Erro na rota /estoque/grupos/metricas:", err);
+    return c.json({
+      sucesso: false,
+      error: `Erro ao obter métricas da IA: ${err?.message || String(err)}`,
+    }, 500);
+  }
+});
+
+app.post("/server/estoque/grupos/checar-duplicidade", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+
+  try {
+    const store = await getTenantKvForActor(actor);
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+
+    const body = await c.req.json().catch(() => ({}));
+    const nomeNovo = String(body?.nome || '').trim();
+
+    if (!nomeNovo) {
+      return c.json({ temSimilar: false });
+    }
+
+    const configuracao = await store.get(estoqueCatalogoKey(matrizSlug));
+    let grupos = Array.isArray(configuracao?.grupos) ? configuracao.grupos : [];
+    if (grupos.length === 0 && Array.isArray(body?.gruposFallback)) {
+      grupos = body.gruposFallback;
+    }
+
+    const nomeNovoLimpo = removerAcentosELimpar(nomeNovo);
+    let grupoMaisSimilar: any = null;
+    let maiorScore = 0;
+
+    for (const g of grupos) {
+      const gNomeLimpo = removerAcentosELimpar(g.nome);
+      if (gNomeLimpo === nomeNovoLimpo) {
+        maiorScore = 1.0;
+        grupoMaisSimilar = g;
+        break;
+      }
+
+      const score = pontuarCompatibilidadeGrupo(nomeNovo, g);
+      if (score.score > maiorScore) {
+        maiorScore = score.score;
+        grupoMaisSimilar = g;
+      }
+    }
+
+    const temSimilar = maiorScore >= 0.75;
+    return c.json({
+      temSimilar,
+      similaridade: Math.round(maiorScore * 100),
+      grupoSimilar: grupoMaisSimilar ? { id: grupoMaisSimilar.id, nome: grupoMaisSimilar.nome } : null,
+    });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// =============================================================================
+//  Módulo de Equipamentos & Patrimônio (/server/equipamentos)
+// =============================================================================
+import {
+  calcularMetricasEquipamentos,
+  criarEvento,
+  descreverLocal,
+  equipamentoConfigKey,
+  equipamentoEventoKey,
+  equipamentoEventoPrefix,
+  equipamentoItemKey,
+  equipamentoItemPrefix,
+  equipamentoSeqKey,
+  formatarEquipamentoPublico,
+  formatarPatrimonio,
+  normalizarConfig,
+  normalizarDadosEquipamento,
+  proximoSequencial,
+  type Equipamento,
+  type EquipamentosConfig,
+  CONFIG_PADRAO,
+} from "./equipamentos.ts";
+
+// ── Consulta Pública por QR Code (Sem Login Obrigatório) ─────────────────────
+app.get("/server/equipamentos/publico/:patrimonio", async (c) => {
+  const patrimonioParam = String(c.req.param("patrimonio") || "").trim().toUpperCase();
+  if (!patrimonioParam) return c.json({ error: "Patrimônio não informado" }, 400);
+
+  try {
+    const actor = parsePrincipal(c.req.raw.headers);
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+
+    // Busca itens da matriz
+    const prefix = equipamentoItemPrefix(matrizSlug);
+    const itens = (await store.getByPrefix(prefix)) as Equipamento[];
+    const encontrado = itens.find(
+      (item) => item && String(item.patrimonio || "").toUpperCase() === patrimonioParam,
+    );
+
+    if (!encontrado) {
+      return c.json({ error: "Equipamento não encontrado" }, 404);
+    }
+
+    const cfgRaw = await store.get(equipamentoConfigKey(matrizSlug));
+    const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
+    const matriz = await getMatrizBySlug(matrizSlug).catch(() => null);
+
+    const matrizInfo = {
+      nome: matriz?.nome || undefined,
+      logoUrl: (matriz as any)?.logoUrl || undefined,
+    };
+
+    return c.json({
+      sucesso: true,
+      equipamento: formatarEquipamentoPublico(encontrado, config, matrizInfo),
+    });
+  } catch (err: any) {
+    return c.json({ error: `Erro ao consultar patrimônio: ${err?.message || String(err)}` }, 500);
+  }
+});
+
+// ── Configurações de Tipos, Logo e Prefixo ────────────────────────────────────
+app.get("/server/equipamentos/config", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "read");
+  if (!temAcesso) return deny(c, "Sem permissão de leitura em equipamentos");
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const cfgRaw = await store.get(equipamentoConfigKey(matrizSlug));
+    const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
+    return c.json({ sucesso: true, config });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+app.put("/server/equipamentos/config", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão de escrita em equipamentos");
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const novaConfig = normalizarConfig(body);
+    await store.set(equipamentoConfigKey(matrizSlug), novaConfig);
+
+    // Atualiza em lote os patrimônios dos equipamentos existentes para sincronizar com o novo prefixo/dígitos
+    const prefix = equipamentoItemPrefix(matrizSlug);
+    let existentes = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+    let atualizouItens = false;
+
+    for (const item of existentes) {
+      if (typeof item.sequencial === "number" && item.sequencial > 0) {
+        const novoPatrimonio = formatarPatrimonio(item.sequencial, novaConfig.prefixo, novaConfig.digitos);
+        if (item.patrimonio !== novoPatrimonio) {
+          item.patrimonio = novoPatrimonio;
+          item.atualizadoEm = new Date().toISOString();
+          await store.set(equipamentoItemKey(matrizSlug, item.id), item);
+          atualizouItens = true;
+        }
+      }
+    }
+
+    if (atualizouItens) {
+      existentes = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+    }
+
+    return c.json({
+      sucesso: true,
+      config: novaConfig,
+      atualizouItens,
+      equipamentos: existentes,
+    });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Métricas do Dashboard ───────────────────────────────────────────────────
+app.get("/server/equipamentos/metricas", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "read");
+  if (!temAcesso) return deny(c, "Sem permissão de leitura em equipamentos");
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const prefix = equipamentoItemPrefix(matrizSlug);
+    let itens = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+
+    // Restringe para a unidade do usuário se for perfil 'unidade'
+    if (actor?.role === "unidade" && actor?.unidadeSlug) {
+      itens = itens.filter((i) => i.localTipo === "unidade" && i.unidadeSlug === actor.unidadeSlug);
+    }
+
+    const metricas = calcularMetricasEquipamentos(itens);
+    return c.json({ sucesso: true, metricas });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Listagem de Equipamentos ─────────────────────────────────────────────────
+app.get("/server/equipamentos", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "read");
+  if (!temAcesso) return deny(c, "Sem permissão de leitura em equipamentos");
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const prefix = equipamentoItemPrefix(matrizSlug);
+    let itens = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+
+    // Isolamento para usuário de unidade
+    if (actor?.role === "unidade" && actor?.unidadeSlug) {
+      itens = itens.filter((i) => i.localTipo === "unidade" && i.unidadeSlug === actor.unidadeSlug);
+    }
+
+    // Ordenação decrescente por sequencial
+    itens.sort((a, b) => (Number(b.sequencial) || 0) - (Number(a.sequencial) || 0));
+
+    return c.json({ sucesso: true, equipamentos: itens });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Cadastro de Equipamento ──────────────────────────────────────────────────
+app.post("/server/equipamentos", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão para cadastrar equipamentos");
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+
+    const cfgRaw = await store.get(equipamentoConfigKey(matrizSlug));
+    const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
+
+    const validacao = normalizarDadosEquipamento(body, config);
+    if (!validacao.ok) {
+      return c.json({ error: validacao.erro }, 400);
+    }
+
+    // Geração determinística do sequencial de patrimônio
+    const prefix = equipamentoItemPrefix(matrizSlug);
+    const existentes = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+    const contadorAtual = await store.get(equipamentoSeqKey(matrizSlug));
+    const proximoSeq = proximoSequencial(contadorAtual, existentes);
+
+    // Salva novo contador
+    await store.set(equipamentoSeqKey(matrizSlug), proximoSeq);
+
+    const id = crypto.randomUUID();
+    const agora = new Date().toISOString();
+    const patrimonio = formatarPatrimonio(proximoSeq, config.prefixo, config.digitos);
+
+    const novoEquipamento: Equipamento = {
+      id,
+      patrimonio,
+      sequencial: proximoSeq,
+      ...validacao.valor,
+      criadoEm: agora,
+      atualizadoEm: agora,
+      criadoPor: actor?.email || actor?.name || "Sistema",
+    };
+
+    await store.set(equipamentoItemKey(matrizSlug, id), novoEquipamento);
+
+    // Registra evento inicial
+    const ev = criarEvento(id, "cadastro", `Equipamento cadastrado com patrimônio ${patrimonio}`, {
+      de: undefined,
+      para: descreverLocal(novoEquipamento),
+      usuario: actor?.name || actor?.email,
+    });
+    await store.set(equipamentoEventoKey(matrizSlug, id, agora, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: novoEquipamento });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Detalhes do Equipamento e Histórico de Eventos ───────────────────────────
+app.get("/server/equipamentos/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "read");
+  if (!temAcesso) return deny(c, "Sem permissão de leitura em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const equipamento = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+
+    if (!equipamento) {
+      return c.json({ error: "Equipamento não encontrado" }, 404);
+    }
+
+    // Isolamento por unidade
+    if (actor?.role === "unidade" && actor?.unidadeSlug && equipamento.unidadeSlug !== actor.unidadeSlug) {
+      return deny(c, "Equipamento não pertence a esta unidade");
+    }
+
+    // Busca eventos históricos
+    const eventosPrefix = equipamentoEventoPrefix(matrizSlug, id);
+    const eventos = ((await store.getByPrefix(eventosPrefix)) || []) as any[];
+    eventos.sort((a, b) => new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime());
+
+    return c.json({ sucesso: true, equipamento, eventos });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Atualização / Edição de Equipamento ──────────────────────────────────────
+app.put("/server/equipamentos/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão de escrita em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const atual = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+
+    if (!atual) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const cfgRaw = await store.get(equipamentoConfigKey(matrizSlug));
+    const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
+
+    const body = await c.req.json().catch(() => ({}));
+    const validacao = normalizarDadosEquipamento(body, config);
+    if (!validacao.ok) return c.json({ error: validacao.erro }, 400);
+
+    const agora = new Date().toISOString();
+    const atualizado: Equipamento = {
+      ...atual,
+      ...validacao.valor,
+      atualizadoEm: agora,
+    };
+
+    await store.set(equipamentoItemKey(matrizSlug, id), atualizado);
+
+    const ev = criarEvento(id, "edicao", "Dados do equipamento atualizados", {
+      usuario: actor?.name || actor?.email,
+    });
+    await store.set(equipamentoEventoKey(matrizSlug, id, agora, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: atualizado });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Transferência de Unidade / Setor / Responsável ───────────────────────────
+app.post("/server/equipamentos/:id/transferir", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão de escrita em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const novoLocalTipo = body?.localTipo === "unidade" ? "unidade" : "matriz";
+    const novoUnidadeSlug = novoLocalTipo === "unidade" ? String(body?.unidadeSlug || "").trim() : undefined;
+    const novoUnidadeNome = novoLocalTipo === "unidade" ? String(body?.unidadeNome || "").trim() : undefined;
+    const novoSetor = String(body?.setor || "").trim() || undefined;
+    const novoResponsavel = String(body?.responsavelNome || "").trim() || undefined;
+
+    const localAnterior = descreverLocal(item);
+
+    item.localTipo = novoLocalTipo;
+    item.unidadeSlug = novoUnidadeSlug;
+    item.unidadeNome = novoUnidadeNome;
+    item.setor = novoSetor;
+    item.responsavelNome = novoResponsavel;
+    item.atualizadoEm = new Date().toISOString();
+
+    const localNovo = descreverLocal(item);
+    await store.set(equipamentoItemKey(matrizSlug, id), item);
+
+    const ev = criarEvento(id, "transferencia", `Transferido de [${localAnterior}] para [${localNovo}]`, {
+      de: localAnterior,
+      para: localNovo,
+      usuario: actor?.name || actor?.email,
+    });
+    await store.set(equipamentoEventoKey(matrizSlug, id, item.atualizadoEm, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: item });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Registro de Manutenção ──────────────────────────────────────────────────
+app.post("/server/equipamentos/:id/manutencao", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão de escrita em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const descricao = String(body?.descricao || "").trim();
+    if (!descricao) return c.json({ error: "Informe a descrição da manutenção" }, 400);
+
+    const custo = Number(body?.custo) || undefined;
+    const novoStatus = body?.status === "em_uso" || body?.status === "estoque" || body?.status === "manutencao"
+      ? body.status
+      : item.status;
+
+    item.status = novoStatus;
+    item.atualizadoEm = new Date().toISOString();
+    await store.set(equipamentoItemKey(matrizSlug, id), item);
+
+    const ev = criarEvento(id, "manutencao", descricao, {
+      custo,
+      usuario: actor?.name || actor?.email,
+    });
+    await store.set(equipamentoEventoKey(matrizSlug, id, item.atualizadoEm, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: item });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Baixa Patrimonial ────────────────────────────────────────────────────────
+app.post("/server/equipamentos/:id/baixa", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "delete");
+  if (!temAcesso) return deny(c, "Sem permissão para dar baixa em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const motivo = String(body?.motivo || "").trim();
+    const dataBaixa = String(body?.dataBaixa || "").trim();
+    const responsavel = String(body?.responsavel || "").trim();
+    const laudoTecnico = String(body?.laudoTecnico || "").trim();
+    const motivoCategoria = String(body?.motivoCategoria || "").trim();
+    const equipamentoAvaliadoEmManutencao = Boolean(body?.equipamentoAvaliadoEmManutencao);
+
+    // Validações obrigatórias conforme etapas oficiais de baixa
+    if (!motivo) {
+      return c.json({ error: "O campo 'Motivo da Baixa' é obrigatório." }, 400);
+    }
+    if (!dataBaixa) {
+      return c.json({ error: "O campo 'Data da Baixa' é obrigatório." }, 400);
+    }
+    if (!responsavel) {
+      return c.json({ error: "O campo 'Responsável pela Baixa' é obrigatório." }, 400);
+    }
+    if (!laudoTecnico) {
+      return c.json({ error: "O campo 'Laudo Técnico / Parecer de Retirada' é obrigatório." }, 400);
+    }
+
+    item.status = "baixado";
+    item.atualizadoEm = new Date().toISOString();
+    item.dadosBaixa = {
+      motivo,
+      motivoCategoria: motivoCategoria || undefined,
+      dataBaixa,
+      responsavel,
+      laudoTecnico,
+      equipamentoAvaliadoEmManutencao,
+    };
+    await store.set(equipamentoItemKey(matrizSlug, id), item);
+
+    const catTexto = motivoCategoria ? `[${motivoCategoria}] ` : '';
+    const descricaoEvento = `Baixa patrimonial: ${catTexto}${motivo}. Responsável: ${responsavel}. Laudo: ${laudoTecnico}`;
+    const ev = criarEvento(id, "baixa", descricaoEvento, {
+      usuario: responsavel || actor?.name || actor?.email,
+    });
+    ev.detalhes = item.dadosBaixa;
+    await store.set(equipamentoEventoKey(matrizSlug, id, item.atualizadoEm, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: item });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Descarte Ecológico / Técnico ───────────────────────────────────────────
+app.post("/server/equipamentos/:id/descarte", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "delete");
+  if (!temAcesso) return deny(c, "Sem permissão para registrar descarte de equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const body = await c.req.json().catch(() => ({}));
+    const destinatario = String(body?.destinatario || "").trim();
+    const dataDescarte = String(body?.dataDescarte || "").trim() || new Date().toISOString().slice(0, 10);
+    const responsavel = String(body?.responsavel || "").trim();
+    const certificadoDestinacao = String(body?.certificadoDestinacao || "").trim();
+    const checklistConformidade = Array.isArray(body?.checklistConformidade) ? body.checklistConformidade : [];
+    const observacoes = String(body?.observacoes || "").trim();
+
+    if (!destinatario) {
+      return c.json({ error: "Informe o destinatário ou empresa responsável pelo descarte." }, 400);
+    }
+    if (!responsavel) {
+      return c.json({ error: "Informe o responsável pelo acompanhamento do descarte." }, 400);
+    }
+
+    item.status = "descartado";
+    item.atualizadoEm = new Date().toISOString();
+    item.dadosDescarte = {
+      destinatario,
+      dataDescarte,
+      responsavel,
+      certificadoDestinacao: certificadoDestinacao || undefined,
+      checklistConformidade,
+      observacoes: observacoes || undefined,
+    };
+    await store.set(equipamentoItemKey(matrizSlug, id), item);
+
+    const certTexto = certificadoDestinacao ? ` (Certificado CDF/MTR: ${certificadoDestinacao})` : '';
+    const descricaoEvento = `Descarte ambientalmente correto concluído: ${destinatario}${certTexto}. Responsável: ${responsavel}.`;
+    const ev = criarEvento(id, "descarte", descricaoEvento, {
+      usuario: responsavel || actor?.name || actor?.email,
+    });
+    ev.detalhes = item.dadosDescarte;
+    await store.set(equipamentoEventoKey(matrizSlug, id, item.atualizadoEm, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: item });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Marcar Etiqueta Como Impressa ───────────────────────────────────────────
+app.post("/server/equipamentos/:id/marcar-etiqueta", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "write");
+  if (!temAcesso) return deny(c, "Sem permissão de escrita em equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    const agora = new Date().toISOString();
+    item.etiquetaImpressaEm = agora;
+    item.atualizadoEm = agora;
+    await store.set(equipamentoItemKey(matrizSlug, id), item);
+
+    const ev = criarEvento(id, "etiqueta", "Etiqueta patrimonial emitida", {
+      usuario: actor?.name || actor?.email,
+    });
+    await store.set(equipamentoEventoKey(matrizSlug, id, agora, ev.id), ev);
+
+    return c.json({ sucesso: true, equipamento: item });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
+// ── Exclusão Definitiva (apenas cadastros por engano sem etiqueta) ────────────
+app.delete("/server/equipamentos/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso = await canAccessModule(actor, "equipamentos", "delete");
+  if (!temAcesso) return deny(c, "Sem permissão para excluir equipamentos");
+
+  const id = String(c.req.param("id") || "").trim();
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const item = (await store.get(equipamentoItemKey(matrizSlug, id))) as Equipamento | null;
+    if (!item) return c.json({ error: "Equipamento não encontrado" }, 404);
+
+    // Se já teve etiqueta impressa ou manutenção, deve ser feita Baixa Patrimonial
+    if (item.etiquetaImpressaEm) {
+      return c.json({
+        error: "Este equipamento já teve etiqueta impressa e possui registro oficial. Utilize a 'Baixa Patrimonial'.",
+      }, 400);
+    }
+
+    await store.del(equipamentoItemKey(matrizSlug, id));
+    return c.json({ sucesso: true, removido: id });
+  } catch (err: any) {
+    return c.json({ error: String(err) }, 500);
+  }
+});
+
 Deno.serve(app.fetch);
+
+

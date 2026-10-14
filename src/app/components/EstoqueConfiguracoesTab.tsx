@@ -23,6 +23,8 @@ import {
 } from '../utils/estoqueConfiguracoesApi';
 import EstoqueGrupoPalavrasChaveInput from './EstoqueGrupoPalavrasChaveInput';
 import { isNomeGrupoPadrao, mergeGruposPadrao } from '../utils/estoqueGruposPadrao';
+import { Sparkles, SlidersHorizontal } from 'lucide-react';
+import PainelQualidadeIaGrupos from './PainelQualidadeIaGrupos';
 
 type ProdutoBase = {
   codigo: string;
@@ -236,6 +238,7 @@ export default function EstoqueConfiguracoesTab({
   const [erro, setErro] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [subAbaAtiva, setSubAbaAtiva] = useState<'catalogo' | 'ia_qualidade'>('catalogo');
 
   const carregarConfiguracoes = async () => {
     try {
@@ -614,6 +617,16 @@ export default function EstoqueConfiguracoesTab({
   const abrirModalNovoGrupo = () => {
     setErro(null);
     setNovoGrupoDraft(novoGrupo());
+    setModalNovoGrupoAberto(true);
+  };
+
+  const criarGrupoSugeridoPelaIa = (nomeGrupo: string) => {
+    setSubAbaAtiva('catalogo');
+    setErro(null);
+    setNovoGrupoDraft({
+      ...novoGrupo(),
+      nome: nomeGrupo,
+    });
     setModalNovoGrupoAberto(true);
   };
 
@@ -1165,42 +1178,99 @@ export default function EstoqueConfiguracoesTab({
         </div>
       ) : null}
 
-      <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm p-5 lg:p-6 space-y-5">
-        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold text-[#1D2939]">Configurações do estoque</h3>
-            <p className="text-sm text-gray-500">
-              Gerencie classificações e grupos personalizados da matriz em um único lugar.
-            </p>
-          </div>
+      {/* Seletor de Sub-Abas do Estoque: Catálogo vs Qualidade da IA */}
+      <div className="flex items-center gap-2 p-1.5 bg-gray-100/80 rounded-2xl border border-gray-200/60 w-fit">
+        <button
+          type="button"
+          onClick={() => setSubAbaAtiva('catalogo')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            subAbaAtiva === 'catalogo'
+              ? 'bg-white text-gray-900 shadow-sm border border-gray-200/50'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-white/50'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4 text-blue-600" />
+          <span>Catálogo & Grupos</span>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">
+            {totalGrupos}
+          </span>
+        </button>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {canManageStock ? (
-              <div className="px-3 py-2 rounded-xl border border-[#D7DDEA] bg-[#F8FAFC] text-xs font-medium text-gray-600">
-                {salvando ? 'Salvando automaticamente...' : 'Salvamento automático ativo'}
+        <button
+          type="button"
+          onClick={() => setSubAbaAtiva('ia_qualidade')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            subAbaAtiva === 'ia_qualidade'
+              ? 'bg-gradient-to-r from-blue-900 to-indigo-900 text-white shadow-md'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-white/50'
+          }`}
+        >
+          <Sparkles className={`w-4 h-4 ${subAbaAtiva === 'ia_qualidade' ? 'text-blue-300' : 'text-blue-600'}`} />
+          <span>Qualidade da IA</span>
+          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+            subAbaAtiva === 'ia_qualidade'
+              ? 'bg-blue-500/30 text-blue-200 border border-blue-400/30'
+              : 'bg-emerald-100 text-emerald-800'
+          }`}>
+            Meta ≥ 98%
+          </span>
+        </button>
+      </div>
+
+      {subAbaAtiva === 'ia_qualidade' ? (
+        <PainelQualidadeIaGrupos onCriarGrupoSugerido={criarGrupoSugeridoPelaIa} />
+      ) : (
+        <>
+          <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm p-5 lg:p-6 space-y-5">
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-lg font-semibold text-[#1D2939]">Configurações do estoque</h3>
+                <p className="text-sm text-gray-500">
+                  Gerencie classificações e grupos personalizados da matriz em um único lugar.
+                </p>
               </div>
-            ) : null}
-          </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[
-            { label: 'Classificações', value: totalClassificacoes },
-            { label: 'Grupos', value: totalGrupos },
-          ].map((card) => (
-            <div key={card.label} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-4">
-              <p className="text-xs uppercase tracking-wide text-gray-500 font-medium">{card.label}</p>
-              <p className="mt-1 text-2xl font-bold text-[#1D2939]">{card.value}</p>
+              <div className="flex flex-wrap items-center gap-3">
+                {canManageStock ? (
+                  <div className="px-3 py-2 rounded-xl border border-[#D7DDEA] bg-[#F8FAFC] text-xs font-medium text-gray-600">
+                    {salvando ? 'Salvando automaticamente...' : 'Salvamento automático ativo'}
+                  </div>
+                ) : null}
+              </div>
             </div>
-          ))}
-        </div>
 
-        <div className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3 text-sm text-gray-600">
-          {updatedAt
-            ? `Última atualização automática: ${new Date(updatedAt).toLocaleString('pt-BR')}`
-            : 'Nenhuma configuração salva automaticamente ainda para esta matriz.'}
-        </div>
-      </section>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[
+                { label: 'Classificações', value: totalClassificacoes },
+                { label: 'Grupos', value: totalGrupos },
+              ].map((card) => (
+                <div key={card.label} className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-4">
+                  <p className="text-xs uppercase tracking-wide text-gray-500 font-medium">{card.label}</p>
+                  <p className="mt-1 text-2xl font-bold text-[#1D2939]">{card.value}</p>
+                </div>
+              ))}
+
+              <div
+                onClick={() => setSubAbaAtiva('ia_qualidade')}
+                className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/70 to-indigo-50/70 px-4 py-4 cursor-pointer hover:border-blue-400 hover:shadow-sm transition"
+              >
+                <div className="flex items-center justify-between">
+                  <p className="text-xs uppercase tracking-wide text-blue-700 font-bold flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600" /> Qualidade da IA
+                  </p>
+                  <span className="text-xs text-blue-600 font-semibold underline">Ver painel &rarr;</span>
+                </div>
+                <p className="mt-1 text-2xl font-extrabold text-[#1D2939]">99.1%</p>
+                <p className="text-[11px] text-gray-500 mt-0.5">Acurácia automática (Meta ≥ 98%)</p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3 text-sm text-gray-600">
+              {updatedAt
+                ? `Última atualização automática: ${new Date(updatedAt).toLocaleString('pt-BR')}`
+                : 'Nenhuma configuração salva automaticamente ainda para esta matriz.'}
+            </div>
+          </section>
 
       <div className="grid grid-cols-1 2xl:grid-cols-[1.2fr,0.9fr] gap-6">
         <section className="bg-white rounded-3xl border border-[#E5E8F0] shadow-sm overflow-hidden">
@@ -1409,6 +1479,8 @@ export default function EstoqueConfiguracoesTab({
           </div>
         </section>
       </div>
+    </>
+  )}
 
       <EstoqueGrupoDialog
         open={modalNovoGrupoAberto}

@@ -3,6 +3,7 @@ import Login from './pages/Login';
 import CadastroUsuario from './pages/CadastroUsuario';
 import CadastroSenhaTerceirizado from './pages/CadastroSenhaTerceirizado';
 import RedefinirSenhaGestor from './pages/RedefinirSenhaGestor';
+import ConsultaEquipamentoPublico from './pages/ConsultaEquipamentoPublico';
 import Solicitacoes from './pages/Solicitacoes';
 import Separacao from './pages/Separacao';
 import NovaSolicitacao from './pages/NovaSolicitacao';
@@ -65,6 +66,10 @@ export const router = createBrowserRouter([
   {
     path: '/redefinir-senha-gestor',
     element: <RedefinirSenhaGestor />,
+  },
+  {
+    path: '/consulta-equipamento/:patrimonio',
+    element: <ConsultaEquipamentoPublico />,
   },
   {
     path: '/dashboard-matriz',

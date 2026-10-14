@@ -1,5 +1,5 @@
 // @ts-nocheck
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   Tooltip, TooltipContent, TooltipTrigger,
 } from '../components/ui/tooltip';
@@ -26,19 +26,25 @@ import {
   matchGrupoComPalavrasChave,
   normalizarPalavrasChave,
 } from '../utils/estoqueConfiguracoesApi';
+import { useSugestaoGrupos } from '../hooks/useSugestaoGrupos';
+import GrupoIaBadge from '../components/GrupoIaBadge';
 
-function ComboboxGrupoLinhaTabela({
+const ComboboxGrupoLinhaTabela = React.memo(function ComboboxGrupoLinhaTabela({
   grupoId,
   onChange,
   grupos,
   isError,
   abrirCriacaoGrupo,
+  iaSugestao,
+  onAceitarIa,
 }: {
   grupoId?: string;
   onChange: (novoGrupoId: string) => void;
   grupos: any[];
   isError?: boolean;
   abrirCriacaoGrupo?: () => void;
+  iaSugestao?: any;
+  onAceitarIa?: () => void;
 }) {
   const [aberto, setAberto] = useState(false);
   const [termoBusca, setTermoBusca] = useState('');
@@ -168,8 +174,42 @@ function ComboboxGrupoLinhaTabela({
         </div>
       </div>
 
+      <GrupoIaBadge
+        sugestao={iaSugestao}
+        onAceitar={onAceitarIa}
+        jaConfirmado={Boolean(grupoId)}
+      />
+
       {aberto && (
         <div className="absolute left-0 z-50 mt-1 min-w-[260px] max-w-[320px] max-h-56 overflow-y-auto rounded-xl border border-[#CBD5E1] bg-white shadow-xl py-1 text-xs divide-y divide-gray-100">
+          {iaSugestao?.top3?.length > 0 && (
+            <div className="px-2.5 py-1.5 bg-blue-50/70 border-b border-blue-100">
+              <div className="text-[10px] font-semibold text-blue-800 flex items-center gap-1 mb-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <svg className="w-3 h-3 text-blue-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                  </svg>
+                  Sugestões da IA:
+                </span>
+              </div>
+              <div className="space-y-1">
+                {iaSugestao.top3.map((cand: any) => (
+                  <button
+                    key={cand.grupoId}
+                    type="button"
+                    onClick={() => selecionar(cand.grupoId)}
+                    className="w-full text-left px-2 py-1 rounded bg-white hover:bg-blue-100/70 text-blue-900 text-[11px] font-medium flex items-center justify-between border border-blue-200 transition"
+                  >
+                    <span className="truncate">{cand.nome}</span>
+                    <span className="text-[10px] text-blue-600 font-mono shrink-0 ml-1">
+                      {Math.round(cand.confianca * 100)}%
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={limpar}
@@ -203,7 +243,7 @@ function ComboboxGrupoLinhaTabela({
                     <p className="truncate font-medium text-xs text-gray-900">{g.nome}</p>
                     {normalizarPalavrasChave(g.palavrasChave).length > 0 ? (
                       <p className="text-[10px] text-blue-600 truncate">
-                        🏷️ {normalizarPalavrasChave(g.palavrasChave).join(', ')}
+                        <svg className="w-2.5 h-2.5 text-blue-500 shrink-0 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /></svg>{normalizarPalavrasChave(g.palavrasChave).join(', ')}
                       </p>
                     ) : g.descricao ? (
                       <p className="text-[10px] text-gray-400 truncate">{g.descricao}</p>
@@ -249,7 +289,449 @@ function ComboboxGrupoLinhaTabela({
       )}
     </div>
   );
+});
+
+// Funções utilitárias puras no nível superior para não gastar CPU nos renders
+function formatarNumeroCompacto(n: any) {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs < 1000) return String(Math.round(v * 100) / 100);
+  if (abs < 1_000_000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
 }
+
+function formatarMoeda(v: any) {
+  const n = Number(v) || 0;
+  try {
+    return 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  } catch (e) {
+    return 'R$ ' + n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+}
+
+function isValidadeVencida(d: any) {
+  if (!d) return false;
+  const dt = d instanceof Date ? d : new Date(String(d).length === 10 ? d + 'T23:59:59' : d);
+  if (isNaN(dt.getTime())) return false;
+  const hj = new Date();
+  hj.setHours(0, 0, 0, 0);
+  return dt.getTime() < hj.getTime();
+}
+
+function isValidadeProxima(d: any, dias = 60) {
+  if (!d) return false;
+  const dt = d instanceof Date ? d : new Date(String(d).length === 10 ? d + 'T00:00:00' : d);
+  if (isNaN(dt.getTime())) return false;
+  const hj = new Date();
+  hj.setHours(0, 0, 0, 0);
+  const diffMs = dt.getTime() - hj.getTime();
+  const diffDias = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  return diffDias >= 0 && diffDias <= Number(dias || 60);
+}
+
+function formatarValorUnitario4Decimais(valor: number | null | undefined | string, comPrefixo = false): string {
+  if (valor === null || valor === undefined || valor === '') return '';
+  const num = typeof valor === 'string'
+    ? parseFloat(valor.replace(/\./g, '').replace(',', '.'))
+    : Number(valor);
+  if (!Number.isFinite(num) || isNaN(num) || num <= 0) return '';
+  
+  const partesStr = num.toString().split('.');
+  const casasSignificativas = partesStr[1] ? partesStr[1].length : 2;
+  const casas = Math.min(4, Math.max(2, casasSignificativas));
+  
+  const partes = num.toFixed(casas).split('.');
+  const inteiro = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const decimal = partes[1] || '00';
+  const fmt = `${inteiro},${decimal}`;
+  return comPrefixo ? `R$ ${fmt}` : fmt;
+}
+
+function tratarInputValorUnitario4Decimais(raw: string): { textoFormatado: string; valorNumerico: number | undefined } {
+  if (!raw) return { textoFormatado: '', valorNumerico: undefined };
+
+  let s = raw.replace(/R\$/gi, '').replace(/\s+/g, '');
+  s = s.replace(/[^0-9,\.]/g, '');
+
+  if (!s) return { textoFormatado: '', valorNumerico: undefined };
+
+  if (s.includes(',') && s.includes('.')) {
+    s = s.replace(/\./g, '');
+  } else if (s.includes('.')) {
+    s = s.replace('.', ',');
+  }
+
+  const partes = s.split(',');
+  let inteiro = partes[0] || '';
+  let decimal = partes.length > 1 ? partes.slice(1).join('') : null;
+
+  if (inteiro === '' && decimal !== null) {
+    inteiro = '0';
+  }
+
+  if (decimal !== null) {
+    decimal = decimal.slice(0, 4);
+  }
+
+  if (inteiro.length > 1 && inteiro.startsWith('0')) {
+    inteiro = inteiro.replace(/^0+/, '') || '0';
+  }
+
+  const textoFormatado = decimal !== null ? `${inteiro},${decimal}` : inteiro;
+  const numParsed = parseFloat(`${inteiro || '0'}.${decimal !== null ? decimal : '0'}`);
+  const valorNumerico = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : undefined;
+
+  return { textoFormatado, valorNumerico };
+}
+
+// Componente memoizado para renderizar cada linha da tabela da Etapa 3
+const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
+  idx,
+  p,
+  gruposDisponiveisParaSelecao,
+  iaSugestao,
+  isErroGeralAtivo,
+  obterEstadoClassificacaoGrupo,
+  formatarValidadeInput,
+  abrirModalEditarGrupoPorId,
+  abrirCriacaoGrupo,
+  abrirProdutoDetalhe,
+  removerProdutoLeitura,
+  onAtualizarProduto,
+  atualizarGrupoProdutoLeitura,
+  calcularTotalItemConsolidado,
+  normalizarUnidadeConteudo,
+}: {
+  idx: number;
+  p: any;
+  gruposDisponiveisParaSelecao: any[];
+  iaSugestao?: any;
+  isErroGeralAtivo: boolean;
+  obterEstadoClassificacaoGrupo?: any;
+  formatarValidadeInput?: (v: string) => string;
+  abrirModalEditarGrupoPorId?: (id: string) => void;
+  abrirCriacaoGrupo?: () => void;
+  abrirProdutoDetalhe?: (idx: number, p: any) => void;
+  removerProdutoLeitura?: (idx: number) => void;
+  onAtualizarProduto: (idx: number, patchOuFuncao: any) => void;
+  atualizarGrupoProdutoLeitura?: (idx: number, p: any, grupoId: string) => void;
+  calcularTotalItemConsolidado: (qtd: number, por: number, unidPor?: string, unid?: string) => number;
+  normalizarUnidadeConteudo: (u?: string) => string;
+}) {
+  const estadoGrupoLinha = useMemo(() => {
+    if (!p.grupoId) return null;
+    if (typeof obterEstadoClassificacaoGrupo === 'function') {
+      return obterEstadoClassificacaoGrupo(gruposDisponiveisParaSelecao, p.grupoId);
+    }
+    return null;
+  }, [p.grupoId, gruposDisponiveisParaSelecao, obterEstadoClassificacaoGrupo]);
+
+  const qtd = Number(p.quantidade || p.qCom || 0) || 0;
+  const por = Number(p.qtdPorApresentacao || 0) || 0;
+  const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo, p.unidade ?? p.uCom);
+  const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
+  const uni = uniNorm === 'ML' ? ' mL' : p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '';
+  const fmtTot = !tot ? '—' : (Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',')) + uni;
+  const valorUnit = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
+  const valorTot = valorUnit > 0 && qtd > 0 ? Math.round(qtd * valorUnit * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
+  const validade = p.validade || p.dVal || '';
+  const validadeCls = validade && isValidadeProxima(validade)
+    ? (isValidadeVencida(validade) ? 'text-red-600' : 'text-amber-600')
+    : 'text-emerald-600';
+  const semVal = Boolean(p.semValidade);
+
+  const classifErr = isErroGeralAtivo && (!p.grupoId || (p.grupoId && !p.classificacao && Boolean(estadoGrupoLinha?.alerta)));
+  const grupoErr = isErroGeralAtivo && !p.grupoId;
+  const qtdErr = isErroGeralAtivo && qtd < 1;
+  const qtdPorErr = isErroGeralAtivo && !(por > 0);
+  const unidPorErr = isErroGeralAtivo && !(p.unidadesPorConteudo || 'UN');
+  const loteErr = isErroGeralAtivo && !(p.lote || p.nLote || '').trim();
+  const valErr = isErroGeralAtivo && !semVal && !validade.trim();
+  const vuErr = isErroGeralAtivo && !(valorUnit > 0);
+
+  const clsErrBase = 'border-red-300 bg-red-50 focus:border-red-500 focus:ring-red-300/60';
+
+  return (
+    <tr className="hover:bg-[#F8F9FC]">
+      {/* 1. Código */}
+      <td className="px-2.5 py-2">
+        <input
+          type="text"
+          value={p.codigo ?? p.cProd ?? ''}
+          onChange={(e) => {
+            const cod = e.target.value;
+            onAtualizarProduto(idx, { codigo: cod, cProd: cod });
+          }}
+          placeholder="Código / GTIN"
+          className="w-28 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs font-mono outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+        />
+      </td>
+
+      {/* 2. Nome */}
+      <td className="px-2.5 py-2 min-w-[320px] align-top">
+        <input
+          type="text"
+          value={p.nome ?? p.xProd ?? ''}
+          onChange={(e) => {
+            const nome = e.target.value;
+            onAtualizarProduto(idx, (prod: any) => {
+              const extracao = (!prod.validade || !prod.lote) ? extrairValidadeELoteDoTexto(nome) : null;
+              const validadeSugerida = (!prod.validade && !prod.semValidade && extracao?.validade) ? extracao.validade : prod.validade;
+              const loteSugerido = (!prod.lote && extracao?.lote) ? extracao.lote : prod.lote;
+              return {
+                ...prod,
+                nome,
+                xProd: nome,
+                ...(validadeSugerida ? { validade: validadeSugerida, dVal: validadeSugerida } : {}),
+                ...(loteSugerido ? { lote: loteSugerido, nLote: loteSugerido } : {}),
+              };
+            });
+          }}
+          placeholder="Nome do produto"
+          className="w-full border border-[#E5E8F0] bg-white rounded px-2.5 py-1 text-xs font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+        />
+      </td>
+
+      {/* 3. Classificação */}
+      <td className="px-2.5 py-2 align-top">
+        <div className="space-y-1">
+          <input
+            type="text"
+            value={p.classificacao || ''}
+            readOnly
+            disabled
+            placeholder={p.grupoId ? 'Sem classificação' : '—'}
+            className={`w-28 border rounded px-2 py-1 text-xs outline-none disabled:opacity-100 ${classifErr ? `${clsErrBase} text-red-800` : 'border-[#E5E8F0] bg-[#F8FAFC] text-gray-600'}`}
+          />
+          {estadoGrupoLinha?.alerta ? (
+            <button
+              type="button"
+              onClick={() => { if (typeof abrirModalEditarGrupoPorId === 'function') abrirModalEditarGrupoPorId(p.grupoId); }}
+              className="inline-flex items-center gap-1 max-w-32 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] leading-4 font-semibold text-red-700 px-1.5 py-1 transition"
+              title="Clique para abrir a edição deste grupo no Configurações de Estoque e vincular uma classificação."
+            >
+              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+              </svg>
+              <span className="truncate">{estadoGrupoLinha.alerta}</span>
+            </button>
+          ) : null}
+        </div>
+      </td>
+
+      {/* 4. Grupo */}
+      <td className="px-2.5 py-2">
+        <ComboboxGrupoLinhaTabela
+          grupoId={p.grupoId || ''}
+          onChange={(novoId) => {
+            if (typeof atualizarGrupoProdutoLeitura === 'function') {
+              atualizarGrupoProdutoLeitura(idx, p, novoId);
+            } else {
+              onAtualizarProduto(idx, { grupoId: novoId });
+            }
+          }}
+          grupos={gruposDisponiveisParaSelecao}
+          isError={Boolean(grupoErr)}
+          abrirCriacaoGrupo={abrirCriacaoGrupo}
+          iaSugestao={iaSugestao}
+          onAceitarIa={() => {
+            if (iaSugestao?.grupoId) {
+              if (typeof atualizarGrupoProdutoLeitura === 'function') {
+                atualizarGrupoProdutoLeitura(idx, p, iaSugestao.grupoId);
+              } else {
+                onAtualizarProduto(idx, { grupoId: iaSugestao.grupoId });
+              }
+            }
+          }}
+        />
+      </td>
+
+      {/* 5. Unidade */}
+      <td className="px-2.5 py-2">
+        <input
+          type="text"
+          value={p.unidade ?? p.uCom ?? ''}
+          onChange={(e) => {
+            const unid = e.target.value;
+            onAtualizarProduto(idx, { unidade: unid, uCom: unid });
+          }}
+          placeholder="UN, CX..."
+          className="w-20 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center uppercase outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
+        />
+      </td>
+
+      {/* 6. Quantidade */}
+      <td className="px-2.5 py-2">
+        <input
+          type="number" min={1}
+          value={qtd || 1}
+          onChange={(e) => {
+            const val = parseInt(e.target.value);
+            const novaQtd = Number.isFinite(val) && val > 0 ? val : 1;
+            onAtualizarProduto(idx, (prod: any) => {
+              const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+              const novoTot = vu > 0 ? Math.round(novaQtd * vu * 100) / 100 : prod.valorTotal;
+              return {
+                ...prod,
+                quantidade: novaQtd,
+                qCom: novaQtd,
+                ...(vu > 0 ? { valorTotal: novoTot, vProd: novoTot } : {}),
+              };
+            });
+          }}
+          className={`w-16 border rounded px-2 py-1 text-xs text-center outline-none ${qtdErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+        />
+      </td>
+
+      {/* 7. Qtd por Apresentação */}
+      <td className="px-2.5 py-2">
+        <input
+          type="number" min={0} step="any"
+          value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
+          onChange={(e) => {
+            const t = e.target.value;
+            onAtualizarProduto(idx, { qtdPorApresentacao: t === '' ? undefined : parseFloat(t) || 0 });
+          }}
+          className={`w-20 border rounded px-2 py-1 text-xs text-center outline-none ${qtdPorErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+        />
+      </td>
+
+      {/* 8. Unid por Conteúdo */}
+      <td className="px-2.5 py-2">
+        <select
+          value={p.unidadesPorConteudo || 'UN'}
+          onChange={(e) => {
+            const v = e.target.value;
+            onAtualizarProduto(idx, { unidadesPorConteudo: v || 'UN' });
+          }}
+          className="w-24 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] font-medium"
+        >
+          <option value="UN">Unidade (UN)</option>
+        </select>
+      </td>
+
+      {/* 9. Total Consolidado */}
+      <td className="px-2.5 py-2 text-xs text-gray-700 whitespace-nowrap font-medium">{fmtTot}</td>
+
+      {/* 10. Lote */}
+      <td className="px-2.5 py-2">
+        <input
+          type="text"
+          value={p.lote || p.nLote || ''}
+          onChange={(e) => {
+            const lote = e.target.value;
+            onAtualizarProduto(idx, { lote, nLote: lote });
+          }}
+          placeholder="Lote"
+          className={`w-24 border rounded px-2 py-1 text-xs outline-none ${loteErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+        />
+      </td>
+
+      {/* 11. Validade */}
+      <td className="px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={semVal ? '' : (validade || '')}
+            disabled={semVal}
+            onChange={(e) => {
+              const val = typeof formatarValidadeInput === 'function' ? formatarValidadeInput(e.target.value) : e.target.value;
+              onAtualizarProduto(idx, { validade: val, dVal: val });
+            }}
+            placeholder="DD·MM·AAAA"
+            className={`w-28 border rounded px-2 py-1 text-xs outline-none disabled:bg-[#F5F7FB] disabled:text-gray-400 disabled:border-[#E5E8F0] ${valErr ? `${clsErrBase}` : `border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] ${semVal ? '' : validadeCls}`}`}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              onAtualizarProduto(idx, (prod: any) => {
+                const novoSemVal = !Boolean(prod.semValidade);
+                return {
+                  ...prod,
+                  semValidade: novoSemVal,
+                  ...(novoSemVal ? { validade: '', dVal: '' } : {}),
+                };
+              });
+            }}
+            title={semVal ? 'Clique para exigir validade novamente' : 'Clique para marcar sem validade'}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold border whitespace-nowrap transition ${
+              semVal
+                ? 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-[#E5E8F0] bg-white text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            {semVal ? 'Sem validade ✓' : 'Sem validade'}
+          </button>
+        </div>
+      </td>
+
+      {/* 12. Valor Unitário */}
+      <td className="px-2.5 py-2">
+        <div className="relative">
+          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 font-medium pointer-events-none">R$</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={p.valorUnitarioTexto !== undefined ? p.valorUnitarioTexto : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')}
+            onChange={(e) => {
+              const { textoFormatado, valorNumerico } = tratarInputValorUnitario4Decimais(e.target.value);
+              onAtualizarProduto(idx, (prod: any) => {
+                const q = Number(prod.quantidade || prod.qCom || 0) || 1;
+                const novoTot = valorNumerico !== undefined && valorNumerico > 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
+                return {
+                  ...prod,
+                  valorUnitarioTexto: textoFormatado,
+                  valorUnitario: valorNumerico,
+                  vUnCom: valorNumerico,
+                  valorTotal: novoTot,
+                  vProd: novoTot,
+                };
+              });
+            }}
+            onBlur={() => {
+              onAtualizarProduto(idx, (prod: any) => {
+                const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+                return {
+                  ...prod,
+                  valorUnitarioTexto: vu > 0 ? formatarValorUnitario4Decimais(vu) : '',
+                };
+              });
+            }}
+            placeholder="0,0000"
+            className={`w-28 border rounded pl-6 pr-2 py-1 text-xs text-right outline-none font-medium tabular-nums ${vuErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
+          />
+        </div>
+      </td>
+
+      {/* 13. Valor Total */}
+      <td className="px-2.5 py-2 text-right text-xs font-semibold text-gray-900 tabular-nums">{valorTot > 0 ? formatarMoeda(valorTot) : '—'}</td>
+
+      {/* 14. Ações */}
+      <td className="px-2.5 py-2 text-right">
+        <div className="flex items-center justify-end gap-1">
+          <button
+            onClick={() => { if (typeof abrirProdutoDetalhe === 'function') abrirProdutoDetalhe(idx, p); }}
+            className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-[#E5E8F0] text-gray-500 hover:bg-[#F8FAFC] hover:border-[#CBD5E1] hover:text-gray-700 transition"
+            title="Mais ações"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+            </svg>
+          </button>
+          <button
+            onClick={() => { if (typeof removerProdutoLeitura === 'function') removerProdutoLeitura(idx); }}
+            className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-[#FECACA] bg-white text-red-500 hover:bg-red-50 hover:border-red-300 hover:text-red-600 transition"
+            title="Remover"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            </svg>
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+});
 
 export default function ModalAdicionarEntrada(vars: any) {
   const {
@@ -263,6 +745,7 @@ export default function ModalAdicionarEntrada(vars: any) {
   adicionarProdutoManual,
   atualizarGrupoFormManual,
   atualizarGrupoProdutoLeitura,
+  atualizarVariosGruposProdutosLeitura,
   calcularTotalItemConsolidado: propCalcularTotalItemConsolidado,
   calcularTotalPorApresentacao,
   canManageStock,
@@ -321,39 +804,55 @@ export default function ModalAdicionarEntrada(vars: any) {
   const totalItensMovimento = Number(vars.totalItensMovimento) || 0;
   const itensMovimentoInvalidos = Array.isArray(vars.itensMovimentoInvalidos) ? vars.itensMovimentoInvalidos : [];
   const itensComGrupoSemClassificacao = Array.isArray(vars.itensComGrupoSemClassificacao) ? vars.itensComGrupoSemClassificacao : [];
-  function formatarNumeroCompacto(n) {
-    const v = Number(n) || 0;
-    const abs = Math.abs(v);
-    if (abs < 1000) return String(Math.round(v * 100) / 100);
-    if (abs < 1_000_000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
-    return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
-  }
-  function formatarMoeda(v) {
-    const n = Number(v) || 0;
-    try {
-      return 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    } catch (e) {
-      return 'R$ ' + n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+  const produtosLeituraRef = useRef(produtosLeitura);
+  produtosLeituraRef.current = produtosLeitura;
+
+  const handleAtualizarGrupoProdutoIa = useCallback((i: number, grupoId: string) => {
+    const p = produtosLeituraRef.current[i];
+    if (p && typeof atualizarGrupoProdutoLeitura === 'function') {
+      atualizarGrupoProdutoLeitura(i, p, grupoId);
     }
-  }
-  function isValidadeVencida(d) {
-    if (!d) return false;
-    const dt = d instanceof Date ? d : new Date(String(d).length === 10 ? d + 'T23:59:59' : d);
-    if (isNaN(dt.getTime())) return false;
-    const hj = new Date();
-    hj.setHours(0, 0, 0, 0);
-    return dt.getTime() < hj.getTime();
-  }
-  function isValidadeProxima(d, dias = 60) {
-    if (!d) return false;
-    const dt = d instanceof Date ? d : new Date(String(d).length === 10 ? d + 'T00:00:00' : d);
-    if (isNaN(dt.getTime())) return false;
-    const hj = new Date();
-    hj.setHours(0, 0, 0, 0);
-    const diffMs = dt.getTime() - hj.getTime();
-    const diffDias = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    return diffDias >= 0 && diffDias <= Number(dias || 60);
-  }
+  }, [atualizarGrupoProdutoLeitura]);
+
+  const handleAtualizarVariosGruposIa = useCallback((mapa: Record<number, string>) => {
+    if (typeof atualizarVariosGruposProdutosLeitura === 'function') {
+      atualizarVariosGruposProdutosLeitura(mapa);
+    } else {
+      for (const [idxStr, gId] of Object.entries(mapa)) {
+        const i = Number(idxStr);
+        const p = produtosLeituraRef.current[i];
+        if (p && typeof atualizarGrupoProdutoLeitura === 'function') {
+          atualizarGrupoProdutoLeitura(i, p, gId);
+        }
+      }
+    }
+  }, [atualizarVariosGruposProdutosLeitura, atualizarGrupoProdutoLeitura]);
+
+  const handleAtualizarProdutoLeitura = useCallback((index: number, patchOuFuncao: any) => {
+    setProdutosLeitura((prev: any[]) => {
+      if (!Array.isArray(prev)) return prev;
+      const itemAtual = prev[index];
+      if (!itemAtual) return prev;
+      const itemAtualizado = typeof patchOuFuncao === 'function' ? patchOuFuncao(itemAtual) : { ...itemAtual, ...patchOuFuncao };
+      return prev.map((item, i) => (i === index ? itemAtualizado : item));
+    });
+  }, [setProdutosLeitura]);
+
+  const {
+    carregando: iaCarregando,
+    sugestoes: iaSugestoes,
+    qtdItensVerdes,
+    qtdItensAmarelos,
+    aceitarTodasVerdes,
+    despacharFeedbacksFinais,
+  } = useSugestaoGrupos({
+    produtos: produtosLeitura,
+    grupos: gruposPersonalizadosDisponiveis || [],
+    ativo: etapaModalAdicionarProduto === 3,
+    onAtualizarGrupoProduto: handleAtualizarGrupoProdutoIa,
+    onAtualizarVariosGruposProdutos: handleAtualizarVariosGruposIa,
+  });
   function abrirProdutoDetalhe(prod) {
     try { console.log('[DEBUG] abrirProdutoDetalhe (placeholder):', prod && (prod.id || prod.codigo || prod.nome || prod)); } catch (e) {}
   }
@@ -1140,7 +1639,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                                   <p className="truncate text-sm">{g.nome}</p>
                                                   {normalizarPalavrasChave(g.palavrasChave).length > 0 ? (
                                                     <p className="text-[11px] text-blue-600 truncate">
-                                                      🏷️ {normalizarPalavrasChave(g.palavrasChave).join(', ')}
+                                                      <svg className="w-2.5 h-2.5 text-blue-500 shrink-0 inline-block mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /></svg>{normalizarPalavrasChave(g.palavrasChave).join(', ')}
                                                     </p>
                                                   ) : g.descricao ? (
                                                     <p className="text-[11px] text-gray-400 truncate">{g.descricao}</p>
@@ -1461,11 +1960,49 @@ export default function ModalAdicionarEntrada(vars: any) {
                             {/* === TABELA UNIFICADA: Produtos da Entrada === */}
                             <div className="rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden">
                               <div className="px-4 sm:px-5 py-3.5 border-b border-[#E5E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className="text-sm font-semibold text-gray-900">3. Produtos da Entrada</h3>
                                   <span className="inline-flex items-center rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-semibold text-[#3558C8]">
                                     {produtosLeitura.length} itens
                                   </span>
+
+                                  {/* Ações e status da Inteligência Artificial */}
+                                  {produtosLeitura.length > 0 && (
+                                    <div className="flex items-center gap-2 ml-1 sm:ml-3 flex-wrap">
+                                      {iaCarregando ? (
+                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 animate-pulse">
+                                          <svg className="w-3.5 h-3.5 animate-spin text-blue-600" viewBox="0 0 24 24" fill="none">
+                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                                          </svg>
+                                          Analisando com IA...
+                                        </span>
+                                      ) : (
+                                        <>
+                                          {qtdItensVerdes > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={aceitarTodasVerdes}
+                                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 shadow-xs shadow-emerald-200 transition cursor-pointer"
+                                              title="Confirma os vínculos identificados com alta confiança pela IA (Decisão 1 e 7)"
+                                            >
+                                              <svg className="w-3.5 h-3.5 text-emerald-100 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+                                              </svg>
+                                              <span>Aceitar analise de {qtdItensVerdes} {qtdItensVerdes === 1 ? 'Item' : 'Itens'}</span>
+                                            </button>
+                                          )}
+
+                                          {qtdItensVerdes > 0 || qtdItensAmarelos > 0 ? (
+                                            <span className="text-[11px] text-gray-500 font-medium hidden md:inline">
+                                              Analise completa de <strong>{qtdItensVerdes}</strong> {qtdItensVerdes === 1 ? 'grupo' : 'grupos'}
+                                              {qtdItensAmarelos > 0 ? ` • ${qtdItensAmarelos} sugestões` : ''}
+                                            </span>
+                                          ) : null}
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-2">
                                   <button
@@ -1522,311 +2059,26 @@ export default function ModalAdicionarEntrada(vars: any) {
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[#F1F3F9]">
-                                      {produtosLeitura.map((p, idx) => {
-                                        const estadoGrupoLinha = typeof obterEstadoClassificacaoGrupo === 'function' ? obterEstadoClassificacaoGrupo(gruposPersonalizadosDisponiveis, p.grupoId) : null;
-                                        const qtd = Number(p.quantidade || p.qCom || 0) || 0;
-                                        const por = Number(p.qtdPorApresentacao || 0) || 0;
-                                        const tot = calcularTotalItemConsolidado(qtd, por, p.unidadesPorConteudo, p.unidade ?? p.uCom);
-                                        const uniNorm = normalizarUnidadeConteudo(p.unidadesPorConteudo);
-                                        const uni = uniNorm === 'ML' ? ' mL' : p.unidadesPorConteudo ? ` ${p.unidadesPorConteudo}` : '';
-                                        const fmtTot = !tot ? '—' : (Number.isInteger(tot) ? String(tot) : tot.toFixed(2).replace('.', ',')) + uni;
-                                        const valorUnit = Number(p.valorUnitario ?? p.vUnCom ?? 0) || 0;
-                                        const valorTot = valorUnit > 0 && qtd > 0 ? Math.round(qtd * valorUnit * 100) / 100 : (Number(p.valorTotal ?? p.vProd ?? 0) || 0);
-                                        const validade = p.validade || p.dVal || '';
-                                        const validadeCls = validade && isValidadeProxima(validade)
-                                          ? (isValidadeVencida(validade) ? 'text-red-600' : 'text-amber-600')
-                                          : 'text-emerald-600';
-                                        const semVal = Boolean(p.semValidade);
-
-                                        const classifErr = isCampoVazioEtapa3(p, 'classif', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const grupoErr = isCampoVazioEtapa3(p, 'grupo', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const qtdErr = isCampoVazioEtapa3(p, 'qtd', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const qtdPorErr = isCampoVazioEtapa3(p, 'qtdPor', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const unidPorErr = isCampoVazioEtapa3(p, 'unidPor', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const loteErr = isCampoVazioEtapa3(p, 'lote', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const valErr = isCampoVazioEtapa3(p, 'validade', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-                                        const vuErr = isCampoVazioEtapa3(p, 'valorUnit', obterEstadoClassificacaoGrupo, gruposPersonalizadosDisponiveis);
-
-                                        const clsErrBase = 'border-red-300 bg-red-50 focus:border-red-500 focus:ring-red-300/60';
-                                        return (
-                                          <tr key={idx} className="hover:bg-[#F8F9FC]">
-                                            <td className="px-2.5 py-2">
-                                              <input
-                                                type="text"
-                                                value={p.codigo ?? p.cProd ?? ''}
-                                                onChange={(e) => {
-                                                  const cod = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, codigo: cod, cProd: cod } : prod,
-                                                    ),
-                                                  );
-                                                }}
-                                                placeholder="Código / GTIN"
-                                                className="w-28 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs font-mono outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2 min-w-[320px] align-top">
-                                              <input
-                                                type="text"
-                                                value={p.nome ?? p.xProd ?? ''}
-                                                onChange={(e) => {
-                                                  const nome = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) => {
-                                                      if (i !== idx) return prod;
-                                                      const extracao = (!prod.validade || !prod.lote) ? extrairValidadeELoteDoTexto(nome) : null;
-                                                      const validadeSugerida = (!prod.validade && !prod.semValidade && extracao?.validade) ? extracao.validade : prod.validade;
-                                                      const loteSugerido = (!prod.lote && extracao?.lote) ? extracao.lote : prod.lote;
-                                                      return {
-                                                        ...prod,
-                                                        nome,
-                                                        xProd: nome,
-                                                        ...(validadeSugerida ? { validade: validadeSugerida, dVal: validadeSugerida } : {}),
-                                                        ...(loteSugerido ? { lote: loteSugerido, nLote: loteSugerido } : {}),
-                                                      };
-                                                    }),
-                                                  );
-                                                }}
-                                                placeholder="Nome do produto"
-                                                className="w-full border border-[#E5E8F0] bg-white rounded px-2.5 py-1 text-xs font-medium text-gray-900 outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2 align-top">
-                                              <div className="space-y-1">
-                                                <input
-                                                  type="text"
-                                                  value={p.classificacao || ''}
-                                                  readOnly
-                                                  disabled
-                                                  placeholder={p.grupoId ? 'Sem classificação' : '—'}
-                                                  className={`w-28 border rounded px-2 py-1 text-xs outline-none disabled:opacity-100 ${classifErr ? `${clsErrBase} text-red-800` : 'border-[#E5E8F0] bg-[#F8FAFC] text-gray-600'}`}
-                                                />
-                                                {estadoGrupoLinha?.alerta ? (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => { if (typeof abrirModalEditarGrupoPorId === 'function') abrirModalEditarGrupoPorId(p.grupoId); }}
-                                                    className="inline-flex items-center gap-1 max-w-32 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-[10px] leading-4 font-semibold text-red-700 px-1.5 py-1 transition"
-                                                    title="Clique para abrir a edição deste grupo no Configurações de Estoque e vincular uma classificação."
-                                                  >
-                                                    <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                                                    </svg>
-                                                    <span className="truncate">{estadoGrupoLinha.alerta}</span>
-                                                  </button>
-                                                ) : null}
-                                              </div>
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <ComboboxGrupoLinhaTabela
-                                                grupoId={p.grupoId || ''}
-                                                onChange={(novoId) => atualizarGrupoProdutoLeitura(idx, p, novoId)}
-                                                grupos={gruposDisponiveisParaSelecao}
-                                                isError={Boolean(grupoErr)}
-                                                abrirCriacaoGrupo={abrirCriacaoGrupo}
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <input
-                                                type="text"
-                                                value={p.unidade ?? p.uCom ?? ''}
-                                                onChange={(e) => {
-                                                  const unid = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, unidade: unid, uCom: unid } : prod,
-                                                    ),
-                                                  );
-                                                }}
-                                                placeholder="UN, CX..."
-                                                className="w-20 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center uppercase outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <input
-                                                type="number" min={1}
-                                                value={qtd || 1}
-                                                onChange={(e) => {
-                                                  const val = parseInt(e.target.value);
-                                                  const novaQtd = Number.isFinite(val) && val > 0 ? val : 1;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) => {
-                                                      if (i !== idx) return prod;
-                                                      const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
-                                                      const novoTot = vu > 0 ? Math.round(novaQtd * vu * 100) / 100 : prod.valorTotal;
-                                                      return {
-                                                        ...prod,
-                                                        quantidade: novaQtd,
-                                                        qCom: novaQtd,
-                                                        ...(vu > 0 ? { valorTotal: novoTot, vProd: novoTot } : {}),
-                                                      };
-                                                    }),
-                                                  );
-                                                }}
-                                                className={`w-16 border rounded px-2 py-1 text-xs text-center outline-none ${qtdErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <input
-                                                type="number" min={0} step="any"
-                                                value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
-                                                onChange={(e) => {
-                                                  const t = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx
-                                                        ? { ...prod, qtdPorApresentacao: t === '' ? undefined : parseFloat(t) || 0 }
-                                                        : prod,
-                                                    ),
-                                                  );
-                                                }}
-                                                className={`w-20 border rounded px-2 py-1 text-xs text-center outline-none ${qtdPorErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <select
-                                                value={p.unidadesPorConteudo || 'UN'}
-                                                onChange={(e) => {
-                                                  const v = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, unidadesPorConteudo: v || 'UN' } : prod,
-                                                    ),
-                                                  );
-                                                }}
-                                                className="w-24 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] font-medium"
-                                              >
-                                                <option value="UN">Unidade (UN)</option>
-                                              </select>
-                                            </td>
-                                            <td className="px-2.5 py-2 text-xs text-gray-700 whitespace-nowrap font-medium">{fmtTot}</td>
-                                            <td className="px-2.5 py-2">
-                                              <input
-                                                type="text"
-                                                value={p.lote || p.nLote || ''}
-                                                onChange={(e) => {
-                                                  const lote = e.target.value;
-                                                  setProdutosLeitura((prev) =>
-                                                    prev.map((prod, i) =>
-                                                      i === idx ? { ...prod, lote, nLote: lote } : prod,
-                                                    ),
-                                                  );
-                                                }}
-                                                placeholder="Lote"
-                                                className={`w-24 border rounded px-2 py-1 text-xs outline-none ${loteErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                              />
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <div className="flex items-center gap-1.5">
-                                                <input
-                                                  type="text"
-                                                  value={semVal ? '' : (validade || '')}
-                                                  disabled={semVal}
-                                                  onChange={(e) => {
-                                                    const val = formatarValidadeInput(e.target.value);
-                                                    setProdutosLeitura((prev) =>
-                                                      prev.map((prod, i) =>
-                                                        i === idx ? { ...prod, validade: val, dVal: val } : prod,
-                                                      ),
-                                                    );
-                                                  }}
-                                                  placeholder="DD·MM·AAAA"
-                                                  className={`w-28 border rounded px-2 py-1 text-xs outline-none disabled:bg-[#F5F7FB] disabled:text-gray-400 disabled:border-[#E5E8F0] ${valErr ? `${clsErrBase}` : `border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] ${semVal ? '' : validadeCls}`}`}
-                                                />
-                                                <button
-                                                  type="button"
-                                                  onClick={() => {
-                                                    setProdutosLeitura((prev) =>
-                                                      prev.map((prod, i) => {
-                                                        if (i !== idx) return prod;
-                                                        const novoSemVal = !Boolean(prod.semValidade);
-                                                        return {
-                                                          ...prod,
-                                                          semValidade: novoSemVal,
-                                                          ...(novoSemVal ? { validade: '', dVal: '' } : {}),
-                                                        };
-                                                      })
-                                                    );
-                                                  }}
-                                                  title={semVal ? 'Clique para exigir validade novamente' : 'Clique para marcar sem validade'}
-                                                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold border whitespace-nowrap transition ${
-                                                    semVal
-                                                      ? 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                                      : 'border-[#E5E8F0] bg-white text-gray-600 hover:bg-gray-50'
-                                                  }`}
-                                                >
-                                                  {semVal ? 'Sem validade ✓' : 'Sem validade'}
-                                                </button>
-                                              </div>
-                                            </td>
-                                            <td className="px-2.5 py-2">
-                                              <div className="relative">
-                                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 font-medium pointer-events-none">R$</span>
-                                                <input
-                                                  type="text"
-                                                  inputMode="decimal"
-                                                  value={p.valorUnitarioTexto !== undefined ? p.valorUnitarioTexto : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')}
-                                                  onChange={(e) => {
-                                                    const { textoFormatado, valorNumerico } = tratarInputValorUnitario4Decimais(e.target.value);
-                                                    setProdutosLeitura((prev) =>
-                                                      prev.map((prod, i) => {
-                                                        if (i !== idx) return prod;
-                                                        const q = Number(prod.quantidade || prod.qCom || 0) || 1;
-                                                        const novoTot = valorNumerico !== undefined && valorNumerico > 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
-                                                        return {
-                                                          ...prod,
-                                                          valorUnitarioTexto: textoFormatado,
-                                                          valorUnitario: valorNumerico,
-                                                          vUnCom: valorNumerico,
-                                                          valorTotal: novoTot,
-                                                          vProd: novoTot,
-                                                        };
-                                                      })
-                                                    );
-                                                  }}
-                                                  onBlur={() => {
-                                                    setProdutosLeitura((prev) =>
-                                                      prev.map((prod, i) => {
-                                                        if (i !== idx) return prod;
-                                                        const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
-                                                        return {
-                                                          ...prod,
-                                                          valorUnitarioTexto: vu > 0 ? formatarValorUnitario4Decimais(vu) : '',
-                                                        };
-                                                      })
-                                                    );
-                                                  }}
-                                                  placeholder="0,0000"
-                                                  className={`w-28 border rounded pl-6 pr-2 py-1 text-xs text-right outline-none font-medium tabular-nums ${vuErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
-                                                />
-                                              </div>
-                                            </td>
-                                            <td className="px-2.5 py-2 text-right text-xs font-semibold text-gray-900 tabular-nums">{valorTot > 0 ? formatarMoeda(valorTot) : '—'}</td>
-                                            <td className="px-2.5 py-2 text-right">
-                                              <div className="flex items-center justify-end gap-1">
-                                                <button
-                                                  onClick={() => abrirProdutoDetalhe(idx, p)}
-                                                  className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-[#E5E8F0] text-gray-500 hover:bg-[#F8FAFC] hover:border-[#CBD5E1] hover:text-gray-700 transition"
-                                                  title="Mais ações"
-                                                >
-                                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
-                                                  </svg>
-                                                </button>
-                                                <button
-                                                  onClick={() => removerProdutoLeitura(idx)}
-                                                  className="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-[#FECACA] bg-white text-red-500 hover:bg-red-50 hover:border-red-300 hover:text-red-600 transition"
-                                                  title="Remover"
-                                                >
-                                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                                  </svg>
-                                                </button>
-                                              </div>
-                                            </td>
-                                          </tr>
-                                        );
-                                      })}
+                                      {produtosLeitura.map((p, idx) => (
+                                        <LinhaTabelaProdutoEtapa3
+                                          key={idx}
+                                          idx={idx}
+                                          p={p}
+                                          gruposDisponiveisParaSelecao={gruposDisponiveisParaSelecao}
+                                          iaSugestao={iaSugestoes[idx]}
+                                          isErroGeralAtivo={Boolean(etapa3MensagemErro)}
+                                          obterEstadoClassificacaoGrupo={obterEstadoClassificacaoGrupo}
+                                          formatarValidadeInput={formatarValidadeInput}
+                                          abrirModalEditarGrupoPorId={abrirModalEditarGrupoPorId}
+                                          abrirCriacaoGrupo={abrirCriacaoGrupo}
+                                          abrirProdutoDetalhe={abrirProdutoDetalhe}
+                                          removerProdutoLeitura={removerProdutoLeitura}
+                                          onAtualizarProduto={handleAtualizarProdutoLeitura}
+                                          atualizarGrupoProdutoLeitura={atualizarGrupoProdutoLeitura}
+                                          calcularTotalItemConsolidado={calcularTotalItemConsolidado}
+                                          normalizarUnidadeConteudo={normalizarUnidadeConteudo}
+                                        />
+                                      ))}
                                     </tbody>
                                   </table>
                                 </div>
@@ -2188,7 +2440,12 @@ export default function ModalAdicionarEntrada(vars: any) {
                 {etapaModalAdicionarProduto < 5 ? (
                   <button
                     type="button"
-                    onClick={() => validarETrocarEtapa(((etapaModalAdicionarProduto + 1) as 1 | 2 | 3 | 4 | 5))}
+                    onClick={() => {
+                      if (etapaModalAdicionarProduto === 3 && typeof despacharFeedbacksFinais === 'function') {
+                        despacharFeedbacksFinais();
+                      }
+                      validarETrocarEtapa(((etapaModalAdicionarProduto + 1) as 1 | 2 | 3 | 4 | 5));
+                    }}
                     className="inline-flex items-center gap-2 py-2.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-sm font-semibold text-white transition shadow-sm sm:min-w-[260px] sm:justify-center"
                   >
                     {etapaModalAdicionarProduto === 1 && <>Continuar para importação do XML</>}

@@ -1,0 +1,233 @@
+// =============================================================================
+//  Google Gemini Client — Backend Edge Runtime / Deno
+//  Comunicação direta via REST API v1beta oficial com suporte a:
+//  - Modelos modernos: gemini-2.5-flash / gemini-2.0-flash
+//  - Embeddings: text-embedding-004 / gemini-embedding-001
+//  - Retry com backoff exponencial e timeout
+//  - Strict JSON output
+// =============================================================================
+
+export type GeminiErrorType =
+  | 'MISSING_API_KEY'
+  | 'NETWORK_ERROR'
+  | 'TIMEOUT'
+  | 'RATE_LIMIT'
+  | 'MODEL_ERROR'
+  | 'INVALID_JSON_RESPONSE';
+
+export class GeminiApiError extends Error {
+  readonly type: GeminiErrorType;
+  readonly status?: number;
+  readonly details?: unknown;
+
+  constructor(
+    type: GeminiErrorType,
+    message: string,
+    options?: { status?: number; details?: unknown }
+  ) {
+    super(`[Gemini:${type}] ${message}`);
+    this.name = 'GeminiApiError';
+    this.type = type;
+    this.status = options?.status;
+    this.details = options?.details;
+  }
+}
+
+export const getGeminiApiKey = (): string => {
+  // Verifica variáveis de ambiente padrão no Supabase Edge Runtime
+  const key =
+    Deno.env.get('GEMINI_API_KEY') ||
+    Deno.env.get('GOOGLE_API_KEY') ||
+    Deno.env.get('VITE_GEMINI_API_KEY') ||
+    '';
+  return key.trim();
+};
+
+export type GenerateContentOptions = {
+  model?: string;
+  systemInstruction?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  responseMimeType?: string;
+  responseSchema?: Record<string, unknown>;
+  timeoutMs?: number;
+  maxRetries?: number;
+};
+
+const DEFAULT_GENERATE_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GENERATE_MODEL = 'gemini-2.0-flash';
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function geminiGenerateContent(
+  prompt: string,
+  options: GenerateContentOptions = {}
+): Promise<{ text: string; parsedJson?: unknown }> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiApiError(
+      'MISSING_API_KEY',
+      'A chave da API Gemini não está configurada no backend (GEMINI_API_KEY).'
+    );
+  }
+
+  const model = options.model || DEFAULT_GENERATE_MODEL;
+  const timeoutMs = options.timeoutMs ?? 25000;
+  const maxRetries = options.maxRetries ?? 2;
+  const url = `${API_BASE}/models/${model}:generateContent?key=${apiKey}`;
+
+  const payload: Record<string, unknown> = {
+    contents: [
+      {
+        parts: [{ text: prompt }],
+      },
+    ],
+    generationConfig: {
+      temperature: options.temperature ?? 0.1,
+      ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
+      ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
+      ...(options.responseSchema ? { responseSchema: options.responseSchema } : {}),
+    },
+  };
+
+  if (options.systemInstruction) {
+    payload.systemInstruction = {
+      parts: [{ text: options.systemInstruction }],
+    };
+  }
+
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+
+      if (response.status === 429) {
+        const delay = (attempt + 1) * 1500;
+        await sleep(delay);
+        continue;
+      }
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        // Se o modelo padrão 2.5 não for encontrado na conta, tenta o 2.0-flash
+        if (response.status === 404 && model === DEFAULT_GENERATE_MODEL) {
+          return geminiGenerateContent(prompt, {
+            ...options,
+            model: FALLBACK_GENERATE_MODEL,
+          });
+        }
+
+        throw new GeminiApiError(
+          response.status >= 500 ? 'MODEL_ERROR' : 'MODEL_ERROR',
+          `Erro na API Gemini (${response.status}): ${errBody.slice(0, 300)}`,
+          { status: response.status, details: errBody }
+        );
+      }
+
+      const resJson = await response.json();
+      const rawText =
+        resJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+      let text = String(rawText).trim();
+      // Limpeza de cercas de markdown
+      if (text.startsWith('```json')) {
+        text = text.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
+      } else if (text.startsWith('```')) {
+        text = text.replace(/^```\s*/, '').replace(/\s*```$/, '').trim();
+      }
+
+      let parsedJson: unknown = undefined;
+      if (options.responseMimeType === 'application/json' || text.startsWith('[') || text.startsWith('{')) {
+        try {
+          parsedJson = JSON.parse(text);
+        } catch (parseErr) {
+          if (options.responseMimeType === 'application/json') {
+            throw new GeminiApiError(
+              'INVALID_JSON_RESPONSE',
+              `A resposta da IA não pôde ser parseada como JSON válido: ${String(parseErr)}`,
+              { details: text }
+            );
+          }
+        }
+      }
+
+      return { text, parsedJson };
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (err?.name === 'AbortError') {
+        lastError = new GeminiApiError('TIMEOUT', `Requisição à IA excedeu o tempo limite de ${timeoutMs}ms.`);
+      } else {
+        lastError = err;
+      }
+
+      if (attempt < maxRetries) {
+        await sleep((attempt + 1) * 1000);
+      }
+    }
+  }
+
+  throw lastError instanceof GeminiApiError
+    ? lastError
+    : new GeminiApiError('NETWORK_ERROR', `Falha ao comunicar com a IA: ${String(lastError)}`);
+}
+
+export type EmbedContentOptions = {
+  model?: string;
+  timeoutMs?: number;
+};
+
+export async function geminiGetEmbedding(
+  text: string,
+  options: EmbedContentOptions = {}
+): Promise<number[]> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiApiError('MISSING_API_KEY', 'A chave da API Gemini não está configurada no backend.');
+  }
+
+  const model = options.model || 'text-embedding-004';
+  const url = `${API_BASE}/models/${model}:embedContent?key=${apiKey}`;
+
+  const payload = {
+    model: `models/${model}`,
+    content: {
+      parts: [{ text: text.slice(0, 4000) }],
+    },
+  };
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new GeminiApiError(
+      'MODEL_ERROR',
+      `Erro ao gerar embedding (${response.status}): ${errText.slice(0, 300)}`
+    );
+  }
+
+  const json = await response.json();
+  const values = json?.embedding?.values;
+  if (!Array.isArray(values)) {
+    throw new GeminiApiError('INVALID_JSON_RESPONSE', 'Resposta de embedding não contém array de valores.');
+  }
+
+  return values;
+}
