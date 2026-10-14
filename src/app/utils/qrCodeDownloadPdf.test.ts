@@ -5,6 +5,8 @@ import {
   montarUrlDownloadDiretoPdf,
   gerarQrCodeDownloadDataUrl,
   gerarQrCodeDownloadSvg,
+  compactarDadosEquipamento,
+  descompactarDadosEquipamento,
 } from './qrCodeDownloadPdf';
 
 describe('Sistema de QR Code e Links de Download Direto de Fichas Técnicas (PDF)', () => {
@@ -63,5 +65,57 @@ describe('Sistema de QR Code e Links de Download Direto de Fichas Técnicas (PDF
     expect(svg).toBeDefined();
     expect(svg).toContain('<svg');
     expect(svg).toContain('</svg>');
+  });
+
+  it('compacta e descompacta payload autónomo do equipamento com integridade total', () => {
+    const original = {
+      patrimonio: 'NF-000001',
+      descricao: 'Impressora Epson L3250',
+      categoria: 'impressora',
+      marca: 'Epson',
+      modelo: 'EcoTank L3250',
+      numeroSerie: 'EPSON998877',
+      responsavelNome: 'Dra. Ana Silva',
+      localTipo: 'matriz' as const,
+      setor: 'Atendimento',
+      status: 'em_uso' as const,
+      especificacoes: {
+        Tipo: 'Tanque de Tinta',
+        Conectividade: 'Wi-Fi / USB',
+      },
+    };
+
+    const payload = compactarDadosEquipamento(original, 'Laboratório Central');
+    expect(payload).toBeDefined();
+    expect(payload.length).toBeGreaterThan(20);
+
+    const restaurado = descompactarDadosEquipamento(payload);
+    expect(restaurado).toBeDefined();
+    expect(restaurado?.patrimonio).toBe('NF-000001');
+    expect(restaurado?.descricao).toBe('Impressora Epson L3250');
+    expect(restaurado?.marca).toBe('Epson');
+    expect(restaurado?.modelo).toBe('EcoTank L3250');
+    expect(restaurado?.responsavelNome).toBe('Dra. Ana Silva');
+    expect(restaurado?.local).toBe('Laboratório Central');
+    expect(restaurado?.especificacoes?.Tipo).toBe('Tanque de Tinta');
+  });
+
+  it('monta URL completa com payload autónomo para funcionamento infalível na Vercel e mobile', () => {
+    const original = {
+      patrimonio: 'NF-000001',
+      descricao: 'Impressora Epson',
+    };
+    const token = gerarTokenDownloadSeguro('NF-000001', id, criadoEm);
+    const url = montarUrlDownloadDiretoPdf(
+      'NF-000001',
+      'https://nf-system-controle-e-estoque-git.vercel.app',
+      token,
+      original,
+      'Matriz Lab',
+    );
+
+    expect(url).toContain('https://nf-system-controle-e-estoque-git.vercel.app/download-ficha-tecnica/NF-000001');
+    expect(url).toContain('token=sec_');
+    expect(url).toContain('d=');
   });
 });

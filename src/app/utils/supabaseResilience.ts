@@ -58,8 +58,14 @@ export const fetchSupabaseJson = async <T>(
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       const headers = new Headers(init?.headers || {});
+      if (publicAnonKey) {
+        if (!headers.has('apikey')) headers.set('apikey', publicAnonKey);
+        if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${publicAnonKey}`);
+      }
       if (!options?.skipAuth) {
-        for (const [key, value] of Object.entries(defaultHeaders())) headers.set(key, value);
+        for (const [key, value] of Object.entries(defaultHeaders())) {
+          if (value) headers.set(key, value);
+        }
       }
       if (options?.includeJsonContentType !== false && init?.body && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');

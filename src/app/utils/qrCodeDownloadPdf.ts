@@ -37,16 +37,155 @@ export function validarTokenDownloadSeguro(
 }
 
 /**
- * Monta o link dinâmico, permanente e seguro para download direto do PDF da Ficha Técnica
+ * Converte string UTF-8 para Base64 segura para URL
+ */
+function utf8ToBase64Url(str: string): string {
+  try {
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Converte Base64 URL segura de volta para string UTF-8
+ */
+function base64UrlToUtf8(base64Url: string): string {
+  try {
+    let base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    while (base64.length % 4) {
+      base64 += '=';
+    }
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+export type PayloadCompactoEquipamento = {
+  p: string; // patrimonio
+  d: string; // descricao
+  c?: string; // categoria
+  m?: string; // marca
+  o?: string; // modelo
+  s?: string; // numeroSerie
+  r?: string; // responsavelNome
+  l?: string; // local
+  u?: string; // setor
+  st?: string; // status
+  e?: Record<string, string>; // especificacoes
+  emp?: string; // empresaNome
+  g?: string; // garantiaAte
+  aq?: string; // dataAquisicao
+};
+
+/**
+ * Compacta os dados essenciais de um equipamento para embutir diretamente na URL do QR Code
+ */
+export function compactarDadosEquipamento(
+  eq?: Partial<Equipamento> | null,
+  empresaNome?: string,
+): string {
+  if (!eq || !eq.patrimonio) return '';
+
+  const local =
+    eq.localTipo === 'unidade'
+      ? eq.unidadeNome || 'Unidade'
+      : (empresaNome || (eq as any).empresaNome || 'Matriz');
+
+  const obj: PayloadCompactoEquipamento = {
+    p: eq.patrimonio.trim().toUpperCase(),
+    d: eq.descricao || 'Equipamento',
+  };
+
+  if (eq.categoria) obj.c = eq.categoria;
+  if (eq.marca) obj.m = eq.marca;
+  if (eq.modelo) obj.o = eq.modelo;
+  if (eq.numeroSerie) obj.s = eq.numeroSerie;
+  if (eq.responsavelNome) obj.r = eq.responsavelNome;
+  if (local) obj.l = local;
+  if (eq.setor) obj.u = eq.setor;
+  if (eq.status) obj.st = eq.status;
+  if (eq.especificacoes && Object.keys(eq.especificacoes).length > 0) {
+    obj.e = eq.especificacoes;
+  }
+  if (empresaNome || (eq as any).empresaNome) {
+    obj.emp = empresaNome || (eq as any).empresaNome;
+  }
+  if (eq.garantiaAte) obj.g = eq.garantiaAte;
+  if (eq.dataAquisicao) obj.aq = eq.dataAquisicao;
+
+  return utf8ToBase64Url(JSON.stringify(obj));
+}
+
+/**
+ * Descompacta o payload embutido na URL do QR Code de volta para o objeto do equipamento
+ */
+export function descompactarDadosEquipamento(payload?: string | null): any | null {
+  if (!payload || !payload.trim()) return null;
+  try {
+    const jsonStr = base64UrlToUtf8(payload.trim());
+    if (!jsonStr) return null;
+    const raw = JSON.parse(jsonStr) as PayloadCompactoEquipamento;
+    if (!raw || !raw.p) return null;
+
+    return {
+      patrimonio: raw.p,
+      descricao: raw.d || 'Equipamento',
+      categoria: raw.c || 'outro',
+      marca: raw.m,
+      modelo: raw.o,
+      numeroSerie: raw.s,
+      responsavelNome: raw.r,
+      local: raw.l || 'Matriz',
+      setor: raw.u,
+      status: raw.st || 'em_uso',
+      especificacoes: raw.e || {},
+      empresaNome: raw.emp || 'Laboratório / Matriz',
+      garantiaAte: raw.g,
+      dataAquisicao: raw.aq,
+    };
+  } catch (err) {
+    console.warn('Erro ao descompactar payload do equipamento da URL:', err);
+    return null;
+  }
+}
+
+/**
+ * Monta o link dinâmico, permanente e seguro para download direto do PDF da Ficha Técnica.
+ * Se dados forem passados, embute o payload autónomo no parâmetro 'd' para funcionamento 100% garantido na Vercel e celular sem depender do banco.
  */
 export function montarUrlDownloadDiretoPdf(
   patrimonio: string,
   urlConfig?: string,
   token?: string,
+  dadosEquipamento?: Partial<Equipamento> | null,
+  empresaNome?: string,
 ): string {
   const base = obterUrlBasePublica(urlConfig);
-  const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
-  return `${base}/download-ficha-tecnica/${encodeURIComponent(patrimonio.trim().toUpperCase())}${tokenParam}`;
+  const params = new URLSearchParams();
+  if (token) params.set('token', token);
+
+  const payloadCompacto = compactarDadosEquipamento(dadosEquipamento, empresaNome);
+  if (payloadCompacto) {
+    params.set('d', payloadCompacto);
+  }
+
+  const queryStr = params.toString() ? `?${params.toString()}` : '';
+  return `${base}/download-ficha-tecnica/${encodeURIComponent(patrimonio.trim().toUpperCase())}${queryStr}`;
 }
 
 export type OpcoesQrCodeAltaResolucao = {

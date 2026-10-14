@@ -6468,16 +6468,58 @@ app.get("/server/equipamentos/publico/:patrimonio", async (c) => {
   if (!patrimonioParam) return c.json({ error: "Patrimônio não informado" }, 400);
 
   try {
+    // 1. Tenta carregar do índice público global (acessível por qualquer smartphone anônimo na Vercel)
+    const publicoGlobal = await hubKv.get(`equipamento:publico:${patrimonioParam}`);
+    if (publicoGlobal) {
+      return c.json({
+        sucesso: true,
+        equipamento: publicoGlobal,
+      });
+    }
+
+    // 2. Busca no tenant do ator / padrão
     const actor = parsePrincipal(c.req.raw.headers);
     const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
     const store = await getTenantKvForActor(actor);
 
-    // Busca itens da matriz
     const prefix = equipamentoItemPrefix(matrizSlug);
-    const itens = (await store.getByPrefix(prefix)) as Equipamento[];
-    const encontrado = itens.find(
+    let itens = ((await store.getByPrefix(prefix)) || []) as Equipamento[];
+    let encontrado = itens.find(
       (item) => item && String(item.patrimonio || "").toUpperCase() === patrimonioParam,
     );
+
+    // 3. Fallback: Se não encontrou no tenant padrão, varre as matrizes registradas no hubKv
+    if (!encontrado) {
+      const matrizesRegistradas = ((await hubKv.getByPrefix("matrizes:")) || []) as any[];
+      for (const m of matrizesRegistradas) {
+        if (!m?.slug) continue;
+        try {
+          const mStore = await getTenantKvByMatrizSlug(m.slug);
+          if (!mStore) continue;
+          const itensM = ((await mStore.getByPrefix(equipamentoItemPrefix(m.slug))) || []) as Equipamento[];
+          const itemAchado = itensM.find(
+            (it) => it && String(it.patrimonio || "").toUpperCase() === patrimonioParam,
+          );
+          if (itemAchado) {
+            encontrado = itemAchado;
+            const cfgRaw = await mStore.get(equipamentoConfigKey(m.slug));
+            const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
+            const publicoFormatado = formatarEquipamentoPublico(itemAchado, config, {
+              nome: m.nome || undefined,
+              logoUrl: m.logoUrl || undefined,
+            });
+            // Registra no índice público para as próximas consultas serem instantâneas
+            await hubKv.set(`equipamento:publico:${patrimonioParam}`, publicoFormatado);
+            return c.json({
+              sucesso: true,
+              equipamento: publicoFormatado,
+            });
+          }
+        } catch {
+          // Continua busca nas outras matrizes
+        }
+      }
+    }
 
     if (!encontrado) {
       return c.json({ error: "Equipamento não encontrado" }, 404);
@@ -6492,9 +6534,12 @@ app.get("/server/equipamentos/publico/:patrimonio", async (c) => {
       logoUrl: (matriz as any)?.logoUrl || undefined,
     };
 
+    const publico = formatarEquipamentoPublico(encontrado, config, matrizInfo);
+    await hubKv.set(`equipamento:publico:${patrimonioParam}`, publico);
+
     return c.json({
       sucesso: true,
-      equipamento: formatarEquipamentoPublico(encontrado, config, matrizInfo),
+      equipamento: publico,
     });
   } catch (err: any) {
     return c.json({ error: `Erro ao consultar patrimônio: ${err?.message || String(err)}` }, 500);
@@ -6656,6 +6701,14 @@ app.post("/server/equipamentos", async (c) => {
 
     await store.set(equipamentoItemKey(matrizSlug, id), novoEquipamento);
 
+    // Registra no índice público global acessível sem login via QR Code
+    const matriz = await getMatrizBySlug(matrizSlug).catch(() => null);
+    const pub = formatarEquipamentoPublico(novoEquipamento, config, {
+      nome: matriz?.nome || undefined,
+      logoUrl: (matriz as any)?.logoUrl || undefined,
+    });
+    await hubKv.set(`equipamento:publico:${patrimonio.toUpperCase()}`, pub);
+
     // Registra evento inicial
     const ev = criarEvento(id, "cadastro", `Equipamento cadastrado com patrimônio ${patrimonio}`, {
       de: undefined,
@@ -6731,6 +6784,14 @@ app.put("/server/equipamentos/:id", async (c) => {
     };
 
     await store.set(equipamentoItemKey(matrizSlug, id), atualizado);
+
+    // Atualiza índice público global no hubKv
+    const matriz = await getMatrizBySlug(matrizSlug).catch(() => null);
+    const pub = formatarEquipamentoPublico(atualizado, config, {
+      nome: matriz?.nome || undefined,
+      logoUrl: (matriz as any)?.logoUrl || undefined,
+    });
+    await hubKv.set(`equipamento:publico:${atualizado.patrimonio.toUpperCase()}`, pub);
 
     const ev = criarEvento(id, "edicao", "Dados do equipamento atualizados", {
       usuario: actor?.name || actor?.email,

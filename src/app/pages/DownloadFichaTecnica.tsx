@@ -19,13 +19,14 @@ import {
   baixarFichaTecnicaEquipamentoPdf,
   obterBlobUrlFichaTecnicaPdf,
 } from '../utils/fichaTecnicaEquipamentoPdf';
-import { validarTokenDownloadSeguro } from '../utils/qrCodeDownloadPdf';
+import { validarTokenDownloadSeguro, descompactarDadosEquipamento } from '../utils/qrCodeDownloadPdf';
 import type { EquipamentoPublico } from '../types/equipamentos';
 
 export default function DownloadFichaTecnica() {
   const { patrimonio } = useParams<{ patrimonio: string }>();
   const [searchParams] = useSearchParams();
   const tokenParam = searchParams.get('token');
+  const dParam = searchParams.get('d');
 
   const [carregando, setCarregando] = useState(true);
   const [equipamento, setEquipamento] = useState<EquipamentoPublico | null>(null);
@@ -49,24 +50,39 @@ export default function DownloadFichaTecnica() {
       setErro(null);
 
       try {
-        const item = await consultarEquipamentoPublico(patrimonio);
-        if (!ativo) return;
+        // 1. Tenta carregar os dados imediatamente a partir do payload autónomo no QR Code (Zero Latência / Sem Erro de Vercel)
+        let item: EquipamentoPublico | null = null;
+      if (dParam) {
+        item = descompactarDadosEquipamento(dParam);
+      }
 
-        if (!item) {
-          setErro(`Patrimônio "${patrimonio}" não localizado na base de dados centralizada.`);
-          setCarregando(false);
-          return;
+      // 2. Se não veio no QR Code (link legado), busca remotamente na base centralizada
+      if (!item) {
+        try {
+          item = await consultarEquipamentoPublico(patrimonio);
+        } catch (err: any) {
+          console.warn('Falha na consulta remota pública do patrimônio:', err);
         }
+      }
 
-        // Validação de token de segurança se presente
-        if (tokenParam) {
-          const ehValido = validarTokenDownloadSeguro(item.patrimonio, tokenParam, item.id, item.criadoEm);
-          if (!ehValido) {
-            setAvisoSeguranca('Link de download com token desatualizado ou não autenticado.');
-          }
+      if (!ativo) return;
+
+      if (!item) {
+        setErro(`Patrimônio "${patrimonio}" não localizado na base de dados centralizada.`);
+        setCarregando(false);
+        return;
+      }
+
+      // Validação de token de segurança se presente
+      if (tokenParam) {
+        const ehValido = validarTokenDownloadSeguro(item.patrimonio, tokenParam, item.id, item.criadoEm);
+        if (!ehValido) {
+          setAvisoSeguranca('Link de download com token desatualizado ou não autenticado.');
         }
+      }
 
-        setEquipamento(item);
+      setEquipamento(item);
+      setCarregando(false);
 
         // Disparo automático imediato do download do PDF ao escanear o QR Code
         if (!downloadDisparadoRef.current) {

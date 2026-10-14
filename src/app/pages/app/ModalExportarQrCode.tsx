@@ -46,7 +46,13 @@ export default function ModalExportarQrCode({
     ? gerarTokenDownloadSeguro(equipamento.patrimonio, equipamento.id, equipamento.criadoEm)
     : '';
   const urlDownload = equipamento
-    ? montarUrlDownloadDiretoPdf(equipamento.patrimonio, config?.urlBasePublica, token)
+    ? montarUrlDownloadDiretoPdf(
+        equipamento.patrimonio,
+        config?.urlBasePublica,
+        token,
+        equipamento,
+        matrizInfo?.nome || config?.nomeEmpresa,
+      )
     : '';
 
   useEffect(() => {

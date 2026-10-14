@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import type { Equipamento, EquipamentosConfig } from '../types/equipamentos';
+import { montarUrlDownloadDiretoPdf, gerarTokenDownloadSeguro } from './qrCodeDownloadPdf';
 
 export type DadosEtiquetaPatrimonio = {
   patrimonio: string;
@@ -89,10 +90,10 @@ export const obterUrlDownloadPdf = (
   patrimonio: string,
   urlConfig?: string,
   token?: string,
+  dadosEquipamento?: Partial<Equipamento> | null,
+  empresaNome?: string,
 ): string => {
-  const base = obterUrlBasePublica(urlConfig);
-  const tokenParam = token ? `?token=${encodeURIComponent(token)}` : '';
-  return `${base}/download-ficha-tecnica/${encodeURIComponent(patrimonio.trim().toUpperCase())}${tokenParam}`;
+  return montarUrlDownloadDiretoPdf(patrimonio, urlConfig, token, dadosEquipamento, empresaNome);
 };
 
 /**
@@ -288,8 +289,6 @@ export const montarTextoQrCodeProduto = (
   return partes.join('\n');
 };
 
-import { gerarTokenDownloadSeguro } from './qrCodeDownloadPdf';
-
 /**
  * Dispara a impressão térmica de 1 etiqueta via iframe invisível
  */
@@ -300,13 +299,26 @@ export const imprimirEtiquetaPatrimonio50x25 = async (
 ): Promise<boolean> => {
   if (typeof window === 'undefined') return false;
 
-  // Codifica o link direto de download do PDF no QR Code da etiqueta
+  const session = getSession();
+  const nomeEfetivo =
+    matrizInfo?.nome ||
+    session?.matrizNome ||
+    config?.nomeEmpresa ||
+    'MATRIZ';
+
+  // Codifica o link direto de download do PDF no QR Code da etiqueta com payload autónomo
   const token = gerarTokenDownloadSeguro(
     equipamento.patrimonio,
     (equipamento as any).id,
     (equipamento as any).criadoEm,
   );
-  const linkQrCode = obterUrlDownloadPdf(equipamento.patrimonio, config?.urlBasePublica, token);
+  const linkQrCode = obterUrlDownloadPdf(
+    equipamento.patrimonio,
+    config?.urlBasePublica,
+    token,
+    equipamento,
+    nomeEfetivo,
+  );
   const qrCodeDataUrl = await gerarQrCodeDataUrl(linkQrCode);
 
   // Prioridade da Identificação Visual (herdada de /app/configuracoes):
@@ -314,19 +326,12 @@ export const imprimirEtiquetaPatrimonio50x25 = async (
   // 2. Logo e nome da sessão (session.matrizLogoUrl, session.matrizNome)
   // 3. Logo salva localmente em /app/configuracoes (obterLogoMatrizSalvaLocal)
   // 4. Logo e nome em config
-  const session = getSession();
   const logoEfetiva =
     matrizInfo?.logoUrl ||
     session?.matrizLogoUrl ||
     obterLogoMatrizSalvaLocal() ||
     config?.logoDataUrl ||
     '';
-
-  const nomeEfetivo =
-    matrizInfo?.nome ||
-    session?.matrizNome ||
-    config?.nomeEmpresa ||
-    'MATRIZ';
 
   const dados: DadosEtiquetaPatrimonio = {
     patrimonio: equipamento.patrimonio,
