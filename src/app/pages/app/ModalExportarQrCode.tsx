@@ -27,6 +27,7 @@ interface ModalExportarQrCodeProps {
   equipamento: Equipamento | null;
   config?: EquipamentosConfig;
   matrizInfo?: { nome: string; logoUrl: string };
+  onImpresso?: (equipamento: Equipamento) => void;
   onFechar: () => void;
 }
 
@@ -35,6 +36,7 @@ export default function ModalExportarQrCode({
   equipamento,
   config,
   matrizInfo,
+  onImpresso,
   onFechar,
 }: ModalExportarQrCodeProps) {
   const [dataUrl, setDataUrl] = useState<string>('');
@@ -118,7 +120,10 @@ export default function ModalExportarQrCode({
       toast.info('Enviando etiqueta térmica 50x25 mm para a impressora...');
       const ok = await imprimirEtiquetaPatrimonio50x25(equipamento, config, matrizInfo);
       if (ok) {
-        toast.success('Etiqueta enviada com sucesso!');
+        toast.success('Etiqueta enviada para impressão com sucesso!');
+        if (onImpresso) {
+          onImpresso(equipamento);
+        }
       }
     } catch {
       toast.error('Erro ao disparar impressão da etiqueta.');
@@ -146,7 +151,7 @@ export default function ModalExportarQrCode({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-white">Código QR de Download do PDF</h3>
+                <h3 className="text-base font-bold text-white">Etiqueta & Código QR de Download do PDF</h3>
                 <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3" /> Seguro
                 </span>
@@ -236,43 +241,49 @@ export default function ModalExportarQrCode({
             </div>
           </div>
 
-          {/* Botões de Exportação */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={handleBaixarPng}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition shadow-xs cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-emerald-400" />
-              Baixar PNG (1024px Alta Resolução)
-            </button>
-
-            <button
-              type="button"
-              onClick={handleBaixarSvg}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-xs cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-indigo-600" />
-              Baixar SVG (Vetor Escalável)
-            </button>
-
+          {/* Botões de Ação Unificados */}
+          <div className="space-y-2.5 pt-1">
+            {/* Ação Principal: Imprimir Etiqueta Térmica 50x25 com QR Code */}
             <button
               type="button"
               onClick={handleImprimirTermica}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition shadow-sm cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-indigo-600" />
-              Imprimir Etiqueta Térmica 50x25 mm
+              <Printer className="w-4 h-4 text-emerald-400" />
+              <span>Imprimir Etiqueta Térmica (50x25 mm com QR Code)</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleBaixarPdf}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-700 text-xs font-semibold transition cursor-pointer"
-            >
-              <FileText className="w-4 h-4 text-rose-600" />
-              Baixar Ficha Técnica (PDF)
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleBaixarPng}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                title="Exportar imagem do QR Code em PNG 1024x1024"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                QR Code (PNG)
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBaixarSvg}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                title="Exportar vetor do QR Code em SVG"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-600" />
+                QR Code (SVG)
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBaixarPdf}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-700 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                title="Baixar a Ficha Técnica completa em PDF"
+              >
+                <FileText className="w-3.5 h-3.5 text-rose-600" />
+                Ficha (PDF)
+              </button>
+            </div>
           </div>
         </div>
 

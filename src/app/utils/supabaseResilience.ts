@@ -59,7 +59,6 @@ export const fetchSupabaseJson = async <T>(
     try {
       const headers = new Headers(init?.headers || {});
       if (publicAnonKey) {
-        if (!headers.has('apikey')) headers.set('apikey', publicAnonKey);
         if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${publicAnonKey}`);
       }
       if (!options?.skipAuth) {

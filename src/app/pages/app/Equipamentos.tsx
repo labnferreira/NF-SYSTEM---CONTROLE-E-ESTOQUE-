@@ -46,6 +46,9 @@ import {
   User,
   MapPin,
   Download,
+  Loader2,
+  Check,
+  Sparkles,
 } from 'lucide-react';
 import {
   baixarFichaTecnicaEquipamentoPdf,
@@ -101,6 +104,7 @@ import {
 } from '../../utils/matrizConfiguracoesApi';
 import { getSession } from '../../utils/session';
 import ModalExportarQrCode from './ModalExportarQrCode';
+import ModalConfirmacaoSalvo from './ModalConfirmacaoSalvo';
 
 const statusBadgeClasses: Record<
   StatusEquipamento,
@@ -256,62 +260,38 @@ function BotoesAcaoEquipamento({
           </Tooltip>
         )}
 
-        {onExportarQr && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => onExportarQr(item)}
-                aria-label="Exportar QR Code de Download"
-                className="p-1.5 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
-              >
-                <QrCode className="h-4 w-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent
-              side="top"
-              sideOffset={8}
-              className="bg-slate-900/95 backdrop-blur border border-slate-700 text-white shadow-2xl rounded-xl p-3 max-w-[240px] text-left pointer-events-none z-50"
-            >
-              <div className="flex items-center gap-1.5 font-bold text-xs text-white mb-1">
-                <QrCode className="h-3.5 w-3.5 text-indigo-400" />
-                <span>QR Code de Download</span>
-                <span className="ml-auto text-[10px] font-medium px-1.5 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
-                  PNG/SVG
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300 leading-snug">
-                Gera o código QR com link de download direto do PDF, permitindo exportar em PNG 1024px ou SVG.
-              </p>
-            </TooltipContent>
-          </Tooltip>
-        )}
-
+        {/* BOTÃO UNIFICADO: IMPRIMIR ETIQUETA TÉRMICA & QR CODE DE DOWNLOAD DO PDF */}
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
-              onClick={() => onImprimir(item)}
-              aria-label="Imprimir etiqueta térmica"
-              className="p-1.5 text-gray-500 hover:text-slate-900 hover:bg-gray-100 rounded-lg transition"
+              onClick={() => {
+                if (onExportarQr) {
+                  onExportarQr(item);
+                } else if (onImprimir) {
+                  onImprimir(item);
+                }
+              }}
+              aria-label="Imprimir etiqueta e QR Code de download do PDF"
+              className="p-1.5 text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
             >
-              <Tag className="h-4 w-4" />
+              <QrCode className="h-4 w-4" />
             </button>
           </TooltipTrigger>
           <TooltipContent
             side="top"
             sideOffset={8}
-            className="bg-slate-900/95 backdrop-blur border border-slate-700 text-white shadow-2xl rounded-xl p-3 max-w-[240px] text-left pointer-events-none z-50"
+            className="bg-slate-900/95 backdrop-blur border border-slate-700 text-white shadow-2xl rounded-xl p-3 max-w-[260px] text-left pointer-events-none z-50"
           >
             <div className="flex items-center gap-1.5 font-bold text-xs text-white mb-1">
-              <Tag className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Imprimir Etiqueta</span>
-              <span className="ml-auto text-[10px] font-medium px-1.5 py-0.5 bg-emerald-500/20 text-emerald-300 rounded border border-emerald-500/30">
+              <QrCode className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Etiqueta & QR Code (Download PDF)</span>
+              <span className="ml-auto text-[10px] font-medium px-1.5 py-0.5 bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
                 50x25 mm
               </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
-              Imprime a etiqueta térmica com código de barras, código patrimonial e QR Code para leitura rápida.
+              Imprima a etiqueta térmica oficial com QR Code de download direto da ficha técnica em PDF ou exporte em alta resolução.
             </p>
           </TooltipContent>
         </Tooltip>
@@ -591,6 +571,11 @@ export default function Equipamentos() {
   // Modais
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
   const [equipamentoEdicao, setEquipamentoEdicao] = useState<Equipamento | null>(null);
+  const [recemCadastradoId, setRecemCadastradoId] = useState<string | null>(null);
+  const [confirmacaoSalvo, setConfirmacaoSalvo] = useState<{
+    equipamento: Equipamento;
+    modo: 'cadastro' | 'edicao';
+  } | null>(null);
 
   const [modalTransferirAberto, setModalTransferirAberto] = useState(false);
   const [equipamentoTransferir, setEquipamentoTransferir] = useState<Equipamento | null>(null);
@@ -628,7 +613,12 @@ export default function Equipamentos() {
         Promise.resolve(listarUnidades()).catch(() => []),
         Promise.resolve(buscarMinhaMatrizConfiguracao()).catch(() => null),
       ]);
-      setEquipamentos(lista || []);
+      setEquipamentos((prev) => {
+        const itensRemotos = Array.isArray(lista) ? lista : [];
+        const idsRemotos = new Set(itensRemotos.map((i) => i.id));
+        const pendentesLocais = prev.filter((p) => !idsRemotos.has(p.id));
+        return [...pendentesLocais, ...itensRemotos];
+      });
       setMetricas(met);
       if (cfg) setConfig(cfg);
       setUnidades(unids || []);
@@ -995,6 +985,27 @@ export default function Equipamentos() {
 
           {/* Visualização Dupla Responsiva (Mobile Cards + Desktop Tabela) */}
           <div className="space-y-4">
+            {/* Banner de Retorno Visual: Equipamento Recém-Cadastrado */}
+            {recemCadastradoId && (
+              <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 px-4 py-3 rounded-2xl text-xs flex items-center justify-between shadow-sm animate-fadeIn">
+                <div className="flex items-center gap-2.5 font-medium">
+                  <div className="p-1 rounded-lg bg-emerald-600 text-white shrink-0">
+                    <CheckCircle2 className="h-4 w-4" />
+                  </div>
+                  <span>
+                    Equipamento salvo com sucesso! Veja o item destacado em verde logo abaixo na lista.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecemCadastradoId(null)}
+                  className="text-emerald-800 hover:text-emerald-950 font-semibold px-2.5 py-1 rounded-lg hover:bg-emerald-100 transition shrink-0 ml-2"
+                >
+                  Fechar
+                </button>
+              </div>
+            )}
+
             {/* 1. Modo Mobile: Cards de Equipamentos (< 768px) */}
             <div className="block md:hidden space-y-3">
               {equipamentosFiltrados.length === 0 ? (
@@ -1008,17 +1019,29 @@ export default function Equipamentos() {
                     : item.patrimonio;
                   const catNome =
                     categoriasTotais.find((c) => c.id === item.categoria)?.nome || item.categoria;
+                  const isRecem = item.id === recemCadastradoId;
 
                   return (
                     <div
                       key={item.id}
-                      className="bg-white border border-[#E5E8F0] rounded-2xl p-4 shadow-xs space-y-3"
+                      className={
+                        isRecem
+                          ? 'bg-emerald-50/90 border-2 border-emerald-400 rounded-2xl p-4 shadow-md space-y-3 transition-all duration-500'
+                          : 'bg-white border border-[#E5E8F0] rounded-2xl p-4 shadow-xs space-y-3'
+                      }
                     >
                       {/* Topo do Card Mobile */}
                       <div className="flex items-center justify-between gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono font-bold text-xs tracking-wider shadow-xs">
-                          {codigoPatrimonio}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono font-bold text-xs tracking-wider shadow-xs">
+                            {codigoPatrimonio}
+                          </span>
+                          {isRecem && (
+                            <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-600 text-white font-bold px-2 py-0.5 rounded-full shadow-xs animate-pulse">
+                              <Sparkles className="h-3 w-3" /> NOVO
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1.5 flex-wrap justify-end">
                           <StatusBadgeComTooltip status={item.status} />
                           {item.etiquetaImpressaEm ? (
@@ -1140,13 +1163,28 @@ export default function Equipamentos() {
                           : item.patrimonio;
                         const catNome =
                           categoriasTotais.find((c) => c.id === item.categoria)?.nome || item.categoria;
+                        const isRecem = item.id === recemCadastradoId;
 
                         return (
-                          <tr key={item.id} className="hover:bg-slate-50/60 transition">
+                          <tr
+                            key={item.id}
+                            className={
+                              isRecem
+                                ? 'bg-emerald-50/90 ring-2 ring-emerald-400 transition-all duration-500'
+                                : 'hover:bg-slate-50/60 transition'
+                            }
+                          >
                             <td className="px-5 py-3.5 font-mono font-bold text-slate-900 whitespace-nowrap">
-                              <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
-                                {codigoPatrimonio}
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
+                                  {codigoPatrimonio}
+                                </span>
+                                {isRecem && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-600 text-white font-bold px-2 py-0.5 rounded-full shadow-xs animate-pulse">
+                                    <Sparkles className="h-3 w-3" /> NOVO
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-5 py-3.5">
                               <div className="font-semibold text-gray-900">{item.descricao}</div>
@@ -1413,10 +1451,11 @@ export default function Equipamentos() {
 
                     <button
                       type="button"
-                      onClick={() => lidarComImpressaoEtiqueta(item)}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-slate-900 hover:text-white transition shadow-sm"
+                      onClick={() => abrirExportacaoQr(item)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-slate-900 hover:text-white transition shadow-sm"
                     >
-                      Imprimir
+                      <QrCode className="h-3.5 w-3.5 text-indigo-600" />
+                      Imprimir Etiqueta
                     </button>
                   </div>
                 ))}
@@ -1471,29 +1510,66 @@ export default function Equipamentos() {
           config={config}
           unidades={unidades}
           matrizNome={matrizInfo.nome}
-          onFechar={() => setModalNovoAberto(false)}
-          onSalvar={async (payload, imprimirApos = false, manterAberto = false) => {
+          onFechar={() => {
+            setModalNovoAberto(false);
+            setEquipamentoEdicao(null);
+          }}
+          onSalvar={async (payload, imprimirApos = false, manterAberto = false, baixarPdfApos = false) => {
             try {
               if (equipamentoEdicao) {
-                await atualizarEquipamento(equipamentoEdicao.id, payload);
-                toast.success('Equipamento atualizado com sucesso!');
+                const atualizado = await atualizarEquipamento(equipamentoEdicao.id, payload);
+                setEquipamentos((prev) =>
+                  prev.map((it) => (it.id === equipamentoEdicao.id ? atualizado : it)),
+                );
+                setRecemCadastradoId(atualizado.id);
+                setTimeout(() => setRecemCadastradoId(null), 8000);
+                toast.success('Equipamento atualizado com sucesso!', {
+                  description: `Patrimônio ${atualizado.patrimonio} - ${atualizado.descricao}`,
+                  duration: 5000,
+                });
                 if (baixarPdfApos) {
-                  await lidarComBaixarPdf({ ...equipamentoEdicao, ...payload });
+                  await lidarComBaixarPdf(atualizado);
+                }
+                if (imprimirApos) {
+                  abrirExportacaoQr(atualizado);
+                }
+                if (!manterAberto) {
+                  setModalNovoAberto(false);
+                  setEquipamentoEdicao(null);
+                  setConfirmacaoSalvo({ equipamento: atualizado, modo: 'edicao' });
                 }
               } else {
                 const criado = await criarEquipamento(payload);
-                toast.success(`Equipamento cadastrado! Patrimônio: ${criado.patrimonio}`);
+                // Atualização instantânea na lista em memória sem precisar de reload
+                setEquipamentos((prev) => [criado, ...prev.filter((i) => i.id !== criado.id)]);
+                setRecemCadastradoId(criado.id);
+                setTimeout(() => setRecemCadastradoId(null), 8000);
+
+                // Limpa filtros para garantir visibilidade imediata
+                setBusca('');
+                setFiltroCategoria('todas');
+                setFiltroStatus('todos');
+                setFiltroLocal('todos');
+                setAbaAtiva('inventario');
+
+                toast.success('Equipamento cadastrado com sucesso!', {
+                  description: `Patrimônio ${criado.patrimonio} - ${criado.descricao} adicionado à listagem.`,
+                  duration: 6000,
+                });
+
                 if (imprimirApos) {
-                  await lidarComImpressaoEtiqueta(criado);
+                  abrirExportacaoQr(criado);
                 }
                 if (baixarPdfApos) {
                   await lidarComBaixarPdf(criado);
                 }
+                if (!manterAberto) {
+                  setModalNovoAberto(false);
+                  setEquipamentoEdicao(null);
+                  setConfirmacaoSalvo({ equipamento: criado, modo: 'cadastro' });
+                }
               }
-              if (!manterAberto) {
-                setModalNovoAberto(false);
-              }
-              carregarDados();
+              await carregarDados();
             } catch (err: any) {
               toast.error(err?.message || 'Erro ao salvar equipamento.');
             }
@@ -1595,17 +1671,44 @@ export default function Equipamentos() {
         />
       )}
 
-      {/* MODAL EXPORTAR QR CODE DE DOWNLOAD DO PDF */}
+      {/* MODAL UNIFICADO: ETIQUETA TÉRMICA & QR CODE DE DOWNLOAD DO PDF */}
       {modalQrAberto && equipamentoQr && (
         <ModalExportarQrCode
           aberto={modalQrAberto}
           equipamento={equipamentoQr}
           config={config}
           matrizInfo={matrizInfo}
+          onImpresso={async (eq) => {
+            await marcarEtiquetaImpressa(eq.id);
+            setEquipamentos((prev) =>
+              prev.map((i) =>
+                i.id === eq.id ? { ...i, etiquetaImpressaEm: new Date().toISOString() } : i,
+              ),
+            );
+            await carregarDados();
+          }}
           onFechar={() => {
             setModalQrAberto(false);
             setEquipamentoQr(null);
           }}
+        />
+      )}
+
+      {/* MODAL RÁPIDO DE CONFIRMAÇÃO DE SALVAMENTO */}
+      {confirmacaoSalvo && (
+        <ModalConfirmacaoSalvo
+          aberto={!!confirmacaoSalvo}
+          equipamento={confirmacaoSalvo.equipamento}
+          modo={confirmacaoSalvo.modo}
+          config={config}
+          onImprimir={(eq) => {
+            setConfirmacaoSalvo(null);
+            abrirExportacaoQr(eq);
+          }}
+          onBaixarPdf={(eq) => {
+            lidarComBaixarPdf(eq);
+          }}
+          onFechar={() => setConfirmacaoSalvo(null)}
         />
       )}
     </div>
@@ -2144,6 +2247,7 @@ function ModalNovoEquipamento({
   }, [categoria, todasCategorias]);
 
   const [salvando, setSalvando] = useState(false);
+  const [ultimoSalvo, setUltimoSalvo] = useState<{ descricao: string } | null>(null);
 
   // Se digitar marca ou modelo e descrição estiver em branco, sugere automaticamente
   const autoDescricao = useMemo(() => {
@@ -2200,6 +2304,7 @@ function ModalNovoEquipamento({
       );
 
       if (manterAberto) {
+        setUltimoSalvo({ descricao: descFinal });
         // Limpa para o próximo
         setDescricao('');
         setMarca('');
@@ -2265,6 +2370,25 @@ function ModalNovoEquipamento({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Aviso de Confirmação quando usa "Salvar e +1 Outro" */}
+        {ultimoSalvo && (
+          <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 px-3.5 py-2.5 rounded-xl text-xs flex items-center justify-between shrink-0 shadow-xs animate-fadeIn">
+            <div className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>
+                Equipamento <strong>"{ultimoSalvo.descricao}"</strong> salvo com sucesso! O formulário foi limpo para cadastrar o próximo.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUltimoSalvo(null)}
+              className="text-emerald-700 hover:text-emerald-900 font-bold px-1.5 py-0.5 rounded hover:bg-emerald-100"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Abas de Navegação das Configurações */}
         <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200 shrink-0">
@@ -2707,9 +2831,19 @@ function ModalNovoEquipamento({
               type="button"
               disabled={salvando}
               onClick={() => executarSalvar(false, false)}
-              className="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm disabled:opacity-50"
+              className="px-5 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
             >
-              {salvando ? 'Salvando...' : equipamento ? 'Salvar Configurações' : 'Salvar Equipamento'}
+              {salvando ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>{equipamento ? 'Salvar Configurações' : 'Salvar Equipamento'}</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -3722,10 +3856,10 @@ function ModalDetalhes({
                   type="button"
                   onClick={() => onExportarQr(equipamento)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-indigo-700 font-semibold text-xs hover:bg-indigo-50 transition shadow-xs cursor-pointer"
-                  title="Ver e exportar QR Code de Download do PDF"
+                  title="Ver etiqueta térmica e exportar QR Code de Download do PDF"
                 >
                   <QrCode className="h-3.5 w-3.5" />
-                  QR Code (Download)
+                  Etiqueta & QR Code
                 </button>
               )}
             </div>
@@ -3948,14 +4082,18 @@ function ModalDetalhes({
               <Download className="h-3.5 w-3.5 text-emerald-400" />
               Ficha Técnica (PDF)
             </button>
-            {onImprimir && (
+            {(onExportarQr || onImprimir) && (
               <button
                 type="button"
-                onClick={onImprimir}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-slate-50 text-gray-700 font-semibold text-xs transition shadow-xs"
+                onClick={() => {
+                  if (onExportarQr) onExportarQr(equipamento);
+                  else if (onImprimir) onImprimir();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-300 bg-white hover:bg-slate-50 text-gray-700 font-semibold text-xs transition shadow-xs cursor-pointer"
+                title="Imprimir etiqueta térmica e exportar QR Code de download do PDF"
               >
-                <Tag className="h-3.5 w-3.5 text-indigo-600" />
-                Imprimir Etiqueta
+                <QrCode className="h-3.5 w-3.5 text-indigo-600" />
+                Etiqueta & QR Code
               </button>
             )}
             {onConfigurar && (

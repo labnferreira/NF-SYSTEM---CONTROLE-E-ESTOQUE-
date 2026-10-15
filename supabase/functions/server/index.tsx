@@ -97,7 +97,7 @@ app.use(
   "*",
   cors({
     origin: "*",
-    allowHeaders: ["Content-Type", "Authorization", "x-user-role", "x-user-email", "x-user-name", "x-unidade-slug", "x-matriz-slug", "x-matriz-codigo"],
+    allowHeaders: ["Content-Type", "Authorization", "apikey", "x-user-role", "x-user-email", "x-user-name", "x-unidade-slug", "x-matriz-slug", "x-matriz-codigo"],
     allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
     maxAge: 600,

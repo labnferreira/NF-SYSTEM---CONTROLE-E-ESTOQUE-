@@ -485,9 +485,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   // Estado para modal de saída do estoque
   const [saidaProdutoId, setSaidaProdutoId] = useState('');
   const [saidaFiltroTexto, setSaidaFiltroTexto] = useState('');
-  const [saidaFiltroGrupo, setSaidaFiltroGrupo] = useState('Todos');
-  const [saidaGrupoTextoBusca, setSaidaGrupoTextoBusca] = useState('');
-  const [saidaGrupoDropdownAberto, setSaidaGrupoDropdownAberto] = useState(false);
   const [saidaDropdownAberto, setSaidaDropdownAberto] = useState(false);
   const [saidaQtd, setSaidaQtd] = useState(1);
   const [saidaModoUnidade, setSaidaModoUnidade] = useState<'disponivel' | 'apresentacao'>('disponivel');
@@ -530,9 +527,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     const idPadrao = produtoId || (produtos.length > 0 ? produtos[0].id : '');
     setSaidaProdutoId(idPadrao);
     setSaidaFiltroTexto('');
-    setSaidaFiltroGrupo('Todos');
-    setSaidaGrupoTextoBusca('');
-    setSaidaGrupoDropdownAberto(false);
     setSaidaDropdownAberto(false);
     setSaidaModoUnidade('disponivel');
     setSaidaQtd(1);
@@ -946,29 +940,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       return false;
     }
 
-    const pendingItems = listPendingEstoqueSyncs()
-      .filter(
-        (item) =>
-          item.scope === queueScope &&
-          String(item.unidadeSlug || '') === String(unidadeSlug || ''),
-      )
-      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
-
-    if (!pendingItems.length) {
-      try {
-        const healthy = await pingSupabaseHealth();
-        setServerStatus(healthy ? 'online' : 'degraded');
-      } catch {
-        setServerStatus('degraded');
-      }
-      refreshPendingSyncCount();
-      return true;
-    }
-
     syncInFlightRef.current = true;
     setSyncingPending(true);
 
     try {
+      const pendingItems = listPendingEstoqueSyncs()
+        .filter(
+          (item) =>
+            item.scope === queueScope &&
+            String(item.unidadeSlug || '') === String(unidadeSlug || ''),
+        )
+        .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
       const healthy = await pingSupabaseHealth();
       if (!healthy) {
         setServerStatus('degraded');
@@ -976,21 +959,34 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         return false;
       }
 
-      for (const item of pendingItems) {
-        await fetchSupabaseJson(
-          item.requestPath,
-          {
-            method: item.method,
-            body: item.body === undefined ? undefined : JSON.stringify(item.body),
-          },
-          { retries: 2 },
-        );
-        removePendingEstoqueSync(item.id);
+      if (pendingItems.length > 0) {
+        for (const item of pendingItems) {
+          try {
+            await fetchSupabaseJson(
+              item.requestPath,
+              {
+                method: item.method,
+                body: item.body === undefined ? undefined : JSON.stringify(item.body),
+              },
+              { retries: 2 },
+            );
+            removePendingEstoqueSync(item.id);
+          } catch (itemErr) {
+            console.error('[EstoqueCentral] Erro ao sincronizar item pendente:', item, itemErr);
+            if (isTransientSupabaseError(itemErr)) {
+              setServerStatus('degraded');
+              refreshPendingSyncCount();
+              return false;
+            }
+            // Remove se não for transitório para não bloquear permanentemente a fila
+            removePendingEstoqueSync(item.id);
+          }
+        }
       }
 
       setServerStatus('online');
       refreshPendingSyncCount();
-      await carregarHistorico();
+      await Promise.allSettled([carregarProdutos(), carregarHistorico()]);
       return true;
     } catch (err) {
       if (isTransientSupabaseError(err)) {
@@ -998,7 +994,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         refreshPendingSyncCount();
         return false;
       }
-      throw err;
+      setServerStatus('degraded');
+      refreshPendingSyncCount();
+      return false;
     } finally {
       syncInFlightRef.current = false;
       setSyncingPending(false);
@@ -4550,33 +4548,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             const pTotalItens = pApres > 1 ? Math.round((p.qtdDisponivel || 0) * pApres) : (p.qtdDisponivel || 0);
             if ((p.qtdDisponivel || 0) <= 0 || pTotalItens <= 0) return false;
 
-            // Filtro por Grupo
-            const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
-            const grupoObj = pGrupoId ? gruposMapPorId.get(pGrupoId) : undefined;
-
-            if (saidaFiltroGrupo !== 'Todos') {
-              if (saidaFiltroGrupo === '__sem_grupo__') {
-                if (pGrupoId) return false;
-              } else if (pGrupoId !== saidaFiltroGrupo) {
-                return false;
-              }
-            } else if (saidaGrupoTextoBusca.trim()) {
-              // Se nenhum grupo foi fixado (saidaFiltroGrupo === 'Todos') mas o usuário digitou no campo de grupo
-              const termoGrupoDigitado = saidaGrupoTextoBusca.trim();
-              if (grupoObj) {
-                if (!matchGrupoComPalavrasChave(grupoObj, termoGrupoDigitado)) {
-                  return false;
-                }
-              } else {
-                const nomeGrupo = (pGrupoId ? 'grupo sem nome' : 'sem grupo').toLowerCase();
-                if (!nomeGrupo.includes(termoGrupoDigitado.toLowerCase())) {
-                  return false;
-                }
-              }
-            }
 
             // Filtro por Texto
             if (!termoBusca) return true;
+            const pGrupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+            const grupoObj = pGrupoId ? gruposMapPorId.get(pGrupoId) : undefined;
             const nome = (p.nome || '').toLowerCase();
             const codigo = (p.codigo || '').toLowerCase();
             const lote = (p.lote || '').toLowerCase();
@@ -4667,120 +4643,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     <span>{saidaMensagemErro}</span>
                   </div>
                 )}
-
-                {/* Filtro por Grupo Autocomplete Digitável */}
-                <div className="relative space-y-1.5">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500">
-                    Filtrar por Grupo
-                  </label>
-                  
-                  <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
-                      </svg>
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Digite o nome do grupo para filtrar..."
-                      value={saidaGrupoTextoBusca}
-                      onFocus={() => setSaidaGrupoDropdownAberto(true)}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSaidaGrupoTextoBusca(val);
-                        setSaidaGrupoDropdownAberto(true);
-                        if (!val.trim()) {
-                          setSaidaFiltroGrupo('Todos');
-                        }
-                      }}
-                      className="w-full pl-10 pr-9 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-xs font-semibold text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626] outline-none transition"
-                    />
-
-                    {saidaGrupoTextoBusca ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSaidaGrupoTextoBusca('');
-                          setSaidaFiltroGrupo('Todos');
-                          setSaidaGrupoDropdownAberto(true);
-                        }}
-                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
-                        title="Limpar filtro de grupo"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                      </button>
-                    ) : (
-                      <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Dropdown Flutuante de Grupos ao Digitar / Focar */}
-                  {saidaGrupoDropdownAberto && (() => {
-                    const termoGrupo = saidaGrupoTextoBusca.trim();
-                    const opcoesFiltradas = opcoesFiltroGrupo.filter(g => {
-                      if (!termoGrupo) return true;
-                      if (g.label.toLowerCase().includes(termoGrupo.toLowerCase())) return true;
-                      const grupoObj = catalogoConfig?.grupos?.find(grp => grp.id === g.value);
-                      return grupoObj ? matchGrupoComPalavrasChave(grupoObj, termoGrupo) : false;
-                    });
-
-                    return (
-                      <>
-                        <div 
-                          className="fixed inset-0 z-10" 
-                          onClick={() => setSaidaGrupoDropdownAberto(false)} 
-                        />
-                        <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E5E8F0] rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto divide-y divide-gray-100">
-                          {opcoesFiltradas.length === 0 ? (
-                            <div className="p-3 text-center text-xs text-gray-500 font-medium">
-                              Nenhum grupo encontrado com "{saidaGrupoTextoBusca}"
-                            </div>
-                          ) : (
-                            opcoesFiltradas.map(g => {
-                              const isSelected = saidaFiltroGrupo === g.value;
-                              return (
-                                <button
-                                  key={g.value}
-                                  type="button"
-                                  onClick={() => {
-                                    setSaidaFiltroGrupo(g.value);
-                                    setSaidaGrupoTextoBusca(g.value === 'Todos' ? '' : (g.nome || g.label));
-                                    setSaidaGrupoDropdownAberto(false);
-                                    setSaidaDropdownAberto(true);
-                                  }}
-                                  className={`w-full text-left px-3.5 py-2 hover:bg-red-50/50 transition text-xs font-medium flex items-center justify-between ${
-                                    isSelected ? 'bg-red-50/80 text-[#DC2626] font-semibold' : 'text-gray-700'
-                                  }`}
-                                >
-                                  <div className="flex-1 min-w-0 pr-2">
-                                    <span className="block truncate">{g.nome || g.label}</span>
-                                    {g.palavrasChaveStr ? (
-                                      <span className="block text-[10px] text-gray-400 font-normal truncate">
-                                        🏷️ {g.palavrasChaveStr}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  {isSelected && (
-                                    <svg className="w-4 h-4 text-[#DC2626] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                    </svg>
-                                  )}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
 
                 {/* Seleção do Produto Autocomplete com Dropdown Interativo */}
                 <div className="relative space-y-1.5">
