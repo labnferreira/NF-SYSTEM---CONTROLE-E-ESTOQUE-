@@ -37,6 +37,8 @@ export type CotacaoPdfBibliotecaItem = {
   config: CotacaoPdfConfig;
   createdByName?: string;
   status?: CotacaoPdfBibliotecaStatus;
+  pedidoRealizadoEm?: string;
+  pedidoRealizadoPor?: string;
   cotacaoFinalVinculada?: CotacaoPdfBibliotecaVinculoFinal | null;
   createdAt: string;
   updatedAt: string;
@@ -96,14 +98,19 @@ export type CotacaoFinalItemPreco = {
   origemExtracao?: string;
 };
 
-export type CotacaoPdfBibliotecaStatus = 'pendente' | 'retorno_recebido';
+export type CotacaoPdfBibliotecaStatus = 'pendente' | 'retorno_recebido' | 'pedido_realizado';
 
 export const COTACAO_PDF_BIBLIOTECA_STATUS_LABEL: Record<CotacaoPdfBibliotecaStatus, string> = {
   pendente: 'Pendente',
   retorno_recebido: 'Cotação recebida',
+  pedido_realizado: 'Pedido realizado',
 };
 
-export const COTACAO_PDF_BIBLIOTECA_STATUS_OPTIONS: CotacaoPdfBibliotecaStatus[] = ['pendente', 'retorno_recebido'];
+export const COTACAO_PDF_BIBLIOTECA_STATUS_OPTIONS: CotacaoPdfBibliotecaStatus[] = [
+  'pendente',
+  'retorno_recebido',
+  'pedido_realizado',
+];
 
 export const COTACAO_FINAL_STATUS_LABEL: Record<CotacaoFinalStatus, string> = {
   finalizada: 'Finalizada',

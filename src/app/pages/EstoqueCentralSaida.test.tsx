@@ -115,19 +115,23 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
     const selectUnidade = screen.getByDisplayValue('Selecione a unidade que receberá o material...');
     expect(selectUnidade).toBeInTheDocument();
 
-    // Botão Confirmar Saída deve estar desabilitado enquanto não seleciona a unidade
-    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Saída/i });
-    expect(btnConfirmar).toBeDisabled();
+    // Botão Verificar e Conferir Lista deve estar desabilitado enquanto não seleciona a unidade
+    const btnVerificar = screen.getByRole('button', { name: /Verificar e Conferir/i });
+    expect(btnVerificar).toBeDisabled();
 
     // Seleciona a unidade Jatobá
     fireEvent.change(selectUnidade, { target: { value: 'jatoba' } });
-    expect(btnConfirmar).not.toBeDisabled();
+    expect(btnVerificar).not.toBeDisabled();
 
     // Altera a quantidade para 5
     const inputQtd = screen.getByRole('spinbutton');
     fireEvent.change(inputQtd, { target: { value: '5' } });
 
-    // Clica em Confirmar Saída
+    // Clica em Verificar e Conferir no primeiro momento
+    fireEvent.click(btnVerificar);
+
+    // Na conferência, clica em Confirmar Saída
+    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
     fireEvent.click(btnConfirmar);
 
     // Aguarda chamada de baixa no estoque central e crédito no estoque da unidade
@@ -222,7 +226,12 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
     // Saldo restante deve ser 750 UN
     expect(screen.getByText('750')).toBeInTheDocument();
 
-    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Saída/i });
+    // Clica em Verificar e Conferir no primeiro momento
+    const btnVerificar = screen.getByRole('button', { name: /Verificar e Conferir/i });
+    fireEvent.click(btnVerificar);
+
+    // Na conferência, clica em Confirmar Saída
+    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
     fireEvent.click(btnConfirmar);
 
     // Aguarda chamada de baixa no estoque central com novaQtdDisponivel = 7.5
@@ -237,5 +246,136 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
       );
     });
   });
+
+  it('permite selecionar múltiplos produtos, ajustar quantidades, conferir na etapa de revisão e dar saída em tudo de uma vez', async () => {
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string) => {
+      if (path === '/produtos') {
+        return {
+          data: {
+            produtos: [
+              {
+                id: 'prod-1',
+                codigo: 'TUB-001',
+                nome: 'Tubo de Coleta EDTA',
+                categoria: 'Coleta e Laboratório',
+                classificacao: 'Tubos',
+                qtdDisponivel: 50,
+                qtdReservada: 0,
+                unidade: 'UN',
+                lote: 'LOTE123',
+                validade: '2027-12-31',
+              },
+              {
+                id: 'prod-2',
+                codigo: 'ALC-002',
+                nome: 'Álcool 70% 1L',
+                categoria: 'Desinfecção',
+                classificacao: 'Antissépticos',
+                qtdDisponivel: 20,
+                qtdReservada: 0,
+                unidade: 'FR',
+                lote: 'ALC777',
+                validade: '2028-06-30',
+              },
+            ],
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path === '/estoque-configuracoes') {
+        return { data: { configuracao: { itens: [], grupos: [], classificacoes: [] }, permissions: { canManageStock: true } } };
+      }
+      if (path.startsWith('/estoque-historico')) {
+        return { data: { historico: [] } };
+      }
+      if (path === '/produtos/lote') {
+        return { data: { ok: true } };
+      }
+      return { data: {} };
+    });
+
+    render(
+      <MemoryRouter>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    // Aguarda carregar ambos os produtos na tabela
+    expect(await screen.findByText('Tubo de Coleta EDTA')).toBeInTheDocument();
+    expect(await screen.findByText('Álcool 70% 1L')).toBeInTheDocument();
+
+    // Abre o modal Registrar Saída
+    const btnAbrirSaida = screen.getByRole('button', { name: /Registrar Saída/i });
+    fireEvent.click(btnAbrirSaida);
+
+    expect(await screen.findByText('Registrar Saída / Baixa de Estoque')).toBeInTheDocument();
+
+    // 1. O produto selecionado por ordem alfabética é Álcool 70% 1L (Saldo: 20 FR)
+    // Configura quantidade 5 para o Álcool e adiciona à lista
+    const inputQtd = screen.getByRole('spinbutton');
+    fireEvent.change(inputQtd, { target: { value: '5' } });
+
+    const btnAdicionarLista = screen.getByRole('button', { name: /\+ Adicionar à Lista/i });
+    fireEvent.click(btnAdicionarLista);
+
+    // Deve exibir na lista de produtos adicionados
+    expect(await screen.findByText('Produtos Selecionados para Saída')).toBeInTheDocument();
+    expect(screen.getByText(/Saldo: 20/i)).toBeInTheDocument();
+
+    // 2. Pesquisa e seleciona o segundo produto (Tubo de Coleta EDTA)
+    const inputPesquisa = screen.getByPlaceholderText(/Digite o nome, código ou lote para pesquisar produto.../i);
+    fireEvent.focus(inputPesquisa);
+    fireEvent.change(inputPesquisa, { target: { value: 'Tubo' } });
+
+    // Clica no produto no dropdown
+    const opcaoTubo = await screen.findByText('TUB-001');
+    fireEvent.click(opcaoTubo);
+
+    // Define quantidade 10 para o Tubo
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Adicionar à Lista/i }));
+
+    // Agora a lista deve conter ambos os produtos
+    expect(screen.getByText(/Saldo: 50/i)).toBeInTheDocument();
+    expect(screen.getByText(/Total: 15 unidades/i)).toBeInTheDocument();
+
+    // 3. Clica para verificar e conferir a lista no rodapé
+    const btnConferir = screen.getByRole('button', { name: /Verificar e Conferir Lista/i });
+    fireEvent.click(btnConferir);
+
+    // Deve abrir a etapa de conferência
+    expect(screen.getByText(/Conferência de Saída \(2 produtos\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Verifique os produtos e os saldos resultantes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lista de Itens a Baixar \(2\)/i)).toBeInTheDocument();
+
+    // 4. Confirma a saída de todos os itens de uma vez
+    const btnConfirmarTudo = screen.getByRole('button', { name: /Confirmar Saída/i });
+    fireEvent.click(btnConfirmarTudo);
+
+    // Aguarda requisição única em lote ao endpoint /produtos/lote contendo ambos os produtos atualizados
+    await waitFor(() => {
+      expect(supabaseResilience.fetchSupabaseJson).toHaveBeenCalledWith(
+        '/produtos/lote',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"qtdDisponivel":40'), // 50 - 10 = 40
+        }),
+        expect.anything(),
+      );
+      expect(supabaseResilience.fetchSupabaseJson).toHaveBeenCalledWith(
+        '/produtos/lote',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"qtdDisponivel":15'), // 20 - 5 = 15
+        }),
+        expect.anything(),
+      );
+    });
+
+    // 5. Comprovante consolidado de saída deve ser exibido com os 2 itens
+    expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByText(/Itens Baixados nesta operação \(2\)/i)).toBeInTheDocument();
+  });
 });
+
 

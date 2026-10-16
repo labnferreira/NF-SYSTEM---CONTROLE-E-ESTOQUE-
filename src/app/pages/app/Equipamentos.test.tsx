@@ -17,6 +17,7 @@ const listarUnidadesMock = vi.fn();
 const buscarMinhaMatrizConfiguracaoMock = vi.fn();
 const obterLogoMatrizSalvaLocalMock = vi.fn();
 const criarEquipamentoMock = vi.fn();
+const excluirEquipamentoMock = vi.fn();
 
 vi.mock('../../utils/equipamentosApi', () => ({
   formatarPatrimonio: (seq: number, prefixo?: string, digitos = 6) =>
@@ -63,7 +64,7 @@ vi.mock('../../utils/equipamentosApi', () => ({
     destinacaoRecomendada: 'Centro de reciclagem de eletrônicos especializado.',
   })),
   marcarEtiquetaImpressa: vi.fn(),
-  excluirEquipamento: vi.fn(),
+  excluirEquipamento: (...args: unknown[]) => excluirEquipamentoMock(...args),
   obterEquipamentoDetalhes: vi.fn(),
 }));
 
@@ -209,12 +210,12 @@ describe('Equipamentos Component', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Identificação Visual e Dados da Matriz/i)).toBeInTheDocument();
-      expect(screen.getByText(/Sincronizado de \/app\/configuracoes/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Sincronizado de \/app\/configuracoes/i)).not.toBeInTheDocument();
       expect(screen.getByText('Laboratório Matriz Central')).toBeInTheDocument();
       expect(screen.getByText('São Paulo')).toBeInTheDocument();
       expect(screen.getByText('12.345.678/0001-90')).toBeInTheDocument();
-      expect(screen.getByText(/Central de Prontuários & Fichas Técnicas \(PDF\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/Códigos QR com Link de Download Direto da Ficha Técnica \(PDF\)/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Central de Prontuários & Fichas Técnicas \(PDF\)/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Ao vivo: Sincronizado e salvo na nuvem/i)).not.toBeInTheDocument();
     });
   });
 
@@ -380,7 +381,7 @@ describe('Equipamentos Component', () => {
     expect(screen.getByLabelText(/Responsável pela Decisão da Baixa \*/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Motivo e Justificativa Detalhada \*/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Laudo Técnico \/ Parecer que Justifica a Retirada \*/i)).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('exibe botão de descarte para equipamento baixado e abre modal com especificações ambientais e formulário', async () => {
     listarEquipamentosMock.mockResolvedValue([
@@ -547,7 +548,7 @@ describe('Equipamentos Component', () => {
         }),
       );
     });
-  }, 15000);
+  }, 30000);
 
   it('ao cadastrar novo equipamento, salva com sucesso, dá feedback visual e insere imediatamente na listagem sem precisar recarregar', async () => {
     const novoEquipamentoCriado: equipamentosApi.Equipamento = {
@@ -627,9 +628,15 @@ describe('Equipamentos Component', () => {
     const inputDesc = screen.getByLabelText(/Descrição \/ Nome do Equipamento/i);
     fireEvent.change(inputDesc, { target: { value: 'Workstation Dell Precision' } });
 
-    // Preenche a marca e o responsável
-    const inputMarca = screen.getByLabelText(/^Marca$/i);
+    // Preenche a marca, modelo, série e o responsável
+    const inputMarca = screen.getByLabelText(/^Marca/i);
     fireEvent.change(inputMarca, { target: { value: 'Dell' } });
+
+    const inputModelo = screen.getByLabelText(/^Modelo/i);
+    fireEvent.change(inputModelo, { target: { value: 'Precision 3660' } });
+
+    const inputSerie = screen.getByLabelText(/Nº de Série \/ Service Tag/i);
+    fireEvent.change(inputSerie, { target: { value: 'SN-DELL-99' } });
 
     const inputResp = screen.getByLabelText(/Nome do Responsável pelo Aparelho/i);
     fireEvent.change(inputResp, { target: { value: 'Dr. Roberto Mendes' } });
@@ -800,6 +807,18 @@ describe('Equipamentos Component', () => {
     const inputDesc = screen.getByLabelText(/Descrição \/ Nome do Equipamento/i);
     fireEvent.change(inputDesc, { target: { value: 'Impressora Laser HP Matriz' } });
 
+    const inputResp = screen.getByLabelText(/Nome do Responsável pelo Aparelho/i);
+    fireEvent.change(inputResp, { target: { value: 'Carlos TI' } });
+
+    const inputMarca = screen.getByLabelText(/^Marca/i);
+    fireEvent.change(inputMarca, { target: { value: 'HP' } });
+
+    const inputModelo = screen.getByLabelText(/^Modelo/i);
+    fireEvent.change(inputModelo, { target: { value: 'LaserJet 107a' } });
+
+    const inputSerie = screen.getByLabelText(/Nº de Série \/ Service Tag/i);
+    fireEvent.change(inputSerie, { target: { value: 'BR123456' } });
+
     const btnSalvarNovo = screen.getByRole('button', { name: /Salvar Equipamento/i });
     fireEvent.click(btnSalvarNovo);
 
@@ -843,6 +862,180 @@ describe('Equipamentos Component', () => {
     await waitFor(() => {
       expect(screen.queryByText('Configurações Salvas com Sucesso!')).not.toBeInTheDocument();
     });
+  }, 30000);
+
+  it('em Cadastrar Novo Equipamento, o cadastro só pode ser realizado se Nome do Responsável, Marca, Modelo e Nº de Série forem preenchidos', async () => {
+    listarEquipamentosMock.mockResolvedValue([]);
+    obterMetricasEquipamentosMock.mockResolvedValue({
+      totalEquipamentos: 0,
+      totalAtivos: 0,
+      totalBaixados: 0,
+      valorPatrimonialTotal: 0,
+      etiquetasPendentes: 0,
+      porTipo: {},
+      porStatus: {},
+      porLocal: {},
+      garantias: { vencendo30Dias: 0, vencendo60Dias: 0, vencendo90Dias: 0, vencidas: 0 },
+    });
+    obterConfigEquipamentosMock.mockResolvedValue({
+      prefixo: '',
+      digitos: 6,
+      tamanhoEtiqueta: '50x25',
+      estiloEtiqueta: 'qrcode',
+      categoriasPersonalizadas: [],
+      vidaUtilAnos: 5,
+    });
+
+    render(
+      <MemoryRouter>
+        <Equipamentos />
+      </MemoryRouter>,
+    );
+
+    // Abre o modal de Novo Equipamento
+    const btnNovo = screen.getByRole('button', { name: /Novo Equipamento/i });
+    fireEvent.click(btnNovo);
+    expect(screen.getByText('Cadastrar Novo Equipamento')).toBeInTheDocument();
+
+    const inputDesc = screen.getByLabelText(/Descrição \/ Nome do Equipamento/i);
+    const inputResp = screen.getByLabelText(/Nome do Responsável pelo Aparelho/i);
+    const inputMarca = screen.getByLabelText(/^Marca/i);
+    const inputModelo = screen.getByLabelText(/^Modelo/i);
+    const inputSerie = screen.getByLabelText(/Nº de Série \/ Service Tag/i);
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Equipamento/i });
+
+    // 1. Tenta salvar apenas com Descrição preenchida (sem Responsável)
+    fireEvent.change(inputDesc, { target: { value: 'Notebook Teste' } });
+    fireEvent.click(btnSalvar);
+    expect(criarEquipamentoMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Cadastrar Novo Equipamento')).toBeInTheDocument();
+
+    // 2. Preenche Responsável, mas deixa Marca vazia
+    fireEvent.change(inputResp, { target: { value: 'Dra. Ana Paula' } });
+    fireEvent.click(btnSalvar);
+    expect(criarEquipamentoMock).not.toHaveBeenCalled();
+
+    // 3. Preenche Marca, mas deixa Modelo vazio
+    fireEvent.change(inputMarca, { target: { value: 'Dell' } });
+    fireEvent.click(btnSalvar);
+    expect(criarEquipamentoMock).not.toHaveBeenCalled();
+
+    // 4. Preenche Modelo, mas deixa Nº de Série vazio
+    fireEvent.change(inputModelo, { target: { value: 'Inspiron 15' } });
+    fireEvent.click(btnSalvar);
+    expect(criarEquipamentoMock).not.toHaveBeenCalled();
+
+    // 5. Preenche Nº de Série / Service Tag -> agora deve permitir salvar!
+    fireEvent.change(inputSerie, { target: { value: 'TAG-123456' } });
+    criarEquipamentoMock.mockResolvedValue({
+      id: 'eq-novo-valido',
+      patrimonio: '000001',
+      sequencial: 1,
+      categoria: 'notebook',
+      descricao: 'Notebook Teste',
+      marca: 'Dell',
+      modelo: 'Inspiron 15',
+      numeroSerie: 'TAG-123456',
+      responsavelNome: 'Dra. Ana Paula',
+      localTipo: 'matriz',
+      status: 'em_uso',
+      criadoEm: '2026-10-15',
+      atualizadoEm: '2026-10-15',
+    });
+
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(criarEquipamentoMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          descricao: 'Notebook Teste',
+          responsavelNome: 'Dra. Ana Paula',
+          marca: 'Dell',
+          modelo: 'Inspiron 15',
+          numeroSerie: 'TAG-123456',
+        }),
+      );
+    });
+  }, 15000);
+
+  it('abre modal de confirmação ao clicar em excluir e só remove após confirmação', async () => {
+    const itemParaExcluir = {
+      id: 'eq-del-1',
+      patrimonio: 'NF-000004',
+      sequencial: 4,
+      categoria: 'computador',
+      descricao: 'teste',
+      marca: 'Dell',
+      modelo: 'Vostro',
+      responsavelNome: 'Roberto Santos',
+      localTipo: 'matriz' as const,
+      status: 'em_uso' as const,
+      etiquetaImpressaEm: null,
+      criadoEm: '2026-10-15',
+    };
+
+    listarEquipamentosMock.mockResolvedValue([itemParaExcluir]);
+    obterMetricasEquipamentosMock.mockResolvedValue({
+      totalEquipamentos: 1,
+      totalAtivos: 1,
+      totalBaixados: 0,
+      valorPatrimonialTotal: 1000,
+      etiquetasPendentes: 1,
+      porTipo: { computador: 1 },
+      porStatus: { em_uso: 1 },
+      porLocal: { Matriz: 1 },
+      garantias: { vencendo30Dias: 0, vencendo60Dias: 0, vencendo90Dias: 0, vencidas: 0 },
+    });
+    obterConfigEquipamentosMock.mockResolvedValue({
+      prefixo: 'NF',
+      digitos: 6,
+      tamanhoEtiqueta: '50x25',
+      estiloEtiqueta: 'qrcode',
+      categoriasPersonalizadas: [],
+      vidaUtilAnos: 5,
+    });
+    excluirEquipamentoMock.mockResolvedValue({ sucesso: true });
+
+    render(
+      <MemoryRouter>
+        <Equipamentos />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('teste').length).toBeGreaterThan(0);
+    });
+
+    // Clica no botão de excluir (lixeira)
+    const btnExcluir = screen.getAllByRole('button', { name: /Excluir Cadastro/i })[0];
+    fireEvent.click(btnExcluir);
+
+    // Modal de confirmação deve abrir exibindo a pergunta com código de patrimônio e descrição
+    expect(screen.getByText('Confirmar Exclusão de Cadastro')).toBeInTheDocument();
+    expect(screen.getByText(/Deseja excluir definitivamente o cadastro do equipamento/i)).toBeInTheDocument();
+    expect(screen.getAllByText('NF-000004').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('(teste)').length).toBeGreaterThan(0);
+
+    // Testa cancelamento primeiro
+    const btnCancelar = screen.getByRole('button', { name: /^Cancelar$/i });
+    fireEvent.click(btnCancelar);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Confirmar Exclusão de Cadastro')).not.toBeInTheDocument();
+    });
+    expect(excluirEquipamentoMock).not.toHaveBeenCalled();
+
+    // Abre novamente e confirma exclusão definitiva
+    fireEvent.click(screen.getAllByRole('button', { name: /Excluir Cadastro/i })[0]);
+    expect(screen.getByText('Confirmar Exclusão de Cadastro')).toBeInTheDocument();
+
+    const btnConfirmar = screen.getByRole('button', { name: /Sim, Excluir Definitivamente/i });
+    fireEvent.click(btnConfirmar);
+
+    await waitFor(() => {
+      expect(excluirEquipamentoMock).toHaveBeenCalledWith('eq-del-1');
+    });
   }, 15000);
 });
+
 

@@ -61,6 +61,7 @@ vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
   sincronizarCotacaoPdfBibliotecaApi: vi.fn(async () => mockItensBiblioteca),
   cadastrarCotacaoPdfBiblioteca: vi.fn(),
   removerCotacaoPdfBiblioteca: vi.fn(() => []),
+  confirmarPedidoRealizadoBiblioteca: vi.fn(),
   atualizarCotacaoPdfBiblioteca: vi.fn((id, updater) => {
     const item = mockItensBiblioteca.find((i) => i.id === id) || mockItensBiblioteca[0];
     return updater(item);
@@ -191,5 +192,27 @@ describe('CotacaoBibliotecaPdfs - Multi-user view and add groups flow', () => {
     expect(await screen.findByText('Adicionar grupos na cotação')).toBeInTheDocument();
     expect(screen.getByRole('checkbox')).toBeChecked();
   });
+
+  it('exibe botão de confirmar pedido feito e navega para /app ao clicar em voltar', async () => {
+    render(
+      <MemoryRouter>
+        <CotacaoBibliotecaPdfs />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Cotação de Materiais - Usuário A')).toBeInTheDocument();
+    });
+
+    // Valida botão Voltar do header
+    const btnVoltarApp = screen.getAllByRole('button', { name: /Voltar/i })[0];
+    fireEvent.click(btnVoltarApp);
+    expect(navigateMock).toHaveBeenCalledWith('/app');
+
+    // Valida botão Confirmar Pedido Feito
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar que o pedido de Cotação de Materiais - Usuário A já foi feito/i });
+    expect(btnConfirmar).toBeInTheDocument();
+  });
 });
+
 

@@ -105,7 +105,8 @@ export default function FinanceiroListagem() {
     forma_pagamento: [],
   });
   const [unidadesOptions, setUnidadesOptions] = useState<string[]>([]);
-  const [filtros, setFiltros] = useState<FinanceiroFiltros>(filtrosIniciais);
+  const [filtrosRascunho, setFiltrosRascunho] = useState<FinanceiroFiltros>(filtrosIniciais);
+  const [filtrosAplicados, setFiltrosAplicados] = useState<FinanceiroFiltros>(filtrosIniciais);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
@@ -170,32 +171,44 @@ export default function FinanceiroListagem() {
 
   const temFiltroAtivo = useMemo(() => {
     return Boolean(
-      filtros.dataInicio ||
-      filtros.dataFim ||
-      filtros.unidade ||
-      filtros.tipo ||
-      filtros.custo ||
-      filtros.fonteFinanceira ||
-      filtros.descricao.trim()
+      filtrosAplicados.dataInicio ||
+      filtrosAplicados.dataFim ||
+      filtrosAplicados.unidade ||
+      filtrosAplicados.tipo ||
+      filtrosAplicados.custo ||
+      filtrosAplicados.fonteFinanceira ||
+      filtrosAplicados.descricao.trim()
     );
-  }, [filtros]);
+  }, [filtrosAplicados]);
+
+  const temAlteracaoPendente = useMemo(() => {
+    return (
+      filtrosRascunho.dataInicio !== filtrosAplicados.dataInicio ||
+      filtrosRascunho.dataFim !== filtrosAplicados.dataFim ||
+      filtrosRascunho.unidade !== filtrosAplicados.unidade ||
+      filtrosRascunho.tipo !== filtrosAplicados.tipo ||
+      filtrosRascunho.custo !== filtrosAplicados.custo ||
+      filtrosRascunho.fonteFinanceira !== filtrosAplicados.fonteFinanceira ||
+      filtrosRascunho.descricao.trim() !== filtrosAplicados.descricao.trim()
+    );
+  }, [filtrosRascunho, filtrosAplicados]);
 
   const itemsFiltrados = useMemo(() => {
     if (!temFiltroAtivo) {
       return [];
     }
 
-    const descricaoFiltro = normalizeText(filtros.descricao);
+    const descricaoFiltro = normalizeText(filtrosAplicados.descricao);
     const filtrados = [...items]
       .filter((item) => {
         const dataTransacao = extrairDataDespesa(item);
-        if (filtros.dataInicio && dataTransacao && dataTransacao < filtros.dataInicio) return false;
-        if (filtros.dataFim && dataTransacao && dataTransacao > filtros.dataFim) return false;
-        if (filtros.dataInicio && !dataTransacao) return false;
-        if (filtros.unidade && normalizarNomeUnidade(item.unidade, item.descricao).toUpperCase() !== filtros.unidade.toUpperCase()) return false;
-        if (filtros.tipo && String(item.tipo || '').trim().toUpperCase() !== filtros.tipo.toUpperCase()) return false;
-        if (filtros.custo && String(item.custo || '').trim().toUpperCase() !== filtros.custo.toUpperCase()) return false;
-        if (filtros.fonteFinanceira && String(item.fonte_financeira || '').trim().toUpperCase() !== filtros.fonteFinanceira.toUpperCase()) return false;
+        if (filtrosAplicados.dataInicio && dataTransacao && dataTransacao < filtrosAplicados.dataInicio) return false;
+        if (filtrosAplicados.dataFim && dataTransacao && dataTransacao > filtrosAplicados.dataFim) return false;
+        if (filtrosAplicados.dataInicio && !dataTransacao) return false;
+        if (filtrosAplicados.unidade && normalizarNomeUnidade(item.unidade, item.descricao).toUpperCase() !== filtrosAplicados.unidade.toUpperCase()) return false;
+        if (filtrosAplicados.tipo && String(item.tipo || '').trim().toUpperCase() !== filtrosAplicados.tipo.toUpperCase()) return false;
+        if (filtrosAplicados.custo && String(item.custo || '').trim().toUpperCase() !== filtrosAplicados.custo.toUpperCase()) return false;
+        if (filtrosAplicados.fonteFinanceira && String(item.fonte_financeira || '').trim().toUpperCase() !== filtrosAplicados.fonteFinanceira.toUpperCase()) return false;
         if (descricaoFiltro && !normalizeText(item.descricao).includes(descricaoFiltro)) return false;
         return true;
       })
@@ -206,7 +219,7 @@ export default function FinanceiroListagem() {
       });
 
     return unificarDespesasRepetidas(filtrados);
-  }, [filtros, items, temFiltroAtivo]);
+  }, [filtrosAplicados, items, temFiltroAtivo]);
 
   const total = useMemo(
     () => itemsFiltrados.reduce((sum, item) => sum + Number(item.valor || 0), 0),
@@ -220,11 +233,17 @@ export default function FinanceiroListagem() {
   const totalDuplicadosUnificados = totalRegistrosOriginais - itemsFiltrados.length;
 
   const atualizarFiltro = (key: keyof FinanceiroFiltros, value: string) => {
-    setFiltros((current) => ({ ...current, [key]: value }));
+    setFiltrosRascunho((current) => ({ ...current, [key]: value }));
+  };
+
+  const handleAtualizar = () => {
+    setFiltrosAplicados(filtrosRascunho);
+    void load();
   };
 
   const limparFiltros = () => {
-    setFiltros(filtrosIniciais);
+    setFiltrosRascunho(filtrosIniciais);
+    setFiltrosAplicados(filtrosIniciais);
   };
 
   const exportarPlanilha = () => {
@@ -363,7 +382,7 @@ export default function FinanceiroListagem() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
+            <h1 className="text-gray-900 text-xl font-semibold">Despesas</h1>
             <p className="text-sm text-gray-500 mt-1">Tabela detalhada de despesas e gráficos do Controle de Despesas</p>
           </div>
         </div>
@@ -426,16 +445,16 @@ export default function FinanceiroListagem() {
         <FinanceiroDespesasDashboardView
           despesas={items}
           filtrosIniciais={{
-            dataInicio: filtros.dataInicio,
-            dataFim: filtros.dataFim,
-            unidade: filtros.unidade,
-            tipo: filtros.tipo,
-            custo: filtros.custo,
-            fonteFinanceira: filtros.fonteFinanceira,
-            buscaTexto: filtros.descricao,
+            dataInicio: filtrosAplicados.dataInicio,
+            dataFim: filtrosAplicados.dataFim,
+            unidade: filtrosAplicados.unidade,
+            tipo: filtrosAplicados.tipo,
+            custo: filtrosAplicados.custo,
+            fonteFinanceira: filtrosAplicados.fonteFinanceira,
+            buscaTexto: filtrosAplicados.descricao,
           }}
           onFiltrosChange={(novos) => {
-            setFiltros((prev) => ({
+            const updater = (prev: FinanceiroFiltros) => ({
               ...prev,
               ...(novos.dataInicio !== undefined ? { dataInicio: novos.dataInicio } : {}),
               ...(novos.dataFim !== undefined ? { dataFim: novos.dataFim } : {}),
@@ -446,7 +465,9 @@ export default function FinanceiroListagem() {
                 ? { fonteFinanceira: novos.fonteFinanceira === 'TODAS' ? '' : novos.fonteFinanceira }
                 : {}),
               ...(novos.buscaTexto !== undefined ? { descricao: novos.buscaTexto } : {}),
-            }));
+            });
+            setFiltrosRascunho(updater);
+            setFiltrosAplicados(updater);
           }}
           unidadesOptions={unidadesOptions}
           catalogos={catalogos}
@@ -464,7 +485,7 @@ export default function FinanceiroListagem() {
             <label className="text-sm text-[#667085]">Data Início</label>
             <input
               type="date"
-              value={filtros.dataInicio}
+              value={filtrosRascunho.dataInicio}
               onChange={(e) => atualizarFiltro('dataInicio', e.target.value)}
               className={inputBaseClassName}
             />
@@ -473,7 +494,7 @@ export default function FinanceiroListagem() {
             <label className="text-sm text-[#667085]">Data Fim</label>
             <input
               type="date"
-              value={filtros.dataFim}
+              value={filtrosRascunho.dataFim}
               onChange={(e) => atualizarFiltro('dataFim', e.target.value)}
               className={inputBaseClassName}
             />
@@ -481,7 +502,7 @@ export default function FinanceiroListagem() {
           <div className="space-y-1.5">
             <label className="text-sm text-[#667085]">Unidade</label>
             <select
-              value={filtros.unidade}
+              value={filtrosRascunho.unidade}
               onChange={(e) => atualizarFiltro('unidade', e.target.value)}
               className={selectBaseClassName}
             >
@@ -496,7 +517,7 @@ export default function FinanceiroListagem() {
           <div className="space-y-1.5">
             <label className="text-sm text-[#667085]">Tipo</label>
             <select
-              value={filtros.tipo}
+              value={filtrosRascunho.tipo}
               onChange={(e) => atualizarFiltro('tipo', e.target.value)}
               className={selectBaseClassName}
             >
@@ -511,7 +532,7 @@ export default function FinanceiroListagem() {
           <div className="space-y-1.5">
             <label className="text-sm text-[#667085]">Custo</label>
             <select
-              value={filtros.custo}
+              value={filtrosRascunho.custo}
               onChange={(e) => atualizarFiltro('custo', e.target.value)}
               className={selectBaseClassName}
             >
@@ -526,7 +547,7 @@ export default function FinanceiroListagem() {
           <div className="space-y-1.5">
             <label className="text-sm text-[#667085]">Fonte Financeira</label>
             <select
-              value={filtros.fonteFinanceira}
+              value={filtrosRascunho.fonteFinanceira}
               onChange={(e) => atualizarFiltro('fonteFinanceira', e.target.value)}
               className={selectBaseClassName}
             >
@@ -543,9 +564,12 @@ export default function FinanceiroListagem() {
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#98A2B3]" />
               <input
-                value={filtros.descricao}
+                value={filtrosRascunho.descricao}
                 onChange={(e) => atualizarFiltro('descricao', e.target.value)}
-                placeholder="Buscar por descrição"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAtualizar();
+                }}
+                placeholder="Buscar por descrição (pressione Enter ou clique em Atualizar)"
                 className="w-full rounded-xl border border-[#1F2937] bg-white py-2.5 pl-9 pr-3 text-sm text-gray-900 outline-none transition focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20"
               />
             </div>
@@ -592,11 +616,19 @@ export default function FinanceiroListagem() {
               <Download className="h-4 w-4 text-[#2952F3]" />
               Exportar Planilha
             </button>
+            {temAlteracaoPendente && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">
+                Filtros alterados • Clique em Atualizar para aplicar
+              </span>
+            )}
             <button
               type="button"
-              onClick={load}
-              disabled={loading}
-              className="inline-flex items-center justify-center rounded-xl bg-[#2952F3] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1F46DE] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+              onClick={handleAtualizar}
+              className={`inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-medium text-white transition disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer shadow-xs ${
+                temAlteracaoPendente
+                  ? 'bg-blue-600 hover:bg-blue-700 ring-2 ring-blue-400 ring-offset-1'
+                  : 'bg-[#2952F3] hover:bg-[#1F46DE]'
+              }`}
             >
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Atualizar
@@ -873,10 +905,10 @@ export default function FinanceiroListagem() {
         unidadesDisponiveis={unidadesOptions}
         tiposDisponiveis={catalogos?.tipo || []}
         filtrosAtivos={{
-          dataInicio: filtros.dataInicio,
-          dataFim: filtros.dataFim,
-          tipo: filtros.tipo,
-          unidade: filtros.unidade,
+          dataInicio: filtrosAplicados.dataInicio,
+          dataFim: filtrosAplicados.dataFim,
+          tipo: filtrosAplicados.tipo,
+          unidade: filtrosAplicados.unidade,
         }}
         onSuccess={({ totalExportado }) => {
           setMensagemSucesso(`Planilha gerada e exportada com sucesso (${totalExportado} registros incluídos)!`);

@@ -2315,7 +2315,7 @@ const getHojeIso = () => {
           <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-950 flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 text-[#2952F3] shrink-0" />
             <span>
-              <strong>Regra de Conferência:</strong> O lançamento de caixa é permitido somente para caixas marcados como <strong className="text-emerald-700">🟢 Conferido</strong>. Altere o status do caixa para &quot;Conferido&quot; após a conferência para liberar o lançamento.
+              <strong>Regra de Conferência:</strong> O lançamento de caixa é permitido somente para caixas marcados como <strong className="text-emerald-700">Conferido</strong>. Altere o status do caixa para &quot;Conferido&quot; após a conferência para liberar o lançamento.
             </span>
           </div>
 
@@ -2429,10 +2429,10 @@ const getHojeIso = () => {
                               : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
                           }`}
                         >
-                          <option value="pendente">🟡 Pendente</option>
-                          <option value="nao_recebido">🔴 Não recebido</option>
-                          <option value="recebido">🔵 Recebido (Matriz)</option>
-                          <option value="conferido">🟢 Conferido</option>
+                          <option value="pendente">Pendente</option>
+                          <option value="nao_recebido">Não recebido</option>
+                          <option value="recebido">Recebido (Matriz)</option>
+                          <option value="conferido">Conferido</option>
                         </select>
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
@@ -2508,7 +2508,7 @@ const getHojeIso = () => {
           <div className="rounded-2xl border border-rose-100 bg-rose-50/70 p-3.5 text-xs text-rose-950 flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>
-              <strong>Caixas Não Recebidos:</strong> Estes itens foram marcados como não recebidos pela Matriz. Ao localizar ou alinhar com a unidade, altere o status para <strong className="text-amber-800">🟡 Pendente</strong>, <strong className="text-blue-800">🔵 Recebido</strong> ou <strong className="text-emerald-800">🟢 Conferido</strong> para prosseguir com o fluxo.
+              <strong>Caixas Não Recebidos:</strong> Estes itens foram marcados como não recebidos pela Matriz. Ao localizar ou alinhar com a unidade, altere o status para <strong className="text-amber-800">Pendente</strong>, <strong className="text-blue-800">Recebido</strong> ou <strong className="text-emerald-800">Conferido</strong> para prosseguir com o fluxo.
             </span>
           </div>
 
@@ -2614,10 +2614,10 @@ const getHojeIso = () => {
                           }
                           className="rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400"
                         >
-                          <option value="pendente">🟡 Pendente</option>
-                          <option value="nao_recebido">🔴 Não recebido</option>
-                          <option value="recebido">🔵 Recebido (Matriz)</option>
-                          <option value="conferido">🟢 Conferido</option>
+                          <option value="pendente">Pendente</option>
+                          <option value="nao_recebido">Não recebido</option>
+                          <option value="recebido">Recebido (Matriz)</option>
+                          <option value="conferido">Conferido</option>
                         </select>
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">

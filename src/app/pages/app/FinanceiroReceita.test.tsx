@@ -730,7 +730,7 @@ describe('FinanceiroReceita', () => {
     // Em Caixas Pendentes: apenas a Caixa 1/2 (recebida) deve aparecer
     expect(await screen.findByText('Caixa 1/2')).toBeInTheDocument();
     expect(screen.queryByText('Caixa 2/2')).not.toBeInTheDocument();
-    expect(screen.getByDisplayValue('🔵 Recebido (Matriz)')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Recebido (Matriz)')).toBeInTheDocument();
 
     // Na aba Caixas a serem resolvidos: a Caixa 2/2 (não recebida) deve estar listada
     const btnAbaResolver = screen.getByRole('button', { name: /Caixas a serem resolvidos/i });

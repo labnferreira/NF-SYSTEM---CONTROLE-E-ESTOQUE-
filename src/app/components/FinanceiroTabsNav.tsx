@@ -15,7 +15,7 @@ export default function FinanceiroTabsNav({ value }: FinanceiroTabsNavProps) {
 
   return (
     <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
-      <nav className="flex flex-wrap items-center gap-2" aria-label="Navegação do financeiro">
+      <nav className="flex flex-wrap items-center gap-2" aria-label="Navegação de despesas">
         {tabs.map((tab) => {
           const active = tab.value === normalizedValue;
           const isConfig = tab.value === 'configuracoes';

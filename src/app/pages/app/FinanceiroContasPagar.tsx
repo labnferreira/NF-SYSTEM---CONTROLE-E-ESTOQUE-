@@ -21,6 +21,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  MoreVertical,
   Search,
   Smartphone,
   Sparkles,
@@ -36,6 +37,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu';
 import { useSidebar } from '../../components/ui/sidebar';
 import {
   ContaPagarItem,
@@ -230,16 +237,10 @@ export default function FinanceiroContasPagar() {
     }
   }, [contas]);
 
-  // Modal de Backup e Segurança da Nuvem
-  const [modalBackupAberto, setModalBackupAberto] = useState(false);
-
   // Modal Novo Tipo de Conta
   const [modalNovoTipoAberto, setModalNovoTipoAberto] = useState(false);
   const [novoTipoNome, setNovoTipoNome] = useState('');
   const [erroNovoTipo, setErroNovoTipo] = useState<string | null>(null);
-
-  // Modal de Filtros
-  const [modalFiltrosAberto, setModalFiltrosAberto] = useState(false);
 
   // Modal de Carregamento & Sincronização
   const [modalCarregandoAberto, setModalCarregandoAberto] = useState(false);
@@ -1302,17 +1303,6 @@ export default function FinanceiroContasPagar() {
     }
   };
 
-  // Abrir Modal de Seleção de Filtros
-  const handleAbrirModalFiltros = () => {
-    setTempFiltroAno(filtroAno);
-    setTempFiltroMes(filtroMes);
-    setTempFiltroUnidade(filtroUnidade);
-    setTempFiltroTipoConta(filtroTipoConta);
-    setTempFiltroStatus(filtroStatus);
-    setTempTermoBusca(termoBusca);
-    setModalFiltrosAberto(true);
-  };
-
   // Aplicar Filtros com Abertura do Modal de Carregamento Ultra Rápido
   const handleAplicarFiltrosComCarregamento = async (opcoes?: {
     ano?: string;
@@ -1328,9 +1318,6 @@ export default function FinanceiroContasPagar() {
     const fTipo = opcoes?.tipoConta ?? tempFiltroTipoConta;
     const fStatus = opcoes?.status ?? tempFiltroStatus;
     const fBusca = opcoes?.busca ?? tempTermoBusca;
-
-    // Fecha o modal de filtros se estiver aberto
-    setModalFiltrosAberto(false);
 
     // Prepara e abre o modal de carregamento
     const mesNome = fMes !== 'todos' ? (MESES_NOMES[fMes] || `Mês ${fMes}`) : 'Todos os Meses';
@@ -1798,7 +1785,7 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
-        {/* STATUS DA NUVEM & BACKUP */}
+        {/* AÇÕES PRINCIPAIS */}
         <div className="flex items-center gap-2.5 flex-wrap">
           {/* BOTÃO MODO TELA DIVIDIDA (WHATSAPP) */}
           <button
@@ -1822,54 +1809,35 @@ export default function FinanceiroContasPagar() {
 
           <button
             type="button"
-            onClick={() => setModalBackupAberto(true)}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 text-xs font-bold text-emerald-900 hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
-            title="Ver status da nuvem Supabase e gerenciar backups"
-          >
-            <Cloud className="w-4 h-4 text-emerald-600" />
-            <span>Nuvem Supabase Ativa</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSincronizarNuvem}
-            disabled={sincronizandoNuvem}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-blue-200 bg-blue-50/90 hover:bg-blue-100 text-xs font-bold text-[#2952F3] transition shadow-2xs cursor-pointer disabled:opacity-60"
-            title="Recarregar e sincronizar todas as contas da nuvem Supabase"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoNuvem ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">{sincronizandoNuvem ? 'Sincronizando...' : 'Sincronizar'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleBaixarBackup}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 transition shadow-2xs cursor-pointer"
-            title="Fazer download imediato de segurança dos registros"
-          >
-            <Download className="w-4 h-4 text-[#2952F3]" />
-            <span className="hidden sm:inline">Backup dos Arquivos</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleAbrirModalFiltros}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-blue-200 bg-white hover:bg-blue-50/80 text-xs font-bold text-[#2952F3] transition shadow-2xs cursor-pointer"
-            title="Selecionar filtros de competência, unidade e tipo de conta"
-          >
-            <Filter className="w-4 h-4" />
-            <span>Filtrar Contas</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleAbrirNovaConta}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Nova Conta a Pagar
           </button>
+
+          {/* MENU DISCRETO (LOCAL ESCONDIDO) PARA BACKUP E UTILITÁRIOS */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-500 hover:text-gray-700 transition cursor-pointer shadow-2xs"
+                title="Mais opções e utilitários"
+                aria-label="Mais opções"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56 p-1.5 rounded-2xl shadow-xl border border-gray-100">
+              <DropdownMenuItem
+                onClick={handleBaixarBackup}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-gray-700 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#2952F3]" />
+                <span>Backup dos Arquivos (JSON)</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -2042,23 +2010,10 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
-        {/* BARRA DE FILTROS COM BOTÃO DE AÇÃO E MODAL */}
+        {/* BARRA DE FILTROS DIRETOS */}
         <div className="space-y-3">
           <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-3">
-            {/* BOTÃO PRINCIPAL DE ABERTURA DO MODAL DE FILTROS */}
-            <div className="shrink-0">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Painel Completo</label>
-              <button
-                type="button"
-                onClick={handleAbrirModalFiltros}
-                className="w-full lg:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-white text-xs font-bold shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
-              >
-                <Filter className="w-4 h-4" />
-                <span>Selecionar Filtros</span>
-              </button>
-            </div>
-
-            {/* SELETORES RÁPIDOS NA BARRA */}
+            {/* SELETORES DIRETOS NA BARRA */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 flex-1">
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
@@ -2405,6 +2360,20 @@ export default function FinanceiroContasPagar() {
               </tbody>
             </table>
           </div>
+        </div>
+
+        {/* RODAPÉ DISCRETO (LOCAL ESCONDIDO) PARA BACKUP DOS ARQUIVOS */}
+        <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-400">
+          <span>Gestão Financeira & Arquivos Digitais</span>
+          <button
+            type="button"
+            onClick={handleBaixarBackup}
+            className="flex items-center gap-1.5 text-gray-400 hover:text-gray-600 transition text-[11px] font-medium hover:underline cursor-pointer"
+            title="Download de segurança em JSON"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Backup dos Arquivos</span>
+          </button>
         </div>
       </div>
 
@@ -3547,89 +3516,6 @@ export default function FinanceiroContasPagar() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 4: ARMAZENAMENTO EM NUVEM E BACKUPS SEGUROS (SUPABASE) */}
-      <Dialog open={modalBackupAberto} onOpenChange={setModalBackupAberto}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-emerald-950 font-bold">
-              <Cloud className="w-5 h-5 text-emerald-600" />
-              Nuvem Supabase & Backups Garantidos
-            </DialogTitle>
-            <DialogDescription>
-              Seus boletos, faturas e comprovantes são salvos de forma protegida e redundante na nuvem da matriz.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2 text-xs">
-            {/* CARD STATUS SEGURO */}
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-bold text-emerald-950 text-sm">Armazenamento em Nuvem Ativo</p>
-                  <p className="text-emerald-850 font-medium">Infraestrutura Segura Supabase (AWS S3 + PostgreSQL)</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-900 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                  Protegido
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-emerald-200/70 text-emerald-950">
-                <div className="p-2 rounded-xl bg-white/70 border border-emerald-100">
-                  <p className="text-[10px] text-gray-500 uppercase font-semibold">Contas Registradas</p>
-                  <p className="text-base font-bold text-gray-900">{contas.length} contas</p>
-                </div>
-                <div className="p-2 rounded-xl bg-white/70 border border-emerald-100">
-                  <p className="text-[10px] text-gray-500 uppercase font-semibold">Garantia de Backup</p>
-                  <p className="text-base font-bold text-emerald-700">100% Retido</p>
-                </div>
-              </div>
-            </div>
-
-            {/* ORGANIZAÇÃO DE PASTAS */}
-            <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2 text-gray-700">
-              <p className="font-bold text-gray-900 text-xs">Estrutura Automática de Organização:</p>
-              <p>📂 <strong>Entrada de Boletos:</strong> <code>Depósito para pagamento / [Mês]</code></p>
-              <p>📂 <strong>Após o Pagamento:</strong> <code>Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</code></p>
-              <p className="text-[11px] text-gray-500">
-                Ao dar baixa em uma conta e anexar o comprovante, o sistema move o boleto automaticamente para a pasta final de arquivos digitais.
-              </p>
-            </div>
-
-            {/* AÇÕES DE BACKUP E SINCRONIZAÇÃO */}
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                onClick={handleBaixarBackup}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white font-bold text-xs shadow-md hover:scale-[1.01] active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Baixar Cópia de Segurança Completa (Backup JSON)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSincronizarNuvem}
-                disabled={sincronizandoNuvem}
-                className="w-full py-2 px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] font-bold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoNuvem ? 'animate-spin' : ''}`} />
-                <span>{sincronizandoNuvem ? 'Sincronizando com a Nuvem...' : 'Sincronizar Agora com o Banco em Nuvem'}</span>
-              </button>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => setModalBackupAberto(false)}
-              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition"
-            >
-              Fechar
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* MODAL DE CARREGAMENTO & PROCESSAMENTO DE FILTROS */}
       <Dialog open={modalCarregandoAberto} onOpenChange={() => {}}>
@@ -3670,191 +3556,6 @@ export default function FinanceiroContasPagar() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL DE SELEÇÃO DE FILTROS */}
-      <Dialog open={modalFiltrosAberto} onOpenChange={setModalFiltrosAberto}>
-        <DialogContent className="max-w-lg w-full p-6 rounded-3xl border border-gray-100 bg-white shadow-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-blue-50 text-[#2952F3]">
-                <Filter className="w-5 h-5" />
-              </div>
-              <div>
-                <DialogTitle className="text-lg font-bold text-gray-900">
-                  Filtrar Contas a Pagar & Arquivos
-                </DialogTitle>
-                <DialogDescription className="text-xs text-gray-500">
-                  Selecione os critérios desejados e clique no botão para carregar os registros.
-                </DialogDescription>
-              </div>
-            </div>
-          </DialogHeader>
-
-          <div className="space-y-4 py-3">
-            {/* ANO */}
-            <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5">
-                Ano de Competência
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {['todos', '2026', '2025'].map((anoOp) => (
-                  <button
-                    key={anoOp}
-                    type="button"
-                    onClick={() => setTempFiltroAno(anoOp)}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold transition border cursor-pointer ${
-                      tempFiltroAno === anoOp
-                        ? 'bg-[#2952F3] text-white border-[#2952F3] shadow-xs'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                    }`}
-                  >
-                    {anoOp === 'todos' ? 'Todos os Anos' : anoOp}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* MÊS DE COMPETÊNCIA */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600">
-                  Mês de Competência
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setTempFiltroMes('todos')}
-                  className="text-[10px] font-bold text-[#2952F3] hover:underline cursor-pointer"
-                >
-                  Selecionar Todos
-                </button>
-              </div>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                {Object.entries(MESES_NOMES).map(([cod, nome]) => {
-                  const isAtivo = tempFiltroMes === cod;
-                  return (
-                    <button
-                      key={cod}
-                      type="button"
-                      onClick={() => setTempFiltroMes(cod)}
-                      className={`py-1.5 px-2 rounded-xl text-[11px] font-bold transition border truncate cursor-pointer ${
-                        isAtivo
-                          ? 'bg-[#2952F3] text-white border-[#2952F3] shadow-xs'
-                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                      }`}
-                      title={nome}
-                    >
-                      {nome.split(' - ')[1] || nome}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* UNIDADE & TIPO DE CONTA */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                  Unidade
-                </label>
-                <select
-                  value={tempFiltroUnidade}
-                  onChange={(e) => setTempFiltroUnidade(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                >
-                  <option value="todas">Todas as Unidades</option>
-                  {unidadesNomes.map((u) => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                  Tipo de Conta
-                </label>
-                <select
-                  value={tempFiltroTipoConta}
-                  onChange={(e) => setTempFiltroTipoConta(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                >
-                  <option value="todos">Todos os Tipos</option>
-                  {tiposConta.map((t) => (
-                    <option key={t} value={t}>{t}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* STATUS & BUSCA */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                  Status
-                </label>
-                <select
-                  value={tempFiltroStatus}
-                  onChange={(e) => setTempFiltroStatus(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                >
-                  <option value="todos">Todos os Status</option>
-                  <option value="PENDENTE">Pendentes (Depósito)</option>
-                  <option value="PAGO">Pagas (Quitado)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1">
-                  Busca Rápida
-                </label>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    value={tempTermoBusca}
-                    onChange={(e) => setTempTermoBusca(e.target.value)}
-                    placeholder="Nome do arquivo, tipo..."
-                    className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="pt-3 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setTempFiltroAno('todos');
-                setTempFiltroMes('todos');
-                setTempFiltroUnidade('todas');
-                setTempFiltroTipoConta('todos');
-                setTempFiltroStatus('todos');
-                setTempTermoBusca('');
-              }}
-              className="w-full sm:w-auto px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 transition cursor-pointer"
-            >
-              Limpar Campos
-            </button>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => setModalFiltrosAberto(false)}
-                className="w-full sm:w-auto px-3.5 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 transition cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAplicarFiltrosComCarregamento()}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
-              >
-                <Filter className="w-3.5 h-3.5" />
-                <span>Aplicar Filtros e Carregar</span>
-              </button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

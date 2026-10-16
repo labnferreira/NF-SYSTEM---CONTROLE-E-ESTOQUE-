@@ -384,27 +384,21 @@ export default function Cotacao() {
 
       <div className="p-6 space-y-6">
         <CotacaoTabsNav value="lista" />
-        <section className="rounded-2xl border border-[#DCE4F5] bg-white p-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="max-w-2xl">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#3558C8]">Fluxo principal</p>
-              <h2 className="mt-1 text-lg font-semibold text-gray-900">Selecionar grupos, gerar pré-visualização e fechar na cotação final</h2>
-              <p className="mt-2 text-sm text-gray-500">
-                A partir daqui o caminho fica direto: marque os grupos, cadastre a nova cotação, abra a pré-visualização e depois finalize com o PDF do fornecedor.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => navigate('/cotacao/fornecedores')}
-                className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2.5 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition"
-              >
-                Cadastrar fornecedores
-              </button>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-2.5 text-xs text-blue-900">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
+            <span>
+              <b className="font-semibold text-blue-950">Fluxo da Cotação:</b> Selecione os grupos desejados para gerar a pré-visualização e avançar para os pedidos.
+            </span>
           </div>
-
-        </section>
+          <button
+            type="button"
+            onClick={() => navigate('/cotacao/fornecedores')}
+            className="font-medium text-[#3558C8] hover:text-[#2848AF] hover:underline transition cursor-pointer"
+          >
+            Cadastrar fornecedores
+          </button>
+        </div>
 
         {erro ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{erro}</div>

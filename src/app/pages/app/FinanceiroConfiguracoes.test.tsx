@@ -246,4 +246,58 @@ describe('FinanceiroConfiguracoes - Renomeação e Transferência em Cascata', (
       ),
     ).toBeInTheDocument();
   });
+
+  it('permite pesquisar e filtrar regras de importação por palavra-chave', async () => {
+    vi.mocked(financeiroApi.financeiroListarRegrasImportacao).mockResolvedValue([
+      {
+        id: '1',
+        palavra_chave: 'ENEL DISTRIBUICAO',
+        custo: 'Energia',
+        unidade: 'Matriz',
+        tipo: 'Fixo',
+        forma_pagamento: 'Boleto',
+        ativo: true,
+      },
+      {
+        id: '2',
+        palavra_chave: 'KALUNGA PAPELARIA',
+        custo: 'Material de Escritorio',
+        unidade: 'Filial Centro',
+        tipo: 'Variavel',
+        forma_pagamento: 'PIX',
+        ativo: true,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroConfiguracoes />
+      </MemoryRouter>,
+    );
+
+    // Navega para a aba de Regras de Importação
+    const btnAbaRegras = await screen.findByRole('button', { name: /Regras de Importação/i });
+    fireEvent.click(btnAbaRegras);
+
+    // Ambas as regras devem estar visíveis
+    expect(await screen.findByText('ENEL DISTRIBUICAO')).toBeInTheDocument();
+    expect(screen.getByText('KALUNGA PAPELARIA')).toBeInTheDocument();
+
+    // Filtra pelo termo 'ENEL'
+    const inputPesquisa = screen.getByPlaceholderText(/Pesquisar por palavra-chave/i);
+    fireEvent.change(inputPesquisa, { target: { value: 'ENEL' } });
+
+    // Apenas ENEL deve estar visível
+    expect(screen.getByText('ENEL DISTRIBUICAO')).toBeInTheDocument();
+    expect(screen.queryByText('KALUNGA PAPELARIA')).not.toBeInTheDocument();
+
+    // Limpa a busca
+    const btnLimpar = screen.getByTitle('Limpar pesquisa');
+    fireEvent.click(btnLimpar);
+
+    // Ambas voltam a aparecer
+    expect(screen.getByText('ENEL DISTRIBUICAO')).toBeInTheDocument();
+    expect(screen.getByText('KALUNGA PAPELARIA')).toBeInTheDocument();
+  });
 });
+

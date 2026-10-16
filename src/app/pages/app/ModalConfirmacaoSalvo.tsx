@@ -75,7 +75,7 @@ export default function ModalConfirmacaoSalvo({
       aria-labelledby="titulo-confirmacao-salvo"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
     >
-      <div className="bg-white rounded-3xl border border-gray-100 shadow-2xl max-w-md w-full p-6 space-y-4 my-auto text-center transform transition-all animate-in zoom-in-95 duration-200 relative">
+      <div className="bg-white rounded-3xl border border-gray-100 shadow-2xl max-w-md w-full p-4 sm:p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto text-center transform transition-all animate-in zoom-in-95 duration-200 relative">
         {/* Botão de Fechar Rápido no Canto Superior */}
         <button
           type="button"

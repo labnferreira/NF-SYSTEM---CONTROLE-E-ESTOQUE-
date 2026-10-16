@@ -105,6 +105,7 @@ import {
 import { getSession } from '../../utils/session';
 import ModalExportarQrCode from './ModalExportarQrCode';
 import ModalConfirmacaoSalvo from './ModalConfirmacaoSalvo';
+import ModalConfirmarExclusao from './ModalConfirmarExclusao';
 
 const statusBadgeClasses: Record<
   StatusEquipamento,
@@ -597,6 +598,10 @@ export default function Equipamentos() {
   const [modalQrAberto, setModalQrAberto] = useState(false);
   const [equipamentoQr, setEquipamentoQr] = useState<Equipamento | null>(null);
 
+  const [modalExcluirAberto, setModalExcluirAberto] = useState(false);
+  const [equipamentoExcluir, setEquipamentoExcluir] = useState<Equipamento | null>(null);
+  const [excluindoEquipamento, setExcluindoEquipamento] = useState(false);
+
   const abrirExportacaoQr = (item: Equipamento) => {
     setEquipamentoQr(item);
     setModalQrAberto(true);
@@ -662,7 +667,8 @@ export default function Equipamentos() {
 
   // Filtro dos equipamentos
   const equipamentosFiltrados = useMemo(() => {
-    return equipamentos.filter((item) => {
+    return (equipamentos || []).filter((item) => {
+      if (!item) return false;
       if (busca) {
         const termo = busca.toLowerCase();
         const noPatr = (item.patrimonio || '').toLowerCase().includes(termo);
@@ -697,7 +703,7 @@ export default function Equipamentos() {
 
   // Lista de pendentes de impressão
   const pendentesImpressao = useMemo(() => {
-    return equipamentos.filter((i) => i.status !== 'baixado' && !i.etiquetaImpressaEm);
+    return (equipamentos || []).filter((i) => i && i.status !== 'baixado' && !i.etiquetaImpressaEm);
   }, [equipamentos]);
 
   // Ação: Imprimir Etiqueta Térmica
@@ -731,22 +737,30 @@ export default function Equipamentos() {
     }
   };
 
-  // Ação: Excluir cadastro por engano
-  const lidarComExclusao = async (item: Equipamento) => {
+  // Ação: Abrir confirmação de exclusão definitiva de cadastro
+  const lidarComExclusao = (item: Equipamento) => {
     if (item.etiquetaImpressaEm) {
       toast.error('Este equipamento já possui etiqueta oficial impressa. Utilize a Baixa Patrimonial.');
       return;
     }
-    if (!confirm(`Deseja excluir definitivamente o cadastro do equipamento ${item.patrimonio} (${item.descricao})?`)) {
-      return;
-    }
+    setEquipamentoExcluir(item);
+    setModalExcluirAberto(true);
+  };
 
+  // Confirmação e execução da exclusão definitiva via modal
+  const confirmarExclusaoDefinitiva = async () => {
+    if (!equipamentoExcluir) return;
+    setExcluindoEquipamento(true);
     try {
-      await excluirEquipamento(item.id);
-      toast.success('Equipamento excluído com sucesso.');
-      carregarDados();
+      await excluirEquipamento(equipamentoExcluir.id);
+      toast.success(`Equipamento ${equipamentoExcluir.patrimonio} excluído com sucesso.`);
+      setModalExcluirAberto(false);
+      setEquipamentoExcluir(null);
+      await carregarDados();
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao excluir equipamento.');
+    } finally {
+      setExcluindoEquipamento(false);
     }
   };
 
@@ -1711,6 +1725,23 @@ export default function Equipamentos() {
           onFechar={() => setConfirmacaoSalvo(null)}
         />
       )}
+
+      {/* MODAL CONFIRMAÇÃO DE EXCLUSÃO DEFINITIVA */}
+      {modalExcluirAberto && equipamentoExcluir && (
+        <ModalConfirmarExclusao
+          aberto={modalExcluirAberto}
+          equipamento={equipamentoExcluir}
+          config={config}
+          carregando={excluindoEquipamento}
+          onConfirmar={confirmarExclusaoDefinitiva}
+          onFechar={() => {
+            if (!excluindoEquipamento) {
+              setModalExcluirAberto(false);
+              setEquipamentoExcluir(null);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1847,15 +1878,9 @@ function ConfiguracoesPainel({
       <div className="bg-white border border-[#E5E8F0] rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-gray-900">
-                Identificação Visual e Dados da Matriz
-              </h2>
-              <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" />
-                Sincronizado de /app/configuracoes
-              </span>
-            </div>
+            <h2 className="text-base font-bold text-gray-900">
+              Identificação Visual e Dados da Matriz
+            </h2>
             <p className="text-xs text-gray-500 mt-1">
               A Logo, o Nome da Matriz e dados cadastrais são centralizados nas Configurações Gerais para manter a mesma identidade nas etiquetas térmicas 50x25 mm e nas Fichas Técnicas em PDF.
             </p>
@@ -1927,81 +1952,6 @@ function ConfiguracoesPainel({
         </div>
       </div>
 
-      {/* Bloco 2: Central de Fichas Técnicas em PDF (100% Desvinculado de Sites/Links) */}
-      <div className="bg-white border border-[#E5E8F0] rounded-2xl p-6 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <FileText className="h-5 w-5 text-indigo-600" />
-              <h2 className="text-base font-bold text-gray-900">
-                Central de Prontuários & Fichas Técnicas (PDF)
-              </h2>
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              Os dados dos patrimônios são gerados diretamente em arquivos PDF oficiais no seu dispositivo (com especificações completas, dados do responsável e histórico), sem depender de internet, sites ou URLs externas.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                if (equipamentos.length === 0) {
-                  toast.error('Nenhum equipamento cadastrado no momento para exportar.');
-                  return;
-                }
-                try {
-                  toast.info(`Gerando dossiê em PDF com ${equipamentos.length} fichas técnicas...`);
-                  const listaPublica = equipamentos.map((eq) => ({
-                    patrimonio: eq.patrimonio,
-                    descricao: eq.descricao,
-                    categoria: eq.categoria,
-                    marca: eq.marca,
-                    modelo: eq.modelo,
-                    numeroSerie: eq.numeroSerie,
-                    especificacoes: eq.especificacoes || {},
-                    local: eq.localTipo === 'unidade' ? eq.unidadeNome || 'Unidade' : `Matriz (${matrizInfo.nome || 'Sede'})`,
-                    setor: eq.setor,
-                    responsavelNome: eq.responsavelNome,
-                    status: eq.status,
-                    garantiaAte: eq.garantiaAte,
-                    dataAquisicao: eq.dataAquisicao,
-                    valorAquisicao: eq.valorAquisicao,
-                    fornecedor: eq.fornecedor,
-                    notaFiscal: eq.notaFiscal,
-                    observacoes: eq.observacoes,
-                    criadoEm: eq.criadoEm,
-                    dadosBaixa: eq.dadosBaixa,
-                    dadosDescarte: eq.dadosDescarte,
-                    empresaNome: matrizInfo.nome,
-                  }));
-                  await exportarTodasFichasTecnicasPdf(listaPublica);
-                  toast.success('Dossiê com todas as Fichas Técnicas baixado em PDF com sucesso!');
-                } catch (err: any) {
-                  toast.error(err?.message || 'Erro ao gerar exportação em PDF.');
-                }
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-xs"
-              title="Baixar todas as fichas técnicas em um único arquivo PDF"
-            >
-              <Download className="h-4 w-4 text-emerald-400" />
-              Baixar Todas as Fichas ({equipamentos.length} em PDF)
-            </button>
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl border border-indigo-100 bg-indigo-50/50 flex items-start gap-3 text-xs text-indigo-950">
-          <QrCode className="h-5 w-5 text-indigo-600 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <span className="font-bold block">
-              Códigos QR com Link de Download Direto da Ficha Técnica (PDF)
-            </span>
-            <p className="text-[11.5px] text-indigo-800 leading-relaxed">
-              Ao escanear a etiqueta térmica ou a imagem do QR Code com qualquer leitor ou câmera de smartphone, o link codificado aciona diretamente o download do arquivo PDF oficial da Ficha Técnica do patrimônio, contendo todas as especificações técnicas completas, dados do responsável e rastreabilidade.
-            </p>
-          </div>
-        </div>
-      </div>
 
       {/* Bloco 2: Formato do Código de Patrimônio */}
       <div className="bg-white border border-[#E5E8F0] rounded-2xl p-6 shadow-sm space-y-4">
@@ -2162,18 +2112,7 @@ function ConfiguracoesPainel({
           {statusAoVivo === 'salvando' && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 animate-pulse">
               <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-600" />
-              Sincronizando ao vivo com o servidor Supabase...
-            </span>
-          )}
-          {statusAoVivo === 'salvo' && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-              <Radio className="h-3.5 w-3.5 text-emerald-600 animate-pulse" />
-              Ao vivo: Sincronizado e salvo na nuvem
-            </span>
-          )}
-          {statusAoVivo === 'ocioso' && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-              Pronto para alterações
+              Sincronizando com o servidor...
             </span>
           )}
         </div>
@@ -2266,6 +2205,33 @@ function ModalNovoEquipamento({
       setAbaAtiva('geral');
       toast.error('Informe a descrição ou nome do equipamento.');
       return;
+    }
+
+    // Em Cadastrar Novo Equipamento, exige obrigatoriamente Responsável, Marca, Modelo e Nº de Série / Service Tag
+    if (!equipamento) {
+      if (!responsavelNome.trim()) {
+        setAbaAtiva('geral');
+        toast.error('Informe o Nome do Responsável pelo Aparelho.');
+        return;
+      }
+
+      if (!marca.trim()) {
+        setAbaAtiva('geral');
+        toast.error('Informe a Marca do equipamento.');
+        return;
+      }
+
+      if (!modelo.trim()) {
+        setAbaAtiva('geral');
+        toast.error('Informe o Modelo do equipamento.');
+        return;
+      }
+
+      if (!numeroSerie.trim()) {
+        setAbaAtiva('geral');
+        toast.error('Informe o Nº de Série / Service Tag do equipamento.');
+        return;
+      }
     }
 
     if (localTipo === 'unidade' && !unidadeSlug) {
@@ -2509,6 +2475,7 @@ function ModalNovoEquipamento({
                   <label htmlFor="equip-responsavel" className="font-bold text-indigo-950 flex items-center gap-1.5 text-xs">
                     <User className="h-4 w-4 text-indigo-600" />
                     <span>Nome do Responsável pelo Aparelho</span>
+                    <span className="text-rose-500 font-bold">*</span>
                   </label>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
                     Custódia / Guarda do Aparelho
@@ -2530,7 +2497,9 @@ function ModalNovoEquipamento({
               {/* Marca, Modelo e Número de Série */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label htmlFor="equip-marca" className="font-medium text-gray-600 block mb-1">Marca</label>
+                  <label htmlFor="equip-marca" className="font-medium text-gray-700 block mb-1">
+                    Marca <span className="text-rose-500 font-bold">*</span>
+                  </label>
                   <input
                     id="equip-marca"
                     type="text"
@@ -2541,7 +2510,9 @@ function ModalNovoEquipamento({
                   />
                 </div>
                 <div>
-                  <label htmlFor="equip-modelo" className="font-medium text-gray-600 block mb-1">Modelo</label>
+                  <label htmlFor="equip-modelo" className="font-medium text-gray-700 block mb-1">
+                    Modelo <span className="text-rose-500 font-bold">*</span>
+                  </label>
                   <input
                     id="equip-modelo"
                     type="text"
@@ -2552,7 +2523,9 @@ function ModalNovoEquipamento({
                   />
                 </div>
                 <div>
-                  <label htmlFor="equip-serie" className="font-medium text-gray-600 block mb-1">Nº de Série / Service Tag</label>
+                  <label htmlFor="equip-serie" className="font-medium text-gray-700 block mb-1">
+                    Nº de Série / Service Tag <span className="text-rose-500 font-bold">*</span>
+                  </label>
                   <input
                     id="equip-serie"
                     type="text"

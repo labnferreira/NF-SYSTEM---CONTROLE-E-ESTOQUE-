@@ -65,7 +65,7 @@ describe('FinanceiroContasPagar', () => {
     vi.restoreAllMocks();
   });
 
-  it('renderiza o cabeçalho, KPIs, status da Nuvem Supabase e coluna Arquivos renomeada', async () => {
+  it('renderiza o cabeçalho limpo, KPIs e coluna Arquivos renomeada sem os botões redundantes', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
@@ -73,7 +73,12 @@ describe('FinanceiroContasPagar', () => {
     );
 
     expect(await screen.findByText(/Contas a Pagar & Arquivos Digitais/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Nuvem Supabase Ativa/i })).toBeInTheDocument();
+    // Elementos visuais retirados por solicitação do usuário
+    expect(screen.queryByRole('button', { name: /Nuvem Supabase Ativa/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sincronizar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Filtrar Contas/i })).not.toBeInTheDocument();
+
+    // Backup dos Arquivos disponível no rodapé / local escondido
     expect(screen.getByRole('button', { name: /Backup dos Arquivos/i })).toBeInTheDocument();
 
     // Coluna renomeada para "Arquivos"
@@ -87,19 +92,15 @@ describe('FinanceiroContasPagar', () => {
     expect(screen.getByRole('button', { name: /Nova Conta a Pagar/i })).toBeInTheDocument();
   });
 
-  it('permite abrir o modal de Nuvem Supabase & Backups Garantidos', async () => {
+  it('valida que o modal de Nuvem Supabase & Backups Garantidos e botão foram retirados', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
 
-    const btnNuvem = await screen.findByRole('button', { name: /Nuvem Supabase Ativa/i });
-    fireEvent.click(btnNuvem);
-
-    expect(await screen.findByText(/Nuvem Supabase & Backups Garantidos/i)).toBeInTheDocument();
-    expect(screen.getByText(/Baixar Cópia de Segurança Completa/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sincronizar Agora com o Banco em Nuvem/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nuvem Supabase Ativa/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nuvem Supabase & Backups Garantidos/i)).not.toBeInTheDocument();
   });
 
   it('permite cadastrar uma nova conta a pagar que entra em Depósito para pagamento', async () => {
@@ -319,24 +320,21 @@ describe('FinanceiroContasPagar', () => {
     );
   });
 
-  it('permite abrir o modal de seleção de filtros pelo botão e abrir o modal de carregamento ao aplicar filtros', async () => {
+  it('aplica filtros diretamente pelo botão Aplicar Filtros da barra rápida e abre o modal de carregamento', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
 
-    // Clica no botão Selecionar Filtros
-    const btnSelecionarFiltros = screen.getByRole('button', { name: /Selecionar Filtros/i });
-    fireEvent.click(btnSelecionarFiltros);
+    // Confirma que o modal de filtros e o botão antigo não existem mais
+    expect(screen.queryByText(/Filtrar Contas a Pagar & Arquivos/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Filtrar Contas/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Selecionar Filtros/i })).not.toBeInTheDocument();
 
-    // Verifica que o modal de seleção abriu
-    expect(await screen.findByText(/Filtrar Contas a Pagar & Arquivos/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Aplicar Filtros e Carregar/i })).toBeInTheDocument();
-
-    // Clica em Aplicar Filtros e Carregar
-    const btnAplicarModal = screen.getByRole('button', { name: /Aplicar Filtros e Carregar/i });
-    fireEvent.click(btnAplicarModal);
+    // Clica no botão Aplicar Filtros da barra direta
+    const btnAplicar = screen.getByRole('button', { name: /Aplicar Filtros/i });
+    fireEvent.click(btnAplicar);
 
     // O modal de carregamento deve abrir exibindo o título
     expect(await screen.findByText(/Carregando Contas a Pagar/i)).toBeInTheDocument();

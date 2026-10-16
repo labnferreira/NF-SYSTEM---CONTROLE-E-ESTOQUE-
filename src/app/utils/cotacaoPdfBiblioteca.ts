@@ -41,8 +41,11 @@ export const buildDefaultCotacaoPdfConfig = (): CotacaoPdfConfig => {
   };
 };
 
-const normalizarStatus = (status: unknown): CotacaoPdfBibliotecaStatus =>
-  status === 'retorno_recebido' ? 'retorno_recebido' : 'pendente';
+const normalizarStatus = (status: unknown): CotacaoPdfBibliotecaStatus => {
+  if (status === 'pedido_realizado') return 'pedido_realizado';
+  if (status === 'retorno_recebido') return 'retorno_recebido';
+  return 'pendente';
+};
 
 const normalizarStatusFinal = (status: unknown): CotacaoFinalStatus => (status === 'finalizada' ? 'finalizada' : 'finalizada');
 
@@ -67,6 +70,8 @@ export const normalizarBibliotecaItem = (item: CotacaoPdfBibliotecaItem): Cotaca
     numeroCotacao: normalizarNumeroCotacao(item?.config?.numeroCotacao),
   },
   status: normalizarStatus(item.status),
+  pedidoRealizadoEm: (item as any)?.pedidoRealizadoEm ? String((item as any).pedidoRealizadoEm) : undefined,
+  pedidoRealizadoPor: (item as any)?.pedidoRealizadoPor ? String((item as any).pedidoRealizadoPor) : undefined,
   cotacaoFinalVinculada: normalizarVinculoFinal((item as any).cotacaoFinalVinculada),
 });
 
@@ -248,3 +253,21 @@ export const limparVinculosCotacaoFinalBiblioteca = () => {
   salvarCotacaoPdfBiblioteca(next);
   return next;
 };
+
+export const confirmarPedidoRealizadoBiblioteca = (
+  id: string,
+  opcoes?: { desfazer?: boolean },
+) => {
+  const session = getSession();
+  const userName = String(session?.nome || session?.email || '').trim();
+  const now = new Date().toISOString();
+
+  return atualizarCotacaoPdfBiblioteca(id, (item) => ({
+    ...item,
+    status: opcoes?.desfazer ? 'pendente' : 'pedido_realizado',
+    pedidoRealizadoEm: opcoes?.desfazer ? undefined : now,
+    pedidoRealizadoPor: opcoes?.desfazer ? undefined : userName,
+  }));
+};
+
+

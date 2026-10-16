@@ -498,6 +498,41 @@ const lerMetasRemotasMaisRecentes = async (): Promise<Record<string, any> | null
 };
 
 /**
+ * Converte erros técnicos do Supabase / fetch em mensagens claras e explícitas em português,
+ * indicando exatamente o que ocorreu com o banco de dados na nuvem.
+ */
+export const formatarErroBancoDados = (erro: unknown): string => {
+  if (!erro) return 'Sem conexão com o servidor ou banco de dados indisponível.';
+  const msg = typeof erro === 'string' ? erro : (erro as any)?.message || String(erro);
+
+  if (msg.includes('401')) {
+    return 'Falha de Permissão/Autenticação (HTTP 401): O banco de dados Supabase recusou a gravação devido às regras de acesso ou segurança da tabela.';
+  }
+  if (msg.includes('403')) {
+    return 'Acesso Proibido (HTTP 403): O usuário ou matriz atual não possui permissão para gravar dados nesta tabela do banco.';
+  }
+  if (msg.includes('404')) {
+    return 'Recurso não encontrado (HTTP 404): A tabela de armazenamento no banco de dados não foi localizada.';
+  }
+  if (msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('504')) {
+    return `Servidor do banco de dados na nuvem temporariamente fora do ar ou sobrecarregado (${msg.match(/50\d/)?.[0] || 'HTTP 5xx'}).`;
+  }
+  if (
+    msg.toLowerCase().includes('failed to fetch') ||
+    msg.toLowerCase().includes('network') ||
+    msg.toLowerCase().includes('abort') ||
+    msg.toLowerCase().includes('sem conexão')
+  ) {
+    return 'Sem conexão com a internet ou servidor do Supabase inacessível.';
+  }
+  if (msg.includes('row-level security') || msg.includes('42501')) {
+    return 'Políticas de segurança do banco de dados (RLS 42501) impediram a gravação dos dados no Supabase.';
+  }
+
+  return msg;
+};
+
+/**
  * Salva o mapa de metas customizadas no Supabase e no localStorage.
  *
  * Quando `chavesAlteradas` é informado, apenas essas chaves são aplicadas sobre a versão
@@ -562,7 +597,10 @@ export const salvarMetasConfigUnidades = async (
   const sucesso = resultados.some((r) => r.status === 'fulfilled');
   if (!sucesso) {
     const motivo = resultados.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason;
-    throw new Error(`Não foi possível salvar as metas na nuvem (${motivo?.message || 'sem conexão'}). A alteração ficou apenas neste computador.`);
+    const detalhe = formatarErroBancoDados(motivo);
+    throw new Error(
+      `Banco de Dados na Nuvem (Supabase) indisponível: ${detalhe} A alteração foi salva com segurança apenas neste computador (cache local) e NÃO pôde ser sincronizada com os outros computadores.`
+    );
   }
 
   return mapaFinal;

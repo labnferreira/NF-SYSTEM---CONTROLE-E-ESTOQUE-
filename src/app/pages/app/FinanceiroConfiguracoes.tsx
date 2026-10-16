@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowLeft, ArrowRightLeft, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import {
   Dialog,
@@ -67,6 +67,7 @@ export default function FinanceiroConfiguracoes() {
   const [catalogos, setCatalogos] = useState<FinanceiroCatalogos>(catalogosVazios);
   const [unidadesOptions, setUnidadesOptions] = useState<string[]>([]);
   const [regras, setRegras] = useState<FinanceiroRegraImportacao[]>([]);
+  const [termoBuscaRegras, setTermoBuscaRegras] = useState('');
   const [catalogoSelecionado, setCatalogoSelecionado] = useState<FinanceiroCatalogoKey>('custo');
   const [novaOpcao, setNovaOpcao] = useState('');
   const [novaRegra, setNovaRegra] = useState<FinanceiroRegraImportacaoPayload>({
@@ -114,6 +115,20 @@ export default function FinanceiroConfiguracoes() {
       setLoading(false);
     }
   };
+
+  const regrasFiltradas = useMemo(() => {
+    const termo = termoBuscaRegras.trim().toLowerCase();
+    if (!termo) return regras;
+    return regras.filter((regra) => {
+      const matchPalavraChave = String(regra.palavra_chave || '').toLowerCase().includes(termo);
+      const matchCusto = String(regra.custo || '').toLowerCase().includes(termo);
+      const matchFonte = String(regra.fonte_financeira || '').toLowerCase().includes(termo);
+      const matchUnidade = String(regra.unidade || '').toLowerCase().includes(termo);
+      const matchTipo = String(regra.tipo || '').toLowerCase().includes(termo);
+      const matchForma = String(regra.forma_pagamento || '').toLowerCase().includes(termo);
+      return matchPalavraChave || matchCusto || matchFonte || matchUnidade || matchTipo || matchForma;
+    });
+  }, [regras, termoBuscaRegras]);
 
   useEffect(() => {
     void carregar();
@@ -334,8 +349,8 @@ export default function FinanceiroConfiguracoes() {
           <ArrowLeft className="w-5 h-5" />
         </Link>
         <div>
-          <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
-          <p className="mt-1 text-sm text-gray-500">Configure os catálogos e as regras de importação do módulo financeiro.</p>
+          <h1 className="text-gray-900 text-xl font-semibold">Despesas</h1>
+          <p className="mt-1 text-sm text-gray-500">Configure os catálogos e as regras de importação do módulo de despesas.</p>
         </div>
       </div>
 
@@ -528,6 +543,34 @@ export default function FinanceiroConfiguracoes() {
               </div>
             </div>
 
+            {/* Barra de Pesquisa de Regras */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="text"
+                  value={termoBuscaRegras}
+                  onChange={(e) => setTermoBuscaRegras(e.target.value)}
+                  placeholder="Pesquisar por palavra-chave, categoria, tipo..."
+                  className="w-full rounded-xl border border-gray-300 bg-white py-2 pl-9 pr-8 text-sm text-gray-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+                {termoBuscaRegras && (
+                  <button
+                    type="button"
+                    onClick={() => setTermoBuscaRegras('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                    title="Limpar pesquisa"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              <div className="text-xs font-medium text-gray-500">
+                {regrasFiltradas.length} {regrasFiltradas.length === 1 ? 'regra encontrada' : 'regras encontradas'}
+                {termoBuscaRegras && ` de ${regras.length}`}
+              </div>
+            </div>
+
             <div className="overflow-hidden rounded-2xl border border-[#E5E8F0] bg-white">
               <table className="min-w-full divide-y divide-[#EAECF0]">
                 <thead className="bg-[#F9FAFB]">
@@ -544,8 +587,21 @@ export default function FinanceiroConfiguracoes() {
                         Nenhuma regra cadastrada.
                       </td>
                     </tr>
+                  ) : regrasFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-10 text-center text-sm text-gray-500">
+                        Nenhuma regra encontrada para "{termoBuscaRegras}".
+                        <button
+                          type="button"
+                          onClick={() => setTermoBuscaRegras('')}
+                          className="ml-2 font-semibold text-blue-600 hover:underline cursor-pointer"
+                        >
+                          Limpar busca
+                        </button>
+                      </td>
+                    </tr>
                   ) : (
-                    regras.map((regra) => (
+                    regrasFiltradas.map((regra) => (
                       <tr key={regra.id}>
                         <td className="px-4 py-3 text-sm font-medium text-[#101828]">{regra.palavra_chave}</td>
                         <td className="px-4 py-3 text-sm text-[#475467]">{formatRuleFields(regra)}</td>

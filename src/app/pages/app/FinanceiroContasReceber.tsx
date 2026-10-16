@@ -608,16 +608,11 @@ export default function FinanceiroContasReceber() {
             <ArrowLeft className="w-5 h-5 text-gray-700" />
           </Link>
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
-                Despesas Previstas
-              </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                Conferência & Acompanhamento
-              </span>
-            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
+              Despesas Previstas
+            </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-              Tabela de conferência e acompanhamento de despesas previstas de todas as unidades e matriz.
+              Tabela de acompanhamento de despesas previstas de todas as unidades e matriz.
             </p>
           </div>
         </div>
@@ -748,24 +743,6 @@ export default function FinanceiroContasReceber() {
             </select>
           </div>
 
-          {/* Origem */}
-          {origensDisponiveis.length > 0 && (
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-gray-500">Origem:</label>
-              <select
-                value={filtroOrigem}
-                onChange={(e) => setFiltroOrigem(e.target.value)}
-                className="text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-gray-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[200px] truncate"
-              >
-                <option value="todas">Todas as Origens</option>
-                {origensDisponiveis.map((orig) => (
-                  <option key={orig} value={orig}>
-                    {orig}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {/* Mês de Referência / Competência (com a regra mês N -> mês N+1) */}
           <div className="flex items-center gap-2">
@@ -876,7 +853,7 @@ export default function FinanceiroContasReceber() {
               type="text"
               value={termoBusca}
               onChange={(e) => setTermoBusca(e.target.value)}
-              placeholder="Buscar por descrição, unidade, origem ou observações..."
+              placeholder="Buscar por descrição, unidade ou observações..."
               className="w-full pl-10 pr-4 py-2 rounded-xl text-xs bg-gray-50 border border-gray-200 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 transition text-gray-900"
             />
             {termoBusca && (

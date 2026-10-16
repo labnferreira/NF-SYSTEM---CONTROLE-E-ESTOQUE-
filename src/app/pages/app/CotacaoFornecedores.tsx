@@ -100,10 +100,25 @@ export default function CotacaoFornecedores() {
     void carregar();
   }, []);
 
+  const [termoBusca, setTermoBusca] = useState('');
+
   const fornecedoresOrdenados = useMemo(
     () => [...fornecedores].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     [fornecedores],
   );
+
+  const fornecedoresFiltrados = useMemo(() => {
+    if (!termoBusca.trim()) return fornecedoresOrdenados;
+    const termo = termoBusca.toLowerCase().trim();
+    return fornecedoresOrdenados.filter((f) => {
+      const nome = (f.nome || '').toLowerCase();
+      const cnpj = (f.cnpj || '').toLowerCase();
+      const responsavel = (f.responsavel || '').toLowerCase();
+      const email = (f.email || '').toLowerCase();
+      return nome.includes(termo) || cnpj.includes(termo) || responsavel.includes(termo) || email.includes(termo);
+    });
+  }, [fornecedoresOrdenados, termoBusca]);
+
   const quantidadePreVisualizacoes = useMemo(() => listarCotacaoPdfBiblioteca().length, []);
   const quantidadeRetornos = useMemo(() => listarCotacaoFinalPdfs().length, []);
   const proximaAcaoFornecedores =
@@ -230,8 +245,8 @@ export default function CotacaoFornecedores() {
       <header className="bg-white border-b border-[#E5E8F0]">
         <div className="px-6 py-4 flex items-center gap-4">
           <button
-            onClick={() => navigate('/cotacao/final')}
-            className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 transition"
+            onClick={() => navigate('/app')}
+            className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 transition cursor-pointer"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
@@ -301,7 +316,16 @@ export default function CotacaoFornecedores() {
 
         {erro ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{erro}</div> : null}
         {feedback ? (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700">{feedback}</div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700 flex items-center justify-between">
+            <span>{feedback}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-xs font-semibold text-emerald-800 hover:underline cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
         ) : null}
         {!canManageStock ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">
@@ -309,22 +333,34 @@ export default function CotacaoFornecedores() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_0.9fr] gap-6 items-start">
-          <section className="bg-white border border-[#E5E8F0] rounded-xl p-6">
-            <div className="flex items-start justify-between gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
+          <section className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-xs">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
-                <h2 className="text-base font-semibold text-gray-900">
-                  {editandoId ? 'Editar fornecedor' : 'Novo fornecedor'}
-                </h2>
-                <p className="text-sm text-gray-500 mt-1">
-                  Cadastre os dados da empresa e seu modelo de PDF para leitura automática perfeita.
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EEF2FF] text-[#3558C8]">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"
+                      />
+                    </svg>
+                  </span>
+                  <h2 className="text-base font-bold text-gray-900">
+                    {editandoId ? 'Editar fornecedor' : 'Cadastrar novo fornecedor'}
+                  </h2>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">
+                  Preencha os dados de contato e vincule um PDF modelo para leitura automática na cotação.
                 </p>
               </div>
               {editandoId ? (
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition"
+                  className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
                 >
                   Cancelar edição
                 </button>
@@ -333,71 +369,88 @@ export default function CotacaoFornecedores() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nome da empresa</label>
-                <input
-                  type="text"
-                  value={form.nome}
-                  onChange={(e) => setForm((current) => ({ ...current, nome: e.target.value }))}
-                  disabled={!canManageStock}
-                  placeholder="Ex.: Distribuidora Alfa"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
-                />
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                  Nome da empresa / Razão Social *
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={form.nome}
+                    onChange={(e) => setForm((current) => ({ ...current, nome: e.target.value }))}
+                    disabled={!canManageStock}
+                    placeholder="Ex.: Distribuidora Cirúrgica Alfa Ltda"
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
+                  />
+                </div>
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">CNPJ</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">CNPJ</label>
                 <input
                   type="text"
                   value={form.cnpj}
                   onChange={(e) => setForm((current) => ({ ...current, cnpj: formatarCnpj(e.target.value) }))}
                   disabled={!canManageStock}
-                  placeholder="xx.xxx.xxx/xxxx-xx"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
+                  placeholder="00.000.000/0000-00"
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
                 />
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Responsável comercial</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                  Responsável comercial
+                </label>
                 <input
                   type="text"
                   value={form.responsavel}
                   onChange={(e) => setForm((current) => ({ ...current, responsavel: e.target.value }))}
                   disabled={!canManageStock}
-                  placeholder="Nome do contato"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
+                  placeholder="Nome do representante ou vendedor"
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
                 />
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Telefone</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">Telefone / WhatsApp</label>
                 <input
                   type="text"
                   value={form.telefone}
                   onChange={(e) => setForm((current) => ({ ...current, telefone: formatarTelefone(e.target.value) }))}
                   disabled={!canManageStock}
-                  placeholder="(xx)x xxxx-xxxx"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
+                  placeholder="(00) 00000-0000"
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
                 />
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">E-mail</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">E-mail para cotações</label>
                 <input
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm((current) => ({ ...current, email: e.target.value }))}
                   disabled={!canManageStock}
-                  placeholder="contato@empresa.com"
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
+                  placeholder="vendas@fornecedor.com.br"
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
                 />
               </div>
 
               {/* Seção Modelo de PDF do Fornecedor */}
-              <div className="md:col-span-2 border-t border-[#E5E8F0] pt-4 mt-2">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900">
-                      Calibração de Leitura (PDF Modelo)
-                    </label>
-                    <p className="text-xs text-gray-500">
-                      O sistema aprende as colunas e formatos do orçamento deste fornecedor.
-                    </p>
+              <div className="md:col-span-2 rounded-xl border border-slate-200/90 bg-[#F8FAFC] p-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                    </span>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-900 uppercase tracking-wider">
+                        Calibração de Leitura (PDF Modelo)
+                      </label>
+                      <p className="text-[11px] text-gray-500">
+                        O sistema aprende a extrair colunas de orçamento automaticamente deste fornecedor.
+                      </p>
+                    </div>
                   </div>
 
                   <input
@@ -413,7 +466,7 @@ export default function CotacaoFornecedores() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={!canManageStock || analisandoPdf}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2 text-xs font-semibold text-[#3558C8] hover:bg-[#E0E7FF] transition disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3558C8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3558C8] hover:bg-[#EEF2FF] transition cursor-pointer disabled:opacity-60"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
@@ -423,23 +476,25 @@ export default function CotacaoFornecedores() {
                 </div>
 
                 {form.layoutPdfConfig ? (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-800 flex items-center justify-between gap-3">
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                      <div className="font-semibold flex items-center gap-1.5 text-emerald-900">
+                      <div className="font-semibold flex items-center gap-1.5">
                         <svg className="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                         </svg>
                         PDF Modelo Ativo: {form.layoutPdfConfig.amostraNomeArquivo || 'Arquivo calibrado'}
                       </div>
-                      <div className="mt-1 text-emerald-700 flex flex-wrap gap-2">
-                        <span>Padrão de Fabricante: <b>{form.layoutPdfConfig.padraoFabricante || 'Automático'}</b></span>
-                        <span>•</span>
-                        <span>Delimitador: <b>{form.layoutPdfConfig.delimitador || 'Automático'}</b></span>
+                      <div className="mt-1 text-emerald-800 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-medium">
+                          Fabricante: <b>{form.layoutPdfConfig.padraoFabricante || 'Automático'}</b>
+                        </span>
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-medium">
+                          Delimitador: <b>{form.layoutPdfConfig.delimitador || 'Automático'}</b>
+                        </span>
                         {form.layoutPdfConfig.formatoQtdUnitario && form.layoutPdfConfig.formatoQtdUnitario !== 'auto' ? (
-                          <>
-                            <span>•</span>
-                            <span>Embalagem: <b>{form.layoutPdfConfig.formatoQtdUnitario}</b></span>
-                          </>
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-medium">
+                            Embalagem: <b>{form.layoutPdfConfig.formatoQtdUnitario}</b>
+                          </span>
                         ) : null}
                       </div>
                     </div>
@@ -447,129 +502,277 @@ export default function CotacaoFornecedores() {
                       type="button"
                       onClick={handleRemoverCalibracao}
                       disabled={!canManageStock}
-                      className="text-red-600 hover:text-red-800 text-xs font-semibold px-2 py-1 hover:bg-red-100 rounded-lg transition"
+                      className="text-red-700 hover:text-red-900 text-xs font-semibold px-2.5 py-1.5 hover:bg-red-100/80 rounded-lg transition cursor-pointer self-start sm:self-center"
                     >
-                      Remover
+                      Remover calibração
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3 text-center text-xs text-gray-500">
-                    Nenhum PDF modelo cadastrado. O sistema usará o algoritmo heurístico geral na leitura de orçamentos.
+                  <div className="mt-2 rounded-xl border border-dashed border-slate-300 bg-white p-3 text-center text-xs text-gray-500">
+                    Nenhum PDF modelo cadastrado. O sistema usará o algoritmo heurístico geral na leitura dos orçamentos deste fornecedor.
                   </div>
                 )}
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Observações</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">Observações gerais</label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={form.observacoes}
                   onChange={(e) => setForm((current) => ({ ...current, observacoes: e.target.value }))}
                   disabled={!canManageStock}
-                  placeholder="Informações úteis sobre prazo, atendimento, especialidade ou região..."
-                  className="w-full rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] disabled:bg-gray-100"
+                  placeholder="Informações úteis sobre prazo de entrega, condições de frete, pagamento ou especialidades..."
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:ring-2 focus:ring-[#3558C8]/20 disabled:bg-gray-50 disabled:text-gray-500"
                 />
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
               <button
                 type="button"
                 onClick={() => void handleSubmit()}
                 disabled={!canManageStock || salvando}
-                className="rounded-xl bg-[#4169E1] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#3558C8] transition disabled:cursor-not-allowed disabled:bg-[#B9C4D6]"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#3558C8] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#2848AF] transition cursor-pointer disabled:cursor-not-allowed disabled:bg-slate-300"
               >
-                {salvando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Salvar empresa'}
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+                <span>{salvando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Salvar fornecedor'}</span>
               </button>
               <button
                 type="button"
                 onClick={resetForm}
                 disabled={salvando}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-60"
               >
-                Limpar
+                Limpar formulário
               </button>
             </div>
           </section>
 
           <aside className="space-y-4">
-            <div className="bg-white border border-[#E5E8F0] rounded-xl p-5">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Resumo</p>
-              <p className="text-2xl font-bold mt-2 text-[#4169E1]">{fornecedores.length}</p>
-              <p className="text-sm text-gray-600 mt-1">empresa(s) cadastrada(s) para futuras cotações.</p>
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">Total de Empresas</p>
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EEF2FF] text-[#3558C8]">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
+                    />
+                  </svg>
+                </span>
+              </div>
+              <p className="text-3xl font-extrabold mt-2 text-[#3558C8]">{fornecedores.length}</p>
+              <p className="text-xs text-gray-500 mt-1">
+                {fornecedores.filter((f) => Boolean(f.layoutPdfConfig)).length} com modelo de PDF calibrado para extração rápida.
+              </p>
             </div>
-            <div className="bg-white border border-[#E5E8F0] rounded-xl p-5">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">Como funciona o Aprendizado de PDF?</p>
-              <p className="text-xs text-gray-600 mt-2 leading-relaxed">
-                Ao anexar uma proposta de exemplo do fornecedor, o sistema identifica se o fabricante fica na coluna ou no final da descrição com hífen, mapeia as quantidades de embalagem (ex: C/100) e garante leitura perfeita em <b>/cotacao/final</b>.
+
+            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-[#3558C8]">
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </span>
+                <p className="text-xs font-bold text-gray-700 uppercase tracking-wider">Como funciona o Aprendizado de PDF?</p>
+              </div>
+              <p className="text-xs text-gray-600 mt-2.5 leading-relaxed">
+                Ao anexar uma proposta de exemplo do fornecedor, o sistema identifica se o fabricante fica na coluna ou no final da descrição com hífen, mapeia as quantidades de embalagem (ex: C/100) e garante leitura automática perfeita na etapa de <b>Pedidos</b>.
               </p>
             </div>
           </aside>
         </div>
 
-        <section className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#E5E8F0]">
-            <h2 className="text-base font-semibold text-gray-900">Empresas cadastradas</h2>
-            <p className="text-sm text-gray-500 mt-1">Lista de fornecedores já salvos para reposição e cotação.</p>
+        <section className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
+          <div className="px-6 py-4 border-b border-[#E2E8F0] flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-gray-900">Empresas cadastradas</h2>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  {fornecedoresFiltrados.length} {fornecedoresFiltrados.length === 1 ? 'empresa' : 'empresas'}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Lista de fornecedores salvos para consultas, cotações e reposição.
+              </p>
+            </div>
+
+            {/* Busca Instantânea */}
+            <div className="relative w-full sm:w-80">
+              <input
+                type="text"
+                value={termoBusca}
+                onChange={(e) => setTermoBusca(e.target.value)}
+                placeholder="Pesquisar por nome, CNPJ, contato..."
+                className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] py-2 pl-9 pr-8 text-xs text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#3558C8] focus:bg-white focus:ring-2 focus:ring-[#3558C8]/20"
+              />
+              <svg className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              {termoBusca ? (
+                <button
+                  type="button"
+                  onClick={() => setTermoBusca('')}
+                  className="absolute right-2.5 top-2 text-xs font-semibold text-gray-400 hover:text-gray-700 cursor-pointer"
+                  title="Limpar busca"
+                >
+                  ✕
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {loading ? (
-            <div className="px-6 py-10 text-center text-sm text-gray-500">Carregando fornecedores...</div>
-          ) : fornecedoresOrdenados.length === 0 ? (
-            <div className="px-6 py-10 text-center text-sm text-gray-500">Nenhuma empresa cadastrada até o momento.</div>
+            <div className="px-6 py-12 text-center text-sm text-gray-500">
+              <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-solid border-[#3558C8] border-r-transparent mb-2" />
+              <p>Carregando fornecedores...</p>
+            </div>
+          ) : fornecedores.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 mb-3">
+                <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+              </div>
+              <h3 className="text-sm font-semibold text-gray-900">Nenhuma empresa cadastrada ainda</h3>
+              <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
+                Cadastre seus primeiros fornecedores acima para automatizar a leitura de PDFs e acelerar as cotações.
+              </p>
+            </div>
+          ) : fornecedoresFiltrados.length === 0 ? (
+            <div className="px-6 py-10 text-center text-sm text-gray-500">
+              Nenhuma empresa encontrada para o termo <strong className="text-gray-900">"{termoBusca}"</strong>.
+              <div className="mt-2">
+                <button
+                  type="button"
+                  onClick={() => setTermoBusca('')}
+                  className="text-xs font-semibold text-[#3558C8] hover:underline cursor-pointer"
+                >
+                  Limpar filtro de busca
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="divide-y divide-[#F1F3F9]">
-              {fornecedoresOrdenados.map((fornecedor) => (
-                <div key={fornecedor.id} className="px-6 py-5">
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="space-y-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-semibold text-gray-900">{fornecedor.nome}</h3>
-                          {fornecedor.layoutPdfConfig ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                              </svg>
-                              PDF Calibrado
+              {fornecedoresFiltrados.map((fornecedor) => {
+                const partes = (fornecedor.nome || 'E').trim().split(/\s+/);
+                const iniciais = partes.length === 1
+                  ? partes[0].slice(0, 2).toUpperCase()
+                  : (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+
+                return (
+                  <div key={fornecedor.id} className="px-6 py-5 hover:bg-slate-50/60 transition">
+                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                      {/* Avatar e Informações da Empresa */}
+                      <div className="flex items-start gap-4">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#3558C8] to-[#1E3A8A] text-white font-bold text-sm shadow-xs">
+                          {iniciais}
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-bold text-gray-900">{fornecedor.nome}</h3>
+                            {fornecedor.layoutPdfConfig ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                                </svg>
+                                PDF Calibrado
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                                Leitura Padrão
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                            {fornecedor.cnpj ? (
+                              <span className="font-mono text-slate-700">CNPJ: {formatarCnpj(fornecedor.cnpj)}</span>
+                            ) : (
+                              <span className="text-slate-400">CNPJ não informado</span>
+                            )}
+                            {fornecedor.responsavel ? (
+                              <>
+                                <span>•</span>
+                                <span className="text-slate-700 font-medium">Contato: {fornecedor.responsavel}</span>
+                              </>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {fornecedor.telefone ? (
+                              <a
+                                href={`tel:${fornecedor.telefone.replace(/\D/g, '')}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-[#EEF2FF] hover:text-[#3558C8] px-2.5 py-1 text-xs text-slate-700 transition"
+                                title="Ligar para o fornecedor"
+                              >
+                                <svg className="w-3 h-3 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                                </svg>
+                                <span>{formatarTelefone(fornecedor.telefone)}</span>
+                              </a>
+                            ) : null}
+
+                            {fornecedor.email ? (
+                              <a
+                                href={`mailto:${fornecedor.email}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-[#EEF2FF] hover:text-[#3558C8] px-2.5 py-1 text-xs text-slate-700 transition"
+                                title="Enviar e-mail para o fornecedor"
+                              >
+                                <svg className="w-3 h-3 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                                <span>{fornecedor.email}</span>
+                              </a>
+                            ) : null}
+
+                            <span className="text-[11px] text-gray-400 pl-1">
+                              Atualizado em {formatarData(fornecedor.updatedAt)}
                             </span>
+                          </div>
+
+                          {fornecedor.observacoes ? (
+                            <p className="text-xs text-gray-600 bg-slate-50/80 rounded-lg p-2 border border-slate-100 mt-1 max-w-2xl">
+                              <span className="font-semibold text-slate-700">Obs:</span> {fornecedor.observacoes}
+                            </p>
                           ) : null}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1">
-                          {fornecedor.cnpj ? formatarCnpj(fornecedor.cnpj) : 'CNPJ não informado'} {fornecedor.responsavel ? `• ${fornecedor.responsavel}` : ''}
-                        </p>
                       </div>
-                      <div className="flex flex-wrap gap-2 text-xs text-gray-600">
-                        {fornecedor.telefone ? <span className="rounded-full bg-[#F2F4F7] px-3 py-1">{formatarTelefone(fornecedor.telefone)}</span> : null}
-                        {fornecedor.email ? <span className="rounded-full bg-[#F2F4F7] px-3 py-1">{fornecedor.email}</span> : null}
-                        <span className="rounded-full bg-[#F2F4F7] px-3 py-1">
-                          Atualizado em {formatarData(fornecedor.updatedAt)}
-                        </span>
-                      </div>
-                      {fornecedor.observacoes ? <p className="text-sm text-gray-600">{fornecedor.observacoes}</p> : null}
-                    </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleEditar(fornecedor)}
-                        disabled={!canManageStock}
-                        className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-sm font-medium text-[#3558C8] hover:bg-[#E0E7FF] transition disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleExcluir(fornecedor)}
-                        disabled={!canManageStock || excluindoId === fornecedor.id}
-                        className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 transition disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {excluindoId === fornecedor.id ? 'Excluindo...' : 'Excluir'}
-                      </button>
+                      {/* Botões de Ação */}
+                      <div className="flex flex-wrap items-center gap-2 self-start lg:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditar(fornecedor)}
+                          disabled={!canManageStock}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#3558C8] bg-white px-3.5 py-2 text-xs font-semibold text-[#3558C8] hover:bg-[#EEF2FF] transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                          </svg>
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleExcluir(fornecedor)}
+                          disabled={!canManageStock || excluindoId === fornecedor.id}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                          <span>{excluindoId === fornecedor.id ? 'Excluindo...' : 'Excluir'}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

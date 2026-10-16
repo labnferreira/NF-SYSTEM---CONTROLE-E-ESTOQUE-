@@ -39,6 +39,9 @@ describe('FinanceiroListagem', () => {
       </MemoryRouter>,
     );
 
+    // Título principal deve ser Despesas
+    expect(screen.getByRole('heading', { level: 1, name: 'Despesas' })).toBeInTheDocument();
+
     // Botão voltar com seta
     const voltarBtn = screen.getByTitle('Voltar ao Painel Financeiro');
     expect(voltarBtn).toBeInTheDocument();
@@ -111,7 +114,7 @@ describe('FinanceiroListagem', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
-  it('exibe a listagem assim que um filtro é aplicado', async () => {
+  it('exibe a listagem após preencher o filtro e clicar em Atualizar', async () => {
     render(
       <MemoryRouter>
         <FinanceiroListagem />
@@ -119,11 +122,19 @@ describe('FinanceiroListagem', () => {
     );
 
     // Preenche um filtro (ex: descrição)
-    const inputDescricao = screen.getByPlaceholderText('Buscar por descrição');
+    const inputDescricao = screen.getByPlaceholderText(/Buscar por descrição/i);
     fireEvent.change(inputDescricao, { target: { value: 'Material' } });
 
-    // A tabela deve aparecer
-    expect(screen.getByRole('table')).toBeInTheDocument();
+    // Antes de clicar em Atualizar, os filtros ainda não foram aplicados
+    expect(screen.getByText('Aplique os filtros acima para exibir a listagem')).toBeInTheDocument();
+    expect(screen.getByText(/Filtros alterados • Clique em Atualizar para aplicar/i)).toBeInTheDocument();
+
+    // Clica em Atualizar
+    const btnAtualizar = screen.getByRole('button', { name: /Atualizar/i });
+    fireEvent.click(btnAtualizar);
+
+    // Agora sim a tabela deve aparecer
+    expect(await screen.findByRole('table')).toBeInTheDocument();
     expect(screen.queryByText('Aplique os filtros acima para exibir a listagem')).not.toBeInTheDocument();
     expect(screen.getByText(/Limpar Filtros/i)).toBeInTheDocument();
   });
@@ -178,9 +189,10 @@ describe('FinanceiroListagem', () => {
       </MemoryRouter>,
     );
 
-    // Aplica filtro por data de início para carregar os itens na tabela detalhada
+    // Aplica filtro por data de início e clica em Atualizar para carregar os itens na tabela detalhada
     const inputsDate = document.querySelectorAll('input[type="date"]');
     fireEvent.change(inputsDate[0], { target: { value: '2026-10-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
 
     // A tabela detalhada deve exibir apenas 2 linhas de dados (os dois itens iguais viraram um só)
     expect(await screen.findByRole('table')).toBeInTheDocument();
@@ -247,9 +259,10 @@ describe('FinanceiroListagem', () => {
       </MemoryRouter>,
     );
 
-    // Aplica filtro por data para exibir a tabela
+    // Aplica filtro por data e clica em Atualizar para exibir a tabela
     const inputsDate = document.querySelectorAll('input[type="date"]');
     fireEvent.change(inputsDate[0], { target: { value: '2026-10-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
 
     // Na tabela detalhada: total deve ser 400 + 100 = 500 (e não 400+400+100=900)
     expect(await screen.findByRole('table')).toBeInTheDocument();

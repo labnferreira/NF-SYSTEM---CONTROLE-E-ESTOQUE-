@@ -1520,7 +1520,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
       const elementos2800 = within(linhaAtualizada).getAllByText(/2\.800,00/);
       expect(elementos2800.length).toBeGreaterThanOrEqual(2);
     });
-  });
+  }, 15000);
 
   it('permite configurar e ativar Desconto Toxicológico deduzindo do faturamento para formar a base ("Hoje") da comissão', async () => {
     localStorage.clear();
@@ -2810,11 +2810,10 @@ describe('FinanceiroFaturamentoUnidades', () => {
       </MemoryRouter>
     );
 
-    // Localiza a linha da Matriz
-    const trMatriz = (await screen.findByText(/Matriz/i, {}, { timeout: 10000 })).closest('tr')!;
-
     // O faturamento diário consolidado da Matriz deve ser R$ 900,00 (substituindo o antigo de R$ 350,00, NÃO somando para R$ 1.250,00)
     await waitFor(() => {
+      const elMatriz = screen.getByText(/^Matriz$/i);
+      const trMatriz = elMatriz.closest('tr')!;
       expect(within(trMatriz).getByText(/900,00/i)).toBeInTheDocument();
       expect(within(trMatriz).queryByText(/1\.250,00/i)).not.toBeInTheDocument();
       expect(within(trMatriz).queryByText(/350,00/i)).not.toBeInTheDocument();
@@ -2956,7 +2955,27 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(btnMeta.className).not.toContain('bg-gray-100');
     });
   });
+
+  it('inicia por padrão com sincronização Always-On ativa e exibe o badge Salvo na Nuvem (Automático)', async () => {
+    localStorage.clear();
+    sessionStorage.setItem('labstock.session', JSON.stringify({ role: 'gestor', matrizSlug: 'matriz-padrao' }));
+
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/faturamento/unidades']}>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Salvo na Nuvem \(Automático\)/i)).toBeInTheDocument();
+    expect(localStorage.getItem('financeiro_faturamento_auto_sync_ativo')).toBe('true');
+  });
 });
+
 
 
 

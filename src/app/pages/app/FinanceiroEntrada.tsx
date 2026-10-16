@@ -10,6 +10,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Maximize2,
   RefreshCw,
   SkipForward,
   Trash2,
@@ -263,7 +264,6 @@ export default function FinanceiroEntrada() {
   const [unidadesOptions, setUnidadesOptions] = useState<string[]>([]);
   const [regrasImportacao, setRegrasImportacao] = useState<FinanceiroRegraImportacao[]>([]);
   const [form, setForm] = useState<FinanceiroDespesaPayload>(initialForm);
-  const [textoLivre, setTextoLivre] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -274,6 +274,8 @@ export default function FinanceiroEntrada() {
   const [isDragActive, setIsDragActive] = useState(false);
   const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
   const [modalSucesso, setModalSucesso] = useState<ModalSucessoDespesa | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [modalPreviewExpandido, setModalPreviewExpandido] = useState(false);
 
   // Fila de arquivos para seleção e processamento sequencial
   const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
@@ -408,25 +410,6 @@ export default function FinanceiroEntrada() {
       }
     })();
   }, [fileQueue, regrasImportacao]);
-
-  const onAnalyzeText = async () => {
-    if (!textoLivre.trim()) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await financeiroIngestTexto(textoLivre.trim());
-      const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
-        buildFormFromSuggestions(form, data as Record<string, unknown>, textoLivre.trim(), regrasImportacao);
-      setForm(parsedForm);
-      setRegraAplicada(rAplicada);
-      setRegraPendenteCriacao(rPendente);
-      setCurrentQueueId(null);
-    } catch (e) {
-      setError(formatarErro(e));
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const onUploadFiles = (files: File[]) => {
     if (!files || files.length === 0) return;
@@ -622,7 +605,6 @@ export default function FinanceiroEntrada() {
           setFileQueue([]);
           setCurrentQueueId(null);
           setForm(initialForm);
-          setTextoLivre('');
           setRegraAplicada(null);
           setRegraPendenteCriacao(null);
 
@@ -641,7 +623,6 @@ export default function FinanceiroEntrada() {
       } else {
         // Despesa única / avulsa (sem fila)
         setForm(initialForm);
-        setTextoLivre('');
         setRegraAplicada(null);
         setRegraPendenteCriacao(null);
         setSuccess('Despesa lançada com sucesso.');
@@ -714,6 +695,25 @@ export default function FinanceiroEntrada() {
   const currentItem = currentQueueId ? fileQueue[currentItemIndex] : null;
   const progressPercent = totalFilesInQueue > 0 ? Math.round((savedFilesInQueue / totalFilesInQueue) * 100) : 0;
 
+  useEffect(() => {
+    const activeFile = currentItem?.file;
+    if (!activeFile) {
+      setFilePreviewUrl(null);
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.URL !== 'undefined' && typeof window.URL.createObjectURL === 'function') {
+      const url = window.URL.createObjectURL(activeFile);
+      setFilePreviewUrl(url);
+      return () => {
+        if (typeof window.URL.revokeObjectURL === 'function') {
+          window.URL.revokeObjectURL(url);
+        }
+      };
+    } else {
+      setFilePreviewUrl('blob:preview-simulado');
+    }
+  }, [currentItem?.file]);
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -726,50 +726,13 @@ export default function FinanceiroEntrada() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <div>
-            <h1 className="text-gray-900 text-xl font-semibold">Financeiro</h1>
+            <h1 className="text-gray-900 text-xl font-semibold">Despesas</h1>
             <p className="text-sm text-gray-500 mt-1">Lançamento de despesas integrado ao Controle de Despesas</p>
           </div>
         </div>
       </div>
 
       <FinanceiroTabsNav value="despesas" />
-
-      {/* BANNER DE INTEGRAÇÃO COM CONTAS A PAGAR */}
-      <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 to-teal-50/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-xs sm:text-sm font-bold text-emerald-950">
-              Integração com Contas a Pagar & Arquivos Digitais
-            </h4>
-            <p className="text-[11px] text-emerald-800 mt-0.5">
-              Cada comprovante anexado em Contas a Pagar (Arquivos Digitais Pagos) é lançado automaticamente aqui no módulo de despesas.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <Link
-            to="/app/financeiro/contas-a-pagar"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 text-xs font-bold transition shadow-2xs"
-          >
-            <Wallet className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Contas a Pagar</span>
-          </Link>
-          <button
-            type="button"
-            onClick={handleSincronizarComprovantes}
-            disabled={sincronizandoComprovantes}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs disabled:opacity-60 cursor-pointer"
-            title="Sincronizar comprovantes de contas a pagar já liquidadas"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoComprovantes ? 'animate-spin' : ''}`} />
-            <span>{sincronizandoComprovantes ? 'Sincronizando...' : 'Sincronizar Comprovantes'}</span>
-          </button>
-        </div>
-      </div>
 
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}
@@ -895,222 +858,434 @@ export default function FinanceiroEntrada() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
-        <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold text-gray-900">Entrada manual / Dados da despesa</div>
-            {loading && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-indigo-600 font-medium">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Carregando catálogos...
-              </span>
-            )}
+      {/* ÁREA PRINCIPAL: COM VISUALIZAÇÃO SE HOUVER ARQUIVO, OU GRID PADRÃO */}
+      {currentItem && filePreviewUrl ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          {/* VISUALIZAÇÃO DA CONTA / PDF / IMAGEM */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs uppercase shadow-2xs">
+                  {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? 'PDF' : 'IMG'}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-zinc-900 truncate" title={currentItem.file.name}>
+                    {currentItem.file.name}
+                  </div>
+                  <div className="text-xs text-zinc-500">
+                    {(currentItem.file.size / 1024).toFixed(1)} KB • Arquivo #{currentItemIndex + 1} de {totalFilesInQueue}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModalPreviewExpandido(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                  title="Expandir visualização da conta"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Expandir</span>
+                </button>
+                <a
+                  href={filePreviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                  title="Abrir arquivo em nova aba"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Nova aba</span>
+                </a>
+              </div>
+            </div>
+
+            <div className="w-full rounded-xl border border-zinc-200 bg-zinc-50 overflow-hidden flex items-center justify-center min-h-[580px]">
+              {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
+                <iframe
+                  src={filePreviewUrl}
+                  title={`Visualização da Conta - ${currentItem.file.name}`}
+                  className="w-full h-[620px] rounded-xl border-none bg-white"
+                />
+              ) : (
+                <div className="w-full h-[620px] p-2 flex items-center justify-center overflow-auto">
+                  <img
+                    src={filePreviewUrl}
+                    alt={currentItem.file.name}
+                    className="max-h-full max-w-full object-contain rounded-lg shadow-sm"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Seletor ativo da fila */}
-          {currentItem && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs">
-              <div className="flex items-center gap-2 text-indigo-950 font-medium">
-                <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-                <span>
-                  Arquivo <strong className="font-bold">#{currentItemIndex + 1}</strong> de{' '}
-                  <strong>{totalFilesInQueue}</strong>:{' '}
-                  <span className="font-semibold text-zinc-900">{currentItem.file.name}</span>
-                </span>
-                {currentItem.status === 'processing' && (
-                  <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md font-semibold text-[11px]">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Extraindo dados...
+          {/* DADOS DA DESPESA / FORMULÁRIO DE CONFERÊNCIA */}
+          <div className="space-y-6">
+            <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4 shadow-xs">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-semibold text-gray-900">Conferência & Dados da Despesa</div>
+                {loading && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-indigo-600 font-medium">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Carregando catálogos...
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={onSkipCurrentFile}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
-                title="Pular este arquivo e ir para o próximo"
-              >
-                <SkipForward className="w-3 h-3 text-indigo-600" />
-                <span>Pular arquivo</span>
-              </button>
-            </div>
-          )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="despesa-data-transacao" className="text-xs font-medium text-zinc-600">Data da transação</label>
-              <input
-                id="despesa-data-transacao"
-                type="date"
-                value={String(form.data_transacao || '')}
-                onChange={(e) => setField('data_transacao', e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="despesa-competencia" className="text-xs font-medium text-zinc-600">Competência</label>
-              <input
-                id="despesa-competencia"
-                type="month"
-                value={toCompetenciaInput(form.competencia || competenciaSugerida || '')}
-                onChange={(e) => setField('competencia', e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="despesa-valor" className="text-xs font-medium text-zinc-600">Valor</label>
-              <input
-                id="despesa-valor"
-                inputMode="numeric"
-                value={formatCurrencyInput(form.valor)}
-                onChange={(e) => setField('valor', e.target.value)}
-                placeholder="0,00"
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-            {renderSelect('Unidade', 'unidade', unidadesOptions, 'despesa-unidade')}
-            {renderSelect('Tipo', 'tipo', catalogos?.tipo || [], 'despesa-tipo')}
-            {renderSelect('Custo', 'custo', catalogos?.custo || [], 'despesa-custo')}
-            {renderSelect('Fonte financeira', 'fonte_financeira', catalogos?.fonte_financeira || [], 'despesa-fonte')}
-            {renderSelect('Forma de pagamento', 'forma_pagamento', catalogos?.forma_pagamento || [], 'despesa-forma')}
-            <div className="space-y-1">
-              <label htmlFor="despesa-vencimento" className="text-xs font-medium text-zinc-600">Vencimento</label>
-              <input
-                id="despesa-vencimento"
-                type="date"
-                value={String(form.vencimento || '')}
-                onChange={(e) => setField('vencimento', e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="despesa-pagamento" className="text-xs font-medium text-zinc-600">Data de pagamento</label>
-              <input
-                id="despesa-pagamento"
-                type="date"
-                value={String(form.data_pagamento || '')}
-                onChange={(e) => setField('data_pagamento', e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="space-y-1 md:col-span-2 lg:col-span-2">
-              <label htmlFor="despesa-descricao" className="text-xs font-medium text-zinc-600">Descrição</label>
-              <input
-                id="despesa-descricao"
-                value={String(form.descricao || '')}
-                onChange={(e) => setField('descricao', e.target.value)}
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
+              {/* Seletor ativo da fila */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs">
+                <div className="flex items-center gap-2 text-indigo-950 font-medium">
+                  <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    Arquivo <strong className="font-bold">#{currentItemIndex + 1}</strong> de{' '}
+                    <strong>{totalFilesInQueue}</strong>:{' '}
+                    <span className="font-semibold text-zinc-900">{currentItem.file.name}</span>
+                  </span>
+                  {currentItem.status === 'processing' && (
+                    <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Extraindo dados...
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={onSkipCurrentFile}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
+                  title="Pular este arquivo e ir para o próximo"
+                >
+                  <SkipForward className="w-3 h-3 text-indigo-600" />
+                  <span>Pular arquivo</span>
+                </button>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            {currentItem && (
-              <button
-                type="button"
-                onClick={onSkipCurrentFile}
-                className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-                <span>Pular e ir para o próximo</span>
-              </button>
-            )}
-            <div className="flex items-center gap-2 ml-auto">
-              <button
-                type="button"
-                onClick={onSave}
-                disabled={saving || criandoRegra || currentItem?.status === 'processing'}
-                className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
-              >
-                {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                {regraPendenteCriacao
-                  ? currentItem && currentItemIndex < totalFilesInQueue - 1
-                    ? `Criar regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
-                    : 'Criar regra e salvar despesa'
-                  : currentItem && currentItemIndex < totalFilesInQueue - 1
-                  ? `Salvar despesa e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
-                  : 'Salvar despesa'}
-              </button>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label htmlFor="despesa-data-transacao" className="text-xs font-medium text-zinc-600">Data da transação</label>
+                  <input
+                    id="despesa-data-transacao"
+                    type="date"
+                    value={String(form.data_transacao || '')}
+                    onChange={(e) => setField('data_transacao', e.target.value)}
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="despesa-competencia" className="text-xs font-medium text-zinc-600">Competência</label>
+                  <input
+                    id="despesa-competencia"
+                    type="month"
+                    value={toCompetenciaInput(form.competencia || competenciaSugerida || '')}
+                    onChange={(e) => setField('competencia', e.target.value)}
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="despesa-valor" className="text-xs font-medium text-zinc-600">Valor</label>
+                  <input
+                    id="despesa-valor"
+                    inputMode="numeric"
+                    value={formatCurrencyInput(form.valor)}
+                    onChange={(e) => setField('valor', e.target.value)}
+                    placeholder="0,00"
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                {renderSelect('Unidade', 'unidade', unidadesOptions, 'despesa-unidade')}
+                {renderSelect('Tipo', 'tipo', catalogos?.tipo || [], 'despesa-tipo')}
+                {renderSelect('Custo', 'custo', catalogos?.custo || [], 'despesa-custo')}
+                {renderSelect('Fonte financeira', 'fonte_financeira', catalogos?.fonte_financeira || [], 'despesa-fonte')}
+                {renderSelect('Forma de pagamento', 'forma_pagamento', catalogos?.forma_pagamento || [], 'despesa-forma')}
+                <div className="space-y-1">
+                  <label htmlFor="despesa-vencimento" className="text-xs font-medium text-zinc-600">Vencimento</label>
+                  <input
+                    id="despesa-vencimento"
+                    type="date"
+                    value={String(form.vencimento || '')}
+                    onChange={(e) => setField('vencimento', e.target.value)}
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="despesa-pagamento" className="text-xs font-medium text-zinc-600">Data de pagamento</label>
+                  <input
+                    id="despesa-pagamento"
+                    type="date"
+                    value={String(form.data_pagamento || '')}
+                    onChange={(e) => setField('data_pagamento', e.target.value)}
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1 md:col-span-2">
+                  <label htmlFor="despesa-descricao" className="text-xs font-medium text-zinc-600">Descrição</label>
+                  <input
+                    id="despesa-descricao"
+                    value={String(form.descricao || '')}
+                    onChange={(e) => setField('descricao', e.target.value)}
+                    className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={onSkipCurrentFile}
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>Pular e ir para o próximo</span>
+                </button>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={onSave}
+                    disabled={saving || criandoRegra || currentItem?.status === 'processing'}
+                    className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                  >
+                    {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                    {regraPendenteCriacao
+                      ? currentItemIndex < totalFilesInQueue - 1
+                        ? `Criar regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                        : 'Criar regra e salvar despesa'
+                      : currentItemIndex < totalFilesInQueue - 1
+                      ? `Salvar despesa e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                      : 'Salvar despesa'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Adicionar mais arquivos */}
+            <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50/70 p-4 text-center">
+              <label className="cursor-pointer inline-flex items-center justify-center gap-2 text-xs font-semibold text-indigo-700 hover:text-indigo-800">
+                <Upload className="w-4 h-4" />
+                <span>Adicionar mais comprovantes ou notas (PDF ou imagem)</span>
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    if (files.length > 0) onUploadFiles(files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
             </div>
           </div>
         </div>
-
-        <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
-          <div className="text-sm font-semibold text-gray-900">Extração automática</div>
-
-          <label
-            onDragOver={(event) => {
-              event.preventDefault();
-              setIsDragActive(true);
-            }}
-            onDragEnter={(event) => {
-              event.preventDefault();
-              setIsDragActive(true);
-            }}
-            onDragLeave={(event) => {
-              event.preventDefault();
-              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-              setIsDragActive(false);
-            }}
-            onDrop={onDropFiles}
-            className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm font-medium cursor-pointer transition-all ${
-              isDragActive
-                ? 'border-indigo-500 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-300'
-                : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 hover:border-zinc-400'
-            }`}
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-              <Upload className="h-5 w-5" />
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6">
+          <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-gray-900">Entrada manual / Dados da despesa</div>
+              {loading && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-indigo-600 font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Carregando catálogos...
+                </span>
+              )}
             </div>
-            <div>
-              <span className="font-semibold text-zinc-900">
-                {isDragActive ? 'Solte os arquivos aqui' : 'Enviar PDFs ou imagens'}
-              </span>
-              <p className="text-xs text-zinc-500 mt-0.5">
-                Selecione 1 ou vários arquivos (leitura sequencial automática)
-              </p>
-              <p className="text-[11px] text-indigo-600 font-medium mt-1">
-                Nas fotos, pode nomear como: <span className="font-semibold underline">21.09 - 150,00.png</span> (data e valor automáticos)
-              </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <label htmlFor="despesa-data-transacao" className="text-xs font-medium text-zinc-600">Data da transação</label>
+                <input
+                  id="despesa-data-transacao"
+                  type="date"
+                  value={String(form.data_transacao || '')}
+                  onChange={(e) => setField('data_transacao', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="despesa-competencia" className="text-xs font-medium text-zinc-600">Competência</label>
+                <input
+                  id="despesa-competencia"
+                  type="month"
+                  value={toCompetenciaInput(form.competencia || competenciaSugerida || '')}
+                  onChange={(e) => setField('competencia', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="despesa-valor" className="text-xs font-medium text-zinc-600">Valor</label>
+                <input
+                  id="despesa-valor"
+                  inputMode="numeric"
+                  value={formatCurrencyInput(form.valor)}
+                  onChange={(e) => setField('valor', e.target.value)}
+                  placeholder="0,00"
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              {renderSelect('Unidade', 'unidade', unidadesOptions, 'despesa-unidade')}
+              {renderSelect('Tipo', 'tipo', catalogos?.tipo || [], 'despesa-tipo')}
+              {renderSelect('Custo', 'custo', catalogos?.custo || [], 'despesa-custo')}
+              {renderSelect('Fonte financeira', 'fonte_financeira', catalogos?.fonte_financeira || [], 'despesa-fonte')}
+              {renderSelect('Forma de pagamento', 'forma_pagamento', catalogos?.forma_pagamento || [], 'despesa-forma')}
+              <div className="space-y-1">
+                <label htmlFor="despesa-vencimento" className="text-xs font-medium text-zinc-600">Vencimento</label>
+                <input
+                  id="despesa-vencimento"
+                  type="date"
+                  value={String(form.vencimento || '')}
+                  onChange={(e) => setField('vencimento', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="despesa-pagamento" className="text-xs font-medium text-zinc-600">Data de pagamento</label>
+                <input
+                  id="despesa-pagamento"
+                  type="date"
+                  value={String(form.data_pagamento || '')}
+                  onChange={(e) => setField('data_pagamento', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="space-y-1 md:col-span-2 lg:col-span-2">
+                <label htmlFor="despesa-descricao" className="text-xs font-medium text-zinc-600">Descrição</label>
+                <input
+                  id="despesa-descricao"
+                  value={String(form.descricao || '')}
+                  onChange={(e) => setField('descricao', e.target.value)}
+                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
-            <input
-              type="file"
-              accept="application/pdf,image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                const files = Array.from(e.target.files || []);
-                if (files.length > 0) {
-                  onUploadFiles(files);
-                }
-                e.target.value = '';
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={onSave}
+                  disabled={saving || criandoRegra}
+                  className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                >
+                  {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                  {regraPendenteCriacao ? 'Criar regra e salvar despesa' : 'Salvar despesa'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
+            <div className="text-sm font-semibold text-gray-900">Extração automática</div>
+
+            <label
+              onDragOver={(event) => {
+                event.preventDefault();
+                setIsDragActive(true);
               }}
-            />
-          </label>
-
-          <div className="relative flex py-2 items-center">
-            <div className="flex-grow border-t border-zinc-200"></div>
-            <span className="flex-shrink mx-2 text-xs font-semibold text-zinc-400 uppercase">ou colar texto</span>
-            <div className="flex-grow border-t border-zinc-200"></div>
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setIsDragActive(true);
+              }}
+              onDragLeave={(event) => {
+                event.preventDefault();
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                setIsDragActive(false);
+              }}
+              onDrop={onDropFiles}
+              className={`flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm font-medium cursor-pointer transition-all ${
+                isDragActive
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-300'
+                  : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 hover:border-zinc-400'
+              }`}
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="font-semibold text-zinc-900">
+                  {isDragActive ? 'Solte os arquivos aqui' : 'Enviar PDFs ou imagens'}
+                </span>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Selecione 1 ou vários arquivos (leitura sequencial com visualização)
+                </p>
+                <p className="text-[11px] text-indigo-600 font-medium mt-1">
+                  Nas fotos, pode nomear como: <span className="font-semibold underline">21.09 - 150,00.png</span> (data e valor automáticos)
+                </p>
+              </div>
+              <input
+                type="file"
+                accept="application/pdf,image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || []);
+                  if (files.length > 0) {
+                    onUploadFiles(files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
-
-          <textarea
-            value={textoLivre}
-            onChange={(e) => setTextoLivre(e.target.value)}
-            placeholder="Cole aqui o texto do comprovante, nota ou extrato..."
-            className="min-h-[130px] w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-          />
-          <button
-            type="button"
-            onClick={onAnalyzeText}
-            disabled={loading || !textoLivre.trim()}
-            className="w-full rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-60 transition-all cursor-pointer"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin inline-block mr-2" /> : null}
-            Analisar texto
-          </button>
         </div>
-      </div>
+      )}
+
+      {/* MODAL EXPANDIDO DE VISUALIZAÇÃO DO ARQUIVO */}
+      {modalPreviewExpandido && filePreviewUrl && currentItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalPreviewExpandido(false);
+          }}
+        >
+          <div className="relative w-full max-w-5xl h-[90vh] rounded-2xl bg-white shadow-2xl border border-zinc-200 overflow-hidden flex flex-col">
+            <div className="p-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-indigo-600" />
+                <span className="font-bold text-sm text-zinc-900 truncate max-w-md">{currentItem.file.name}</span>
+                <span className="text-xs text-zinc-500">({(currentItem.file.size / 1024).toFixed(1)} KB)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={filePreviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-medium transition cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Nova aba</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setModalPreviewExpandido(false)}
+                  className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 hover:bg-zinc-200 transition cursor-pointer"
+                  title="Fechar"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-zinc-100 p-2 overflow-hidden flex items-center justify-center">
+              {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
+                <iframe
+                  src={filePreviewUrl}
+                  title={currentItem.file.name}
+                  className="w-full h-full rounded-xl border border-zinc-200 bg-white"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center overflow-auto p-4">
+                  <img
+                    src={filePreviewUrl}
+                    alt={currentItem.file.name}
+                    className="max-h-full max-w-full object-contain rounded-lg shadow-sm"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL DE CONFIRMAÇÃO E CONFERÊNCIA DE SUCESSO */}
       {modalSucesso && (

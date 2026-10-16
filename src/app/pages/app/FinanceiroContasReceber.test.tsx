@@ -97,9 +97,10 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
       </MemoryRouter>
     );
 
-    // Título e cabeçalho
+    // Título e cabeçalho sem o badge e sem o filtro de Origem
     expect(await screen.findByText('Despesas Previstas')).toBeInTheDocument();
-    expect(screen.getByText('Conferência & Acompanhamento')).toBeInTheDocument();
+    expect(screen.queryByText('Conferência & Acompanhamento')).not.toBeInTheDocument();
+    expect(screen.queryByText('Origem:')).not.toBeInTheDocument();
 
     // 4 Cards de Métricas
     expect(screen.getByText('Total Previsto')).toBeInTheDocument();

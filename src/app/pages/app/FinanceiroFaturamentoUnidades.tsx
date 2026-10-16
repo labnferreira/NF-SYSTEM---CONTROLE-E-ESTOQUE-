@@ -82,6 +82,7 @@ import {
   removerFaturamentoDiarioDia,
   limparFaturamentoDiarioMes,
   ajustarFaturamentoTotalUnidadeMes,
+  formatarErroBancoDados,
   type FaturamentoUnidadeMesItem,
   type FaturamentoMensalEnvelope,
   type UnidadeFaturamentoConfig,
@@ -238,7 +239,7 @@ export interface MetaConfigLocal {
   salvoManualmente?: boolean;
 }
 
-export const notificarSincronizacaoFaturamento = () => {
+export const notificarSincronizacaoFaturamento = (silenciarJanelaAtual: boolean = false) => {
   if (typeof window !== 'undefined') {
     try {
       if ('BroadcastChannel' in window) {
@@ -246,12 +247,15 @@ export const notificarSincronizacaoFaturamento = () => {
         channel.postMessage({ timestamp: Date.now() });
         channel.close();
       }
-      window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+      if (!silenciarJanelaAtual) {
+        window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+      }
     } catch {
       // Silencia falhas eventuais
     }
   }
 };
+
 
 export default function FinanceiroFaturamentoUnidades() {
   const agora = new Date();
@@ -504,18 +508,35 @@ export default function FinanceiroFaturamentoUnidades() {
     baseFaturamentoHoje?: number;
   } | null>(null);
 
-  const [feedbackMensagem, setFeedbackMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
+  const [feedbackMensagem, setFeedbackMensagem] = useState<{
+    tipo: 'sucesso' | 'erro';
+    texto: string;
+    isBancoDados?: boolean;
+    detalheTecnico?: string;
+  } | null>(null);
 
-  // Estados de Persistência na Nuvem (Supabase) e Sincronização Automática
+  // Estados de Persistência na Nuvem (Supabase) e Sincronização Automática (Always-On)
   const [salvandoNuvem, setSalvandoNuvem] = useState<boolean>(false);
+  const salvandoNuvemRef = useRef<boolean>(false);
+  const usuarioAlterouDadosRef = useRef<boolean>(false);
+
+  const marcarAlteracaoUsuario = useCallback(() => {
+    usuarioAlterouDadosRef.current = true;
+  }, []);
   const [autoSyncAtivo, setAutoSyncAtivo] = useState<boolean>(() => {
     try {
       if (typeof window !== 'undefined') {
-        return localStorage.getItem('financeiro_faturamento_auto_sync_ativo') === 'true';
+        const salvo = localStorage.getItem('financeiro_faturamento_auto_sync_ativo');
+        // Sincronização com o banco de dados Supabase é 100% automática por padrão
+        if (salvo === null) {
+          localStorage.setItem('financeiro_faturamento_auto_sync_ativo', 'true');
+          return true;
+        }
+        return salvo !== 'false';
       }
-      return false;
+      return true;
     } catch {
-      return false;
+      return true;
     }
   });
   const [ultimaSincronizacaoNuvem, setUltimaSincronizacaoNuvem] = useState<Date | null>(() => {
@@ -532,9 +553,11 @@ export default function FinanceiroFaturamentoUnidades() {
 
   useEffect(() => {
     if (feedbackMensagem) {
+      // Erros de banco de dados permanecem visíveis por 14 segundos para permitir leitura e ação
+      const duracao = feedbackMensagem.isBancoDados ? 14000 : 4500;
       const timer = setTimeout(() => {
         if (isMountedRef.current) setFeedbackMensagem(null);
-      }, 3500);
+      }, duracao);
       return () => clearTimeout(timer);
     }
   }, [feedbackMensagem]);
@@ -607,14 +630,24 @@ export default function FinanceiroFaturamentoUnidades() {
         if (isMountedRef.current && mapaNuvem) {
           setMetasCustomizadas((prev) => ({ ...mapaNuvem, ...prev, [chave]: novaConfig }));
         }
-        notificarSincronizacaoFaturamento();
+        const agoraSync = new Date();
+        setUltimaSincronizacaoNuvem(agoraSync);
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
+          }
+        } catch { }
+        notificarSincronizacaoFaturamento(true);
       })
       .catch((err) => {
         console.error('[FaturamentoUnidades] Erro ao sincronizar meta com nuvem:', err);
         if (isMountedRef.current) {
+          const motivoTecnico = formatarErroBancoDados(err);
           setFeedbackMensagem({
             tipo: 'erro',
-            texto: err?.message || 'Não foi possível salvar a meta na nuvem. A alteração ficou apenas neste computador.',
+            texto: `⚠️ Banco de Dados na Nuvem (Supabase) indisponível: ${motivoTecnico} A meta foi salva com segurança apenas neste computador (cache local), mas NÃO pôde ser sincronizada com os outros computadores.`,
+            isBancoDados: true,
+            detalheTecnico: String(err?.message || err),
           });
         }
       });
@@ -626,7 +659,8 @@ export default function FinanceiroFaturamentoUnidades() {
    * Ao ser executado uma vez com sucesso, ativa o modo de sincronização automática permanente.
    */
   const handleSalvarDadosNuvem = async (isAutomatico: boolean = false) => {
-    if (salvandoNuvem) return;
+    if (salvandoNuvemRef.current) return;
+    salvandoNuvemRef.current = true;
     setSalvandoNuvem(true);
     try {
       // 1. Salva metas customizadas no Supabase
@@ -679,48 +713,68 @@ export default function FinanceiroFaturamentoUnidades() {
         }
       } catch { }
 
-      notificarSincronizacaoFaturamento();
+      // Notifica outras abas sem eco na janela atual
+      notificarSincronizacaoFaturamento(true);
 
       if (!isAutomatico && isMountedRef.current) {
         setFeedbackMensagem({
           tipo: 'sucesso',
-          texto: 'Dados salvos com sucesso no Supabase! A partir de agora, qualquer alteração será sincronizada automaticamente na nuvem.',
+          texto: 'Dados salvos com sucesso no Supabase! Sincronização automática ativa para qualquer alteração.',
         });
       }
     } catch (err: any) {
       console.error('[FaturamentoUnidades] Erro ao salvar dados na nuvem:', err);
       if (!isAutomatico && isMountedRef.current) {
+        const motivoTecnico = formatarErroBancoDados(err);
         setFeedbackMensagem({
           tipo: 'erro',
-          texto: err?.message || 'Erro ao persistir dados no Supabase. Verifique sua conexão.',
+          texto: `⚠️ Falha ao sincronizar com o Banco de Dados (Supabase): ${motivoTecnico} Os dados continuam salvos com segurança neste computador (armazenamento local).`,
+          isBancoDados: true,
+          detalheTecnico: String(err?.message || err),
         });
       }
     } finally {
+      salvandoNuvemRef.current = false;
       if (isMountedRef.current) {
         setSalvandoNuvem(false);
       }
     }
   };
 
-  // Debounce para sincronização automática contínua em segundo plano quando autoSyncAtivo estiver ativo
+  // Debounce para sincronização automática contínua no Supabase: SOMENTE quando o usuário mexer ou alterar algo
   const primeiroRenderSyncRef = useRef(true);
   useEffect(() => {
     if (primeiroRenderSyncRef.current) {
       primeiroRenderSyncRef.current = false;
       return;
     }
-    if (!autoSyncAtivo) return;
+    // Padrão: só sincroniza se o usuário realmente mexeu ou alterou algum dado
+    if (!usuarioAlterouDadosRef.current || !autoSyncAtivo) {
+      return;
+    }
+    usuarioAlterouDadosRef.current = false;
 
     const timer = setTimeout(() => {
       void handleSalvarDadosNuvem(true);
-    }, 1200);
+    }, 800);
 
     return () => clearTimeout(timer);
-  }, [metasCustomizadas, configUnidades, regrasComissao, autoSyncAtivo]);
+  }, [
+    metasCustomizadas,
+    configUnidades,
+    faturamentoMensalEnvelope,
+    faturamentoDiarioEnvelope,
+    regrasComissao,
+    configColaboradores,
+    autoSyncAtivo,
+  ]);
 
   const requisicaoAtualRef = useRef(0);
 
   const carregarDados = async (silencioso = false) => {
+    // Leituras e recarregamentos não devem ser interpretados como edição do usuário
+    usuarioAlterouDadosRef.current = false;
+
     // Se o modal de configuração de colaboradores estiver aberto, não roda recarregamento em background para não resetar nem atrapalhar a edição
     if (silencioso && modalConfigColaboradoresAbertaRef.current) {
       return;
@@ -915,47 +969,17 @@ export default function FinanceiroFaturamentoUnidades() {
     }
 
     const recarregarStatus = () => {
-      if (isMountedRef.current && !modalConfigColaboradoresAbertaRef.current) {
+      if (isMountedRef.current && !modalConfigColaboradoresAbertaRef.current && !salvandoNuvemRef.current) {
         void carregarDados(true);
       }
     };
 
-    const onVisibilityChange = () => {
-      if (
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'visible' &&
-        isMountedRef.current &&
-        !modalConfigColaboradoresAbertaRef.current
-      ) {
-        void carregarDados(true);
-      }
-    };
-
-    window.addEventListener('focus', recarregarStatus);
     window.addEventListener('unidades_status_updated', recarregarStatus);
-    window.addEventListener('storage', recarregarStatus);
     window.addEventListener('faturamento_remoto_atualizado', recarregarStatus);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    // Polling ativo a cada 10 segundos silencioso para sincronizar em tempo real sem piscar a tela
-    const intervalo = setInterval(() => {
-      if (
-        isMountedRef.current &&
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'visible' &&
-        !modalConfigColaboradoresAbertaRef.current
-      ) {
-        void carregarDados(true);
-      }
-    }, 10000);
 
     return () => {
-      window.removeEventListener('focus', recarregarStatus);
       window.removeEventListener('unidades_status_updated', recarregarStatus);
-      window.removeEventListener('storage', recarregarStatus);
       window.removeEventListener('faturamento_remoto_atualizado', recarregarStatus);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      clearInterval(intervalo);
       if (channel) {
         try {
           channel.close();
@@ -1958,7 +1982,14 @@ export default function FinanceiroFaturamentoUnidades() {
       const salvo = await salvarConfiguracaoUnidades(payloadFinal);
       setConfigUnidades(salvo);
       setModalConfigUnidadesAberta(false);
-      notificarSincronizacaoFaturamento();
+      const agoraSync = new Date();
+      setUltimaSincronizacaoNuvem(agoraSync);
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
+        }
+      } catch { }
+      notificarSincronizacaoFaturamento(true);
       setFeedbackMensagem({
         tipo: 'sucesso',
         texto: 'Configurações das unidades salvas e consolidadas com sucesso!',
@@ -2217,7 +2248,14 @@ export default function FinanceiroFaturamentoUnidades() {
         setFaturamentoDiarioAnoAntEnvelope(diarioEnvelope);
       }
 
-      notificarSincronizacaoFaturamento();
+      const agoraSync = new Date();
+      setUltimaSincronizacaoNuvem(agoraSync);
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
+        }
+      } catch { }
+      notificarSincronizacaoFaturamento(true);
       setFeedbackMensagem({
         tipo: 'sucesso',
         texto: `Faturamento de ${unidadeNome} em ${labelPeriodo} foi ajustado para ${formatMoney(valorNum)} com sucesso! O valor anterior foi totalmente substituído e não somado.`,
@@ -2344,7 +2382,14 @@ export default function FinanceiroFaturamentoUnidades() {
         [novoItem],
         'Lançamento Metas Diárias'
       );
-      notificarSincronizacaoFaturamento();
+      const agoraSync = new Date();
+      setUltimaSincronizacaoNuvem(agoraSync);
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('financeiro_faturamento_ultima_sync_hora', agoraSync.toISOString());
+        }
+      } catch { }
+      notificarSincronizacaoFaturamento(true);
 
       setModalLancamentoManualDiario(null);
       setFeedbackMensagem({
@@ -4421,26 +4466,54 @@ export default function FinanceiroFaturamentoUnidades() {
       {/* FEEDBACK DE AÇÃO */}
       {feedbackMensagem && (
         <div
-          className={`p-4 rounded-2xl border flex items-center justify-between text-xs font-bold transition shadow-xs ${feedbackMensagem.tipo === 'sucesso'
-            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            : 'bg-red-50 border-red-200 text-red-800'
+          className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-semibold transition shadow-sm ${feedbackMensagem.tipo === 'sucesso'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            : 'bg-red-50 border-red-200 text-red-950'
             }`}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-start sm:items-center gap-2.5">
             {feedbackMensagem.tipo === 'sucesso' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-red-600" />
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
             )}
-            <span>{feedbackMensagem.texto}</span>
+            <div className="flex flex-col gap-0.5">
+              {feedbackMensagem.isBancoDados && (
+                <span className="font-extrabold text-red-800 uppercase tracking-wider text-[10.5px] flex items-center gap-1.5">
+                  <Cloud className="w-3.5 h-3.5 text-red-600" />
+                  Alerta do Banco de Dados na Nuvem (Supabase)
+                </span>
+              )}
+              <span className="leading-relaxed">{feedbackMensagem.texto}</span>
+              {feedbackMensagem.detalheTecnico && feedbackMensagem.detalheTecnico !== feedbackMensagem.texto && (
+                <span className="text-[11px] text-red-700/80 font-mono mt-0.5">
+                  Diagnóstico: {feedbackMensagem.detalheTecnico}
+                </span>
+              )}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setFeedbackMensagem(null)}
-            className="p-1 text-gray-500 hover:text-gray-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            {feedbackMensagem.isBancoDados && (
+              <button
+                type="button"
+                onClick={() => handleSalvarDadosNuvem(false)}
+                disabled={salvandoNuvem}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shadow-xs"
+                title="Tentar sincronizar dados novamente com a nuvem"
+              >
+                {salvandoNuvem ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                Tentar Sincronizar Novamente
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFeedbackMensagem(null)}
+              className="p-1.5 text-gray-500 hover:text-gray-800 rounded-lg hover:bg-black/5 cursor-pointer"
+              title="Fechar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -4483,6 +4556,7 @@ export default function FinanceiroFaturamentoUnidades() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              aria-label="Salvar Dados no Supabase"
               onClick={() => handleSalvarDadosNuvem(false)}
               disabled={salvandoNuvem}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-xs ${autoSyncAtivo
@@ -4491,8 +4565,8 @@ export default function FinanceiroFaturamentoUnidades() {
                 } disabled:opacity-60 disabled:cursor-not-allowed`}
               title={
                 autoSyncAtivo
-                  ? 'Sincronização automática ativa no Supabase. Clique para forçar gravação imediata de todos os dados.'
-                  : 'Clique para salvar e persistir todos os dados no Supabase. Após isso, o salvamento será automático!'
+                  ? 'Sincronização em tempo real ativa no Supabase (Always-On). Clique para forçar gravação imediata de todos os dados.'
+                  : 'Sincronizar e persistir todos os dados no Supabase.'
               }
             >
               {salvandoNuvem ? (
@@ -5058,17 +5132,14 @@ export default function FinanceiroFaturamentoUnidades() {
               <thead>
                 <tr className="bg-gray-50/80 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
                   <th className="py-2.5 px-3">Unidade</th>
-                  <th className="py-2.5 px-2 text-center">Status da Meta</th>
-                  <th className="py-2.5 px-3 text-right">Faturamento</th>
-                  <th className="py-2.5 px-3 text-right bg-blue-50/40 text-blue-900" title="MÉDIA dos 4 períodos de referência">
-                    Média Base
-                  </th>
-                  <th className="py-2.5 px-2 text-center">% Aumento</th>
-                  <th className="py-2.5 px-3 text-right font-extrabold text-blue-800" title="Meta calculada: Média Base + (Média Base * % Aumento)">
+                  <th className="py-2.5 px-2 text-center">Status</th>
+                  <th className="py-2.5 px-3 text-right font-extrabold text-blue-800" title="Meta corporativa planejada para o mês">
                     Meta Mensal
                   </th>
+                  <th className="py-2.5 px-2 text-center" title="Percentual de ajuste da meta">% de Ajuste</th>
+                  <th className="py-2.5 px-3 text-right">Faturamento</th>
                   <th className="py-2.5 px-3 text-right" title="Faltante ou Excedente da Meta">Diferença</th>
-                  <th className="py-2.5 px-2 text-center">% Atingido</th>
+                  <th className="py-2.5 px-2 text-center">% Atingida</th>
                   <th className="py-2.5 px-3 text-right" title="Meta Diária Planejada fixa (Meta Mensal ÷ Dias Úteis) e Ritmo Diário Restante">Meta Diária</th>
                   <th className="py-2.5 px-2 text-center">Ações</th>
                 </tr>
@@ -5076,7 +5147,7 @@ export default function FinanceiroFaturamentoUnidades() {
               <tbody className="divide-y divide-gray-100 text-xs">
                 {unidadesFiltradas.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-gray-400 font-medium">
+                    <td colSpan={9} className="py-12 text-center text-gray-400 font-medium">
                       Nenhuma unidade encontrada para os filtros aplicados.
                     </td>
                   </tr>
@@ -5142,6 +5213,34 @@ export default function FinanceiroFaturamentoUnidades() {
                             </span>
                           )}
                         </td>
+                        {/* 3. Meta Mensal */}
+                        <td className="py-2.5 px-3 text-right font-extrabold text-blue-800 bg-blue-50/20 whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400 italic text-xs font-normal">Sem meta</span>
+                          ) : (
+                            formatMoney(u.meta)
+                          )}
+                        </td>
+
+                        {/* 4. % de Ajuste */}
+                        <td className="py-2.5 px-2 text-center font-medium text-gray-600 whitespace-nowrap">
+                          {!u.temMeta ? (
+                            <span className="text-gray-400">—</span>
+                          ) : u.pctAumento !== 0 ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${u.pctAumento > 0
+                                ? 'bg-blue-50 text-blue-700'
+                                : 'bg-orange-50 text-orange-700'
+                                }`}
+                            >
+                              {u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400">0%</span>
+                          )}
+                        </td>
+
+                        {/* 5. Faturamento */}
                         <td className="py-2.5 px-3 text-right">
                           {!u.temFaturamento ? (
                             <span className="text-gray-400 italic text-xs font-medium">Não fatura</span>
@@ -5191,50 +5290,6 @@ export default function FinanceiroFaturamentoUnidades() {
                                 </div>
                               )}
                             </>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-bold text-[#2952F3] bg-blue-50/40 whitespace-nowrap">
-                          {!u.temMeta ? (
-                            <span className="text-gray-400">—</span>
-                          ) : (
-                            <div className="flex items-center justify-end gap-1">
-                              <span>{formatMoney(u.mediaBase)}</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setUnidadeFiltroHistorico(u.unidade);
-                                  setModalHistoricoReferenciaAberta(true);
-                                }}
-                                className="p-0.5 rounded text-blue-500 hover:text-blue-800 hover:bg-blue-100/80 transition cursor-pointer"
-                                title={`Ver faturamentos de referência de ${u.unidade} (M-1, M-2, M-3, Ano Ant)`}
-                                aria-label={`Ver faturamentos anteriores de ${u.unidade}`}
-                              >
-                                <Info className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2 text-center font-medium text-gray-600 whitespace-nowrap">
-                          {!u.temMeta ? (
-                            <span className="text-gray-400">—</span>
-                          ) : u.pctAumento !== 0 ? (
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${u.pctAumento > 0
-                                ? 'bg-blue-50 text-blue-700'
-                                : 'bg-orange-50 text-orange-700'
-                                }`}
-                            >
-                              {u.pctAumento > 0 ? `+${formatPercent(u.pctAumento)}` : formatPercent(u.pctAumento)}
-                            </span>
-                          ) : (
-                            <span className="text-gray-400">0%</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-extrabold text-blue-800 bg-blue-50/20 whitespace-nowrap">
-                          {!u.temMeta ? (
-                            <span className="text-gray-400 italic text-xs font-normal">Sem meta</span>
-                          ) : (
-                            formatMoney(u.meta)
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">
@@ -5392,29 +5447,17 @@ export default function FinanceiroFaturamentoUnidades() {
                     <td className="py-3 px-2 text-center text-emerald-800 text-[11px] whitespace-nowrap">
                       {dadosFaturamento.qtdMetasBatidas}/{dadosFaturamento.totalUnidadesComMeta} batidas
                     </td>
-                    <td className="py-3 px-3 text-right text-[#1E3A8A] text-xs sm:text-sm whitespace-nowrap">
-                      {formatMoney(dadosFaturamento.totalFaturadoGeral)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-bold text-[#2952F3] bg-blue-100/60 whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1">
-                        <span>{formatMoney(dadosFaturamento.totalMediaBaseGeral)}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setUnidadeFiltroHistorico('');
-                            setModalHistoricoReferenciaAberta(true);
-                          }}
-                          className="p-0.5 rounded text-blue-600 hover:text-blue-900 hover:bg-blue-200/60 transition cursor-pointer"
-                          title="Ver faturamentos anteriores de todas as unidades"
-                          aria-label="Ver faturamentos anteriores de todas as unidades"
-                        >
-                          <Info className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-3 px-2 text-center text-gray-400">-</td>
+                    {/* 3. Meta Mensal */}
                     <td className="py-3 px-3 text-right text-blue-900 font-extrabold text-xs sm:text-sm bg-blue-100/40 whitespace-nowrap">
                       {formatMoney(dadosFaturamento.totalMetaGeral)}
+                    </td>
+
+                    {/* 4. % de Ajuste */}
+                    <td className="py-3 px-2 text-center text-gray-400">-</td>
+
+                    {/* 5. Faturamento */}
+                    <td className="py-3 px-3 text-right text-[#1E3A8A] text-xs sm:text-sm whitespace-nowrap">
+                      {formatMoney(dadosFaturamento.totalFaturadoGeral)}
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <span

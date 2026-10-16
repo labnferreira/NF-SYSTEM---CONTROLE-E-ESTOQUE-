@@ -68,6 +68,16 @@ describe('FinanceiroEntrada', () => {
     expect(screen.queryByRole('link', { name: 'Início' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Ver listagem' })).not.toBeInTheDocument();
 
+    // Título principal deve ser Despesas
+    expect(screen.getByRole('heading', { level: 1, name: 'Despesas' })).toBeInTheDocument();
+
+    // Não deve conter o card de integração com Contas a Pagar
+    expect(screen.queryByText(/Integração com Contas a Pagar/i)).not.toBeInTheDocument();
+
+    // Não deve conter a função de "ou colar texto" nem o botão "Analisar texto"
+    expect(screen.queryByText(/ou colar texto/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Analisar texto/i })).not.toBeInTheDocument();
+
     // Deve conter as abas Nova despesa, Dados Detalhados, Configurações
     expect(screen.getByRole('link', { name: 'Nova despesa' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Dados Detalhados' })).toBeInTheDocument();

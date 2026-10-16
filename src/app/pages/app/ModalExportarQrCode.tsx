@@ -131,9 +131,34 @@ export default function ModalExportarQrCode({
   };
 
   const handleBaixarPdf = async () => {
+    if (!equipamento) return;
     try {
       toast.info('Gerando Ficha Técnica em PDF...');
-      await baixarFichaTecnicaEquipamentoPdf(equipamento);
+      await baixarFichaTecnicaEquipamentoPdf({
+        patrimonio: equipamento.patrimonio,
+        descricao: equipamento.descricao,
+        categoria: equipamento.categoria,
+        marca: equipamento.marca,
+        modelo: equipamento.modelo,
+        numeroSerie: equipamento.numeroSerie,
+        especificacoes: equipamento.especificacoes || {},
+        local:
+          equipamento.localTipo === 'unidade'
+            ? equipamento.unidadeNome || 'Unidade'
+            : `Matriz (${matrizInfo?.nome || config?.nomeEmpresa || 'Sede'})`,
+        setor: equipamento.setor,
+        responsavelNome: equipamento.responsavelNome,
+        status: equipamento.status,
+        garantiaAte: equipamento.garantiaAte,
+        dataAquisicao: equipamento.dataAquisicao,
+        valorAquisicao: equipamento.valorAquisicao,
+        fornecedor: equipamento.fornecedor,
+        notaFiscal: equipamento.notaFiscal,
+        observacoes: equipamento.observacoes,
+        criadoEm: equipamento.criadoEm,
+        empresaNome: matrizInfo?.nome || config?.nomeEmpresa,
+        empresaLogoUrl: matrizInfo?.logoUrl || config?.logoUrl,
+      });
       toast.success('Ficha Técnica baixada em PDF!');
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao gerar PDF da ficha técnica.');
@@ -141,22 +166,22 @@ export default function ModalExportarQrCode({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto max-h-[92vh] flex flex-col">
         {/* Cabeçalho */}
-        <div className="bg-gradient-to-r from-slate-900 to-indigo-950 px-6 py-5 text-white flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
+        <div className="bg-gradient-to-r from-slate-900 to-indigo-950 px-4 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
               <QrCode className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-white">Etiqueta & Código QR de Download do PDF</h3>
-                <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center gap-1">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-base font-bold text-white">Etiqueta & Código QR de Download do PDF</h3>
+                <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center gap-1 shrink-0">
                   <ShieldCheck className="w-3 h-3" /> Seguro
                 </span>
               </div>
-              <p className="text-xs text-slate-300 font-mono mt-0.5">
+              <p className="text-xs text-slate-300 font-mono mt-0.5 truncate">
                 Patrimônio: <strong className="text-white">{equipamento.patrimonio}</strong> • {equipamento.descricao}
               </p>
             </div>
@@ -164,14 +189,14 @@ export default function ModalExportarQrCode({
           <button
             type="button"
             onClick={onFechar}
-            className="p-1.5 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition"
+            className="p-1.5 rounded-xl hover:bg-white/10 text-slate-300 hover:text-white transition shrink-0 ml-2"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Corpo */}
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1">
           {/* Visualização do QR Code */}
           <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
             <div className="relative w-44 h-44 bg-white rounded-2xl border border-gray-200 p-2 shadow-xs shrink-0 flex items-center justify-center">
