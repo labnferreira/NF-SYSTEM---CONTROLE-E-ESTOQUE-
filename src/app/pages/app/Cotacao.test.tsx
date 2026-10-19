@@ -41,9 +41,16 @@ vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
   sincronizarCotacaoPdfBibliotecaApi: (...args: unknown[]) => sincronizarCotacaoPdfBibliotecaApiMock(...args),
 }));
 
-vi.mock('../../utils/estoqueConfiguracoesApi', () => ({
-  listarConfiguracoesEstoque: (...args: unknown[]) => listarConfiguracoesEstoqueMock(...args),
-}));
+const salvarConfiguracoesEstoqueMock = vi.fn();
+
+vi.mock('../../utils/estoqueConfiguracoesApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/estoqueConfiguracoesApi')>();
+  return {
+    ...actual,
+    listarConfiguracoesEstoque: (...args: unknown[]) => listarConfiguracoesEstoqueMock(...args),
+    salvarConfiguracoesEstoque: (...args: unknown[]) => salvarConfiguracoesEstoqueMock(...args),
+  };
+});
 
 vi.mock('../../utils/supabaseResilience', () => ({
   fetchSupabaseJson: (...args: unknown[]) => fetchSupabaseJsonMock(...args),
@@ -65,6 +72,16 @@ describe('Cotacao', () => {
     sincronizarCotacaoPdfBibliotecaApiMock.mockReset();
     sincronizarCotacaoPdfBibliotecaApiMock.mockResolvedValue([]);
     listarConfiguracoesEstoqueMock.mockReset();
+    salvarConfiguracoesEstoqueMock.mockReset();
+    salvarConfiguracoesEstoqueMock.mockImplementation(async (itens, grupos, classificacoes) => ({
+      configuracao: {
+        matrizSlug: 'matriz-teste',
+        itens,
+        grupos,
+        classificacoes,
+      },
+      permissions: { canManageStock: true },
+    }));
     fetchSupabaseJsonMock.mockReset();
 
     vi.stubGlobal('crypto', { randomUUID: () => 'uuid-cotacao' });
@@ -194,4 +211,90 @@ describe('Cotacao', () => {
       });
     });
   });
+
+  it('não permite vazamento de grupos entre categorias quando produtos vinculados têm classificações divergentes', async () => {
+    listarConfiguracoesEstoqueMock.mockResolvedValue({
+      configuracao: {
+        grupos: [
+          { id: 'g1', nome: 'Agulhas Hipodérmicas', descricao: 'Agulhas descartáveis', classificacao: 'Coleta e Laboratório', estoqueMinimo: 10, unidade: 'cx' },
+          { id: 'g2', nome: 'Detergente Enzimático', descricao: 'Limpeza hospitalar', classificacao: 'Higiene e Limpeza', estoqueMinimo: 5, unidade: 'fr' },
+        ],
+      },
+    });
+
+    // Produto de Agulhas possui erroneamente classificacao "Higiene e Limpeza"
+    fetchSupabaseJsonMock.mockResolvedValue({
+      data: {
+        produtos: [
+          { id: 'p1', codigo: '101', nome: 'Agulha 25x7', grupoId: 'g1', qtdDisponivel: 2, classificacao: 'Higiene e Limpeza' },
+          { id: 'p2', codigo: '202', nome: 'Detergente 1L', grupoId: 'g2', qtdDisponivel: 1, classificacao: 'Higiene e Limpeza' },
+        ],
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Agulhas Hipodérmicas')).toBeInTheDocument();
+    expect(screen.getByText('Detergente Enzimático')).toBeInTheDocument();
+
+    // Ao filtrar por "Higiene e Limpeza", APENAS Detergente Enzimático deve aparecer; Agulhas não deve vazar
+    const selectCategoria = screen.getByRole('combobox', { name: /Filtrar por Categoria/i });
+    fireEvent.change(selectCategoria, { target: { value: 'Higiene e Limpeza' } });
+
+    expect(screen.getByText('Detergente Enzimático')).toBeInTheDocument();
+    expect(screen.queryByText('Agulhas Hipodérmicas')).not.toBeInTheDocument();
+
+    // Ao filtrar por "Coleta e Laboratório", APENAS Agulhas Hipodérmicas deve aparecer
+    fireEvent.change(selectCategoria, { target: { value: 'Coleta e Laboratório' } });
+    expect(screen.getByText('Agulhas Hipodérmicas')).toBeInTheDocument();
+    expect(screen.queryByText('Detergente Enzimático')).not.toBeInTheDocument();
+  });
+
+  it('abre o modal de editar grupo diretamente na tela de cotação e salva alterações', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+
+    // Clica no botão "Editar grupo" da linha de Luvas
+    const btnEditarLuvas = screen.getByTitle('Editar dados do grupo Luvas');
+    expect(btnEditarLuvas).toBeInTheDocument();
+    fireEvent.click(btnEditarLuvas);
+
+    // O modal abre com os dados do grupo
+    const inputNome = await screen.findByDisplayValue('Luvas');
+    expect(inputNome).toBeInTheDocument();
+
+    // Altera o nome e o estoque mínimo
+    fireEvent.change(inputNome, { target: { value: 'Luvas de Procedimento' } });
+    const inputMinimo = screen.getByDisplayValue('10');
+    fireEvent.change(inputMinimo, { target: { value: '25' } });
+
+    // Altera a unidade de medida para PCT
+    const selectUnidade = screen.getByRole('combobox', { name: /Unidade de medida do estoque mínimo/i });
+    fireEvent.change(selectUnidade, { target: { value: 'PCT' } });
+
+    // Clica em Salvar alterações
+    const btnSalvar = screen.getByRole('button', { name: /Salvar alterações/i });
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(salvarConfiguracoesEstoqueMock).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'g1',
+            nome: 'Luvas de Procedimento',
+            estoqueMinimo: 25,
+            unidade: 'PCT',
+          }),
+        ]),
+        expect.any(Array),
+      );
+    });
+
+    // Mensagem de sucesso deve ser exibida
+    expect(await screen.findByText(/Grupo "Luvas de Procedimento" atualizado com sucesso!/i)).toBeInTheDocument();
+  });
 });
+
+

@@ -125,6 +125,7 @@ const novoGrupoCadastro = (): EstoqueGrupo => ({
   classificacao: '',
   padraoReferencia: '',
   estoqueMinimo: 0,
+  unidade: 'UN',
 });
 
 const normalizarAbaEstoque = (value?: string | null): AbaEstoque => {
@@ -1662,6 +1663,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           descricao,
           classificacao: classificacao || undefined,
           estoqueMinimo,
+          unidade: novoGrupoDraft.unidade ? String(novoGrupoDraft.unidade).trim().toUpperCase() : 'UN',
           palavrasChave: novoGrupoDraft.palavrasChave ?? gruposAtualizados[indexExistente].palavrasChave,
           updatedAt: new Date().toISOString(),
         };
@@ -1675,6 +1677,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             descricao,
             classificacao: classificacao || undefined,
             estoqueMinimo,
+            unidade: novoGrupoDraft.unidade ? String(novoGrupoDraft.unidade).trim().toUpperCase() : 'UN',
             palavrasChave: novoGrupoDraft.palavrasChave,
             updatedAt: new Date().toISOString(),
           },

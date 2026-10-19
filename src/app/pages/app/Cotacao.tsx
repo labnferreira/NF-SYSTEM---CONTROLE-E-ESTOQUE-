@@ -21,8 +21,18 @@ import {
   type CotacaoPdfBibliotecaItem,
   type CotacaoSubgrupo,
 } from '../../types/cotacao';
-import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
-import { calcularResumoGrupos, EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
+import {
+  listarConfiguracoesEstoque,
+  salvarConfiguracoesEstoque,
+  type EstoqueConfiguracao,
+  type EstoqueGrupo,
+} from '../../utils/estoqueConfiguracoesApi';
+import EstoqueGrupoDialog from '../../components/EstoqueGrupoDialog';
+import {
+  calcularResumoGrupos,
+  EstoqueGrupoResumo,
+  obterCategoriaCanonicaGrupo,
+} from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
 import { listarCotacaoFornecedores } from '../../utils/cotacaoFornecedoresApi';
 
@@ -65,6 +75,8 @@ const normalizarTextoBusca = (value: string) =>
     .toLowerCase()
     .trim();
 
+export { obterCategoriaCanonicaGrupo };
+
 export default function Cotacao() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -81,17 +93,31 @@ export default function Cotacao() {
   const [nomeNovaCotacao, setNomeNovaCotacao] = useState('');
   const [erroNovaCotacao, setErroNovaCotacao] = useState<string | null>(null);
 
+  const [configEstoque, setConfigEstoque] = useState<EstoqueConfiguracao | null>(null);
+  const [produtosEstoque, setProdutosEstoque] = useState<ProdutoCotacao[]>([]);
+  const [canManageStock, setCanManageStock] = useState(true);
+  const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
+  const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
+  const [salvandoGrupo, setSalvandoGrupo] = useState(false);
+  const [erroEdicaoGrupo, setErroEdicaoGrupo] = useState<string | null>(null);
+  const [sucessoEdicaoGrupo, setSucessoEdicaoGrupo] = useState<string | null>(null);
+
   useEffect(() => {
     const carregar = async () => {
       try {
         setLoading(true);
         setErro(null);
-        const [{ configuracao }, { data }] = await Promise.all([
+        const [{ configuracao, permissions }, { data }] = await Promise.all([
           listarConfiguracoesEstoque(),
           fetchSupabaseJson<{ produtos?: ProdutoCotacao[] }>('/produtos', undefined, { retries: 2 }),
         ]);
 
         const produtos = Array.isArray(data?.produtos) ? data.produtos : [];
+        setConfigEstoque(configuracao);
+        setProdutosEstoque(produtos);
+        if (permissions && typeof permissions.canManageStock === 'boolean') {
+          setCanManageStock(permissions.canManageStock);
+        }
         setGruposResumo(calcularResumoGrupos(configuracao, produtos));
       } catch (error) {
         setErro(error instanceof Error ? error.message : 'Não foi possível gerar a lista de cotação.');
@@ -103,6 +129,93 @@ export default function Cotacao() {
 
     void carregar();
   }, []);
+
+  const abrirModalEditarGrupo = (grupoResumo: EstoqueGrupoResumo) => {
+    setErroEdicaoGrupo(null);
+    const grupoOriginal = configEstoque?.grupos?.find((g) => g.id === grupoResumo.id);
+    const draft: EstoqueGrupo = grupoOriginal
+      ? { ...grupoOriginal, unidade: grupoOriginal.unidade || grupoResumo.unidade || 'UN' }
+      : {
+          id: grupoResumo.id,
+          nome: grupoResumo.nome,
+          descricao: grupoResumo.descricao || '',
+          classificacao: grupoResumo.classificacao || grupoResumo.categoria || '',
+          estoqueMinimo: grupoResumo.estoqueMinimo || 0,
+          unidade: grupoResumo.unidade || 'UN',
+          palavrasChave: [],
+        };
+    setGrupoEditandoDraft(draft);
+    setModalEditarGrupoAberto(true);
+  };
+
+  const salvarEdicaoGrupo = async () => {
+    if (!grupoEditandoDraft) return;
+
+    const nome = String(grupoEditandoDraft.nome || '').trim();
+    const descricao = String(grupoEditandoDraft.descricao || '').trim();
+    const classificacao = String(grupoEditandoDraft.classificacao || '').trim();
+    const estoqueMinimo = Math.max(0, Number(grupoEditandoDraft.estoqueMinimo || 0));
+
+    if (nome.length < 2) {
+      setErroEdicaoGrupo('Informe um nome de grupo com pelo menos 2 caracteres.');
+      return;
+    }
+
+    const outrosGrupos = (configEstoque?.grupos || []).filter((g) => g.id !== grupoEditandoDraft.id);
+    if (
+      outrosGrupos.some(
+        (g) => String(g.nome || '').trim().toLowerCase() === nome.toLowerCase(),
+      )
+    ) {
+      setErroEdicaoGrupo('Já existe outro grupo cadastrado com esse nome.');
+      return;
+    }
+
+    try {
+      setSalvandoGrupo(true);
+      setErroEdicaoGrupo(null);
+
+      const grupoAtualizado: EstoqueGrupo = {
+        ...grupoEditandoDraft,
+        nome,
+        descricao: descricao || undefined,
+        classificacao: classificacao || undefined,
+        estoqueMinimo,
+        unidade: grupoEditandoDraft.unidade ? String(grupoEditandoDraft.unidade).trim().toUpperCase() : 'UN',
+        palavrasChave: grupoEditandoDraft.palavrasChave || [],
+      };
+
+      const gruposAtuais = configEstoque?.grupos || [];
+      const grupoExiste = gruposAtuais.some((g) => g.id === grupoEditandoDraft.id);
+      const novosGrupos = grupoExiste
+        ? gruposAtuais.map((g) => (g.id === grupoEditandoDraft.id ? grupoAtualizado : g))
+        : [...gruposAtuais, grupoAtualizado];
+
+      const itens = configEstoque?.itens || [];
+      const classificacoes = configEstoque?.classificacoes || [];
+
+      const response = await salvarConfiguracoesEstoque(itens, novosGrupos, classificacoes);
+      const configAtualizada: EstoqueConfiguracao = response.configuracao || {
+        matrizSlug: configEstoque?.matrizSlug || '',
+        itens,
+        grupos: novosGrupos,
+        classificacoes,
+      };
+
+      setConfigEstoque(configAtualizada);
+      setGruposResumo(calcularResumoGrupos(configAtualizada, produtosEstoque));
+      setModalEditarGrupoAberto(false);
+      setGrupoEditandoDraft(null);
+      setSucessoEdicaoGrupo(`Grupo "${nome}" atualizado com sucesso!`);
+      setTimeout(() => {
+        setSucessoEdicaoGrupo(null);
+      }, 4000);
+    } catch (error) {
+      setErroEdicaoGrupo(error instanceof Error ? error.message : 'Não foi possível salvar as alterações do grupo.');
+    } finally {
+      setSalvandoGrupo(false);
+    }
+  };
 
   useEffect(() => {
     const carregarFornecedores = async () => {
@@ -151,28 +264,20 @@ export default function Cotacao() {
   const categoriasDisponiveis = useMemo(() => {
     const unicos = new Set<string>();
     for (const g of gruposParaCotacao) {
-      if (g.categoria) unicos.add(g.categoria.trim());
-      if (g.classificacao) unicos.add(g.classificacao.trim());
-      if (Array.isArray(g.categorias)) {
-        g.categorias.forEach((c) => c && unicos.add(c.trim()));
-      }
+      const cat = obterCategoriaCanonicaGrupo(g);
+      if (cat) unicos.add(cat);
     }
-    return Array.from(unicos).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return Array.from(unicos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [gruposParaCotacao]);
 
   const contagemPorCategoria = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const cat of categoriasDisponiveis) {
-      counts[cat] = gruposParaCotacao.filter((g) => {
-        return (
-          g.categoria === cat ||
-          g.classificacao === cat ||
-          (Array.isArray(g.categorias) && g.categorias.includes(cat))
-        );
-      }).length;
+    for (const g of gruposParaCotacao) {
+      const cat = obterCategoriaCanonicaGrupo(g);
+      counts[cat] = (counts[cat] || 0) + 1;
     }
     return counts;
-  }, [categoriasDisponiveis, gruposParaCotacao]);
+  }, [gruposParaCotacao]);
 
   const totalSugestaoCotacao = useMemo(
     () =>
@@ -230,24 +335,19 @@ export default function Cotacao() {
     return gruposParaCotacao.filter((grupo) => {
       // Filtro por Categoria
       if (filtroCategoria !== 'Todas') {
-        const matchesCategoria =
-          grupo.categoria === filtroCategoria ||
-          grupo.classificacao === filtroCategoria ||
-          (Array.isArray(grupo.categorias) && grupo.categorias.includes(filtroCategoria));
-        if (!matchesCategoria) return false;
+        const catGrupo = obterCategoriaCanonicaGrupo(grupo);
+        if (catGrupo.toLowerCase() !== filtroCategoria.toLowerCase()) return false;
       }
 
       // Filtro por Texto
       if (!termo) return true;
       const nome = normalizarTextoBusca(grupo.nome);
       const descricao = normalizarTextoBusca(grupo.descricao || '');
-      const categoria = normalizarTextoBusca(grupo.categoria || '');
-      const classificacao = normalizarTextoBusca(grupo.classificacao || '');
+      const categoria = normalizarTextoBusca(obterCategoriaCanonicaGrupo(grupo));
       return (
         nome.includes(termo) ||
         descricao.includes(termo) ||
-        categoria.includes(termo) ||
-        classificacao.includes(termo)
+        categoria.includes(termo)
       );
     });
   }, [gruposParaCotacao, termoPesquisa, filtroCategoria]);
@@ -402,6 +502,22 @@ export default function Cotacao() {
 
         {erro ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{erro}</div>
+        ) : null}
+
+        {sucessoEdicaoGrupo ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center justify-between shadow-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-emerald-600 font-bold">✓</span>
+              <span>{sucessoEdicaoGrupo}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSucessoEdicaoGrupo(null)}
+              className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
         ) : null}
 
         <section id="cotacao-alertas" className="bg-white border border-[#E5E8F0] rounded-xl overflow-hidden">
@@ -617,6 +733,7 @@ export default function Cotacao() {
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque atual</th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque mínimo</th>
                     <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F3F9]">
@@ -657,7 +774,7 @@ export default function Cotacao() {
                         </td>
                         <td className="px-6 py-4">
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-[#EEF2FF] text-[#3558C8] border border-[#C7D2FE]">
-                            {grupo.categoria || grupo.classificacao || 'Geral'}
+                            {obterCategoriaCanonicaGrupo(grupo)}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-600">
@@ -677,6 +794,22 @@ export default function Cotacao() {
                                 : 'Esse grupo não tem cotações pendentes.'}
                             </span>
                           </div>
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              abrirModalEditarGrupo(grupo);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#D7DDEA] bg-white text-xs font-medium text-[#3558C8] hover:bg-[#EEF2FF] hover:border-[#C7D2FE] transition shadow-xs cursor-pointer"
+                            title={`Editar dados do grupo ${grupo.nome}`}
+                          >
+                            <svg className="w-3.5 h-3.5 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                            </svg>
+                            <span>Editar grupo</span>
+                          </button>
                         </td>
                       </tr>
                     );
@@ -895,6 +1028,27 @@ export default function Cotacao() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {grupoEditandoDraft ? (
+        <EstoqueGrupoDialog
+          open={modalEditarGrupoAberto}
+          onOpenChange={(aberto) => {
+            setModalEditarGrupoAberto(aberto);
+            if (!aberto) {
+              setGrupoEditandoDraft(null);
+              setErroEdicaoGrupo(null);
+            }
+          }}
+          draft={grupoEditandoDraft}
+          onDraftChange={setGrupoEditandoDraft}
+          classificacoes={configEstoque?.classificacoes || []}
+          canManageStock={canManageStock}
+          onConfirm={salvarEdicaoGrupo}
+          title="Editar grupo"
+          description="Ajuste os dados do grupo (nome, classificação vinculada, estoque mínimo, etc.) enquanto realiza a cotação."
+          confirmLabel={salvandoGrupo ? 'Salvando...' : 'Salvar alterações'}
+          error={erroEdicaoGrupo}
+        />
+      ) : null}
     </div>
   );
 }

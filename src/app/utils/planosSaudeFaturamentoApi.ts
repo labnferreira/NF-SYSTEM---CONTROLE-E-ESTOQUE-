@@ -13,6 +13,7 @@ export interface FaturamentoPlanoSaudeItem {
   periodoFinal: string;
   numeroNotaFiscal: string;
   dataEmissao: string;
+  dataEnvioLote?: string;
   valorFaturamento: number;
   acrescimosOuParcelas: number;
   valorTotal: number;
@@ -24,6 +25,7 @@ export interface FaturamentoPlanoSaudeItem {
   formaPagamento: string;
   fonteFinanceira: string;
   observacoes?: string;
+  descricaoNota?: string;
   createdAt?: string;
   updatedAt?: string;
 }

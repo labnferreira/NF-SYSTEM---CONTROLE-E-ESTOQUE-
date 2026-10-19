@@ -75,4 +75,81 @@ describe('calcularResumoGrupos', () => {
       status: 'ok',
     });
   });
+
+  it('preserva a classificação oficial do grupo e não é contaminado por itens de outras classificações', () => {
+    const grupos = calcularResumoGrupos(
+      {
+        matrizSlug: 'matriz-teste',
+        itens: [
+          {
+            id: 'item-1',
+            codigo: 'TUBO-1',
+            produto: 'Tubo de Coleta',
+            classificacao: 'Medicamentos Legado',
+            grupoId: 'grupo-coleta',
+          } as any,
+        ],
+        grupos: [
+          {
+            id: 'grupo-coleta',
+            nome: 'Tubos e Coleta',
+            classificacao: 'Coleta e Laboratório',
+            estoqueMinimo: 50,
+          },
+        ],
+        classificacoes: [],
+      },
+      [
+        {
+          codigo: 'TUBO-1',
+          nome: 'Tubo de Coleta',
+          classificacao: 'Limpeza e Desinfecção',
+          grupoId: 'grupo-coleta',
+          qtdDisponivel: 10,
+        },
+      ],
+    );
+
+    expect(grupos).toHaveLength(1);
+    expect(grupos[0].classificacao).toBe('Coleta e Laboratório');
+    expect(grupos[0].categoria).toBe('Coleta e Laboratório');
+    expect(grupos[0].categorias).toEqual(['Coleta e Laboratório']);
+    expect(grupos[0].categorias).not.toContain('Medicamentos Legado');
+    expect(grupos[0].categorias).not.toContain('Limpeza e Desinfecção');
+  });
+
+  it('respeita a unidade de medida configurada no grupo como CX, PCT ou UN', () => {
+    const grupos = calcularResumoGrupos(
+      {
+        matrizSlug: 'matriz-teste',
+        itens: [],
+        grupos: [
+          {
+            id: 'grupo-cx',
+            nome: 'Luvas de Procedimento',
+            classificacao: 'EPI e Segurança',
+            estoqueMinimo: 20,
+            unidade: 'CX',
+          },
+          {
+            id: 'grupo-pct',
+            nome: 'Gaze Estéril',
+            classificacao: 'Curativos',
+            estoqueMinimo: 50,
+            unidade: 'PCT',
+          },
+        ],
+        classificacoes: [],
+      },
+      [],
+    );
+
+    expect(grupos).toHaveLength(2);
+    expect(grupos[0].unidade).toBe('CX');
+    expect(grupos[0].estoqueMinimo).toBe(20);
+    expect(grupos[1].unidade).toBe('PCT');
+    expect(grupos[1].estoqueMinimo).toBe(50);
+  });
 });
+
+

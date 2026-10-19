@@ -101,6 +101,7 @@ const nivelExigeUnidade = (nivel: string) => {
 const rolePorNivel = (nivel: string) => {
   const value = String(nivel || '').toLowerCase();
   if (value.includes('direção') || value.includes('sócios') || value.includes('gerente geral')) return 'gestor';
+  if (value.includes('supervisor de vendas') || value.includes('supervisor vendas')) return 'gestor';
   if (value.includes('recepcionista')) return 'recepcao';
   if (value.includes('tesoureiro')) return 'auditoria';
   if (
@@ -182,6 +183,12 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
   if (value.includes('técnico administrativo')) {
     aplicar(['financeiro', 'cotacao', 'solicitacoes'], CRUD_EDICAO);
     aplicar(['relatorios', 'pacientes', 'agenda', 'estoque'], CRUD_LEITURA);
+    return direitos;
+  }
+
+  if (value.includes('supervisor de vendas') || value.includes('supervisor vendas')) {
+    aplicar(['cotacao', 'estoque', 'relatorios'], CRUD_TOTAL);
+    aplicar(['financeiro', 'solicitacoes'], CRUD_EDICAO);
     return direitos;
   }
 

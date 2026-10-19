@@ -26,9 +26,29 @@ export type EstoqueGrupo = {
   classificacao?: string;
   padraoReferencia?: string;
   estoqueMinimo: number;
+  unidade?: string;
   palavrasChave?: string[] | string;
   updatedAt?: string;
 };
+
+export const UNIDADES_MEDIDA_ESTOQUE_PADRAO = [
+  'UN',
+  'CX',
+  'PCT',
+  'FR',
+  'GL',
+  'AMP',
+  'FA',
+  'TUBO',
+  'SER',
+  'KIT',
+  'PAR',
+  'ROLO',
+  'ML',
+  'L',
+  'KG',
+  'G',
+] as const;
 
 /**
  * Normaliza palavras-chave em uma lista limpa de strings sem duplicatas

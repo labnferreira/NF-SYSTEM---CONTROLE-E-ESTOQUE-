@@ -214,7 +214,7 @@ describe('FinanceiroFaturamentoPlanosSaude', () => {
     });
   }, 15000);
 
-  it('exibe o badge da unidade vinculada na listagem e permite filtrar por unidade', async () => {
+  it('exibe o badge da unidade vinculada na listagem e verifica os novos rótulos dos seletores de filtro sem o seletor de unidade', async () => {
     render(
       <MemoryRouter>
         <FinanceiroFaturamentoPlanosSaude />
@@ -229,13 +229,76 @@ describe('FinanceiroFaturamentoPlanosSaude', () => {
     expect(await screen.findByRole('cell', { name: /UNIMED/i })).toBeInTheDocument();
     expect(screen.getByTitle(/Unidade vinculada: Matriz - Centro/i)).toBeInTheDocument();
 
-    // Filtra pela Unidade Sul na barra de filtros
-    const selectFiltroUnidade = screen.getByRole('combobox', { name: /Filtrar por Unidade/i });
-    fireEvent.change(selectFiltroUnidade, { target: { value: 'Unidade Sul' } });
+    // Seletor de unidade foi retirado da barra de filtros conforme solicitado
+    expect(screen.queryByRole('combobox', { name: /Filtrar por Unidade/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Todas as Unidades/i)).not.toBeInTheDocument();
 
-    // UNIMED não deve mais ser visível pois está vinculada à Matriz - Centro
-    await waitFor(() => {
-      expect(screen.queryByRole('cell', { name: /UNIMED/i })).not.toBeInTheDocument();
+    // Verifica a presença dos novos rótulos nos seletores de filtro
+    expect(screen.getByText(/Selecione dentre os Planos/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione o Status/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione o Ano/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione a Fonte/i)).toBeInTheDocument();
+  }, 15000);
+
+  it('exibe Descrição da Nota e Observações juntos logo abaixo de Unidade Vinculada no modal e salva com sucesso', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoPlanosSaude />
+      </MemoryRouter>
+    );
+
+    // Abre o modal de Novo Lançamento
+    const btnNovo = await screen.findByRole('button', { name: /Novo Lançamento/i });
+    fireEvent.click(btnNovo);
+
+    expect(await screen.findByText(/Novo Faturamento de Plano de Saúde/i)).toBeInTheDocument();
+
+    // Verifica que o campo Unidade Vinculada está presente
+    const selectUnidade = screen.getByLabelText(/Unidade Vinculada/i);
+    expect(selectUnidade).toBeInTheDocument();
+
+    // Verifica que ambos os campos estão presentes e visíveis simultaneamente juntos
+    const inputDescricao = screen.getByPlaceholderText(/Descreva aqui os serviços laboratoriais cobertos/i);
+    const inputObs = screen.getByPlaceholderText(/Anotações internas, glosas a auditar/i);
+    expect(inputDescricao).toBeInTheDocument();
+    expect(inputObs).toBeInTheDocument();
+
+    // Preenche a Descrição da Nota
+    fireEvent.change(inputDescricao, {
+      target: { value: 'Exames laboratoriais ambulatoriais e biópsias especializadas ref. 09/2026' },
     });
+
+    // Preenche as Observações Complementares
+    fireEvent.change(inputObs, { target: { value: 'Nota autorizada pelo auditor médico da operadora.' } });
+
+    // Preenche dados financeiros e fiscais no mesmo formulário
+    const inputValor = screen.getByLabelText(/Valor do Faturamento \(R\$\) \*/i);
+    fireEvent.change(inputValor, { target: { value: '14200' } });
+
+    const inputNF = screen.getByLabelText(/Nº Nota Fiscal \/ Lote/i);
+    fireEvent.change(inputNF, { target: { value: 'LOTE-TISS-777' } });
+
+    // Preenche Data de Envio do Lote
+    const inputDataEnvio = screen.getByLabelText(/Data de Envio do Lote/i);
+    expect(inputDataEnvio).toBeInTheDocument();
+    fireEvent.change(inputDataEnvio, { target: { value: '2026-09-02' } });
+
+    // Salva o lançamento
+    const btnCadastrar = screen.getByRole('button', { name: /Cadastrar Faturamento/i });
+    const form = btnCadastrar.closest('form')!;
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(screen.getByText(/cadastrado com sucesso/i)).toBeInTheDocument();
+    });
+
+    // Busca pela descrição da nota recém cadastrada
+    const inputBusca = await screen.findByPlaceholderText(/Buscar por plano de saúde/i);
+    fireEvent.change(inputBusca, { target: { value: 'biópsias especializadas' } });
+
+    // Confirma que a NF, a descrição e a data de envio do lote aparecem na tabela
+    expect(await screen.findByText('LOTE-TISS-777')).toBeInTheDocument();
+    expect(screen.getByText('Exames laboratoriais ambulatoriais e biópsias especializadas ref. 09/2026')).toBeInTheDocument();
+    expect(screen.getByText(/Envio: 02\/09\/2026/i)).toBeInTheDocument();
   }, 15000);
 });

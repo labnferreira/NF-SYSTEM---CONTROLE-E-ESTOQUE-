@@ -10,6 +10,7 @@ export const DEFAULT_ORGANIZATIONAL_LEVELS = [
   'Técnico de Informática',
   'Tesoureiro',
   'Técnico Administrativo',
+  'Supervisor de Vendas',
   'Representante Comercial',
   'Recepcionista',
   'Aux. de Serviços Gerais',

@@ -16,9 +16,11 @@ import {
   normalizarNomeSubgrupo,
   type CotacaoSubgrupo,
 } from '../../types/cotacao';
-import { listarConfiguracoesEstoque } from '../../utils/estoqueConfiguracoesApi';
-import type { EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
-import { calcularResumoGrupos } from '../../utils/estoqueGrupos';
+import {
+  calcularResumoGrupos,
+  type EstoqueGrupoResumo,
+  obterCategoriaCanonicaGrupo,
+} from '../../utils/estoqueGrupos';
 import {
   anexarCotacaoEspecificacoesSubgrupos,
   listarCotacaoEspecificacoesSubgrupos,
@@ -196,29 +198,24 @@ export default function CotacaoEspecificacoes() {
   const categoriasModal = useMemo(() => {
     const unicos = new Set<string>();
     for (const g of gruposDosAlertas) {
-      if (g.categoria) unicos.add(g.categoria.trim());
-      if (g.classificacao) unicos.add(g.classificacao.trim());
-      if (Array.isArray(g.categorias)) {
-        g.categorias.forEach((c) => c && unicos.add(c.trim()));
-      }
+      const cat = obterCategoriaCanonicaGrupo(g);
+      if (cat) unicos.add(cat);
     }
-    return Array.from(unicos).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return Array.from(unicos).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [gruposDosAlertas]);
 
   const gruposDisponiveisFiltradosModal = useMemo(() => {
     const termo = (modalTermoPesquisa || '').toLowerCase().trim();
     return gruposDisponiveisNoModal.filter((grupo) => {
       if (modalFiltroCategoria !== 'Todas') {
-        const matchCat =
-          grupo.categoria === modalFiltroCategoria ||
-          grupo.classificacao === modalFiltroCategoria ||
-          (Array.isArray(grupo.categorias) && grupo.categorias.includes(modalFiltroCategoria));
-        if (!matchCat) return false;
+        const catGrupo = obterCategoriaCanonicaGrupo(grupo);
+        if (catGrupo.toLowerCase() !== modalFiltroCategoria.toLowerCase()) return false;
       }
       if (!termo) return true;
       const nome = (grupo.nome || '').toLowerCase();
       const desc = (grupo.descricao || '').toLowerCase();
-      return nome.includes(termo) || desc.includes(termo);
+      const cat = (obterCategoriaCanonicaGrupo(grupo) || '').toLowerCase();
+      return nome.includes(termo) || desc.includes(termo) || cat.includes(termo);
     });
   }, [gruposDisponiveisNoModal, modalTermoPesquisa, modalFiltroCategoria]);
 
@@ -644,9 +641,9 @@ export default function CotacaoEspecificacoes() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <p className="text-sm font-medium text-gray-900">{grupo.nome}</p>
-                              {(grupo.categoria || grupo.classificacao) && (
+                              {obterCategoriaCanonicaGrupo(grupo) && (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-[#EEF2FF] text-[#3558C8] border border-[#C7D2FE]">
-                                  {grupo.categoria || grupo.classificacao}
+                                  {obterCategoriaCanonicaGrupo(grupo)}
                                 </span>
                               )}
                             </div>

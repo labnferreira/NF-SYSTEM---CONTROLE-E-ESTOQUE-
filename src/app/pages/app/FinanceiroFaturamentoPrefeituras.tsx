@@ -934,7 +934,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
               onChange={(e) => setFiltroPrefeitura(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todas">Todas as Prefeituras ({prefeiturasList.length})</option>
+              <option value="todas">Selecione dentre as Prefeituras ({prefeiturasList.length})</option>
               {prefeiturasList.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -948,7 +948,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
               onChange={(e) => setFiltroStatus(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todos">Todos os Status</option>
+              <option value="todos">Selecione o Status</option>
               <option value="PAGO">Pago</option>
               <option value="PENDENTE">Pendente</option>
               <option value="VENCIDO">Vencido</option>
@@ -960,7 +960,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
               onChange={(e) => setFiltroAno(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todos">Todos os Anos</option>
+              <option value="todos">Selecione o Ano</option>
               {anosDisponiveis.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -974,7 +974,7 @@ export default function FinanceiroFaturamentoPrefeituras() {
               onChange={(e) => setFiltroFonte(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todas">Todas as Fontes</option>
+              <option value="todas">Selecione a Fonte</option>
               {FONTES_FINANCEIRAS_PADRAO.map((f) => (
                 <option key={f} value={f}>
                   {f}

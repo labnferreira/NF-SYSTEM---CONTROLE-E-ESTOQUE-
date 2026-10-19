@@ -22,6 +22,9 @@ import {
   Pencil,
   Check,
   HeartPulse,
+  FileText,
+  AlignLeft,
+  Send,
 } from 'lucide-react';
 import {
   FaturamentoPlanoSaudeItem,
@@ -114,6 +117,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
     periodoFinal: string;
     numeroNotaFiscal: string;
     dataEmissao: string;
+    dataEnvioLote: string;
+    descricaoNota: string;
     valorFaturamento: string;
     acrescimosOuParcelas: string;
     valorTotal: string;
@@ -133,6 +138,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
     periodoFinal: '',
     numeroNotaFiscal: '',
     dataEmissao: '',
+    dataEnvioLote: '',
+    descricaoNota: '',
     valorFaturamento: '',
     acrescimosOuParcelas: '0',
     valorTotal: '',
@@ -312,7 +319,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
           const matchFonte = (item.fonteFinanceira || '').toLowerCase().includes(t);
           const matchForma = (item.formaPagamento || '').toLowerCase().includes(t);
           const matchUnidade = (item.unidadeNome || item.unidade || '').toLowerCase().includes(t);
-          if (!matchPlano && !matchNF && !matchFonte && !matchForma && !matchUnidade) return false;
+          const matchDesc = (item.descricaoNota || '').toLowerCase().includes(t);
+          if (!matchPlano && !matchNF && !matchFonte && !matchForma && !matchUnidade && !matchDesc) return false;
         }
 
         // Filtro Plano de Saúde
@@ -423,6 +431,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       periodoFinal: hojeStr,
       numeroNotaFiscal: '',
       dataEmissao: hojeStr,
+      dataEnvioLote: '',
+      descricaoNota: '',
       valorFaturamento: '',
       acrescimosOuParcelas: '0',
       valorTotal: '',
@@ -449,6 +459,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       periodoFinal: item.periodoFinal || '',
       numeroNotaFiscal: item.numeroNotaFiscal || '',
       dataEmissao: item.dataEmissao || '',
+      dataEnvioLote: item.dataEnvioLote || '',
+      descricaoNota: item.descricaoNota || '',
       valorFaturamento: item.valorFaturamento ? String(item.valorFaturamento) : '',
       acrescimosOuParcelas: item.acrescimosOuParcelas ? String(item.acrescimosOuParcelas) : '0',
       valorTotal: item.valorTotal ? String(item.valorTotal) : '',
@@ -473,6 +485,10 @@ export default function FinanceiroFaturamentoPlanosSaude() {
     }
 
     const valFat = Number(formItem.valorFaturamento.replace(',', '.')) || 0;
+    if (valFat <= 0) {
+      setErro('Informe o valor do faturamento (maior que zero).');
+      return;
+    }
     const acresc = Number(formItem.acrescimosOuParcelas.replace(',', '.')) || 0;
     const valTotal = Math.round((valFat + acresc) * 100) / 100;
     let valPago = Number(formItem.valorPago.replace(',', '.')) || 0;
@@ -519,6 +535,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
           periodoFinal: formItem.periodoFinal,
           numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
           dataEmissao: formItem.dataEmissao,
+          dataEnvioLote: formItem.dataEnvioLote ? formItem.dataEnvioLote.trim() : undefined,
+          descricaoNota: formItem.descricaoNota.trim(),
           valorFaturamento: valFat,
           acrescimosOuParcelas: acresc,
           valorTotal: valTotal,
@@ -542,6 +560,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
           periodoFinal: formItem.periodoFinal,
           numeroNotaFiscal: formItem.numeroNotaFiscal.trim(),
           dataEmissao: formItem.dataEmissao,
+          dataEnvioLote: formItem.dataEnvioLote ? formItem.dataEnvioLote.trim() : undefined,
+          descricaoNota: formItem.descricaoNota.trim(),
           valorFaturamento: valFat,
           acrescimosOuParcelas: acresc,
           valorTotal: valTotal,
@@ -645,6 +665,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       'Período Inicial',
       'Período Final',
       'Nº Nota Fiscal',
+      'Data de Envio do Lote',
+      'Descrição da Nota',
       'Data Emissão',
       'Valor Faturamento (R$)',
       'Acréscimos / Parcelas (R$)',
@@ -664,6 +686,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       i.periodoInicial || '',
       i.periodoFinal || '',
       `"${i.numeroNotaFiscal || ''}"`,
+      i.dataEnvioLote || '',
+      `"${(i.descricaoNota || '').replace(/"/g, '""')}"`,
       i.dataEmissao || '',
       i.valorFaturamento.toFixed(2),
       i.acrescimosOuParcelas.toFixed(2),
@@ -912,25 +936,10 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               onChange={(e) => setFiltroPlano(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todas">Todos os Planos ({planosList.length})</option>
+              <option value="todas">Selecione dentre os Planos ({planosList.length})</option>
               {planosList.map((p) => (
                 <option key={p} value={p}>
                   {p}
-                </option>
-              ))}
-            </select>
-
-            {/* Unidade Vinculada */}
-            <select
-              value={filtroUnidade}
-              onChange={(e) => setFiltroUnidade(e.target.value)}
-              aria-label="Filtrar por Unidade"
-              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
-            >
-              <option value="todas">Todas as Unidades ({unidades.length})</option>
-              {unidades.map((u) => (
-                <option key={u.id || u.nome} value={u.nome}>
-                  {u.nome}
                 </option>
               ))}
             </select>
@@ -941,7 +950,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               onChange={(e) => setFiltroStatus(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todos">Todos os Status</option>
+              <option value="todos">Selecione o Status</option>
               <option value="PAGO">Pago</option>
               <option value="PENDENTE">Pendente</option>
               <option value="VENCIDO">Vencido</option>
@@ -953,7 +962,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               onChange={(e) => setFiltroAno(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todos">Todos os Anos</option>
+              <option value="todos">Selecione o Ano</option>
               {anosDisponiveis.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -967,7 +976,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               onChange={(e) => setFiltroFonte(e.target.value)}
               className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
             >
-              <option value="todas">Todas as Fontes</option>
+              <option value="todas">Selecione a Fonte</option>
               {FONTES_FINANCEIRAS_PADRAO.map((f) => (
                 <option key={f} value={f}>
                   {f}
@@ -1147,7 +1156,26 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                       </td>
 
                       {/* NF/Lote & Emissão */}
-                      <td className="py-2.5 px-2 font-semibold text-gray-900 whitespace-nowrap">{item.numeroNotaFiscal || '-'}</td>
+                      <td className="py-2.5 px-2 font-semibold text-gray-900 whitespace-nowrap">
+                        <div>{item.numeroNotaFiscal || '-'}</div>
+                        {item.dataEnvioLote && (
+                          <div
+                            className="inline-flex items-center gap-1 text-[10px] text-blue-700 font-medium bg-blue-50/80 border border-blue-200/60 px-1.5 py-0.5 rounded mt-0.5"
+                            title={`Data de Envio do Lote: ${formatDate(item.dataEnvioLote)}`}
+                          >
+                            <Send className="w-2.5 h-2.5 text-blue-600 shrink-0" />
+                            <span>Envio: {formatDate(item.dataEnvioLote)}</span>
+                          </div>
+                        )}
+                        {item.descricaoNota && (
+                          <div
+                            className="text-[10px] text-gray-500 truncate max-w-[160px] font-normal mt-0.5"
+                            title={item.descricaoNota}
+                          >
+                            {item.descricaoNota}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-2.5 px-2 text-gray-600 whitespace-nowrap">{formatDate(item.dataEmissao)}</td>
 
                       {/* Valores */}
@@ -1249,8 +1277,8 @@ export default function FinanceiroFaturamentoPlanosSaude() {
 
       {/* MODAL DE CRIAÇÃO / EDIÇÃO DE FATURAMENTO */}
       <Dialog open={modalItemAberto} onOpenChange={setModalItemAberto}>
-        <DialogContent className="sm:max-w-2xl">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col">
+          <DialogHeader className="shrink-0">
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
               <CreditCard className="w-5 h-5 text-[#2952F3]" />
               {itemEditando ? 'Editar Faturamento de Plano de Saúde' : 'Novo Faturamento de Plano de Saúde'}
@@ -1260,7 +1288,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSalvarItem} className="space-y-4 py-2">
+          <form onSubmit={handleSalvarItem} className="flex-1 overflow-y-auto space-y-4 py-2 pr-1">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Plano de Saúde */}
               <div className="sm:col-span-2">
@@ -1320,6 +1348,82 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                 </select>
               </div>
 
+              {/* Descrição da Nota e Observações Complementares / Anotações Internas juntos logo abaixo de Unidade Vinculada */}
+              <div className="sm:col-span-2 space-y-3.5 p-3.5 rounded-2xl bg-gray-50/90 border border-gray-200/90 shadow-2xs">
+                {/* Descrição da Nota */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="form-item-descricao-nota" className="block text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                      <AlignLeft className="w-3.5 h-3.5 text-[#2952F3]" />
+                      <span>Descrição da Nota</span>
+                    </label>
+                    <span className="text-[10px] text-gray-400 font-medium">
+                      {formItem.descricaoNota.length} caracteres
+                    </span>
+                  </div>
+                  <textarea
+                    id="form-item-descricao-nota"
+                    rows={3}
+                    value={formItem.descricaoNota}
+                    onChange={(e) => setFormItem((prev) => ({ ...prev, descricaoNota: e.target.value }))}
+                    placeholder="Descreva aqui os serviços laboratoriais cobertos, procedimentos diagnósticos, lote TISS, autorizações ou resumo dos atendimentos do convênio..."
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:border-[#2952F3] transition leading-relaxed shadow-2xs"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-bold text-gray-500">Modelos rápidos:</span>
+                    {[
+                      'Prestação de serviços de análises clínicas e exames laboratoriais ambulatoriais',
+                      'Faturamento referente a lote de guias TISS ambulatoriais autorizadas',
+                      'Exames laboratoriais e procedimentos diagnósticos da competência',
+                      'Coparticipação e procedimentos laboratoriais especializados',
+                    ].map((modelo) => (
+                      <button
+                        key={modelo}
+                        type="button"
+                        onClick={() => {
+                          setFormItem((prev) => {
+                            const comp = prev.periodoInicial ? ` ref. ${formatDate(prev.periodoInicial).substring(3)}` : '';
+                            const nf = prev.numeroNotaFiscal ? ` - Lote/NF ${prev.numeroNotaFiscal}` : '';
+                            const novoTexto = `${modelo}${comp}${nf}`;
+                            return {
+                              ...prev,
+                              descricaoNota: prev.descricaoNota ? `${prev.descricaoNota}\n${novoTexto}` : novoTexto,
+                            };
+                          });
+                        }}
+                        className="text-[10px] px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 border border-gray-200 text-gray-600 transition cursor-pointer"
+                      >
+                        + {modelo.length > 35 ? `${modelo.substring(0, 32)}...` : modelo}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Divisória sutil */}
+                <div className="border-t border-gray-200/80" />
+
+                {/* Observações Complementares / Anotações Internas */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="form-item-observacoes" className="block text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-[#2952F3]" />
+                      <span>Observações Complementares / Anotações Internas</span>
+                    </label>
+                    <span className="text-[10px] text-gray-400 font-medium">
+                      {formItem.observacoes.length} caracteres
+                    </span>
+                  </div>
+                  <textarea
+                    id="form-item-observacoes"
+                    rows={2}
+                    value={formItem.observacoes}
+                    onChange={(e) => setFormItem((prev) => ({ ...prev, observacoes: e.target.value }))}
+                    placeholder="Anotações internas, glosas a auditar, protocolo de entrega física ou digital do faturamento..."
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:border-[#2952F3] transition leading-relaxed shadow-2xs"
+                  />
+                </div>
+              </div>
+
               {/* Período Inicial */}
               <div>
                 <label htmlFor="form-item-periodo-inicial" className="block text-xs font-bold text-gray-700 mb-1">Período Inicial</label>
@@ -1353,6 +1457,21 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                   value={formItem.numeroNotaFiscal}
                   onChange={(e) => setFormItem((prev) => ({ ...prev, numeroNotaFiscal: e.target.value }))}
                   placeholder="Ex.: Lote 2026-08 / NF 1045"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                />
+              </div>
+
+              {/* Data de Envio do Lote */}
+              <div>
+                <label htmlFor="form-item-data-envio-lote" className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5 text-[#2952F3]" />
+                  <span>Data de Envio do Lote</span>
+                </label>
+                <input
+                  id="form-item-data-envio-lote"
+                  type="date"
+                  value={formItem.dataEnvioLote}
+                  onChange={(e) => setFormItem((prev) => ({ ...prev, dataEnvioLote: e.target.value }))}
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 />
               </div>
@@ -1525,7 +1644,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               </div>
             </div>
 
-            <DialogFooter className="pt-4 border-t border-gray-100">
+            <DialogFooter className="pt-4 border-t border-gray-100 shrink-0">
               <button
                 type="button"
                 onClick={() => setModalItemAberto(false)}

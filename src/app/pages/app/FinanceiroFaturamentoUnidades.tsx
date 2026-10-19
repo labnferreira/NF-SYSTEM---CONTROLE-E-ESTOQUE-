@@ -305,6 +305,13 @@ export default function FinanceiroFaturamentoUnidades() {
   const [mostrarOcultasNaTabela, setMostrarOcultasNaTabela] = useState<boolean>(false);
   const [unidadeConfigExpandida, setUnidadeConfigExpandida] = useState<string | null>(null);
 
+  // Estados para Exportação em PDF do Quadro Esquemático
+  const [modalExportarPdfQuadroAberto, setModalExportarPdfQuadroAberto] = useState<boolean>(false);
+  const [modoSelecaoPdfQuadro, setModoSelecaoPdfQuadro] = useState<'todas' | 'selecionadas'>('todas');
+  const [unidadesSelecionadasPdf, setUnidadesSelecionadasPdf] = useState<string[]>([]);
+  const [termoBuscaModalPdf, setTermoBuscaModalPdf] = useState<string>('');
+  const [gerandoPdfQuadro, setGerandoPdfQuadro] = useState<boolean>(false);
+
   // Estados de Faturamento Mensal Independente dos 4 períodos de referência
   const [faturamentoMensalEnvelope, setFaturamentoMensalEnvelope] = useState<FaturamentoMensalEnvelope | null>(null);
   const [faturamentoMesAnt1Envelope, setFaturamentoMesAnt1Envelope] = useState<FaturamentoMensalEnvelope | null>(null);
@@ -4461,6 +4468,441 @@ export default function FinanceiroFaturamentoUnidades() {
     }
   };
 
+  // ─── EXPORTAÇÃO EM PDF DO QUADRO ESQUEMÁTICO DE METAS E FATURAMENTO ───
+  const handleAbrirModalExportarPdfQuadro = () => {
+    const idsVisiveis = dadosFaturamento.unidadesStats
+      .filter((u) => mostrarOcultasNaTabela || u.visivelNoFaturamento)
+      .map((u) => u.identificadorUnico || (u.isDivisao ? `${u.unidade}__${u.divisaoId}` : u.unidade));
+    setUnidadesSelecionadasPdf(idsVisiveis);
+    setModoSelecaoPdfQuadro('todas');
+    setTermoBuscaModalPdf('');
+    setModalExportarPdfQuadroAberto(true);
+  };
+
+  const handleToggleUnidadePdf = (id: string) => {
+    setUnidadesSelecionadasPdf((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelecionarTodasPdf = () => {
+    const ids = dadosFaturamento.unidadesStats
+      .filter((u) => mostrarOcultasNaTabela || u.visivelNoFaturamento)
+      .map((u) => u.identificadorUnico || (u.isDivisao ? `${u.unidade}__${u.divisaoId}` : u.unidade));
+    setUnidadesSelecionadasPdf(ids);
+  };
+
+  const handleLimparSelecaoPdf = () => {
+    setUnidadesSelecionadasPdf([]);
+  };
+
+  const handleBaixarPdfQuadroEsquematico = () => {
+    try {
+      setGerandoPdfQuadro(true);
+      const unidadesDisponiveis = dadosFaturamento.unidadesStats.filter(
+        (u) => mostrarOcultasNaTabela || u.visivelNoFaturamento
+      );
+
+      const unidadesExportar =
+        modoSelecaoPdfQuadro === 'todas'
+          ? unidadesDisponiveis
+          : unidadesDisponiveis.filter((u) => {
+              const id = u.identificadorUnico || (u.isDivisao ? `${u.unidade}__${u.divisaoId}` : u.unidade);
+              return unidadesSelecionadasPdf.includes(id);
+            });
+
+      if (unidadesExportar.length === 0) {
+        setFeedbackMensagem({
+          tipo: 'erro',
+          texto: 'Selecione pelo menos uma unidade para gerar o relatório em PDF.',
+        });
+        setGerandoPdfQuadro(false);
+        return;
+      }
+
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth(); // 297 mm
+      const pageHeight = doc.internal.pageSize.getHeight(); // 210 mm
+      const marginX = 12;
+      const marginY = 12;
+      const contentWidth = pageWidth - marginX * 2; // 273 mm
+
+      const fitText = (text: string, maxWidth: number) => {
+        const str = String(text || '').trim();
+        if (doc.getTextWidth(str) <= maxWidth) return str;
+        let t = str;
+        while (t.length > 0 && doc.getTextWidth(t + '…') > maxWidth) {
+          t = t.slice(0, -1);
+        }
+        return t ? t + '…' : '';
+      };
+
+      const formatarMoedaPdf = (val: number) =>
+        new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
+
+      const mesNome = mesesNomes[mesSelecionado - 1] || `Mês ${mesSelecionado}`;
+      const tituloPeriodo = `${mesNome} / ${anoSelecionado}`;
+      const dataHoraEmissao = `${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+
+      // Totais consolidados para as unidades selecionadas
+      const totalFaturadoGrupo = unidadesExportar.reduce(
+        (acc, u) => acc + (u.temFaturamento ? u.faturamentoAtual || 0 : 0),
+        0
+      );
+      const totalMetaGrupo = unidadesExportar.reduce((acc, u) => acc + (u.temMeta ? u.meta || 0 : 0), 0);
+      const diferencaGrupo = totalFaturadoGrupo - totalMetaGrupo;
+      const pctMetaGrupo = totalMetaGrupo > 0 ? (totalFaturadoGrupo / totalMetaGrupo) * 100 : 0;
+      const totalComMeta = unidadesExportar.filter((u) => u.temMeta).length;
+      const totalMetasBatidas = unidadesExportar.filter((u) => u.temMeta && u.metaBatida).length;
+
+      // ─── CABEÇALHO DO DOCUMENTO ───
+      const desenharCabecalhoPagina = (numPagina: number) => {
+        // Faixa azul marinho superior (slate-900)
+        doc.setFillColor(15, 23, 42);
+        doc.roundedRect(marginX, marginY, contentWidth, 20, 2, 2, 'F');
+
+        // Faixa decorativa azul elétrico (#2952F3)
+        doc.setFillColor(41, 82, 243);
+        doc.rect(marginX, marginY + 18, contentWidth, 2, 'F');
+
+        // Título principal
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(13);
+        doc.text('QUADRO ESQUEMÁTICO DE METAS E FATURAMENTO MENSAL', marginX + 6, marginY + 8);
+
+        // Subtítulo e escopo
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(203, 213, 225);
+        const escopoTexto =
+          modoSelecaoPdfQuadro === 'todas'
+            ? 'Todas as Unidades da Rede'
+            : `${unidadesExportar.length} Unidades Selecionadas`;
+        doc.text(
+          `Competência: ${tituloPeriodo}  •  Escopo: ${escopoTexto}  •  NF-SYSTEM Gestão e Rastreabilidade`,
+          marginX + 6,
+          marginY + 14
+        );
+
+        // Data de emissão e numeração de página
+        doc.setFontSize(7.5);
+        doc.setTextColor(226, 232, 240);
+        doc.text(`Emissão: ${dataHoraEmissao}`, marginX + contentWidth - 6, marginY + 8, { align: 'right' });
+        doc.text(`Página ${numPagina}`, marginX + contentWidth - 6, marginY + 14, { align: 'right' });
+      };
+
+      desenharCabecalhoPagina(1);
+
+      // ─── CARDS DE RESUMO EXECUTIVO (Página 1) ───
+      let currentY = marginY + 24;
+      const cardW = (contentWidth - 9) / 4;
+      const cardH = 14;
+
+      const cards = [
+        {
+          label: 'FATURAMENTO REALIZADO',
+          valor: formatarMoedaPdf(totalFaturadoGrupo),
+          sub: `${pctMetaGrupo.toFixed(1)}% da meta atingida`,
+          bg: [239, 246, 255] as const,
+          border: [191, 219, 254] as const,
+          corTexto: [30, 64, 175] as const,
+        },
+        {
+          label: 'META TOTAL DO GRUPO',
+          valor: formatarMoedaPdf(totalMetaGrupo),
+          sub: `${totalMetasBatidas} de ${totalComMeta} metas batidas`,
+          bg: [245, 243, 255] as const,
+          border: [221, 214, 254] as const,
+          corTexto: [109, 40, 217] as const,
+        },
+        {
+          label: 'SALDO / DIFERENÇA',
+          valor: `${diferencaGrupo >= 0 ? '+' : ''}${formatarMoedaPdf(diferencaGrupo)}`,
+          sub: diferencaGrupo >= 0 ? 'Superávit positivo sobre a meta' : 'Faltante para atingir a meta',
+          bg: diferencaGrupo >= 0 ? ([236, 253, 245] as const) : ([254, 242, 242] as const),
+          border: diferencaGrupo >= 0 ? ([167, 243, 208] as const) : ([254, 202, 202] as const),
+          corTexto: diferencaGrupo >= 0 ? ([4, 120, 87] as const) : ([185, 28, 28] as const),
+        },
+        {
+          label: 'UNIDADES NO RELATÓRIO',
+          valor: `${unidadesExportar.length} Unidades / Divisões`,
+          sub: modoSelecaoPdfQuadro === 'todas' ? 'Todas as unidades incluídas' : 'Seleção manual de unidades',
+          bg: [248, 250, 252] as const,
+          border: [226, 232, 240] as const,
+          corTexto: [51, 65, 85] as const,
+        },
+      ];
+
+      cards.forEach((c, i) => {
+        const cx = marginX + i * (cardW + 3);
+        doc.setFillColor(c.bg[0], c.bg[1], c.bg[2]);
+        doc.setDrawColor(c.border[0], c.border[1], c.border[2]);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(cx, currentY, cardW, cardH, 1.5, 1.5, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(c.label, cx + 3, currentY + 3.8);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(c.corTexto[0], c.corTexto[1], c.corTexto[2]);
+        doc.text(c.valor, cx + 3, currentY + 8.2);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6);
+        doc.setTextColor(100, 116, 139);
+        doc.text(fitText(c.sub, cardW - 6), cx + 3, currentY + 12);
+      });
+
+      currentY += cardH + 4;
+
+      // ─── COLUNAS DA TABELA (Largura total: 273mm) ───
+      type ColunaPdf = {
+        label: string;
+        width: number;
+        align: 'left' | 'center' | 'right';
+      };
+
+      const colunas: ColunaPdf[] = [
+        { label: 'Unidade / Divisão', width: 56, align: 'left' },
+        { label: 'Status da Meta', width: 32, align: 'center' },
+        { label: 'Meta Mensal', width: 34, align: 'right' },
+        { label: '% Ajuste', width: 20, align: 'center' },
+        { label: 'Faturamento', width: 36, align: 'right' },
+        { label: 'Diferença', width: 35, align: 'right' },
+        { label: '% Atingida', width: 22, align: 'center' },
+        { label: 'Meta Diária', width: 38, align: 'right' },
+      ];
+
+      const rowHeight = 6.2;
+      const headerTableH = 7;
+      let paginaAtual = 1;
+
+      const desenharHeaderTabela = (y: number) => {
+        doc.setFillColor(30, 41, 59); // slate-800
+        doc.rect(marginX, y, contentWidth, headerTableH, 'F');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.8);
+        doc.setTextColor(255, 255, 255);
+
+        let curX = marginX;
+        colunas.forEach((col) => {
+          let tx = curX + 1.5;
+          if (col.align === 'right') tx = curX + col.width - 1.5;
+          if (col.align === 'center') tx = curX + col.width / 2;
+          doc.text(col.label, tx, y + 4.6, { align: col.align });
+          curX += col.width;
+        });
+
+        return y + headerTableH;
+      };
+
+      currentY = desenharHeaderTabela(currentY);
+
+      // ─── LINHAS DE DADOS DAS UNIDADES ───
+      unidadesExportar.forEach((u, idx) => {
+        if (currentY + rowHeight > pageHeight - 16) {
+          // Rodapé da página anterior
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.5);
+          doc.setTextColor(148, 163, 184);
+          doc.setDrawColor(226, 232, 240);
+          doc.line(marginX, pageHeight - 8, marginX + contentWidth, pageHeight - 8);
+          doc.text(
+            'NF-SYSTEM Gestão e Rastreabilidade • Quadro Esquemático de Metas e Faturamento Mensal • Documento gerado eletronicamente.',
+            marginX,
+            pageHeight - 5
+          );
+
+          doc.addPage('a4', 'landscape');
+          paginaAtual += 1;
+          desenharCabecalhoPagina(paginaAtual);
+          currentY = marginY + 24;
+          currentY = desenharHeaderTabela(currentY);
+        }
+
+        const isEven = idx % 2 === 0;
+        doc.setFillColor(isEven ? 255 : 248, isEven ? 255 : 250, isEven ? 255 : 252);
+        doc.rect(marginX, currentY, contentWidth, rowHeight, 'F');
+
+        doc.setDrawColor(241, 245, 249);
+        doc.setLineWidth(0.15);
+        doc.line(marginX, currentY + rowHeight, marginX + contentWidth, currentY + rowHeight);
+
+        const unidadeNomeExibido = u.isDivisao && u.divisaoNome
+          ? `${u.unidade} - ${u.divisaoNome}`
+          : u.unidade;
+
+        const statusTexto = !u.temMeta
+          ? 'SEM META'
+          : u.metaBatida
+            ? 'ALCANÇADA'
+            : 'NÃO ALCANÇADA';
+
+        const statusCor = !u.temMeta
+          ? ([100, 116, 139] as const)
+          : u.metaBatida
+            ? ([22, 101, 52] as const)
+            : ([180, 83, 9] as const);
+
+        const metaTexto = !u.temMeta ? 'Sem meta' : formatarMoedaPdf(u.meta);
+
+        let pctAjusteTexto = '0%';
+        if (!u.temMeta) {
+          pctAjusteTexto = '—';
+        } else if (u.pctAumento !== 0) {
+          pctAjusteTexto = u.pctAumento > 0
+            ? `+${(u.pctAumento * 100).toFixed(1)}%`
+            : `${(u.pctAumento * 100).toFixed(1)}%`;
+        }
+
+        const fatTexto = !u.temFaturamento ? 'Não fatura' : formatarMoedaPdf(u.faturamentoAtual);
+
+        const difTexto = !u.temMeta
+          ? '—'
+          : u.valorFaltante >= 0
+            ? `+${formatarMoedaPdf(u.valorFaltante)}`
+            : formatarMoedaPdf(u.valorFaltante);
+
+        const difCor = !u.temMeta
+          ? ([100, 116, 139] as const)
+          : u.valorFaltante >= 0
+            ? ([22, 101, 52] as const)
+            : ([185, 28, 28] as const);
+
+        const pctAtingidaTexto = !u.temMeta
+          ? '—'
+          : `${(u.pctMetaCompleta * 100).toFixed(1)}%`;
+
+        const pctAtingidaCor = !u.temMeta
+          ? ([100, 116, 139] as const)
+          : u.pctMetaCompleta >= 1
+            ? ([22, 101, 52] as const)
+            : ([30, 41, 59] as const);
+
+        const metaDiariaTexto = !u.temMeta
+          ? '—'
+          : `${formatarMoedaPdf(u.metaDiariaMedia)}/d`;
+
+        const dadosLinha = [
+          { val: fitText(unidadeNomeExibido, 54), align: 'left' as const, bold: true },
+          { val: statusTexto, align: 'center' as const, bold: true, cor: statusCor },
+          { val: metaTexto, align: 'right' as const, bold: false },
+          { val: pctAjusteTexto, align: 'center' as const, bold: false },
+          { val: fatTexto, align: 'right' as const, bold: true },
+          { val: difTexto, align: 'right' as const, bold: true, cor: difCor },
+          { val: pctAtingidaTexto, align: 'center' as const, bold: true, cor: pctAtingidaCor },
+          { val: metaDiariaTexto, align: 'right' as const, bold: false },
+        ];
+
+        let curX = marginX;
+        dadosLinha.forEach((cel, cIdx) => {
+          const colDef = colunas[cIdx];
+          doc.setFont('helvetica', cel.bold ? 'bold' : 'normal');
+          doc.setFontSize(6.5);
+          if (cel.cor) {
+            doc.setTextColor(cel.cor[0], cel.cor[1], cel.cor[2]);
+          } else {
+            doc.setTextColor(30, 41, 59);
+          }
+
+          let tx = curX + 1.5;
+          if (cel.align === 'right') tx = curX + colDef.width - 1.5;
+          if (cel.align === 'center') tx = curX + colDef.width / 2;
+          doc.text(cel.val, tx, currentY + 4.3, { align: cel.align });
+          curX += colDef.width;
+        });
+
+        currentY += rowHeight;
+      });
+
+      // ─── LINHA DE TOTAIS GERAIS ───
+      if (currentY + rowHeight + 2 > pageHeight - 16) {
+        doc.addPage('a4', 'landscape');
+        paginaAtual += 1;
+        desenharCabecalhoPagina(paginaAtual);
+        currentY = marginY + 24;
+      }
+
+      doc.setFillColor(224, 231, 255); // indigo-100
+      doc.rect(marginX, currentY, contentWidth, rowHeight + 1.5, 'F');
+      doc.setDrawColor(99, 102, 241);
+      doc.setLineWidth(0.4);
+      doc.line(marginX, currentY, marginX + contentWidth, currentY);
+      doc.line(marginX, currentY + rowHeight + 1.5, marginX + contentWidth, currentY + rowHeight + 1.5);
+
+      const totaisLinha = [
+        { val: `TOTAL GERAL (${unidadesExportar.length} un/div)`, align: 'left' as const, bold: true },
+        { val: `${totalMetasBatidas}/${totalComMeta} bat.`, align: 'center' as const, bold: true },
+        { val: formatarMoedaPdf(totalMetaGrupo), align: 'right' as const, bold: true },
+        { val: '—', align: 'center' as const, bold: false },
+        { val: formatarMoedaPdf(totalFaturadoGrupo), align: 'right' as const, bold: true },
+        {
+          val: `${diferencaGrupo >= 0 ? '+' : ''}${formatarMoedaPdf(diferencaGrupo)}`,
+          align: 'right' as const,
+          bold: true,
+          cor: diferencaGrupo >= 0 ? ([22, 101, 52] as const) : ([185, 28, 28] as const),
+        },
+        { val: `${pctMetaGrupo.toFixed(1)}%`, align: 'center' as const, bold: true },
+        { val: '—', align: 'right' as const, bold: false },
+      ];
+
+      let curTotX = marginX;
+      totaisLinha.forEach((tot, cIdx) => {
+        const colDef = colunas[cIdx];
+        doc.setFont('helvetica', tot.bold ? 'bold' : 'normal');
+        doc.setFontSize(6.7);
+        if (tot.cor) {
+          doc.setTextColor(tot.cor[0], tot.cor[1], tot.cor[2]);
+        } else {
+          doc.setTextColor(15, 23, 42);
+        }
+
+        let tx = curTotX + 1.5;
+        if (tot.align === 'right') tx = curTotX + colDef.width - 1.5;
+        if (tot.align === 'center') tx = curTotX + colDef.width / 2;
+        doc.text(tot.val, tx, currentY + 5.2, { align: tot.align });
+        curTotX += colDef.width;
+      });
+
+      // ─── RODAPÉ DA ÚLTIMA PÁGINA ───
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(148, 163, 184);
+      doc.setDrawColor(226, 232, 240);
+      doc.line(marginX, pageHeight - 8, marginX + contentWidth, pageHeight - 8);
+      doc.text(
+        'NF-SYSTEM Gestão e Rastreabilidade • Quadro Esquemático de Metas e Faturamento Mensal • Documento gerado eletronicamente.',
+        marginX,
+        pageHeight - 5
+      );
+
+      const nomeArquivo = `Quadro_Esquematico_Metas_${mesNome}_${anoSelecionado}.pdf`
+        .replace(/\s+/g, '_')
+        .replace(/[^\w.-]/g, '');
+
+      doc.save(nomeArquivo);
+
+      setFeedbackMensagem({
+        tipo: 'sucesso',
+        texto: 'PDF do Quadro Esquemático exportado com sucesso!',
+      });
+      setModalExportarPdfQuadroAberto(false);
+    } catch (err) {
+      console.error('[QuadroEsquematico] Erro ao gerar PDF:', err);
+      setFeedbackMensagem({
+        tipo: 'erro',
+        texto: 'Falha ao gerar o documento PDF do Quadro Esquemático.',
+      });
+    } finally {
+      setGerandoPdfQuadro(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* FEEDBACK DE AÇÃO */}
@@ -5081,6 +5523,16 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAbrirModalExportarPdfQuadro}
+                className="px-3 py-1.5 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white shadow-2xs text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer hover:shadow"
+                title="Exportar Quadro Esquemático de Metas e Faturamento em PDF (todas ou seleção de unidades)"
+              >
+                <FileText className="w-3.5 h-3.5 text-white" />
+                <span>Exportar PDF</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleAbrirModalConfigUnidades}
@@ -12295,6 +12747,355 @@ export default function FinanceiroFaturamentoUnidades() {
           </div>
         </div>
       )}
+
+      {/* MODAL DE EXPORTAÇÃO EM PDF DO QUADRO ESQUEMÁTICO */}
+      {modalExportarPdfQuadroAberto && (() => {
+        const unidadesDisponiveis = dadosFaturamento.unidadesStats.filter(
+          (u) => mostrarOcultasNaTabela || u.visivelNoFaturamento
+        );
+
+        const unidadesFiltradasModal = unidadesDisponiveis.filter((u) => {
+          if (!termoBuscaModalPdf.trim()) return true;
+          const termo = termoBuscaModalPdf.toLowerCase().trim();
+          const matchUnidade = u.unidade.toLowerCase().includes(termo);
+          const matchDivisao = u.divisaoNome ? u.divisaoNome.toLowerCase().includes(termo) : false;
+          return matchUnidade || matchDivisao;
+        });
+
+        const unidadesExportarCalculo =
+          modoSelecaoPdfQuadro === 'todas'
+            ? unidadesDisponiveis
+            : unidadesDisponiveis.filter((u) => {
+                const id = u.identificadorUnico || (u.isDivisao ? `${u.unidade}__${u.divisaoId}` : u.unidade);
+                return unidadesSelecionadasPdf.includes(id);
+              });
+
+        const totalFaturadoModal = unidadesExportarCalculo.reduce(
+          (acc, u) => acc + (u.temFaturamento ? u.faturamentoAtual || 0 : 0),
+          0
+        );
+        const totalMetaModal = unidadesExportarCalculo.reduce(
+          (acc, u) => acc + (u.temMeta ? u.meta || 0 : 0),
+          0
+        );
+        const diferencaModal = totalFaturadoModal - totalMetaModal;
+        const pctMetaModal = totalMetaModal > 0 ? (totalFaturadoModal / totalMetaModal) * 100 : 0;
+        const totalMetasBatidasModal = unidadesExportarCalculo.filter((u) => u.temMeta && u.metaBatida).length;
+        const totalComMetaModal = unidadesExportarCalculo.filter((u) => u.temMeta).length;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+            <div className="w-full max-w-3xl max-h-[92vh] overflow-hidden bg-white rounded-3xl shadow-2xl border border-gray-100 flex flex-col">
+              {/* Cabeçalho do Modal */}
+              <div className="p-5 sm:p-6 border-b border-gray-100 flex items-center justify-between shrink-0 bg-linear-to-r from-blue-50/50 via-white to-indigo-50/30">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-2xl bg-blue-50 text-[#2952F3] border border-blue-100 shadow-2xs">
+                    <FileText className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-black text-gray-900">
+                      Exportar Quadro Esquemático em PDF
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      {mesesNomes[mesSelecionado - 1]} de {anoSelecionado} • Escolha o escopo das unidades para o relatório
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalExportarPdfQuadroAberto(false)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer p-1.5 rounded-xl hover:bg-gray-100 transition"
+                  title="Fechar modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Corpo do Modal */}
+              <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
+                {/* Opções de Escopo (Cards Rádio) */}
+                <div>
+                  <label className="text-xs font-bold text-gray-700 block mb-2">
+                    Escopo das unidades a exportar:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Opção 1: Todas */}
+                    <button
+                      type="button"
+                      onClick={() => setModoSelecaoPdfQuadro('todas')}
+                      className={`p-4 rounded-2xl border text-left transition cursor-pointer flex items-start gap-3 ${
+                        modoSelecaoPdfQuadro === 'todas'
+                          ? 'bg-blue-50/70 border-blue-400 shadow-xs'
+                          : 'bg-white border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
+                          modoSelecaoPdfQuadro === 'todas'
+                            ? 'border-[#2952F3] bg-[#2952F3]'
+                            : 'border-gray-300 bg-white'
+                        }`}
+                      >
+                        {modoSelecaoPdfQuadro === 'todas' && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-extrabold text-sm text-gray-900">Todas as Unidades</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                            {unidadesDisponiveis.length} un.
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">
+                          Exporta o quadro consolidado completo com todas as unidades e divisões ativas da rede.
+                        </p>
+                      </div>
+                    </button>
+
+                    {/* Opção 2: Seleção Manual */}
+                    <button
+                      type="button"
+                      onClick={() => setModoSelecaoPdfQuadro('selecionadas')}
+                      className={`p-4 rounded-2xl border text-left transition cursor-pointer flex items-start gap-3 ${
+                        modoSelecaoPdfQuadro === 'selecionadas'
+                          ? 'bg-blue-50/70 border-blue-400 shadow-xs'
+                          : 'bg-white border-gray-200 hover:bg-gray-50'
+                      }`}
+                    >
+                      <div
+                        className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
+                          modoSelecaoPdfQuadro === 'selecionadas'
+                            ? 'border-[#2952F3] bg-[#2952F3]'
+                            : 'border-gray-300 bg-white'
+                        }`}
+                      >
+                        {modoSelecaoPdfQuadro === 'selecionadas' && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-extrabold text-sm text-gray-900">Selecionar Unidades</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                            {unidadesSelecionadasPdf.length} de {unidadesDisponiveis.length}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">
+                          Escolha manualmente quais unidades ou divisões específicas entrarão no arquivo PDF.
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bloco de Seleção Manual de Unidades (se ativo) */}
+                {modoSelecaoPdfQuadro === 'selecionadas' && (
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50/50 p-4 space-y-3">
+                    {/* Barra de Filtro e Ações Rápidas */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                        <input
+                          type="text"
+                          value={termoBuscaModalPdf}
+                          onChange={(e) => setTermoBuscaModalPdf(e.target.value)}
+                          placeholder="Buscar unidade na lista..."
+                          className="w-full pl-8 pr-8 py-1.5 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                        />
+                        {termoBuscaModalPdf && (
+                          <button
+                            type="button"
+                            onClick={() => setTermoBuscaModalPdf('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleSelecionarTodasPdf}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-[11px] font-bold text-gray-700 transition cursor-pointer"
+                        >
+                          Selecionar Todas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleLimparSelecaoPdf}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-[11px] font-bold text-gray-700 transition cursor-pointer"
+                        >
+                          Limpar Seleção
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Lista com Checkboxes */}
+                    <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                      {unidadesFiltradasModal.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-gray-400 font-medium">
+                          Nenhuma unidade encontrada para "{termoBuscaModalPdf}".
+                        </div>
+                      ) : (
+                        unidadesFiltradasModal.map((u) => {
+                          const id =
+                            u.identificadorUnico ||
+                            (u.isDivisao ? `${u.unidade}__${u.divisaoId}` : u.unidade);
+                          const selecionada = unidadesSelecionadasPdf.includes(id);
+
+                          return (
+                            <div
+                              key={id}
+                              onClick={() => handleToggleUnidadePdf(id)}
+                              className={`p-2.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer transition ${
+                                selecionada
+                                  ? 'bg-blue-50/80 border-blue-200'
+                                  : 'bg-white border-gray-200 hover:bg-gray-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition ${
+                                    selecionada
+                                      ? 'bg-[#2952F3] border-[#2952F3] text-white'
+                                      : 'border-gray-300 bg-white'
+                                  }`}
+                                >
+                                  {selecionada && <Check className="w-3 h-3 stroke-[3]" />}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-bold text-xs text-gray-900 truncate">
+                                      {u.unidade}
+                                    </span>
+                                    {u.isDivisao && (
+                                      <span className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                                        {u.divisaoNome}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                {!u.temMeta ? (
+                                  <span className="text-[10px] font-medium text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">
+                                    Sem Meta
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                      u.metaBatida
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {u.metaBatida ? 'Alcançada' : 'Não Alcançado'}
+                                  </span>
+                                )}
+                                <div className="text-right">
+                                  <span className="text-xs font-bold text-gray-900 block leading-tight">
+                                    {formatMoney(u.faturamentoAtual)}
+                                  </span>
+                                  {u.temMeta && (
+                                    <span className="text-[10px] text-gray-400 block leading-tight">
+                                      Meta: {formatMoney(u.meta)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Card de Resumo Financeiro Dinâmico do Escopo */}
+                <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-300 pb-2 border-b border-slate-800">
+                    <span>Resumo do Relatório a Ser Gerado</span>
+                    <span className="px-2 py-0.5 rounded-full bg-blue-600/40 text-blue-300 border border-blue-500/40 font-mono text-[11px]">
+                      {unidadesExportarCalculo.length} {unidadesExportarCalculo.length === 1 ? 'unidade' : 'unidades'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                    <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Faturamento</span>
+                      <span className="text-sm sm:text-base font-extrabold text-white block mt-0.5">
+                        {formatMoney(totalFaturadoModal)}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Meta do Grupo</span>
+                      <span className="text-sm sm:text-base font-extrabold text-blue-300 block mt-0.5">
+                        {formatMoney(totalMetaModal)}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Diferença / Saldo</span>
+                      <span
+                        className={`text-sm sm:text-base font-extrabold block mt-0.5 ${
+                          diferencaModal >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {diferencaModal >= 0 ? `+${formatMoney(diferencaModal)}` : formatMoney(diferencaModal)}
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 block">% Atingida</span>
+                      <span className="text-sm sm:text-base font-extrabold text-emerald-400 block mt-0.5">
+                        {pctMetaModal.toFixed(1)}%
+                      </span>
+                      <span className="text-[9px] text-slate-400">
+                        {totalMetasBatidasModal} de {totalComMetaModal} batidas
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Rodapé do Modal com Botões de Ação */}
+              <div className="p-4 sm:p-5 border-t border-gray-100 flex items-center justify-between gap-3 bg-gray-50 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModalExportarPdfQuadroAberto(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBaixarPdfQuadroEsquematico}
+                  disabled={
+                    gerandoPdfQuadro ||
+                    (modoSelecaoPdfQuadro === 'selecionadas' && unidadesSelecionadasPdf.length === 0)
+                  }
+                  className="px-5 py-2.5 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white text-xs font-black transition cursor-pointer shadow-md flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {gerandoPdfQuadro ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Gerando PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4" />
+                      <span>Baixar Relatório em PDF</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

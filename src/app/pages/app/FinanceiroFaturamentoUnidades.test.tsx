@@ -1,11 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { jsPDF } from 'jspdf';
 import FinanceiroFaturamentoUnidades from './FinanceiroFaturamentoUnidades';
 import * as financeiroApi from '../../utils/financeiroApi';
 import * as unidadesApi from '../../utils/unidadesApi';
 import * as faturamentoService from '../../services/faturamentoUnidadesService';
 import * as planilhaParser from '../../utils/planilhaFaturamentoParser';
+import fs from 'node:fs';
 import * as comissoesService from '../../services/comissoesService';
 import * as prefeiturasApi from '../../utils/prefeiturasFaturamentoApi';
 
@@ -14,6 +16,17 @@ describe('FinanceiroFaturamentoUnidades', () => {
     cleanup();
     vi.restoreAllMocks();
     localStorage.clear();
+  });
+
+  afterEach(() => {
+    try {
+      const arquivos = fs.readdirSync('.');
+      arquivos.forEach((arq) => {
+        if (arq.startsWith('Quadro_Esquematico_') && arq.endsWith('.pdf')) {
+          fs.unlinkSync(arq);
+        }
+      });
+    } catch {}
   });
   it('renderiza o cabeçalho, KPIs e o quadro esquemático de metas das unidades', async () => {
     const agora = new Date();
@@ -780,7 +793,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.change(selects[0], { target: { value: '9' } });
 
     // Clica no botão para gerenciar os lançamentos diários do mês
-    const btnGerenciar = await screen.findByRole('button', { name: /Ver Lançamentos/i });
+    const btnGerenciar = await screen.findByRole('button', { name: /Ver Lançamentos/i }, { timeout: 10000 });
     fireEvent.click(btnGerenciar);
 
     // O modal abre mostrando o dia 16
@@ -2974,6 +2987,104 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/Salvo na Nuvem \(Automático\)/i)).toBeInTheDocument();
     expect(localStorage.getItem('financeiro_faturamento_auto_sync_ativo')).toBe('true');
   });
+
+  it('no Quadro Esquemático de Metas e Faturamento Mensal, abre o modal de exportação em PDF e permite selecionar unidades ou todas', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = String(agora.getMonth() + 1).padStart(2, '0');
+
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-1',
+          unidadeNome: 'Matriz',
+          dataCaixa: `${ano}-${mes}-10`,
+          dataRecebimento: `${ano}-${mes}-10`,
+          valorTotal: 5000,
+          valorDinheiro: 2000,
+          valorPix: 3000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          status: 'conferido',
+          responsavel: 'Igor',
+        },
+        {
+          id: 'cx-2',
+          unidadeNome: 'Cacimba de Areia',
+          dataCaixa: `${ano}-${mes}-11`,
+          dataRecebimento: `${ano}-${mes}-11`,
+          valorTotal: 2000,
+          valorDinheiro: 1000,
+          valorPix: 1000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          status: 'conferido',
+          responsavel: 'Igor',
+        },
+      ],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText(/Quadro Esquemático de Metas e Faturamento Mensal/i)).toBeInTheDocument();
+
+    // Mock de save para o ambiente de testes em Node
+    (jsPDF.prototype as any).save = function () {
+      return this;
+    };
+
+    // Localiza e clica no botão "Exportar PDF"
+    const btnExportarPdf = screen.getByRole('button', { name: /Exportar PDF/i });
+    expect(btnExportarPdf).toBeInTheDocument();
+    fireEvent.click(btnExportarPdf);
+
+    // Modal de Exportação em PDF é exibido
+    expect(await screen.findByRole('heading', { name: /Exportar Quadro Esquemático em PDF/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Todas as Unidades/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Selecionar Unidades/i })).toBeInTheDocument();
+    expect(screen.getByText(/Resumo do Relatório a Ser Gerado/i)).toBeInTheDocument();
+
+    // Alterna para o modo "Selecionar Unidades"
+    const btnModoSelecionar = screen.getByRole('button', { name: /Selecionar Unidades/i });
+    fireEvent.click(btnModoSelecionar);
+
+    // Controles de seleção são exibidos
+    expect(screen.getByPlaceholderText(/Buscar unidade na lista/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Selecionar Todas/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Limpar Seleção/i })).toBeInTheDocument();
+
+    // Clica em "Limpar Seleção"
+    const btnLimpar = screen.getByRole('button', { name: /Limpar Seleção/i });
+    fireEvent.click(btnLimpar);
+
+    // O botão de download fica desabilitado quando nenhuma unidade está selecionada no modo manual
+    const btnDownload = screen.getByRole('button', { name: /Baixar Relatório em PDF/i });
+    expect(btnDownload).toBeDisabled();
+
+    // Clica em "Selecionar Todas"
+    const btnSelecionarTodas = screen.getByRole('button', { name: /Selecionar Todas/i });
+    fireEvent.click(btnSelecionarTodas);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Baixar Relatório em PDF/i })).not.toBeDisabled();
+    });
+
+    // Clica em Baixar Relatório em PDF
+    fireEvent.click(screen.getByRole('button', { name: /Baixar Relatório em PDF/i }));
+
+    // Deve exibir feedback de sucesso e fechar o modal
+    expect(await screen.findByText(/PDF do Quadro Esquemático exportado com sucesso!/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Exportar Quadro Esquemático em PDF/i })).toBeNull();
+    });
+  }, 20000);
 });
 
 

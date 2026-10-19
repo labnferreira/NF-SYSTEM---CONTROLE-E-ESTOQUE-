@@ -64,7 +64,7 @@ const getProdutoTotal = (produto: ProdutoResumo, item: EstoqueConfiguracaoItem |
     produto.qtdDisponivel,
     qtdPorApresentacao,
     unidadesPorConteudo,
-    produto.unidade ?? (produto as any)?.uCom
+    (produto as any)?.unidade ?? (produto as any)?.uCom
   );
 };
 
@@ -138,23 +138,44 @@ export const calcularResumoGrupos = (
     else if (current.total <= grupo.estoqueMinimo) status = 'baixo';
     else if (current.total <= nearThreshold) status = 'proximo';
 
-    const catSet = groupCategoriasMap.get(grupo.id) || new Set<string>();
-    if (grupo.classificacao) catSet.add(grupo.classificacao.trim());
-    const categorias = Array.from(catSet).filter(Boolean);
-    const categoriaPrincipal = categorias[0] || grupo.classificacao || 'Geral';
+    const classificacaoOficial = String(grupo.classificacao || '').trim();
+    let categoriaPrincipal: string;
+
+    if (classificacaoOficial) {
+      categoriaPrincipal = classificacaoOficial;
+    } else {
+      const catSet = groupCategoriasMap.get(grupo.id) || new Set<string>();
+      const catsEncontradas = Array.from(catSet).filter(Boolean);
+      categoriaPrincipal = catsEncontradas[0] || 'Sem Classificação';
+    }
+
+    const classificacaoFinal = classificacaoOficial || categoriaPrincipal;
+    const categorias = [classificacaoFinal];
+
+    const unidadeDefinida = String(grupo.unidade || '').trim().toUpperCase();
+    const unidadeFinal = unidadeDefinida || current.unidade || 'UN';
 
     return {
       id: grupo.id,
       nome: grupo.nome,
       descricao: grupo.descricao,
-      classificacao: grupo.classificacao,
-      categoria: categoriaPrincipal,
+      classificacao: classificacaoFinal,
+      categoria: classificacaoFinal,
       categorias,
       estoqueMinimo: grupo.estoqueMinimo,
       totalAtual: current.total,
-      unidade: current.unidade || 'UN',
+      unidade: unidadeFinal,
       itensRelacionados: current.itensRelacionados,
       status,
     };
   });
 };
+
+export const obterCategoriaCanonicaGrupo = (grupo?: {
+  classificacao?: string | null;
+  categoria?: string | null;
+} | null): string => {
+  if (!grupo) return 'Sem Classificação';
+  return String(grupo.classificacao || grupo.categoria || '').trim() || 'Sem Classificação';
+};
+

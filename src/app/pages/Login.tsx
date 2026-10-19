@@ -7,6 +7,7 @@ import { loginUsuarioRegistrado } from '../utils/usuarioCadastro';
 import { solicitarLinkResetSenhaAcesso } from '../utils/adminMatrizesApi';
 import { normalizarEmail, validarEmail } from '../utils/usuarioCadastro';
 import { isUnidadeAtiva } from '../utils/unidadesApi';
+import { limparNotificacaoSupervisorVista } from '../utils/supervisorEstoqueAlerta';
 
 const DEMO_MATRIZ_SESSION = {
   matrizId: 'demo-matriz',
@@ -65,6 +66,7 @@ export default function Login() {
             manageStock: adminMatch.role === 'gestor',
           },
         });
+        limparNotificacaoSupervisorVista();
         navigate(adminMatch.role === 'admin' ? adminMatch.route : '/app');
         return;
       }
@@ -89,6 +91,9 @@ export default function Login() {
           return;
         }
 
+        const organizationalLevel =
+          user.organizationalLevel || (user as any)?.nivel || (user as any)?.organizational_level;
+
         setSession({
           role,
           nome: user.nome,
@@ -99,8 +104,11 @@ export default function Login() {
           matrizNome: user.matrizNome,
           matrizGestorNome: user.matrizGestorNome,
           matrizCodigo: user.matrizCodigo,
+          ...(organizationalLevel ? { organizationalLevel } : {}),
           permissions: user.permissions,
         });
+
+        limparNotificacaoSupervisorVista();
 
         if (role === 'admin') {
           navigate('/dashboard-admin');

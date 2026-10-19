@@ -25,6 +25,14 @@ import {
   SidebarTrigger,
 } from '../../components/ui/sidebar';
 import { Button } from '../../components/ui/button';
+import ModalNotificacaoEstoqueSupervisor from '../../components/ModalNotificacaoEstoqueSupervisor';
+import {
+  isSupervisorDeVendas,
+  foiNotificacaoSupervisorVista,
+  carregarRelatorioEstoqueSupervisor,
+  type RelatorioEstoqueSupervisor,
+} from '../../utils/supervisorEstoqueAlerta';
+import { listarUsuariosEquipe } from '../../utils/equipeApi';
 
 const roleLabel = (role: UserRole) => {
   if (role === 'admin') return 'Administrador';
@@ -202,6 +210,56 @@ export default function AppLayout() {
     registerNavigationVisit(currentItem);
   }, [currentItem, location.pathname]);
 
+  const [modalSupervisorEstoqueAberto, setModalSupervisorEstoqueAberto] = useState(false);
+  const [relatorioSupervisor, setRelatorioSupervisor] = useState<RelatorioEstoqueSupervisor>({
+    totalGruposAbaixoDoMinimo: 0,
+    gruposPorClassificacao: [],
+    temGruposParaComprar: false,
+  });
+  const [isSupervisor, setIsSupervisor] = useState(() => isSupervisorDeVendas(session?.organizationalLevel));
+
+  useEffect(() => {
+    let montado = true;
+
+    const checarSupervisorENotificar = async () => {
+      const sess = getSession();
+      let nivel = sess?.organizationalLevel;
+
+      if (!nivel && sess?.email) {
+        try {
+          const usuarios = await listarUsuariosEquipe();
+          const match = usuarios.find((u) => u.email?.toLowerCase() === sess.email?.toLowerCase());
+          if (match?.organizationalLevel) {
+            nivel = match.organizationalLevel;
+            setSession({ ...sess, organizationalLevel: nivel });
+          }
+        } catch {
+          // silencioso
+        }
+      }
+
+      const ehSupervisor = isSupervisorDeVendas(nivel);
+      if (!montado) return;
+      setIsSupervisor(ehSupervisor);
+
+      if (ehSupervisor) {
+        const relatorio = await carregarRelatorioEstoqueSupervisor();
+        if (!montado) return;
+        setRelatorioSupervisor(relatorio);
+
+        if (!foiNotificacaoSupervisorVista() && relatorio.temGruposParaComprar) {
+          setModalSupervisorEstoqueAberto(true);
+        }
+      }
+    };
+
+    void checarSupervisorENotificar();
+
+    return () => {
+      montado = false;
+    };
+  }, []);
+
   const handleSair = () => {
     setSession(null);
     navigate('/', { replace: true });
@@ -335,18 +393,46 @@ export default function AppLayout() {
                 </div>
               </div>
             </div>
-            <div className="hidden md:flex items-center gap-2">
-              <div className="rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]">
-                {roleName}
+            <div className="flex items-center gap-2">
+              {isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => setModalSupervisorEstoqueAberto(true)}
+                  className="relative flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition shadow-xs cursor-pointer"
+                  title="Ver grupos abaixo do mínimo para compras"
+                >
+                  <span className="relative flex h-2 w-2">
+                    {relatorioSupervisor.temGruposParaComprar && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                    )}
+                    <span
+                      className={`relative inline-flex rounded-full h-2 w-2 ${
+                        relatorioSupervisor.temGruposParaComprar ? 'bg-red-500' : 'bg-emerald-500'
+                      }`}
+                    />
+                  </span>
+                  <span className="hidden sm:inline">Compras (Abaixo do Mínimo)</span>
+                  <span className="sm:hidden">Compras</span>
+                  {relatorioSupervisor.temGruposParaComprar && (
+                    <span className="ml-0.5 rounded-full bg-red-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                      {relatorioSupervisor.totalGruposAbaixoDoMinimo}
+                    </span>
+                  )}
+                </button>
+              )}
+              <div className="hidden md:flex items-center gap-2">
+                <div className="rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]">
+                  {roleName}
+                </div>
+                <a
+                  href={LAB_INFO.contato.whatsappUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-full border border-[#E5E8F0] bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
+                >
+                  Suporte rápido
+                </a>
               </div>
-              <a
-                href={LAB_INFO.contato.whatsappUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-full border border-[#E5E8F0] bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition"
-              >
-                Suporte rápido
-              </a>
             </div>
           </div>
         </header>
@@ -357,6 +443,12 @@ export default function AppLayout() {
           </div>
         </div>
       </SidebarInset>
+
+      <ModalNotificacaoEstoqueSupervisor
+        open={modalSupervisorEstoqueAberto}
+        onOpenChange={setModalSupervisorEstoqueAberto}
+        relatorio={relatorioSupervisor}
+      />
     </SidebarProvider>
   );
 }

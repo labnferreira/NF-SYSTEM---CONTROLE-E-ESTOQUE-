@@ -257,5 +257,19 @@ describe('FinanceiroFaturamentoPrefeituras', () => {
     expect(await screen.findByText('9988')).toBeInTheDocument();
     expect(screen.getByText('Exames laboratoriais e admissionais ref. 09/2026')).toBeInTheDocument();
   }, 15000);
+
+  it('exibe os novos rótulos nos seletores de filtro da barra de prefeituras', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoPrefeituras />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/Selecione dentre as Prefeituras/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione o Status/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione o Ano/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione a Fonte/i)).toBeInTheDocument();
+  });
 });
+
 
