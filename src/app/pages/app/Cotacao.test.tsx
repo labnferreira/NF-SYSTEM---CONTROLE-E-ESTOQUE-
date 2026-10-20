@@ -294,6 +294,43 @@ describe('Cotacao', () => {
 
     // Mensagem de sucesso deve ser exibida
     expect(await screen.findByText(/Grupo "Luvas de Procedimento" atualizado com sucesso!/i)).toBeInTheDocument();
+
+    // A unidade do grupo deve ter mudado para PCT na tabela
+    expect(await screen.findByText('25 PCT')).toBeInTheDocument();
+  });
+
+  it('permite tirar um item selecionado da cotação diretamente no modal de quantidades', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+
+    // Seleciona Luvas
+    fireEvent.click(screen.getByRole('button', { name: /luvas/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cadastrar nova cotação' })[0]);
+
+    // Modal 1: Definir quantidade dos itens aberto
+    expect(await screen.findByText('Definir quantidade dos itens')).toBeInTheDocument();
+    expect(screen.getByText('1 item(ns) selecionado(s) para esta cotação.')).toBeInTheDocument();
+
+    // Encontra o botão de tirar Luvas da cotação
+    const btnTirar = screen.getByRole('button', { name: /Tirar Luvas da cotação/i });
+    expect(btnTirar).toBeInTheDocument();
+    fireEvent.click(btnTirar);
+
+    // O item é removido do modal e da contagem
+    expect(screen.getByText('0 item(ns) selecionado(s) para esta cotação.')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum item selecionado para a cotação.')).toBeInTheDocument();
+
+    // Botão de avançar deve estar desabilitado
+    const btnAvancar = screen.getByRole('button', { name: /Avançar para cotação/i });
+    expect(btnAvancar).toBeDisabled();
+
+    // Fecha o modal pelo botão Voltar
+    const botoesVoltar = screen.getAllByRole('button', { name: /voltar/i });
+    fireEvent.click(botoesVoltar[botoesVoltar.length - 1]);
+
+    // Na tela principal, o resumo de itens selecionados não deve mais estar com o grupo Luvas
+    expect(screen.queryByText('1 grupo(s) pronto(s) para seguir')).not.toBeInTheDocument();
   });
 });
 

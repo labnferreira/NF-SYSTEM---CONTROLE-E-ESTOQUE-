@@ -10,6 +10,7 @@ import {
 } from './ui/dialog';
 import EstoqueClassificacaoDialog from './EstoqueClassificacaoDialog';
 import EstoqueGrupoDialog from './EstoqueGrupoDialog';
+import EstoqueGrupoItensModal from './EstoqueGrupoItensModal';
 import EstoqueTransferirGrupoDialog from './EstoqueTransferirGrupoDialog';
 import { formatarErro } from '../utils/formatarErro';
 import {
@@ -78,6 +79,7 @@ const criarSnapshotGrupo = (grupo: EstoqueGrupo) =>
     classificacao: String(grupo.classificacao || '').trim(),
     padraoReferencia: String(grupo.padraoReferencia || '').trim(),
     estoqueMinimo: Number(grupo.estoqueMinimo || 0),
+    unidade: String(grupo.unidade || 'UN').trim().toUpperCase(),
     palavrasChave: normalizarPalavrasChave(grupo.palavrasChave).sort(),
   });
 
@@ -230,6 +232,8 @@ export default function EstoqueConfiguracoesTab({
   const [novoGrupoDraft, setNovoGrupoDraft] = useState<EstoqueGrupo>(() => novoGrupo());
   const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
   const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
+  const [modalItensGrupoAberto, setModalItensGrupoAberto] = useState(false);
+  const [grupoParaItensModal, setGrupoParaItensModal] = useState<EstoqueGrupo | null>(null);
   const [modalUnificarGrupoAberto, setModalUnificarGrupoAberto] = useState(false);
   const [grupoParaUnificar, setGrupoParaUnificar] = useState<EstoqueGrupo | null>(null);
   const [unificandoGrupo, setUnificandoGrupo] = useState(false);
@@ -285,6 +289,20 @@ export default function EstoqueConfiguracoesTab({
 
   useEffect(() => {
     carregarConfiguracoes();
+
+    const handleConfiguracaoAtualizada = (event?: Event) => {
+      const customDetail = (event as CustomEvent)?.detail?.configuracao;
+      if (customDetail && Array.isArray(customDetail.grupos) && customDetail.grupos.length > 0) {
+        setGrupos(customDetail.grupos);
+        if (Array.isArray(customDetail.itens)) setItens(customDetail.itens);
+        if (Array.isArray(customDetail.classificacoes)) setClassificacoes(customDetail.classificacoes);
+      }
+    };
+
+    window.addEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+    return () => {
+      window.removeEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+    };
   }, []);
 
   const classificacoesOrdenadas = useMemo(
@@ -639,7 +657,7 @@ export default function EstoqueConfiguracoesTab({
 
   const abrirModalEditarGrupo = (grupo: EstoqueGrupo) => {
     setErro(null);
-    setGrupoEditandoDraft({ ...grupo });
+    setGrupoEditandoDraft({ ...grupo, unidade: String(grupo.unidade || 'UN').trim().toUpperCase() });
     setModalEditarGrupoAberto(true);
   };
 
@@ -912,6 +930,11 @@ export default function EstoqueConfiguracoesTab({
       setUpdatedAt(config?.updatedAt || null);
       setFeedback(feedbackMessage);
       onConfiguracaoAtualizada?.(config || null);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('catalogo_configuracoes_atualizado'));
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
       // #region debug-point C:auto-save-success
       void reportDebug(
         'C',
@@ -1013,7 +1036,15 @@ export default function EstoqueConfiguracoesTab({
         traceId,
       );
       // #endregion
-      const response = await salvarConfiguracoesEstoque(itensPersistidos, gruposParaSalvar, classificacoesNormalizadas);
+      const novaUnidadeGrupo = (grupoAtual?.unidade || 'UN').trim().toUpperCase();
+      const itensAtualizadosParaSalvar = itensPersistidos.map((it) => {
+        if (it.grupoId === grupoId || (grupoAtual?.nome && it.produto?.trim().toLowerCase() === grupoAtual.nome.trim().toLowerCase())) {
+          return { ...it, grupoId, unidade: novaUnidadeGrupo };
+        }
+        return it;
+      });
+
+      const response = await salvarConfiguracoesEstoque(itensAtualizadosParaSalvar, gruposParaSalvar, classificacoesNormalizadas);
       const config = response.configuracao;
       const gruposRemotos = config?.grupos || [];
       const classificacoesAtualizadas = config?.classificacoes || [];
@@ -1025,27 +1056,33 @@ export default function EstoqueConfiguracoesTab({
         const kwEnviado = normalizarPalavrasChave(gEnviado.palavrasChave);
         return {
           ...gRemoto,
+          unidade: (gEnviado.unidade || gRemoto.unidade || 'UN').trim().toUpperCase(),
           palavrasChave: kwRemoto.length > 0 ? kwRemoto : kwEnviado,
         };
       });
 
       lastSavedSnapshotRef.current = criarSnapshotConfiguracao(
-        itens,
+        itensAtualizadosParaSalvar,
         gruposAtualizados,
         classificacoesAtualizadas,
       );
       lastSavedGroupSnapshotsRef.current = Object.fromEntries(
         gruposAtualizados.map((grupo) => [grupo.id, criarSnapshotGrupo(grupo)]),
       );
+      setItens(itensAtualizadosParaSalvar);
       setGrupos(gruposAtualizados);
       setClassificacoes(classificacoesAtualizadas);
       setUpdatedAt(config?.updatedAt || null);
       setFeedback('Grupo salvo com sucesso.');
-      onConfiguracaoAtualizada?.(
-        config
-          ? { ...config, itens, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
-          : null,
-      );
+      const configFinal = config
+        ? { ...config, itens: itensAtualizadosParaSalvar, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
+        : null;
+      onConfiguracaoAtualizada?.(configFinal);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('catalogo_configuracoes_atualizado', { detail: { configuracao: configFinal } }));
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
       // #region debug-point D:group-save-success
       void reportDebug(
         'D',
@@ -1408,7 +1445,7 @@ export default function EstoqueConfiguracoesTab({
                           </span>
                         </p>
                         <p className="text-xs text-gray-500">
-                          Estoque mínimo: {Number(grupo.estoqueMinimo || 0)}
+                          Estoque mínimo: {Number(grupo.estoqueMinimo || 0)} {(grupo.unidade || 'UN').toUpperCase()}
                           {grupo.descricao ? ` • ${grupo.descricao}` : ''}
                         </p>
                         {normalizarPalavrasChave(grupo.palavrasChave).length > 0 && (
@@ -1593,12 +1630,29 @@ export default function EstoqueConfiguracoesTab({
 
           {grupoEditandoDraft ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-[#E5E8F0]">
-                <span className="text-xs font-medium text-gray-500">Itens vinculados</span>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
-                  {countItensByGrupo(itens, produtosBase, grupoEditandoDraft)}{' '}
-                  {countItensByGrupo(itens, produtosBase, grupoEditandoDraft) === 1 ? 'item vinculado' : 'itens vinculados'}
-                </span>
+              <div className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-blue-50/60 to-white p-3 flex items-center justify-between shadow-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+                    📦
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-gray-900 truncate">Itens vinculados ao grupo</p>
+                    <p className="text-[11px] text-gray-500">
+                      {countItensByGrupo(itens, produtosBase, grupoEditandoDraft)}{' '}
+                      {countItensByGrupo(itens, produtosBase, grupoEditandoDraft) === 1 ? 'item vinculado' : 'itens vinculados'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGrupoParaItensModal(grupoEditandoDraft);
+                    setModalItensGrupoAberto(true);
+                  }}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition shadow-xs shrink-0 flex items-center gap-1"
+                >
+                  Ver Itens & Estoque →
+                </button>
               </div>
 
               <div>
@@ -1842,6 +1896,31 @@ export default function EstoqueConfiguracoesTab({
         loading={unificandoGrupo}
         error={erro}
       />
+
+      {modalItensGrupoAberto && grupoParaItensModal && (
+        <EstoqueGrupoItensModal
+          open={modalItensGrupoAberto}
+          onOpenChange={setModalItensGrupoAberto}
+          grupo={grupoParaItensModal}
+          produtos={produtosBase}
+          itensConfiguracao={itens}
+          gruposDisponiveis={grupos}
+          classificacoesDisponiveis={classificacoes}
+          canManageStock={canManageStock}
+          onProdutosAtualizados={async (novosProdutos) => {
+            if (typeof onConfiguracaoAtualizada === 'function') {
+              const data = await listarConfiguracoesEstoque().catch(() => null);
+              if (data?.configuracao) onConfiguracaoAtualizada(data.configuracao);
+            }
+          }}
+          onConfiguracaoAtualizada={(novaConfig) => {
+            if (novaConfig?.itens) setItens(novaConfig.itens);
+            if (novaConfig?.grupos) setGrupos(novaConfig.grupos);
+            if (novaConfig?.classificacoes) setClassificacoes(novaConfig.classificacoes);
+            onConfiguracaoAtualizada?.(novaConfig);
+          }}
+        />
+      )}
     </div>
   );
 }

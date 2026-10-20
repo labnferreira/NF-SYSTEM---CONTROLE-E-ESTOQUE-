@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { Trash2 } from 'lucide-react';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import {
   Dialog,
@@ -28,6 +29,7 @@ import {
   type EstoqueGrupo,
 } from '../../utils/estoqueConfiguracoesApi';
 import EstoqueGrupoDialog from '../../components/EstoqueGrupoDialog';
+import EstoqueGrupoItensModal from '../../components/EstoqueGrupoItensModal';
 import {
   calcularResumoGrupos,
   EstoqueGrupoResumo,
@@ -35,6 +37,7 @@ import {
 } from '../../utils/estoqueGrupos';
 import { fetchSupabaseJson } from '../../utils/supabaseResilience';
 import { listarCotacaoFornecedores } from '../../utils/cotacaoFornecedoresApi';
+import { getSession } from '../../utils/session';
 
 type ProdutoCotacao = {
   id: string;
@@ -42,6 +45,8 @@ type ProdutoCotacao = {
   nome: string;
   classificacao?: string;
   grupoId?: string;
+  unidade?: string;
+  uCom?: string;
   qtdDisponivel: number;
   qtdPorApresentacao?: number;
   unidadesPorConteudo?: string;
@@ -49,6 +54,7 @@ type ProdutoCotacao = {
     qtdPorApresentacao?: number;
     unidadesPorConteudo?: string;
     grupoId?: string;
+    unidade?: string;
   };
 };
 
@@ -95,11 +101,55 @@ export default function Cotacao() {
 
   const [configEstoque, setConfigEstoque] = useState<EstoqueConfiguracao | null>(null);
   const [produtosEstoque, setProdutosEstoque] = useState<ProdutoCotacao[]>([]);
+  const produtosEstoqueRef = useRef<ProdutoCotacao[]>([]);
+  produtosEstoqueRef.current = produtosEstoque;
   const [canManageStock, setCanManageStock] = useState(true);
   const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
   const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
   const [salvandoGrupo, setSalvandoGrupo] = useState(false);
   const [erroEdicaoGrupo, setErroEdicaoGrupo] = useState<string | null>(null);
+  const [modalItensGrupoAberto, setModalItensGrupoAberto] = useState(false);
+
+  const itensGrupoCount = useMemo(() => {
+    if (!grupoEditandoDraft?.id) return 0;
+    const gId = grupoEditandoDraft.id.trim();
+    const gNome = String(grupoEditandoDraft.nome || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    // Lookup de catálogo por código e produto
+    const catMap = new Map<string, string>();
+    for (const it of configEstoque?.itens || []) {
+      const g = String(it.grupoId || '').trim();
+      if (g) {
+        if (it.codigo) catMap.set(it.codigo.trim().toLowerCase(), g);
+        if (it.produto) catMap.set(it.produto.trim().toLowerCase(), g);
+      }
+    }
+
+    return produtosEstoque.filter((p) => {
+      const saldo = Number(p.qtdDisponivel || 0);
+      if (saldo <= 0) return false; // Itens zerados não são contabilizados como itens com estoque
+
+      const pGId = String(p.grupoId || '').trim();
+      const pCod = String(p.codigo || '').trim().toLowerCase();
+      const pNome = String(p.nome || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+      const catGrupoId = (pCod ? catMap.get(pCod) : undefined) || (pNome ? catMap.get(pNome) : undefined);
+
+      if (pGId && pGId !== gId && pGId.toLowerCase() !== gNome) return false;
+      if (catGrupoId && catGrupoId !== gId) return false;
+
+      return pGId === gId || catGrupoId === gId || (pNome && gNome && pNome === gNome);
+    }).length;
+  }, [grupoEditandoDraft, produtosEstoque, configEstoque?.itens]);
+
   const [sucessoEdicaoGrupo, setSucessoEdicaoGrupo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -128,20 +178,46 @@ export default function Cotacao() {
     };
 
     void carregar();
+
+    const handleConfiguracaoAtualizada = (event?: Event) => {
+      if ((event as CustomEvent)?.detail?.source === 'cotacao') return;
+      const customDetail = (event as CustomEvent)?.detail?.configuracao;
+      const produtosAtuais = produtosEstoqueRef.current;
+      if (customDetail && Array.isArray(customDetail.grupos) && customDetail.grupos.length > 0) {
+        setConfigEstoque(customDetail);
+        setGruposResumo(calcularResumoGrupos(customDetail, produtosAtuais));
+      } else {
+        void listarConfiguracoesEstoque().then(({ configuracao }) => {
+          if (configuracao) {
+            setConfigEstoque(configuracao);
+            setGruposResumo(calcularResumoGrupos(configuracao, produtosAtuais));
+          }
+        });
+      }
+    };
+
+    window.addEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+    window.addEventListener('estoque_atualizado', handleConfiguracaoAtualizada);
+    return () => {
+      window.removeEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+      window.removeEventListener('estoque_atualizado', handleConfiguracaoAtualizada);
+    };
   }, []);
 
   const abrirModalEditarGrupo = (grupoResumo: EstoqueGrupoResumo) => {
     setErroEdicaoGrupo(null);
     const grupoOriginal = configEstoque?.grupos?.find((g) => g.id === grupoResumo.id);
+    const unidadeDefinida = String(grupoOriginal?.unidade || '').trim().toUpperCase();
+    const unidadeFinal = (unidadeDefinida || grupoResumo.unidade || 'UN').trim().toUpperCase();
     const draft: EstoqueGrupo = grupoOriginal
-      ? { ...grupoOriginal, unidade: grupoOriginal.unidade || grupoResumo.unidade || 'UN' }
+      ? { ...grupoOriginal, unidade: unidadeFinal }
       : {
           id: grupoResumo.id,
           nome: grupoResumo.nome,
           descricao: grupoResumo.descricao || '',
           classificacao: grupoResumo.classificacao || grupoResumo.categoria || '',
           estoqueMinimo: grupoResumo.estoqueMinimo || 0,
-          unidade: grupoResumo.unidade || 'UN',
+          unidade: unidadeFinal,
           palavrasChave: [],
         };
     setGrupoEditandoDraft(draft);
@@ -175,13 +251,15 @@ export default function Cotacao() {
       setSalvandoGrupo(true);
       setErroEdicaoGrupo(null);
 
+      const novaUnidade = grupoEditandoDraft.unidade ? String(grupoEditandoDraft.unidade).trim().toUpperCase() : 'UN';
+
       const grupoAtualizado: EstoqueGrupo = {
         ...grupoEditandoDraft,
         nome,
         descricao: descricao || undefined,
         classificacao: classificacao || undefined,
         estoqueMinimo,
-        unidade: grupoEditandoDraft.unidade ? String(grupoEditandoDraft.unidade).trim().toUpperCase() : 'UN',
+        unidade: novaUnidade,
         palavrasChave: grupoEditandoDraft.palavrasChave || [],
       };
 
@@ -191,19 +269,86 @@ export default function Cotacao() {
         ? gruposAtuais.map((g) => (g.id === grupoEditandoDraft.id ? grupoAtualizado : g))
         : [...gruposAtuais, grupoAtualizado];
 
-      const itens = configEstoque?.itens || [];
+      // Sincroniza todos os itens do catálogo vinculados a este grupo com a nova unidade
+      const itensAtuais = configEstoque?.itens || [];
+      const itensAtualizados = itensAtuais.map((it) => {
+        const pertenceAoGrupo = it.grupoId === grupoAtualizado.id || (it.produto && it.produto.trim().toLowerCase() === nome.toLowerCase());
+        if (pertenceAoGrupo) {
+          return { ...it, grupoId: grupoAtualizado.id, unidade: novaUnidade };
+        }
+        return it;
+      });
       const classificacoes = configEstoque?.classificacoes || [];
 
-      const response = await salvarConfiguracoesEstoque(itens, novosGrupos, classificacoes);
-      const configAtualizada: EstoqueConfiguracao = response.configuracao || {
-        matrizSlug: configEstoque?.matrizSlug || '',
-        itens,
-        grupos: novosGrupos,
-        classificacoes,
+      const response = await salvarConfiguracoesEstoque(itensAtualizados, novosGrupos, classificacoes);
+      const gruposRemotos = response.configuracao?.grupos || novosGrupos;
+      const gruposAtualizados = gruposRemotos.map((gRemoto) => {
+        if (gRemoto.id === grupoAtualizado.id) {
+          return { ...gRemoto, unidade: novaUnidade };
+        }
+        const gEnviado = novosGrupos.find((g) => g.id === gRemoto.id);
+        return {
+          ...gRemoto,
+          unidade: (gRemoto.unidade || gEnviado?.unidade || 'UN').trim().toUpperCase(),
+        };
+      });
+
+      const configAtualizada: EstoqueConfiguracao = {
+        matrizSlug: response.configuracao?.matrizSlug || configEstoque?.matrizSlug || '',
+        updatedAt: response.configuracao?.updatedAt || new Date().toISOString(),
+        itens: response.configuracao?.itens || itensAtualizados,
+        grupos: gruposAtualizados,
+        classificacoes: response.configuracao?.classificacoes || classificacoes,
       };
 
+      // Atualiza a unidade nos produtos vinculados a esse grupo
+      let teveMudancaEmProdutos = false;
+      const produtosAtualizados = produtosEstoque.map((p) => {
+        const item = (configEstoque?.itens || []).find((it) => it.codigo === p.codigo || it.produto === p.nome);
+        const grupoId = item?.grupoId || String(p.grupoId || p.nfeDetails?.grupoId || '').trim();
+        const nomeProd = String(p.nome || '').trim().toLowerCase();
+        const nomeGrupo = nome.toLowerCase();
+        const matchPorNome = nomeProd === nomeGrupo || (nomeGrupo.length >= 4 && nomeProd.includes(nomeGrupo));
+        if (grupoId === grupoAtualizado.id || matchPorNome) {
+          teveMudancaEmProdutos = true;
+          return {
+            ...p,
+            grupoId: grupoAtualizado.id,
+            unidade: novaUnidade,
+          };
+        }
+        return p;
+      });
+
+      if (teveMudancaEmProdutos) {
+        // Envia atualização em lote de produtos para o servidor
+        void fetchSupabaseJson('/produtos/lote', {
+          method: 'POST',
+          body: JSON.stringify({ produtos: produtosAtualizados }),
+        }).catch((err) => console.warn('[Cotacao] Erro ao sincronizar produtos atualizados:', err));
+
+        // Atualiza chaves no localStorage para sincronizar com EstoqueCentral
+        try {
+          const session = getSession();
+          const matrizScope = String(session?.matrizSlug || session?.matrizCodigo || 'default').trim() || 'default';
+          localStorage.setItem(`estoque-produtos:${matrizScope}`, JSON.stringify(produtosAtualizados));
+          localStorage.setItem(`labstock_produtos_estoque_matriz:${matrizScope}`, JSON.stringify(produtosAtualizados));
+          localStorage.setItem('labstock_produtos_estoque_matriz', JSON.stringify(produtosAtualizados));
+        } catch {
+          // ignore
+        }
+      }
+
+      // Dispara eventos para sincronização em tempo real entre telas e abas
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('catalogo_configuracoes_atualizado', { detail: { configuracao: configAtualizada, source: 'cotacao' } }));
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado', { detail: { source: 'cotacao' } }));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado', { detail: { source: 'cotacao' } }));
+      }
+
       setConfigEstoque(configAtualizada);
-      setGruposResumo(calcularResumoGrupos(configAtualizada, produtosEstoque));
+      setProdutosEstoque(produtosAtualizados);
+      setGruposResumo(calcularResumoGrupos(configAtualizada, produtosAtualizados));
       setModalEditarGrupoAberto(false);
       setGrupoEditandoDraft(null);
       setSucessoEdicaoGrupo(`Grupo "${nome}" atualizado com sucesso!`);
@@ -288,43 +433,6 @@ export default function Cotacao() {
     [gruposParaCotacao],
   );
 
-  const grupoCotacaoInfo = useMemo(() => {
-    const grouped = new Map<
-      string,
-      Array<{
-        pdfId: string;
-        nome: string;
-        status: string;
-      }>
-    >();
-
-    for (const pdf of pdfsDaCotacao) {
-      for (const grupo of pdf.subgrupo.grupos) {
-        const current = grouped.get(grupo.id) || [];
-        current.push({
-          pdfId: pdf.id,
-          nome: pdf.nome,
-          status: COTACAO_PDF_BIBLIOTECA_STATUS_LABEL[pdf.status || 'pendente'],
-        });
-        grouped.set(grupo.id, current);
-      }
-    }
-
-    return Object.fromEntries(grouped);
-  }, [pdfsDaCotacao]);
-
-  const grupoIdsNaListagem = useMemo(
-    () => Object.keys(grupoCotacaoInfo),
-    [grupoCotacaoInfo],
-  );
-
-  const gruposNaCotacao = useMemo(() => grupoIdsNaListagem.length, [grupoIdsNaListagem]);
-
-  const gruposForaCotacao = useMemo(
-    () => gruposParaCotacao.filter((grupo) => !grupoIdsNaListagem.includes(grupo.id)).length,
-    [grupoIdsNaListagem, gruposParaCotacao],
-  );
-
   const gruposSelecionados = useMemo(
     () => gruposParaCotacao.filter((grupo) => gruposSelecionadosIds.includes(grupo.id)),
     [gruposParaCotacao, gruposSelecionadosIds],
@@ -367,6 +475,15 @@ export default function Cotacao() {
     );
   };
 
+  const removerGrupoDaCotacao = (grupoId: string) => {
+    setGruposSelecionadosIds((current) => current.filter((id) => id !== grupoId));
+    setQuantidadesPorGrupoId((prev) => {
+      const next = { ...prev };
+      delete next[grupoId];
+      return next;
+    });
+  };
+
   const toggleSelecionarTodos = () => {
     const idsVisiveis = gruposFiltradosParaCotacao.map((grupo) => grupo.id);
     if (idsVisiveis.length === 0) return;
@@ -402,6 +519,7 @@ export default function Cotacao() {
   };
 
   const avancarParaNomeCotacao = () => {
+    if (gruposSelecionados.length === 0) return;
     setModalQuantidadesAberto(false);
     setErroNovaCotacao(null);
     setNomeNovaCotacao('');
@@ -739,8 +857,6 @@ export default function Cotacao() {
                 <tbody className="divide-y divide-[#F1F3F9]">
                   {gruposFiltradosParaCotacao.map((grupo) => {
                     const selecionado = gruposSelecionadosIds.includes(grupo.id);
-                    const cotacoesDoGrupo = Array.isArray(grupoCotacaoInfo[grupo.id]) ? grupoCotacaoInfo[grupo.id] : [];
-                    const cotacoesPendentes = cotacoesDoGrupo.filter((cotacao) => cotacao.status === COTACAO_PDF_BIBLIOTECA_STATUS_LABEL.pendente).length;
                     return (
                       <tr
                         key={grupo.id}
@@ -777,23 +893,39 @@ export default function Cotacao() {
                             {obterCategoriaCanonicaGrupo(grupo)}
                           </span>
                         </td>
-                        <td className="px-6 py-4 text-sm text-gray-600">
-                          {grupo.totalAtual} {grupo.unidade}
+                        <td className="px-6 py-4 text-sm text-gray-700">
+                          <div className="flex flex-col gap-0.5 leading-snug">
+                            <div className="font-semibold text-gray-900 flex items-center gap-1">
+                              <span className="text-xs font-normal text-gray-500">Qtd:</span>
+                              <span>{grupo.quantidadeTotal ?? grupo.totalAtual}</span>
+                              <span className="text-xs text-gray-500 font-normal">
+                                {grupo.unidade}
+                              </span>
+                            </div>
+                            <div className="text-xs text-gray-600 flex items-center gap-1">
+                              <span className="text-[11px] text-gray-400">Qtd/apres.:</span>
+                              <span className="font-medium text-gray-700">
+                                {(grupo.quantidadeTotal ?? grupo.totalAtual) <= 0
+                                  ? (grupo.qtdPorApresentacaoFormatada || `0 ${grupo.unidadeConteudo || grupo.unidade}`)
+                                  : (grupo.qtdPorApresentacaoFormatada || `${grupo.qtdPorApresentacao ?? 1} ${grupo.unidadeConteudo || grupo.unidade}`)}
+                              </span>
+                            </div>
+                            {typeof grupo.quantidadeTotal === 'number' &&
+                              grupo.totalAtual !== grupo.quantidadeTotal &&
+                              grupo.totalAtual > 0 && (
+                                <div className="text-[11px] text-[#3558C8] font-medium">
+                                  Total: {grupo.totalAtual} {grupo.unidade}
+                                </div>
+                              )}
+                          </div>
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-600">
                           {grupo.estoqueMinimo} {grupo.unidade}
                         </td>
                         <td className="px-6 py-4">
-                          <div className="flex flex-col items-start gap-2">
-                            <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${statusClassName[grupo.status]}`}>
-                              {statusLabel[grupo.status]}
-                            </span>
-                            <span className="text-sm text-gray-500">
-                              {cotacoesDoGrupo.length > 0
-                                ? `Esse grupo tem ${cotacoesPendentes} cotaç${cotacoesPendentes === 1 ? 'ão pendente' : 'ões pendentes'}.`
-                                : 'Esse grupo não tem cotações pendentes.'}
-                            </span>
-                          </div>
+                          <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${statusClassName[grupo.status]}`}>
+                            {statusLabel[grupo.status]}
+                          </span>
                         </td>
                         <td className="px-6 py-4 text-right">
                           <button
@@ -869,80 +1001,107 @@ export default function Cotacao() {
             <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3 text-xs text-blue-800 flex items-center justify-between">
               <span>{gruposSelecionados.length} item(ns) selecionado(s) para esta cotação.</span>
               <span className="font-semibold text-blue-900">
-                Total de unidades: {Object.values(quantidadesPorGrupoId).reduce((a, b) => a + (Number(b) || 0), 0)}
+                Total de unidades: {gruposSelecionados.reduce((acc, g) => acc + (Number(quantidadesPorGrupoId[g.id] ?? g.quantidadeSolicitada ?? 1) || 0), 0)}
               </span>
             </div>
 
             <div className="space-y-2">
-              {gruposSelecionados.map((grupo, idx) => {
-                const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
-                return (
-                  <div
-                    key={grupo.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
-                          {idx + 1}
-                        </span>
-                        <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
-                        {grupo.categoria && (
-                          <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
-                            {grupo.categoria}
+              {gruposSelecionados.length === 0 ? (
+                <div className="py-10 text-center text-gray-500">
+                  <p className="text-sm font-medium">Nenhum item selecionado para a cotação.</p>
+                  <p className="text-xs text-gray-400 mt-1">Selecione itens na lista principal para definir quantidades.</p>
+                </div>
+              ) : (
+                gruposSelecionados.map((grupo, idx) => {
+                  const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
+                  return (
+                    <div
+                      key={grupo.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
+                            {idx + 1}
                           </span>
-                        )}
-                        <span>Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade}</strong></span>
-                        <span>•</span>
-                        <span>Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade}</strong></span>
+                          <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
+                          {grupo.categoria && (
+                            <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
+                              {grupo.categoria}
+                            </span>
+                          )}
+                          <span>
+                            Estoque Atual: <strong className="text-gray-800">{grupo.quantidadeTotal ?? grupo.totalAtual} {grupo.unidadeEmbalagem || grupo.unidade}</strong>
+                            <span className="text-gray-500 font-normal ml-1">
+                              (Apres.: {(grupo.quantidadeTotal ?? grupo.totalAtual) <= 0
+                                ? (grupo.qtdPorApresentacaoFormatada || `0 ${grupo.unidadeConteudo || grupo.unidade}`)
+                                : (grupo.qtdPorApresentacaoFormatada || `${grupo.qtdPorApresentacao ?? 1} ${grupo.unidadeConteudo || grupo.unidade}`)})
+                            </span>
+                          </span>
+                          <span>•</span>
+                          <span>Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade}</strong></span>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                      <label className="text-xs font-semibold text-gray-600">Qtd:</label>
-                      <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <label className="text-xs font-semibold text-gray-600">Qtd:</label>
+                        <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                          <button
+                            type="button"
+                            aria-label={`Diminuir quantidade de ${grupo.nome}`}
+                            onClick={() =>
+                              setQuantidadesPorGrupoId((prev) => ({
+                                ...prev,
+                                [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
+                              }))
+                            }
+                            className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <input
+                            type="number"
+                            min="1"
+                            value={qtdAtual}
+                            aria-label={`Quantidade de ${grupo.nome}`}
+                            onChange={(e) => {
+                              const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                              setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
+                            }}
+                            className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Aumentar quantidade de ${grupo.nome}`}
+                            onClick={() =>
+                              setQuantidadesPorGrupoId((prev) => ({
+                                ...prev,
+                                [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
+                              }))
+                            }
+                            className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade}</span>
+
                         <button
                           type="button"
-                          onClick={() =>
-                            setQuantidadesPorGrupoId((prev) => ({
-                              ...prev,
-                              [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
-                            }))
-                          }
-                          className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                          onClick={() => removerGrupoDaCotacao(grupo.id)}
+                          title="Tirar item da cotação"
+                          aria-label={`Tirar ${grupo.nome} da cotação`}
+                          className="flex items-center justify-center p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition border border-transparent hover:border-red-200 cursor-pointer ml-1"
                         >
-                          -
-                        </button>
-                        <input
-                          type="number"
-                          min="1"
-                          value={qtdAtual}
-                          onChange={(e) => {
-                            const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                            setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
-                          }}
-                          className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQuantidadesPorGrupoId((prev) => ({
-                              ...prev,
-                              [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
-                            }))
-                          }
-                          className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
-                        >
-                          +
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                      <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade}</span>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -950,14 +1109,15 @@ export default function Cotacao() {
             <button
               type="button"
               onClick={() => setModalQuantidadesAberto(false)}
-              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
+              className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition cursor-pointer"
             >
               Voltar
             </button>
             <button
               type="button"
+              disabled={gruposSelecionados.length === 0}
               onClick={avancarParaNomeCotacao}
-              className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm"
+              className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <span>Avançar para cotação</span>
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1047,8 +1207,34 @@ export default function Cotacao() {
           description="Ajuste os dados do grupo (nome, classificação vinculada, estoque mínimo, etc.) enquanto realiza a cotação."
           confirmLabel={salvandoGrupo ? 'Salvando...' : 'Salvar alterações'}
           error={erroEdicaoGrupo}
+          onAbrirItensVinculados={() => setModalItensGrupoAberto(true)}
+          itensVinculadosCount={itensGrupoCount}
         />
       ) : null}
+
+      {modalItensGrupoAberto && grupoEditandoDraft && (
+        <EstoqueGrupoItensModal
+          open={modalItensGrupoAberto}
+          onOpenChange={setModalItensGrupoAberto}
+          grupo={grupoEditandoDraft}
+          produtos={produtosEstoque}
+          itensConfiguracao={configEstoque?.itens || []}
+          gruposDisponiveis={configEstoque?.grupos || []}
+          classificacoesDisponiveis={configEstoque?.classificacoes || []}
+          canManageStock={canManageStock}
+          onProdutosAtualizados={(novos) => {
+            setProdutosEstoque(novos);
+            setGruposResumo(calcularResumoGrupos(configEstoque, novos));
+          }}
+          onConfiguracaoAtualizada={(novaConfig) => {
+            setConfigEstoque(novaConfig);
+            setGruposResumo(calcularResumoGrupos(novaConfig, produtosEstoque));
+          }}
+          onAdicionarItemManual={(g) => {
+            navigate(`/estoque-central?adicionar=manual&grupoId=${encodeURIComponent(g.id)}&grupoNome=${encodeURIComponent(g.nome || '')}`);
+          }}
+        />
+      )}
     </div>
   );
 }

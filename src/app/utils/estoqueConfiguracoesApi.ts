@@ -40,15 +40,70 @@ export const UNIDADES_MEDIDA_ESTOQUE_PADRAO = [
   'AMP',
   'FA',
   'TUBO',
+  'TB',
   'SER',
   'KIT',
+  'KT',
+  'CJ',
+  'FD',
   'PAR',
   'ROLO',
+  'RL',
+  'PC',
+  'BL',
+  'LT',
   'ML',
   'L',
   'KG',
   'G',
 ] as const;
+
+export const UNIDADES_MEDIDA_NOMES: Record<string, string> = {
+  UN: 'Unidade',
+  CX: 'Caixa',
+  PCT: 'Pacote',
+  FR: 'Frasco',
+  GL: 'Galão',
+  AMP: 'Ampola',
+  FA: 'Frasco-Ampola',
+  TUBO: 'Tubo',
+  TB: 'Tubo',
+  SER: 'Seringa',
+  KIT: 'Kit',
+  KT: 'Kit',
+  CJ: 'Conjunto',
+  FD: 'Fardo',
+  PAR: 'Par',
+  ROLO: 'Rolo',
+  RL: 'Rolo',
+  PC: 'Peça',
+  BL: 'Blister',
+  LT: 'Lata',
+  ML: 'Mililitro',
+  L: 'Litro',
+  KG: 'Quilo',
+  G: 'Grama',
+};
+
+export const UNIDADES_MEDIDA_OPCOES = UNIDADES_MEDIDA_ESTOQUE_PADRAO.map((sigla) => ({
+  sigla,
+  nome: UNIDADES_MEDIDA_NOMES[sigla] || sigla,
+  label: `${sigla} - ${UNIDADES_MEDIDA_NOMES[sigla] || sigla}`,
+}));
+
+export function obterNomeUnidadeMedida(sigla?: string | null): string {
+  if (!sigla) return '';
+  const s = String(sigla).trim().toUpperCase();
+  return UNIDADES_MEDIDA_NOMES[s] || s;
+}
+
+export function obterLabelUnidadeMedida(sigla?: string | null): string {
+  if (!sigla) return '';
+  const s = String(sigla).trim().toUpperCase();
+  const nome = UNIDADES_MEDIDA_NOMES[s];
+  return nome ? `${s} - ${nome}` : s;
+}
+
 
 /**
  * Normaliza palavras-chave em uma lista limpa de strings sem duplicatas

@@ -161,6 +161,10 @@ describe('Equipamentos Component', () => {
     expect(screen.getByText(/Métricas & Painel/)).toBeInTheDocument();
     expect(screen.getByText(/Etiquetas Pendentes/)).toBeInTheDocument();
     expect(screen.getByText(/Configurações & Tipos/)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione um tipo, local ou status para visualizar os equipamentos/i)).toBeInTheDocument();
+
+    const inputBusca = screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i);
+    fireEvent.change(inputBusca, { target: { value: 'Dell' } });
 
     await waitFor(() => {
       expect(screen.getAllByText('000001').length).toBeGreaterThan(0);
@@ -311,6 +315,8 @@ describe('Equipamentos Component', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'ThinkPad' } });
+
     await waitFor(() => {
       expect(screen.getAllByText('PAT-000001').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Notebook ThinkPad T14').length).toBeGreaterThan(0);
@@ -359,6 +365,8 @@ describe('Equipamentos Component', () => {
         <Equipamentos />
       </MemoryRouter>,
     );
+
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'Servidor' } });
 
     await waitFor(() => {
       expect(screen.getAllByText('Servidor Dell PowerEdge').length).toBeGreaterThan(0);
@@ -431,6 +439,8 @@ describe('Equipamentos Component', () => {
         <Equipamentos />
       </MemoryRouter>,
     );
+
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'Desktop' } });
 
     await waitFor(() => {
       expect(screen.getAllByText('Desktop Dell OptiPlex Antigo').length).toBeGreaterThan(0);
@@ -505,6 +515,8 @@ describe('Equipamentos Component', () => {
         <Equipamentos />
       </MemoryRouter>,
     );
+
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'ThinkPad' } });
 
     await waitFor(() => {
       expect(screen.getAllByText('Notebook Lenovo ThinkPad').length).toBeGreaterThan(0);
@@ -611,6 +623,8 @@ describe('Equipamentos Component', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'PC' } });
+
     // Espera carregar a tela
     await waitFor(() => {
       expect(screen.getAllByText('PC Antigo Matriz').length).toBeGreaterThan(0);
@@ -711,6 +725,8 @@ describe('Equipamentos Component', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'Servidor' } });
+
     await waitFor(() => {
       expect(screen.getAllByText('Servidor Dell PowerEdge R750').length).toBeGreaterThan(0);
     });
@@ -793,6 +809,8 @@ describe('Equipamentos Component', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'Desktop' } });
+
     await waitFor(() => {
       expect(screen.getAllByText('Desktop Dell Vostro 3020').length).toBeGreaterThan(0);
     });
@@ -837,6 +855,11 @@ describe('Equipamentos Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /Concluir & Ver no Inventário/i }));
     await waitFor(() => {
       expect(screen.queryByText('Equipamento Cadastrado com Sucesso!')).not.toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'Desktop' } });
+    await waitFor(() => {
+      expect(screen.getAllByText('Desktop Dell Vostro 3020').length).toBeGreaterThan(0);
     });
 
     // 2. TESTE DE CONFIGURAÇÕES DO EQUIPAMENTO: Fechar menu e abrir modal rápido de confirmação
@@ -1001,6 +1024,8 @@ describe('Equipamentos Component', () => {
         <Equipamentos />
       </MemoryRouter>,
     );
+
+    fireEvent.change(screen.getByPlaceholderText(/Buscar patrimônio, modelo, série/i), { target: { value: 'teste' } });
 
     await waitFor(() => {
       expect(screen.getAllByText('teste').length).toBeGreaterThan(0);

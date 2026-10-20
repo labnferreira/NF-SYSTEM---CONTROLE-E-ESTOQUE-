@@ -22,6 +22,7 @@ export type EstoqueGrupoInput = {
   classificacao?: string;
   padraoReferencia?: string;
   estoqueMinimo?: number | string;
+  unidade?: string;
   palavrasChave?: string[] | string;
 };
 
@@ -125,6 +126,7 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
   const classificacao = normalizeText(grupo?.classificacao, 80);
   const padraoReferencia = normalizeText(grupo?.padraoReferencia, 120);
   const estoqueMinimo = Math.max(0, normalizeNumber(grupo?.estoqueMinimo));
+  const unidade = normalizeText(grupo?.unidade, 20).toUpperCase();
   const palavrasChave = normalizePalavrasChave(grupo?.palavrasChave);
   const id =
     normalizeText(grupo?.id, 80) ||
@@ -137,6 +139,7 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
     classificacao: classificacao || undefined,
     padraoReferencia: padraoReferencia || undefined,
     estoqueMinimo,
+    unidade: unidade || undefined,
     palavrasChave,
     updatedAt: now,
   };

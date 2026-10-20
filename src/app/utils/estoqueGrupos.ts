@@ -81,6 +81,17 @@ export type EstoqueGrupoResumo = {
   itensRelacionados: number;
   status: 'ok' | 'proximo' | 'baixo' | 'zerado';
   quantidadeSolicitada?: number;
+  quantidadeTotal?: number;
+  qtdPorApresentacao?: number;
+  unidadeConteudo?: string;
+  unidadeEmbalagem?: string;
+  qtdPorApresentacaoFormatada?: string;
+};
+
+type ApresentacaoRegistro = {
+  qtdPorApresentacao: number;
+  unidadeConteudo: string;
+  unidadeEmbalagem: string;
 };
 
 export const calcularResumoGrupos = (
@@ -92,8 +103,19 @@ export const calcularResumoGrupos = (
   if (!grupos.length) return [];
 
   const lookup = buildItemLookup(itens);
-  const grouped = new Map<string, { total: number; unidade: string; itensRelacionados: number }>();
+  const grouped = new Map<
+    string,
+    {
+      total: number;
+      quantidadeTotal: number;
+      unidade: string;
+      unidadeEmbalagem?: string;
+      itensRelacionados: number;
+      apresentacoes: ApresentacaoRegistro[];
+    }
+  >();
   const groupCategoriasMap = new Map<string, Set<string>>();
+  const groupApresentacoesCatalogo = new Map<string, ApresentacaoRegistro[]>();
 
   for (const item of itens || []) {
     if (item.grupoId) {
@@ -101,6 +123,17 @@ export const calcularResumoGrupos = (
       if (item.categoria) set.add(item.categoria.trim());
       if (item.classificacao) set.add(item.classificacao.trim());
       groupCategoriasMap.set(item.grupoId, set);
+
+      const porApres = Number(item.qtdPorApresentacao || 0) || 0;
+      if (porApres > 0 || item.unidadesPorConteudo || item.unidade) {
+        const apresList = groupApresentacoesCatalogo.get(item.grupoId) || [];
+        apresList.push({
+          qtdPorApresentacao: porApres > 0 ? porApres : 1,
+          unidadeConteudo: normalizarUnidadeConteudo(item.unidadesPorConteudo) || item.unidadesPorConteudo || 'UN',
+          unidadeEmbalagem: item.unidade || 'UN',
+        });
+        groupApresentacoesCatalogo.set(item.grupoId, apresList);
+      }
     }
   }
 
@@ -119,16 +152,57 @@ export const calcularResumoGrupos = (
     const total = getProdutoTotal(produto, item);
     const unidadeBase = item?.unidadesPorConteudo || (produto as any)?.unidadesPorConteudo || produto.nfeDetails?.unidadesPorConteudo;
     const unidade = normalizarUnidadeConteudo(unidadeBase) || unidadeBase || 'UN';
-    const current = grouped.get(grupoId) || { total: 0, unidade, itensRelacionados: 0 };
+    const qtdFisica = Number(produto.qtdDisponivel || 0) || 0;
+
+    const rawQtdApres =
+      item?.qtdPorApresentacao ??
+      (produto as any)?.qtdPorApresentacao ??
+      produto.nfeDetails?.qtdPorApresentacao;
+    const porApresNum =
+      rawQtdApres !== undefined && rawQtdApres !== null && !isNaN(Number(rawQtdApres)) && Number(rawQtdApres) > 0
+        ? Number(rawQtdApres)
+        : 1;
+
+    const uniEmbalagem =
+      item?.unidade ||
+      (produto as any)?.unidade ||
+      (produto as any)?.uCom ||
+      'UN';
+
+    const current = grouped.get(grupoId) || {
+      total: 0,
+      quantidadeTotal: 0,
+      unidade,
+      unidadeEmbalagem: uniEmbalagem,
+      itensRelacionados: 0,
+      apresentacoes: [],
+    };
+
+    current.apresentacoes.push({
+      qtdPorApresentacao: porApresNum,
+      unidadeConteudo: unidade,
+      unidadeEmbalagem: uniEmbalagem,
+    });
+
     grouped.set(grupoId, {
       total: current.total + total,
+      quantidadeTotal: current.quantidadeTotal + qtdFisica,
       unidade: current.unidade || unidade,
+      unidadeEmbalagem: current.unidadeEmbalagem || uniEmbalagem,
       itensRelacionados: current.itensRelacionados + 1,
+      apresentacoes: current.apresentacoes,
     });
   }
 
   return grupos.map((grupo) => {
-    const current = grouped.get(grupo.id) || { total: 0, unidade: 'UN', itensRelacionados: 0 };
+    const current = grouped.get(grupo.id) || {
+      total: 0,
+      quantidadeTotal: 0,
+      unidade: 'UN',
+      unidadeEmbalagem: 'UN',
+      itensRelacionados: 0,
+      apresentacoes: [],
+    };
     const nearThreshold = grupo.estoqueMinimo > 0
       ? grupo.estoqueMinimo + Math.max(1, Math.ceil(grupo.estoqueMinimo * 0.2))
       : 1;
@@ -153,7 +227,46 @@ export const calcularResumoGrupos = (
     const categorias = [classificacaoFinal];
 
     const unidadeDefinida = String(grupo.unidade || '').trim().toUpperCase();
-    const unidadeFinal = unidadeDefinida || current.unidade || 'UN';
+    const unidadeFinal = unidadeDefinida || current.unidade || current.unidadeEmbalagem || 'UN';
+
+    const apresentacoes = current.apresentacoes.length > 0
+      ? current.apresentacoes
+      : (groupApresentacoesCatalogo.get(grupo.id) || []);
+
+    const qtdTotalEfetiva = current.quantidadeTotal ?? current.total;
+    const isZerado = current.total <= 0 || qtdTotalEfetiva <= 0;
+
+    let qtdPorApresentacao = isZerado ? 0 : 1;
+    let unidadeConteudo = current.unidade || 'UN';
+    let unidadeEmbalagem = unidadeDefinida || current.unidadeEmbalagem || 'UN';
+
+    if (apresentacoes.length > 0) {
+      qtdPorApresentacao = isZerado ? 0 : apresentacoes[0].qtdPorApresentacao;
+      unidadeConteudo = apresentacoes[0].unidadeConteudo || unidadeConteudo;
+      unidadeEmbalagem = unidadeDefinida || apresentacoes[0].unidadeEmbalagem || unidadeEmbalagem;
+    }
+
+    const formatarItemApres = (ap: ApresentacaoRegistro) => {
+      const uCont = ap.unidadeConteudo === 'ML' ? 'mL' : (ap.unidadeConteudo || 'UN');
+      const uEmb = (unidadeDefinida || ap.unidadeEmbalagem || '').trim().toUpperCase();
+      const qtdApres = isZerado ? 0 : ap.qtdPorApresentacao;
+      if (uEmb && uEmb !== 'UN' && uEmb !== uCont) {
+        return `${qtdApres} ${uCont}/${uEmb}`;
+      }
+      if (unidadeDefinida && uCont === 'UN' && (isZerado || ap.qtdPorApresentacao <= 1)) {
+        return `${qtdApres} ${unidadeDefinida}`;
+      }
+      return `${qtdApres} ${uCont}`;
+    };
+
+    let qtdPorApresentacaoFormatada = '';
+    if (apresentacoes.length > 0) {
+      const uniqueStrings = Array.from(new Set(apresentacoes.map(formatarItemApres)));
+      qtdPorApresentacaoFormatada = uniqueStrings.join(', ');
+    } else {
+      const uFinal = (unidadeDefinida || unidadeFinal) === 'ML' ? 'mL' : (unidadeDefinida || unidadeFinal);
+      qtdPorApresentacaoFormatada = isZerado ? `0 ${uFinal}` : `1 ${uFinal}`;
+    }
 
     return {
       id: grupo.id,
@@ -164,7 +277,12 @@ export const calcularResumoGrupos = (
       categorias,
       estoqueMinimo: grupo.estoqueMinimo,
       totalAtual: current.total,
-      unidade: unidadeFinal,
+      quantidadeTotal: current.quantidadeTotal,
+      qtdPorApresentacao,
+      unidadeConteudo,
+      unidadeEmbalagem: unidadeDefinida || unidadeEmbalagem,
+      qtdPorApresentacaoFormatada,
+      unidade: unidadeDefinida || unidadeFinal,
       itensRelacionados: current.itensRelacionados,
       status,
     };

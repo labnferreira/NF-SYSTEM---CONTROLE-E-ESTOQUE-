@@ -26,6 +26,8 @@ type EstoqueGrupoDialogProps = {
   confirmLabel?: string;
   error?: string | null;
   onFlushRef?: { current: (() => string[]) | null };
+  onAbrirItensVinculados?: () => void;
+  itensVinculadosCount?: number;
 };
 
 const inputBaseClassName =
@@ -44,6 +46,8 @@ export default function EstoqueGrupoDialog({
   confirmLabel = 'Criar grupo',
   error,
   onFlushRef,
+  onAbrirItensVinculados,
+  itensVinculadosCount,
 }: EstoqueGrupoDialogProps) {
   const internalFlushRef = useRef<(() => string[]) | null>(null);
   const activeFlushRef = onFlushRef || internalFlushRef;
@@ -70,6 +74,32 @@ export default function EstoqueGrupoDialog({
         ) : null}
 
         <div className="space-y-4">
+          {draft.id && onAbrirItensVinculados && (
+            <div className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-blue-50/60 to-white p-3 flex items-center justify-between shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+                  📦
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-gray-900 truncate">Itens vinculados ao grupo</p>
+                  <p className="text-[11px] text-gray-500">
+                    {itensVinculadosCount !== undefined
+                      ? itensVinculadosCount === 0
+                        ? '0 itens em estoque (zerado)'
+                        : `${itensVinculadosCount} ${itensVinculadosCount === 1 ? 'item com estoque' : 'itens com estoque'}`
+                      : 'Alterar cadastros, dar entrada ou saída'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onAbrirItensVinculados}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition shadow-xs shrink-0 flex items-center gap-1"
+              >
+                Ver Itens & Estoque →
+              </button>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700">Nome do grupo</label>
             <input
@@ -160,7 +190,7 @@ export default function EstoqueGrupoDialog({
                       if (val === 'OUTRA') {
                         onDraftChange({ ...draft, unidade: '' });
                       } else {
-                        onDraftChange({ ...draft, unidade: val });
+                        onDraftChange({ ...draft, unidade: val.toUpperCase() });
                       }
                     }}
                     disabled={!canManageStock}

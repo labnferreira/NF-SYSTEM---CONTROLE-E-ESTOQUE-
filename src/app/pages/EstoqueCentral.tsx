@@ -181,7 +181,7 @@ const somarQuantidadePorUnidade = (
   mapa.set(unidadeNormalizada, (mapa.get(unidadeNormalizada) || 0) + valor);
 };
 
-const formatarResumoTotalProdutos = (produtos: Produto[]) => {
+const formatarResumoTotalProdutos = (produtos: Produto[], getUnidade?: (p: Produto) => string) => {
   const totaisConteudo = new Map<string, number>();
   const totaisApresentacao = new Map<string, number>();
 
@@ -189,12 +189,13 @@ const formatarResumoTotalProdutos = (produtos: Produto[]) => {
     const quantidadeDisponivel = Number(produto.qtdDisponivel || 0) || 0;
     const qtdPorApresentacao = (produto as any)?.qtdPorApresentacao ?? produto.nfeDetails?.qtdPorApresentacao;
     const unidadesPorConteudo = (produto as any)?.unidadesPorConteudo ?? (produto.nfeDetails as any)?.unidadesPorConteudo;
-    const totalConteudo = calcularTotalItemConsolidado(quantidadeDisponivel, qtdPorApresentacao, unidadesPorConteudo, produto.unidade ?? (produto as any)?.uCom);
+    const unPrincipal = getUnidade ? getUnidade(produto) : String(produto.unidade || (produto as any)?.uCom || '').trim();
+    const totalConteudo = calcularTotalItemConsolidado(quantidadeDisponivel, qtdPorApresentacao, unidadesPorConteudo, unPrincipal);
     const unidadeConteudoNormalizada = normalizarUnidadeConteudo(unidadesPorConteudo);
     const unidadeConteudo = unidadeConteudoNormalizada === 'ML' ? 'mL' : unidadeConteudoNormalizada || String(unidadesPorConteudo || '').trim();
 
     somarQuantidadePorUnidade(totaisConteudo, unidadeConteudo, totalConteudo);
-    somarQuantidadePorUnidade(totaisApresentacao, String(produto.unidade || '').trim(), quantidadeDisponivel);
+    somarQuantidadePorUnidade(totaisApresentacao, unPrincipal, quantidadeDisponivel);
   }
 
   const partesConteudo = Array.from(totaisConteudo.entries()).map(
@@ -484,6 +485,20 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     }
     return map;
   }, [catalogoConfig?.grupos]);
+
+  const itensConfiguracaoLookup = useMemo(
+    () => buildEstoqueItemLookup(catalogoConfig?.itens || []),
+    [catalogoConfig?.itens],
+  );
+
+  const getUnidadeProduto = useCallback(
+    (produto: Produto) => {
+      const grupoId = getProdutoGrupoId(produto, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
+      const grupoObj = grupoId ? gruposMapPorId.get(grupoId) : undefined;
+      return grupoObj?.unidade || produto.unidade || 'UN';
+    },
+    [itensConfiguracaoLookup, gruposPersonalizadosDisponiveis, gruposMapPorId],
+  );
   const [canManageStock, setCanManageStock] = useState(true);
   const [search, setSearch] = useState('');
   const [filtroClassificacao, setFiltroClassificacao] = useState('Todas');
@@ -570,8 +585,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     const porApres = Number(((prod as any)?.qtdPorApresentacao ?? (prod.nfeDetails as any)?.qtdPorApresentacao) || 1);
     const unConteudoRaw = String(((prod as any)?.unidadesPorConteudo ?? (prod.nfeDetails as any)?.unidadesPorConteudo) || '').trim();
     const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
-    const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || prod.unidade || 'UN');
-    const unPrincipal = prod.unidade || 'UN';
+    const unConteudoLabel = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || getUnidadeProduto(prod));
+    const unPrincipal = getUnidadeProduto(prod);
     const isModoDisponivel = modo === 'disponivel' || porApres <= 1;
     const maxDisponivel = isModoDisponivel
       ? prod.qtdDisponivel
@@ -1196,7 +1211,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           await salvarLote(novaLista);
         } else {
           if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(storageKey, JSON.stringify(novaLista));
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(novaLista));
+            } catch (eStorage) {
+              console.warn('[EstoqueCentral] Cota de localStorage excedida ao salvar produtos:', eStorage);
+            }
           }
           clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
           const deletePath = novaLista.length === 0
@@ -1233,29 +1252,29 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     carregarProdutos();
   }, [produtosPath, storageKey, isUnidade]);
 
-  useEffect(() => {
-    const carregarCatalogo = async () => {
-      try {
-        setCatalogoLoading(true);
-        const data = await listarConfiguracoesEstoque();
-        setCatalogoConfig(data.configuracao || null);
-        if (!isUnidade) {
-          setCanManageStock(Boolean(data.permissions?.canManageStock));
-        } else {
-          setCanManageStock(true);
-        }
-      } catch {
-        setCatalogoConfig(null);
-        if (isUnidade) {
-          setCanManageStock(true);
-        }
-      } finally {
-        setCatalogoLoading(false);
+  const carregarCatalogo = useCallback(async () => {
+    try {
+      setCatalogoLoading(true);
+      const data = await listarConfiguracoesEstoque();
+      setCatalogoConfig(data.configuracao || null);
+      if (!isUnidade) {
+        setCanManageStock(Boolean(data.permissions?.canManageStock));
+      } else {
+        setCanManageStock(true);
       }
-    };
-
-    carregarCatalogo();
+    } catch {
+      setCatalogoConfig(null);
+      if (isUnidade) {
+        setCanManageStock(true);
+      }
+    } finally {
+      setCatalogoLoading(false);
+    }
   }, [isUnidade]);
+
+  useEffect(() => {
+    void carregarCatalogo();
+  }, [carregarCatalogo]);
 
   useEffect(() => {
     carregarHistorico();
@@ -1342,7 +1361,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       refreshPendingSyncCount();
 
       if (carregouDoServidor) {
-        localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
+        } catch (eStorage) {
+          console.warn('[EstoqueCentral] Cota de localStorage excedida ao salvar produtosServidor:', eStorage);
+        }
       }
 
       if (carregouDoServidor || pendingSyncCount > 0) {
@@ -1355,6 +1378,25 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleAtualizacao = () => {
+      void carregarCatalogo();
+      void carregarProdutos();
+    };
+
+    window.addEventListener('catalogo_configuracoes_atualizado', handleAtualizacao);
+    window.addEventListener('produtos_estoque_atualizado', handleAtualizacao);
+    window.addEventListener('estoque_atualizado', handleAtualizacao);
+
+    return () => {
+      window.removeEventListener('catalogo_configuracoes_atualizado', handleAtualizacao);
+      window.removeEventListener('produtos_estoque_atualizado', handleAtualizacao);
+      window.removeEventListener('estoque_atualizado', handleAtualizacao);
+    };
+  }, [carregarCatalogo]);
 
   const carregarHistorico = async () => {
     try {
@@ -1797,6 +1839,40 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     }
     setAbaAtiva(abaDaUrl);
   }, [searchParams]);
+
+  useEffect(() => {
+    const modo = searchParams.get('adicionar') || searchParams.get('modal');
+    if (modo === 'manual' || modo === 'leitura-codigo') {
+      const gId = searchParams.get('grupoId') || '';
+      const gNome = searchParams.get('grupoNome') || '';
+      if (typeof setProdutosLeitura === 'function') {
+        setProdutosLeitura([]);
+      }
+      if ((gId || gNome) && typeof setFormManual === 'function') {
+        setFormManual((prev) => ({
+          ...prev,
+          grupoId: gId || prev?.grupoId || '',
+          nome: gNome || prev?.nome || '',
+        }));
+      }
+      if (typeof setEtapaModalAdicionarProduto === 'function') {
+        setEtapaModalAdicionarProduto(3);
+      }
+      if (typeof setMostrarFormManual === 'function') {
+        setMostrarFormManual(true);
+      }
+      setModal('leitura-codigo');
+
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('adicionar');
+        next.delete('modal');
+        next.delete('grupoId');
+        next.delete('grupoNome');
+        return next;
+      }, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const salvarLote = async (produtosParaSalvar?: Produto[], auditPayload?: EstoqueHistoricoAuditPayload) => {
     try {
@@ -3026,10 +3102,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   }, new Map<string, number>());
 
   const chavesReposicao = new Set(Array.from(totalPorChave.entries()).filter(([, total]) => total <= 1).map(([k]) => k));
-  const itensConfiguracaoLookup = useMemo(
-    () => buildEstoqueItemLookup(catalogoConfig?.itens || []),
-    [catalogoConfig?.itens],
-  );
   const gruposResumo = useMemo(
     () => (!isUnidade ? calcularResumoGrupos(catalogoConfig, produtos) : []),
     [catalogoConfig, isUnidade, produtos],
@@ -3109,8 +3181,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const inspecoesReprovadas = produtosInspecao.filter((produto) => produto.nfeDetails?.aprovacaoUso === 'Reprovado').length;
 
   const resumoTotalFiltrados = useMemo(
-    () => formatarResumoTotalProdutos(filtrados),
-    [filtrados],
+    () => formatarResumoTotalProdutos(filtrados, getUnidadeProduto),
+    [filtrados, getUnidadeProduto],
   );
 
   const valorTotalEstoque = produtosComSaldo.reduce((acc, p) => {
@@ -3529,12 +3601,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     <tbody className="divide-y divide-[#F1F3F9]">
                       {filtrados.map((p) => {
                         const st = getStatusProduto(p);
+                        const unidadeExibida = getUnidadeProduto(p);
                         const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
                         const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
                         const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
                         const unNorm = normalizarUnidadeConteudo(unConteudo);
                         const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, p.unidade ?? (p as any)?.uCom);
+                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
                         return (
                           <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
                             <td className="px-6 py-4">
@@ -3559,11 +3632,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               <div className="leading-tight">
                                 <div>
                                   {totalEstoque}{' '}
-                                  <span className="text-xs text-gray-400 font-normal">{p.unidade}</span>
+                                  <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
                                 </div>
                                 <div className="text-xs text-gray-500 font-normal">
                                   Disponível: {p.qtdDisponivel}{' '}
-                                  <span className="text-xs text-gray-400">{p.unidade}</span>
+                                  <span className="text-xs text-gray-400">{unidadeExibida}</span>
                                 </div>
                               </div>
                             </td>
@@ -4555,12 +4628,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               <tbody className="divide-y divide-[#F1F3F9]">
                 {filtrados.map((p) => {
                   const st = getStatusProduto(p);
+                  const unidadeExibida = getUnidadeProduto(p);
                   const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
                   const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
                   const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
                   const unNorm = normalizarUnidadeConteudo(unConteudo);
                   const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, p.unidade ?? (p as any)?.uCom);
+                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
                   return (
                     <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
                       <td className="px-6 py-4">
@@ -4585,11 +4659,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         <div className="leading-tight">
                           <div>
                             {totalEstoque}{' '}
-                            <span className="text-xs text-gray-400 font-normal">{p.unidade}</span>
+                            <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
                           </div>
                           <div className="text-xs text-gray-500 font-normal">
                             Disponível: {p.qtdDisponivel}{' '}
-                            <span className="text-xs text-gray-400">{p.unidade}</span>
+                            <span className="text-xs text-gray-400">{unidadeExibida}</span>
                           </div>
                         </div>
                       </td>
@@ -5011,7 +5085,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                       </div>
                                       <div className="text-right shrink-0 ml-2">
                                         <span className="inline-block px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-gray-700 group-hover:bg-red-100 group-hover:text-[#DC2626]">
-                                          {p.qtdDisponivel} {p.unidade}
+                                          {p.qtdDisponivel} {getUnidadeProduto(p)}
                                         </span>
                                         {pApres > 1 && (
                                           <p className="text-[10px] text-gray-400 mt-0.5">
@@ -5560,6 +5634,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       {modal === 'detalhe' && produtoSelecionado && (() => {
         const p = produtoSelecionado;
         const st = getStatusProduto(p);
+        const unidadeExibida = getUnidadeProduto(p);
         const totalDisp = p.qtdDisponivel;
         const totalRes = p.qtdReservada;
         return (
@@ -5584,15 +5659,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
                 <div className="grid grid-cols-2 gap-3">
                   {[
-                    { label: 'Total em estoque', value: `${totalDisp + totalRes} ${p.unidade}`, bold: true },
-                    { label: 'Disponível',       value: `${totalDisp} ${p.unidade}` },
-                    { label: 'Reservado',    value: `${totalRes} ${p.unidade}` },
+                    { label: 'Total em estoque', value: `${totalDisp + totalRes} ${unidadeExibida}`, bold: true },
+                    { label: 'Disponível',       value: `${totalDisp} ${unidadeExibida}` },
+                    { label: 'Reservado',    value: `${totalRes} ${unidadeExibida}` },
                     { label: 'Classificação', value: p.classificacao || '-' },
                     { label: 'Localização', value: p.localizacao },
                     { label: 'Lote',         value: p.lote },
                     { label: 'Validade',     value: p.validade },
                     { label: 'Fornecedor',   value: p.fornecedor },
-                    { label: 'Und. Medida',  value: p.unidade },
+                    { label: 'Und. Medida',  value: unidadeExibida },
                   ].map(({ label, value, bold }) => (
                     <div key={label} className="bg-[#F5F7FB] rounded-lg px-3 py-2.5">
                       <p className="text-xs text-gray-400">{label}</p>

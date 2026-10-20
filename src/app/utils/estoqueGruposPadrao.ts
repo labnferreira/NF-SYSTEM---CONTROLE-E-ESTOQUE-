@@ -136,6 +136,7 @@ export const mergeGruposPadrao = (grupos: EstoqueGrupo[]) => {
       classificacao: '',
       padraoReferencia: nome,
       estoqueMinimo: 0,
+      unidade: 'UN',
     } satisfies EstoqueGrupo;
   });
 

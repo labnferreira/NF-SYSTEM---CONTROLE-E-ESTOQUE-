@@ -701,6 +701,15 @@ export default function Equipamentos() {
     });
   }, [equipamentos, busca, filtroCategoria, filtroLocal, filtroStatus]);
 
+  const temFiltroAtivo = useMemo(() => {
+    return (
+      busca.trim() !== '' ||
+      filtroCategoria !== 'todas' ||
+      filtroLocal !== 'todos' ||
+      filtroStatus !== 'todos'
+    );
+  }, [busca, filtroCategoria, filtroLocal, filtroStatus]);
+
   // Lista de pendentes de impressão
   const pendentesImpressao = useMemo(() => {
     return (equipamentos || []).filter((i) => i && i.status !== 'baixado' && !i.etiquetaImpressaEm);
@@ -953,7 +962,7 @@ export default function Equipamentos() {
                 onChange={(e) => setFiltroCategoria(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 bg-white"
               >
-                <option value="todas">Todos os Tipos ({categoriasTotais.length})</option>
+                <option value="todas">Selecione dentre os Tipos ({categoriasTotais.length})</option>
                 {categoriasTotais.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.nome}
@@ -968,7 +977,7 @@ export default function Equipamentos() {
                 onChange={(e) => setFiltroLocal(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 bg-white"
               >
-                <option value="todos">Todos os Locais</option>
+                <option value="todos">Selecione o Local</option>
                 <option value="matriz">Matriz</option>
                 {unidades.map((u) => (
                   <option key={u.slug} value={u.slug}>
@@ -984,7 +993,7 @@ export default function Equipamentos() {
                 onChange={(e) => setFiltroStatus(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900 bg-white"
               >
-                <option value="todos">Todos os Status</option>
+                <option value="todos">Selecione o Status</option>
                 <option value="em_uso">Em uso</option>
                 <option value="estoque">Disponível</option>
                 <option value="manutencao">Em manutenção</option>
@@ -998,7 +1007,20 @@ export default function Equipamentos() {
           </div>
 
           {/* Visualização Dupla Responsiva (Mobile Cards + Desktop Tabela) */}
-          <div className="space-y-4">
+          {!temFiltroAtivo ? (
+            <div className="bg-white border border-[#E5E8F0] rounded-2xl p-12 text-center shadow-xs">
+              <div className="w-16 h-16 bg-slate-100 text-slate-700 rounded-2xl mx-auto flex items-center justify-center mb-4 shadow-xs">
+                <Filter className="h-8 w-8" />
+              </div>
+              <h3 className="text-base font-bold text-gray-900 mb-1">
+                Selecione um tipo, local ou status para visualizar os equipamentos
+              </h3>
+              <p className="text-sm text-gray-500 max-w-md mx-auto">
+                Utilize a busca ou os seletores acima para carregar os equipamentos cadastrados no inventário.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
             {/* Banner de Retorno Visual: Equipamento Recém-Cadastrado */}
             {recemCadastradoId && (
               <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 px-4 py-3 rounded-2xl text-xs flex items-center justify-between shadow-sm animate-fadeIn">
@@ -1285,6 +1307,7 @@ export default function Equipamentos() {
               </div>
             </div>
           </div>
+          )}
         </TabsContent>
 
         {/* ── ABA 2: MÉTRICAS & PAINEL ────────────────────────────────────── */}

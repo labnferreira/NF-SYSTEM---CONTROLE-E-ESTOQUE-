@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { Trash2 } from 'lucide-react';
 import CotacaoFlowGuide from '../../components/CotacaoFlowGuide';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import {
@@ -262,6 +263,15 @@ export default function CotacaoBibliotecaPdfs() {
 
     setModalAdicionarGruposAberto(false);
     setModalQuantidadesAberto(true);
+  };
+
+  const removerGrupoAdicionar = (grupoId: string) => {
+    setGrupoIdsAdicionar((current) => current.filter((id) => id !== grupoId));
+    setQuantidadesPorGrupoId((prev) => {
+      const next = { ...prev };
+      delete next[grupoId];
+      return next;
+    });
   };
 
   const voltarParaSelecaoGrupos = () => {
@@ -772,91 +782,108 @@ export default function CotacaoBibliotecaPdfs() {
                   {gruposDisponiveis.filter((grupo) => grupoIdsAdicionar.includes(grupo.id)).length} item(ns) selecionado(s) para adicionar.
                 </span>
                 <span className="font-semibold text-blue-900">
-                  Total de unidades: {Object.entries(quantidadesPorGrupoId)
-                    .filter(([id]) => grupoIdsAdicionar.includes(id))
-                    .reduce((a, [, b]) => a + (Number(b) || 0), 0)}
+                  Total de unidades: {gruposDisponiveis
+                    .filter((grupo) => grupoIdsAdicionar.includes(grupo.id))
+                    .reduce((acc, grupo) => acc + (Number(quantidadesPorGrupoId[grupo.id] ?? grupo.quantidadeSolicitada ?? 1) || 0), 0)}
                 </span>
               </div>
 
               <div className="space-y-2">
-                {gruposDisponiveis
-                  .filter((grupo) => grupoIdsAdicionar.includes(grupo.id))
-                  .map((grupo, idx) => {
-                    const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
-                    return (
-                      <div
-                        key={grupo.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
-                              {idx + 1}
-                            </span>
-                            <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
-                            {grupo.categoria && (
-                              <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
-                                {grupo.categoria}
+                {gruposDisponiveis.filter((grupo) => grupoIdsAdicionar.includes(grupo.id)).length === 0 ? (
+                  <div className="py-10 text-center text-gray-500">
+                    <p className="text-sm font-medium">Nenhum item selecionado para adicionar.</p>
+                    <p className="text-xs text-gray-400 mt-1">Volte para a etapa anterior para selecionar itens.</p>
+                  </div>
+                ) : (
+                  gruposDisponiveis
+                    .filter((grupo) => grupoIdsAdicionar.includes(grupo.id))
+                    .map((grupo, idx) => {
+                      const qtdAtual = quantidadesPorGrupoId[grupo.id] ?? (grupo.quantidadeSolicitada ?? 1);
+                      return (
+                        <div
+                          key={grupo.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition shadow-2xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600">
+                                {idx + 1}
                               </span>
-                            )}
-                            <span>
-                              Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade || 'UN'}</strong>
-                            </span>
-                            <span>•</span>
-                            <span>
-                              Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade || 'UN'}</strong>
-                            </span>
+                              <h4 className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</h4>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-500">
+                              {grupo.categoria && (
+                                <span className="bg-gray-100 px-2 py-0.5 rounded-md font-medium text-gray-700">
+                                  {grupo.categoria}
+                                </span>
+                              )}
+                              <span>
+                                Estoque Atual: <strong className="text-gray-800">{grupo.totalAtual} {grupo.unidade || 'UN'}</strong>
+                              </span>
+                              <span>•</span>
+                              <span>
+                                Mínimo: <strong className="text-gray-800">{grupo.estoqueMinimo} {grupo.unidade || 'UN'}</strong>
+                              </span>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                          <label className="text-xs font-semibold text-gray-600">Qtd:</label>
-                          <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            <label className="text-xs font-semibold text-gray-600">Qtd:</label>
+                            <div className="flex items-center rounded-xl border border-gray-200 bg-[#F8FAFC] overflow-hidden focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20">
+                              <button
+                                type="button"
+                                aria-label={`Diminuir quantidade de ${grupo.nome}`}
+                                onClick={() =>
+                                  setQuantidadesPorGrupoId((prev) => ({
+                                    ...prev,
+                                    [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
+                                  }))
+                                }
+                                className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="1"
+                                value={qtdAtual}
+                                aria-label={`Quantidade de ${grupo.nome}`}
+                                onChange={(e) => {
+                                  const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                  setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
+                                }}
+                                className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
+                              />
+                              <button
+                                type="button"
+                                aria-label={`Aumentar quantidade de ${grupo.nome}`}
+                                onClick={() =>
+                                  setQuantidadesPorGrupoId((prev) => ({
+                                    ...prev,
+                                    [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
+                                  }))
+                                }
+                                className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade || 'UN'}</span>
+
                             <button
                               type="button"
-                              aria-label={`Diminuir quantidade de ${grupo.nome}`}
-                              onClick={() =>
-                                setQuantidadesPorGrupoId((prev) => ({
-                                  ...prev,
-                                  [grupo.id]: Math.max(1, (Number(prev[grupo.id] ?? qtdAtual) || 1) - 1),
-                                }))
-                              }
-                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
+                              onClick={() => removerGrupoAdicionar(grupo.id)}
+                              title="Tirar item da cotação"
+                              aria-label={`Tirar ${grupo.nome} da cotação`}
+                              className="flex items-center justify-center p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition border border-transparent hover:border-red-200 cursor-pointer ml-1"
                             >
-                              -
-                            </button>
-                            <input
-                              type="number"
-                              min="1"
-                              value={qtdAtual}
-                              aria-label={`Quantidade de ${grupo.nome}`}
-                              onChange={(e) => {
-                                const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                                setQuantidadesPorGrupoId((prev) => ({ ...prev, [grupo.id]: val }));
-                              }}
-                              className="w-14 text-center text-xs font-bold text-gray-900 bg-transparent outline-none py-1.5"
-                            />
-                            <button
-                              type="button"
-                              aria-label={`Aumentar quantidade de ${grupo.nome}`}
-                              onClick={() =>
-                                setQuantidadesPorGrupoId((prev) => ({
-                                  ...prev,
-                                  [grupo.id]: (Number(prev[grupo.id] ?? qtdAtual) || 1) + 1,
-                                }))
-                              }
-                              className="px-2.5 py-1.5 text-xs font-bold text-gray-600 hover:bg-gray-200 transition cursor-pointer"
-                            >
-                              +
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
-                          <span className="text-xs font-semibold text-gray-500 w-8">{grupo.unidade || 'UN'}</span>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                )}
               </div>
             </div>
 
@@ -864,14 +891,15 @@ export default function CotacaoBibliotecaPdfs() {
               <button
                 type="button"
                 onClick={voltarParaSelecaoGrupos}
-                className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
+                className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-gray-700 hover:bg-gray-100 transition cursor-pointer"
               >
                 Voltar
               </button>
               <button
                 type="button"
+                disabled={grupoIdsAdicionar.length === 0}
                 onClick={confirmarAdicionarGrupos}
-                className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm"
+                className="rounded-xl bg-[#4169E1] px-5 py-2.5 text-xs sm:text-sm font-medium text-white hover:bg-[#3558C8] transition flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <span>Adicionar à cotação</span>
               </button>

@@ -150,6 +150,128 @@ describe('calcularResumoGrupos', () => {
     expect(grupos[1].unidade).toBe('PCT');
     expect(grupos[1].estoqueMinimo).toBe(50);
   });
+
+  it('calcula a quantidade física total e detalha a quantidade por apresentação no resumo do grupo', () => {
+    const grupos = calcularResumoGrupos(
+      {
+        matrizSlug: 'matriz-teste',
+        itens: [
+          {
+            id: 'item-10',
+            codigo: 'QUIMI-01',
+            produto: 'QUIMICLORO',
+            classificacao: 'Bioquímica',
+            grupoId: 'grupo-quimicloro',
+            qtdPorApresentacao: 1,
+            unidadesPorConteudo: 'UN',
+            unidade: 'UN',
+          } as any,
+        ],
+        grupos: [
+          {
+            id: 'grupo-quimicloro',
+            nome: 'QUIMICLORO',
+            classificacao: 'Bioquímica',
+            estoqueMinimo: 1,
+            unidade: 'UN',
+          },
+        ],
+        classificacoes: [],
+      },
+      [
+        {
+          codigo: 'QUIMI-01',
+          nome: 'QUIMICLORO',
+          classificacao: 'Bioquímica',
+          qtdDisponivel: 7,
+          qtdPorApresentacao: 1,
+          unidadesPorConteudo: 'UN',
+        },
+      ],
+    );
+
+    expect(grupos).toHaveLength(1);
+    expect(grupos[0]).toMatchObject({
+      id: 'grupo-quimicloro',
+      nome: 'QUIMICLORO',
+      quantidadeTotal: 7,
+      totalAtual: 7,
+      qtdPorApresentacao: 1,
+      qtdPorApresentacaoFormatada: '1 UN',
+      unidade: 'UN',
+      estoqueMinimo: 1,
+      status: 'ok',
+    });
+  });
+
+  it('quando a quantidade for 0 a quantidade por apresentação também é 0', () => {
+    // Caso 1: Grupo sem produtos
+    const gruposSemProduto = calcularResumoGrupos(
+      {
+        matrizSlug: 'matriz-teste',
+        itens: [],
+        grupos: [
+          {
+            id: 'grupo-zerado-1',
+            nome: 'Agulhas Descartáveis',
+            estoqueMinimo: 10,
+            unidade: 'UN',
+          },
+        ],
+        classificacoes: [],
+      },
+      [],
+    );
+
+    expect(gruposSemProduto[0]).toMatchObject({
+      totalAtual: 0,
+      quantidadeTotal: 0,
+      qtdPorApresentacao: 0,
+      qtdPorApresentacaoFormatada: '0 UN',
+    });
+
+    // Caso 2: Grupo com produto vinculado porém com saldo 0
+    const gruposComSaldoZero = calcularResumoGrupos(
+      {
+        matrizSlug: 'matriz-teste',
+        itens: [
+          {
+            id: 'item-cx',
+            codigo: 'LUVA-01',
+            produto: 'Luva Cirúrgica',
+            grupoId: 'grupo-luvas',
+            qtdPorApresentacao: 100,
+            unidadesPorConteudo: 'UN',
+            unidade: 'CX',
+          } as any,
+        ],
+        grupos: [
+          {
+            id: 'grupo-luvas',
+            nome: 'Luvas Cirúrgicas',
+            estoqueMinimo: 5,
+            unidade: 'CX',
+          },
+        ],
+        classificacoes: [],
+      },
+      [
+        {
+          codigo: 'LUVA-01',
+          nome: 'Luva Cirúrgica',
+          qtdDisponivel: 0,
+        },
+      ],
+    );
+
+    expect(gruposComSaldoZero[0]).toMatchObject({
+      totalAtual: 0,
+      quantidadeTotal: 0,
+      qtdPorApresentacao: 0,
+      qtdPorApresentacaoFormatada: '0 UN/CX',
+    });
+  });
 });
+
 
 
