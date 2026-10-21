@@ -168,6 +168,22 @@ export default function FinanceiroConfiguracoes() {
       [catalogoSelecionado]: (catalogos[catalogoSelecionado] || []).filter((item) => item !== option),
     };
     await salvarCatalogos(nextCatalogos, `${option} removido de ${catalogoLabels[catalogoSelecionado]}.`);
+
+    // Limpa a opção removida de quaisquer regras de importação associadas para evitar regras com categorias fantasmas
+    const keyCampo = catalogoSelecionado as keyof FinanceiroRegraImportacao;
+    const regrasParaAtualizar = regras.filter((r) => r[keyCampo] === option);
+    if (regrasParaAtualizar.length > 0) {
+      for (const regra of regrasParaAtualizar) {
+        try {
+          await financeiroSalvarRegraImportacao({
+            ...regra,
+            [keyCampo]: null,
+          });
+        } catch {}
+      }
+      const atualizadas = await financeiroListarRegrasImportacao();
+      setRegras(Array.isArray(atualizadas) ? atualizadas : []);
+    }
   };
 
   const opcoesParaTransferencia = useMemo(() => {

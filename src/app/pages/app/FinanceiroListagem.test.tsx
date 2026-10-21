@@ -278,4 +278,78 @@ describe('FinanceiroListagem', () => {
     expect(screen.queryByText(/900,00/i)).not.toBeInTheDocument();
     expect(screen.getByText(/2 lançamento\(s\) registrado\(s\)/i)).toBeInTheDocument();
   });
+
+  it('permite filtrar despesas pela Forma de Pagamento', async () => {
+    const { financeiroListarCatalogos, financeiroListarDespesas } = await import('../../utils/financeiroApi');
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: [],
+      fonte_financeira: [],
+      unidade: [],
+      tipo: [],
+      forma_pagamento: ['Boleto', 'Cartão de Crédito', 'PIX'],
+    });
+
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 301,
+        data_transacao: '2026-10-10',
+        descricao: 'Aluguel Imóvel',
+        valor: 3500.0,
+        unidade: 'Matriz',
+        tipo: 'Infraestrutura',
+        forma_pagamento: 'Boleto',
+      },
+      {
+        id: 302,
+        data_transacao: '2026-10-10',
+        descricao: 'Combustível Transporte',
+        valor: 250.0,
+        unidade: 'Matriz',
+        tipo: 'Transporte',
+        forma_pagamento: 'PIX',
+      },
+      {
+        id: 303,
+        data_transacao: '2026-10-10',
+        descricao: 'Serviço de Nuvem',
+        valor: 600.0,
+        unidade: 'Matriz',
+        tipo: 'TI',
+        forma_pagamento: 'Cartão de Crédito',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    // Encontra o select de Forma de Pagamento
+    const selectFP = await screen.findByRole('combobox', { name: /Forma de Pagamento/i });
+    expect(selectFP).toBeInTheDocument();
+
+    // Seleciona 'PIX'
+    fireEvent.change(selectFP, { target: { value: 'PIX' } });
+
+    // Clica em Atualizar
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+
+    // A tabela deve exibir apenas a despesa com PIX
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('Combustível Transporte')).toBeInTheDocument();
+    expect(screen.queryByText('Aluguel Imóvel')).not.toBeInTheDocument();
+    expect(screen.queryByText('Serviço de Nuvem')).not.toBeInTheDocument();
+    expect(screen.getByText(/💳 PIX/i)).toBeInTheDocument();
+
+    // Agora altera para 'Boleto'
+    fireEvent.change(selectFP, { target: { value: 'Boleto' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+
+    // A tabela deve exibir apenas o Aluguel Imóvel (Boleto)
+    expect(await screen.findByText('Aluguel Imóvel')).toBeInTheDocument();
+    expect(screen.queryByText('Combustível Transporte')).not.toBeInTheDocument();
+    expect(screen.queryByText('Serviço de Nuvem')).not.toBeInTheDocument();
+    expect(screen.getByText(/💳 Boleto/i)).toBeInTheDocument();
+  });
 });

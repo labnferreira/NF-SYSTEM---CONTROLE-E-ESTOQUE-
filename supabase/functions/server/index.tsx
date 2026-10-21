@@ -3421,6 +3421,49 @@ const extractFinanceiroWithOpenAi = async (input: {
   );
 };
 
+const extractFinanceiroWithGemini = async (input: {
+  texto?: string;
+  imageBytes?: Uint8Array;
+  mimeType?: string | null;
+  fileName?: string | null;
+}) => {
+  const prompt = [
+    "Você é um extrator de dados de despesas financeiras em português do Brasil.",
+    "Analise o comprovante, recibo, boleto ou texto e extraia os campos com a máxima fidelidade.",
+    "Quando houver datas, normalize para o formato YYYY-MM-DD.",
+    "Quando houver competência mensal, normalize para YYYY-MM.",
+    "Quando houver valor monetário, devolva número decimal sem símbolo de moeda (ex: 1500.50).",
+    "Para forma_pagamento, prefira: PIX, Boleto, Dinheiro, Cartao de Credito, Cartao de Debito, Transferencia.",
+    "Retorne somente JSON válido neste formato:",
+    '{"data_transacao":null,"competencia":null,"vencimento":null,"data_pagamento":null,"valor":null,"descricao":null,"tipo":null,"custo":null,"unidade":null,"fonte_financeira":null,"forma_pagamento":null}',
+    input.fileName ? `Nome do arquivo original: ${input.fileName}` : "",
+    input.texto ? `Conteúdo do documento:\n${String(input.texto).slice(0, 24000)}` : "",
+  ].filter(Boolean).join("\n");
+
+  const media = input.imageBytes
+    ? {
+        mimeType: input.mimeType || "image/png",
+        dataBase64: uint8ToBase64(input.imageBytes),
+      }
+    : undefined;
+
+  const res = await geminiGenerateContent(prompt, {
+    model: 'gemini-2.0-flash',
+    responseMimeType: "application/json",
+    temperature: 0.1,
+    maxOutputTokens: 600,
+    media,
+    timeoutMs: 12000,
+  });
+
+  const parsed = (res.parsedJson as any) || extractJsonObject(res.text);
+  return normalizeFinanceiroIngestResult(
+    parsed,
+    inferFinanceiroFromTextHeuristic(input.texto || "", input.fileName),
+    input.fileName,
+  );
+};
+
 const FINANCEIRO_TEMPLATE: FinanceiroCatalogos = {
   custo: [],
   fonte_financeira: [],
@@ -4058,10 +4101,17 @@ app.post("/server/financeiro/ingest/text", async (c) => {
     const fallback = inferFinanceiroFromTextHeuristic(texto, String(body?.nome_arquivo || ""));
     let result = fallback;
     try {
-      result = await extractFinanceiroWithOpenAi({
-        texto,
-        fileName: String(body?.nome_arquivo || ""),
-      });
+      if (getGeminiApiKey()) {
+        result = await extractFinanceiroWithGemini({
+          texto,
+          fileName: String(body?.nome_arquivo || ""),
+        });
+      } else if (getOpenAiApiKey()) {
+        result = await extractFinanceiroWithOpenAi({
+          texto,
+          fileName: String(body?.nome_arquivo || ""),
+        });
+      }
     } catch (error) {
       if (!hasUsefulFinanceiroIngestData(fallback)) throw error;
     }
@@ -4099,11 +4149,11 @@ app.post("/server/financeiro/ingest/image", async (c) => {
   if (!actor) return deny(c, "missing_principal");
   if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
   try {
-    if (!getOpenAiApiKey()) {
+    if (!getGeminiApiKey() && !getOpenAiApiKey()) {
       return c.json(
         {
           error:
-            "A leitura de imagem do novo serviço interno precisa da OPENAI_API_KEY configurada no projeto Supabase.",
+            "A leitura de imagem do serviço interno precisa da GEMINI_API_KEY ou OPENAI_API_KEY configurada no projeto Supabase.",
         },
         503,
       );
@@ -4117,15 +4167,26 @@ app.post("/server/financeiro/ingest/image", async (c) => {
       return c.json({ error: "O arquivo enviado não é uma imagem suportada." }, 400);
     }
     const buffer = new Uint8Array(await file.arrayBuffer());
-    const maxBytes = 4 * 1024 * 1024;
+    const maxBytes = 8 * 1024 * 1024;
     if (buffer.byteLength > maxBytes) {
-      return c.json({ error: "A imagem excede o limite de 4 MB para análise." }, 400);
+      return c.json({ error: "A imagem excede o limite de 8 MB para análise." }, 400);
     }
-    const result = await extractFinanceiroWithOpenAi({
-      imageBytes: buffer,
-      mimeType: file.type,
-      fileName: file.name,
-    });
+
+    let result: FinanceiroIngestResult;
+    if (getGeminiApiKey()) {
+      result = await extractFinanceiroWithGemini({
+        imageBytes: buffer,
+        mimeType: file.type,
+        fileName: file.name,
+      });
+    } else {
+      result = await extractFinanceiroWithOpenAi({
+        imageBytes: buffer,
+        mimeType: file.type,
+        fileName: file.name,
+      });
+    }
+
     if (!hasUsefulFinanceiroIngestData(result)) {
       return c.json({ error: "Não foi possível extrair dados utilizáveis da imagem enviada." }, 422);
     }

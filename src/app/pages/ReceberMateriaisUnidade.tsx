@@ -18,6 +18,7 @@ import {
 } from '../utils/conteudo';
 import { extrairValidadeELoteDoTexto, normalizarValidade } from '../utils/validade';
 import { buscarUnidadePorSlug } from '../utils/unidadesApi';
+import UnidadeMedidaInput from '../components/UnidadeMedidaInput';
 
 type ProdutoUnidade = {
   id: string;
@@ -716,20 +717,12 @@ export default function ReceberMateriaisUnidade() {
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-gray-600 mb-1">Unidade</label>
-                        <select
+                        <UnidadeMedidaInput
                           value={formManual.unidade}
-                          onChange={(e) => setFormManual((prev) => ({ ...prev, unidade: e.target.value }))}
-                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
-                        >
-                          <option value="UN">UN - Unidade</option>
-                          <option value="KG">KG - Quilograma</option>
-                          <option value="LT">LT - Litro</option>
-                          <option value="PC">PC - Peça</option>
-                          <option value="CX">CX - Caixa</option>
-                          <option value="PCT">PCT - Pacote</option>
-                          <option value="FD">FD - Fardo</option>
-                          <option value="RO">RO - Rolo</option>
-                        </select>
+                          onChange={(val) => setFormManual((prev) => ({ ...prev, unidade: val }))}
+                          placeholder="Ex: UN, CX, ML, L, KG"
+                          className="w-full px-3 py-2 bg-white border border-green-300 rounded-lg text-sm font-semibold focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none"
+                        />
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-gray-600 mb-1">Preço Unitário (R$)</label>

@@ -12,6 +12,7 @@ import EstoqueClassificacaoDialog from './EstoqueClassificacaoDialog';
 import EstoqueGrupoDialog from './EstoqueGrupoDialog';
 import EstoqueGrupoItensModal from './EstoqueGrupoItensModal';
 import EstoqueTransferirGrupoDialog from './EstoqueTransferirGrupoDialog';
+import UnidadeMedidaInput from './UnidadeMedidaInput';
 import { formatarErro } from '../utils/formatarErro';
 import {
   EstoqueConfiguracao,
@@ -21,7 +22,6 @@ import {
   salvarConfiguracoesEstoque,
   normalizarPalavrasChave,
   matchGrupoComPalavrasChave,
-  UNIDADES_MEDIDA_ESTOQUE_PADRAO,
 } from '../utils/estoqueConfiguracoesApi';
 import EstoqueGrupoPalavrasChaveInput from './EstoqueGrupoPalavrasChaveInput';
 import { isNomeGrupoPadrao, mergeGruposPadrao } from '../utils/estoqueGruposPadrao';
@@ -1735,68 +1735,23 @@ export default function EstoqueConfiguracoesTab({
 
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Unidade de medida</label>
-                    <div className="flex gap-1.5">
-                      <select
-                        aria-label="Unidade de medida do estoque mínimo"
-                        value={
-                          UNIDADES_MEDIDA_ESTOQUE_PADRAO.includes((grupoEditandoDraft.unidade || '').toUpperCase() as any)
-                            ? (grupoEditandoDraft.unidade || 'UN').toUpperCase()
-                            : 'OUTRA'
-                        }
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setGrupoEditandoDraft((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  unidade: val === 'OUTRA' ? '' : val,
-                                }
-                              : prev,
-                          );
-                        }}
-                        disabled={!canManageStock}
-                        className={`${inputBaseClassName} font-medium`}
-                      >
-                        <option value="UN">UN - Unidade</option>
-                        <option value="CX">CX - Caixa</option>
-                        <option value="PCT">PCT - Pacote</option>
-                        <option value="FR">FR - Frasco</option>
-                        <option value="GL">GL - Galão</option>
-                        <option value="AMP">AMP - Ampola</option>
-                        <option value="FA">FA - Frasco-Ampola</option>
-                        <option value="TUBO">TUBO - Tubo</option>
-                        <option value="SER">SER - Seringa</option>
-                        <option value="KIT">KIT - Kit</option>
-                        <option value="PAR">PAR - Par</option>
-                        <option value="ROLO">ROLO - Rolo</option>
-                        <option value="ML">ML - Mililitro</option>
-                        <option value="L">L - Litro</option>
-                        <option value="KG">KG - Quilo</option>
-                        <option value="G">G - Grama</option>
-                        <option value="OUTRA">Outra unidade...</option>
-                      </select>
-
-                      {(!UNIDADES_MEDIDA_ESTOQUE_PADRAO.includes((grupoEditandoDraft.unidade || '').toUpperCase() as any) ||
-                        grupoEditandoDraft.unidade === '') && (
-                        <input
-                          type="text"
-                          value={grupoEditandoDraft.unidade || ''}
-                          onChange={(e) =>
-                            setGrupoEditandoDraft((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    unidade: e.target.value.toUpperCase(),
-                                  }
-                                : prev,
-                            )
-                          }
-                          disabled={!canManageStock}
-                          placeholder="Ex: RESMA"
-                          className="w-28 px-3 py-2 border border-[#E5E8F0] rounded-xl bg-white text-sm uppercase font-semibold text-[#1D2939] focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                        />
-                      )}
-                    </div>
+                    <UnidadeMedidaInput
+                      aria-label="Unidade de medida do estoque mínimo"
+                      value={grupoEditandoDraft.unidade || ''}
+                      onChange={(val) =>
+                        setGrupoEditandoDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                unidade: val,
+                              }
+                            : prev,
+                        )
+                      }
+                      disabled={!canManageStock}
+                      placeholder="Ex: UN, CX, ML, L, KG"
+                      className={inputBaseClassName}
+                    />
                   </div>
                 </div>
                 <p className="mt-1 text-xs text-gray-500">

@@ -251,7 +251,7 @@ export default function ModalExportarPlanilhaDespesas({
   const contagemPorTipo = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
     despesasAposEtapa1.forEach((d) => {
-      const t = (d.tipo || 'OUTROS').trim().toUpperCase();
+      const t = (d.tipo || 'SEM CATEGORIA').trim().toUpperCase();
       const current = map.get(t) || { count: 0, total: 0 };
       const val = parseValorNumerico(d.valor);
       map.set(t, {

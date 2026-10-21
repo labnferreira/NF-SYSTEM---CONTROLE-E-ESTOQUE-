@@ -1064,6 +1064,7 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
 
 // ==================== CAIXAS DIÁRIOS & EXCLUSÕES PERMANENTES ====================
 
+
 export interface CaixaDiarioItem {
   id: string;
   unidadeNome: string;

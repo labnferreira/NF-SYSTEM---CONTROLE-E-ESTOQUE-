@@ -107,6 +107,7 @@ export default function Cotacao() {
   const [modalEditarGrupoAberto, setModalEditarGrupoAberto] = useState(false);
   const [grupoEditandoDraft, setGrupoEditandoDraft] = useState<EstoqueGrupo | null>(null);
   const [salvandoGrupo, setSalvandoGrupo] = useState(false);
+  const [excluindoGrupo, setExcluindoGrupo] = useState(false);
   const [erroEdicaoGrupo, setErroEdicaoGrupo] = useState<string | null>(null);
   const [modalItensGrupoAberto, setModalItensGrupoAberto] = useState(false);
 
@@ -359,6 +360,104 @@ export default function Cotacao() {
       setErroEdicaoGrupo(error instanceof Error ? error.message : 'Não foi possível salvar as alterações do grupo.');
     } finally {
       setSalvandoGrupo(false);
+    }
+  };
+
+  const excluirGrupoCotacao = async () => {
+    if (!grupoEditandoDraft?.id) return;
+
+    const grupoId = grupoEditandoDraft.id;
+    const nomeGrupo = grupoEditandoDraft.nome || 'Grupo';
+
+    try {
+      setExcluindoGrupo(true);
+      setErroEdicaoGrupo(null);
+
+      // 1. Remove do catálogo de grupos
+      const gruposAtuais = configEstoque?.grupos || [];
+      const novosGrupos = gruposAtuais.filter((g) => g.id !== grupoId);
+
+      // 2. Remove vínculo em itens do catálogo
+      const itensAtuais = configEstoque?.itens || [];
+      const itensAtualizados = itensAtuais.map((it) => {
+        const pertenceAoGrupo = it.grupoId === grupoId || (it.produto && it.produto.trim().toLowerCase() === nomeGrupo.toLowerCase());
+        if (pertenceAoGrupo) {
+          return { ...it, grupoId: undefined };
+        }
+        return it;
+      });
+      const classificacoes = configEstoque?.classificacoes || [];
+
+      // 3. Salva a nova configuração
+      const response = await salvarConfiguracoesEstoque(itensAtualizados, novosGrupos, classificacoes);
+      const gruposRemotos = response.configuracao?.grupos || novosGrupos;
+
+      const configAtualizada: EstoqueConfiguracao = {
+        matrizSlug: response.configuracao?.matrizSlug || configEstoque?.matrizSlug || '',
+        updatedAt: response.configuracao?.updatedAt || new Date().toISOString(),
+        itens: response.configuracao?.itens || itensAtualizados,
+        grupos: gruposRemotos,
+        classificacoes: response.configuracao?.classificacoes || classificacoes,
+      };
+
+      // 4. Desvincula o grupo nos produtos em estoque
+      let teveMudancaEmProdutos = false;
+      const produtosAtualizados = produtosEstoque.map((p) => {
+        const item = (configEstoque?.itens || []).find((it) => it.codigo === p.codigo || it.produto === p.nome);
+        const pGrupoId = item?.grupoId || String(p.grupoId || p.nfeDetails?.grupoId || '').trim();
+        const nomeProd = String(p.nome || '').trim().toLowerCase();
+        const nomeAlvo = nomeGrupo.toLowerCase();
+        const matchPorNome = nomeProd === nomeAlvo || (nomeAlvo.length >= 4 && nomeProd.includes(nomeAlvo));
+        if (pGrupoId === grupoId || matchPorNome) {
+          teveMudancaEmProdutos = true;
+          return {
+            ...p,
+            grupoId: undefined,
+          };
+        }
+        return p;
+      });
+
+      if (teveMudancaEmProdutos) {
+        void fetchSupabaseJson('/produtos/lote', {
+          method: 'POST',
+          body: JSON.stringify({ produtos: produtosAtualizados }),
+        }).catch((err) => console.warn('[Cotacao] Erro ao sincronizar produtos após exclusão de grupo:', err));
+
+        try {
+          const session = getSession();
+          const matrizScope = String(session?.matrizSlug || session?.matrizCodigo || 'default').trim() || 'default';
+          localStorage.setItem(`estoque-produtos:${matrizScope}`, JSON.stringify(produtosAtualizados));
+          localStorage.setItem(`labstock_produtos_estoque_matriz:${matrizScope}`, JSON.stringify(produtosAtualizados));
+          localStorage.setItem('labstock_produtos_estoque_matriz', JSON.stringify(produtosAtualizados));
+        } catch {
+          // ignore
+        }
+      }
+
+      // 5. Remove da seleção de cotação se estiver selecionado
+      removerGrupoDaCotacao(grupoId);
+
+      // 6. Notifica outros componentes e abas
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('catalogo_configuracoes_atualizado', { detail: { configuracao: configAtualizada, source: 'cotacao' } }));
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado', { detail: { source: 'cotacao' } }));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado', { detail: { source: 'cotacao' } }));
+      }
+
+      setConfigEstoque(configAtualizada);
+      setProdutosEstoque(produtosAtualizados);
+      setGruposResumo(calcularResumoGrupos(configAtualizada, produtosAtualizados));
+      setModalEditarGrupoAberto(false);
+      setGrupoEditandoDraft(null);
+      setSucessoEdicaoGrupo(`Grupo "${nomeGrupo}" excluído com sucesso!`);
+      setTimeout(() => {
+        setSucessoEdicaoGrupo(null);
+      }, 4000);
+    } catch (error) {
+      setErroEdicaoGrupo(error instanceof Error ? error.message : 'Não foi possível excluir o grupo.');
+    } finally {
+      setExcluindoGrupo(false);
     }
   };
 
@@ -1203,6 +1302,8 @@ export default function Cotacao() {
           classificacoes={configEstoque?.classificacoes || []}
           canManageStock={canManageStock}
           onConfirm={salvarEdicaoGrupo}
+          onDelete={excluirGrupoCotacao}
+          deleting={excluindoGrupo}
           title="Editar grupo"
           description="Ajuste os dados do grupo (nome, classificação vinculada, estoque mínimo, etc.) enquanto realiza a cotação."
           confirmLabel={salvandoGrupo ? 'Salvando...' : 'Salvar alterações'}

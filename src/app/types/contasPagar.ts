@@ -16,7 +16,7 @@ export type ContaPagarItem = {
   matrizCodigo?: string;
   unidadeId: string;
   unidadeNome: string;
-  tipoConta: string; // Ex: 'Energia', 'Água', 'Internet', 'Aluguel', 'Fornecedores', 'Sistema', 'Outros'
+  tipoConta: string; // Ex: 'Energia', 'Água', 'Internet', 'Aluguel', 'Fornecedores', 'Sistema'
   mesCompetencia: string; // '01' a '12'
   anoCompetencia: string; // '2026'
   dataVencimento: string; // 'YYYY-MM-DD'
@@ -80,5 +80,4 @@ export const TIPOS_CONTA_PADRAO = [
   'Manutenção',
   'Impostos / Taxas',
   'Folha / Pró-labore',
-  'Outros',
 ];

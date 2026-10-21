@@ -267,7 +267,7 @@ export const listarTiposConta = (): string[] => {
     // 1. Tenta carregar do catálogo oficial unificado de Tipo do Financeiro (/app/financeiro/configuracoes)
     const tiposCatalogo = financeiroObterTiposCatalogoLocal();
     if (Array.isArray(tiposCatalogo) && tiposCatalogo.length > 0) {
-      return tiposCatalogo;
+      return tiposCatalogo.filter((t) => typeof t === 'string' && t.trim().toLowerCase() !== 'outros');
     }
 
     // 2. Fallback para storage prévio de tipos de contas a pagar
@@ -275,7 +275,7 @@ export const listarTiposConta = (): string[] => {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return parsed.filter((t: string) => typeof t === 'string' && t.trim().toLowerCase() !== 'outros');
       }
     }
     return [...TIPOS_CONTA_PADRAO];

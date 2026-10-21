@@ -5,6 +5,7 @@ import FinanceiroEntrada from './FinanceiroEntrada';
 import {
   financeiroIngestArquivo,
   financeiroCriarDespesa,
+  financeiroCriarRegraImportacao,
   financeiroListarCatalogos,
   financeiroListarRegrasImportacao,
 } from '../../utils/financeiroApi';
@@ -50,6 +51,10 @@ describe('FinanceiroEntrada', () => {
     ]);
     vi.mocked(listarUnidades).mockResolvedValue([]);
     vi.mocked(financeiroCriarDespesa).mockResolvedValue({} as any);
+    vi.mocked(financeiroCriarRegraImportacao).mockResolvedValue({
+      id: 'regra-default',
+      palavra_chave: 'default',
+    } as any);
   });
 
   it('exibe botão de voltar com seta para /app/financeiro e não exibe o botão Início nas abas', async () => {
@@ -242,4 +247,104 @@ describe('FinanceiroEntrada', () => {
     // Modal deve ter sido fechado
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('permite adicionar mais arquivos à fila sem perder os arquivos anteriores', async () => {
+    const file1 = new File(['conteudo 1'], 'comprovante_01.pdf', { type: 'application/pdf' });
+    const file2 = new File(['conteudo 2'], 'comprovante_02.pdf', { type: 'application/pdf' });
+    const file3 = new File(['conteudo 3'], 'comprovante_03.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo).mockResolvedValue({
+      descricao: 'comprovante',
+      valor: 100,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const inputInicial = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(inputInicial, {
+      target: { files: [file1, file2] },
+    });
+
+    expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
+    expect(screen.getAllByText('comprovante_01.pdf').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('comprovante_02.pdf')).toBeInTheDocument();
+
+    // Localiza o botão "Adicionar mais comprovantes ou notas"
+    const inputAdicionarMais = container.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
+    fireEvent.change(inputAdicionarMais, {
+      target: { files: [file3] },
+    });
+
+    // A fila DEVE conter todos os 3 arquivos, sem perder os 2 anteriores!
+    await waitFor(() => {
+      expect(screen.getByText(/0 de 3 despesas salvas/i)).toBeInTheDocument();
+      expect(screen.getAllByText('comprovante_01.pdf').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('comprovante_02.pdf')).toBeInTheDocument();
+      expect(screen.getByText('comprovante_03.pdf')).toBeInTheDocument();
+    });
+  });
+
+  it('mantém arquivos já salvos na fila ao adicionar novos arquivos', async () => {
+    const file1 = new File(['conteudo 1'], 'despesa_01.pdf', { type: 'application/pdf' });
+    const file2 = new File(['conteudo 2'], 'despesa_02.pdf', { type: 'application/pdf' });
+    const file3 = new File(['conteudo 3'], 'despesa_03.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo).mockResolvedValue({
+      descricao: 'despesa',
+      valor: 80,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    // Seleciona 2 arquivos iniciais
+    const inputInicial = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(inputInicial, {
+      target: { files: [file1, file2] },
+    });
+
+    expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
+
+    // Salva o primeiro arquivo
+    const salvarBtn = await screen.findByRole('button', {
+      name: /(Salvar despesa|Criar regra) e ir para o próximo \(1\/2\)/i,
+    });
+    fireEvent.click(salvarBtn);
+
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/1 de 2 despesas salvas/i)).toBeInTheDocument();
+    });
+
+    // Adiciona o terceiro arquivo
+    const inputAdicionarMais = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(inputAdicionarMais, {
+      target: { files: [file3] },
+    });
+
+    // O total deve somar para 3 (com 1 já salvo mantido intacto!)
+    await waitFor(() => {
+      expect(container.querySelector('h3')?.textContent).toContain('1 de 3 despesas salvas');
+      expect(screen.getAllByText('despesa_01.pdf').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('despesa_02.pdf').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('despesa_03.pdf').length).toBeGreaterThanOrEqual(1);
+    });
+  });
 });
+
+

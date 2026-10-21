@@ -18,6 +18,7 @@ import {
 } from '../utils/estoqueConfiguracoesApi';
 import { fetchSupabaseJson } from '../utils/supabaseResilience';
 import { extrairApresentacaoCompleta } from '../utils/apresentacao';
+import UnidadeMedidaInput from './UnidadeMedidaInput';
 
 export type ItemGrupoEstoque = {
   id: string;
@@ -1133,40 +1134,13 @@ export default function EstoqueGrupoItensModal({
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
                     Unidade de medida *
                   </label>
-                  <select
+                  <UnidadeMedidaInput
                     aria-label="Unidade de medida do produto"
-                    value={
-                      UNIDADES_MEDIDA_ESTOQUE_PADRAO.includes((movUnidade || '').toUpperCase() as any)
-                        ? (movUnidade || 'UN').toUpperCase()
-                        : 'OUTRA'
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === 'OUTRA') {
-                        setMovUnidade('');
-                      } else {
-                        setMovUnidade(val);
-                      }
-                    }}
+                    value={movUnidade}
+                    onChange={(val) => setMovUnidade(val)}
+                    placeholder="Ex: UN, CX, ML, L, KG"
                     className="w-full px-3 py-2 border border-[#E5E8F0] rounded-xl text-sm font-semibold text-gray-900 bg-white outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-                  >
-                    {UNIDADES_MEDIDA_OPCOES.map((op) => (
-                      <option key={op.sigla} value={op.sigla}>
-                        {op.label}
-                      </option>
-                    ))}
-                    <option value="OUTRA">Outra unidade...</option>
-                  </select>
-
-                  {(!UNIDADES_MEDIDA_ESTOQUE_PADRAO.includes((movUnidade || '').toUpperCase() as any) || movUnidade === '') && (
-                    <input
-                      type="text"
-                      value={movUnidade}
-                      onChange={(e) => setMovUnidade(e.target.value.toUpperCase())}
-                      placeholder="Digite a unidade (ex: CX, PCT)"
-                      className="mt-1.5 w-full px-3 py-1.5 border border-[#E5E8F0] rounded-xl text-xs font-semibold uppercase outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
-                    />
-                  )}
+                  />
                 </div>
               </div>
 
@@ -1445,25 +1419,17 @@ export default function EstoqueGrupoItensModal({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="edit-unidade" className="block text-xs font-semibold text-gray-700 mb-1">Unidade de Medida (Embalagem)</label>
-                  <select
+                  <label htmlFor="edit-unidade" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Unidade de Medida (Embalagem) *
+                  </label>
+                  <UnidadeMedidaInput
                     id="edit-unidade"
                     aria-label="Unidade de Medida (Embalagem)"
-                    value={editUnidade.toUpperCase()}
-                    onChange={(e) => setEditUnidade(e.target.value.toUpperCase())}
+                    value={editUnidade}
+                    onChange={(val) => setEditUnidade(val)}
+                    placeholder="Ex: UN, CX, KT, FR, PCT"
                     className="w-full px-3 py-2 border border-[#E5E8F0] rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] bg-white"
-                  >
-                    {UNIDADES_MEDIDA_OPCOES.map((op) => (
-                      <option key={op.sigla} value={op.sigla}>
-                        {op.label}
-                      </option>
-                    ))}
-                    {!UNIDADES_MEDIDA_OPCOES.some((op) => op.sigla === editUnidade.toUpperCase()) && editUnidade && (
-                      <option value={editUnidade.toUpperCase()}>
-                        {editUnidade.toUpperCase()} - {obterNomeUnidadeMedida(editUnidade) || editUnidade}
-                      </option>
-                    )}
-                  </select>
+                  />
                 </div>
 
                 <div>
@@ -1507,31 +1473,17 @@ export default function EstoqueGrupoItensModal({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    <label htmlFor="edit-unidade-conteudo" className="block text-xs font-semibold text-gray-700 mb-1">
                       Unidade por Apresentação *
                     </label>
-                    <input
-                      type="text"
-                      list="edit-unidades-conteudo-lista"
+                    <UnidadeMedidaInput
+                      id="edit-unidade-conteudo"
                       aria-label="Unidade por Apresentação"
                       value={editUnidadesPorConteudo}
-                      onChange={(e) => setEditUnidadesPorConteudo(e.target.value.toUpperCase())}
+                      onChange={(val) => setEditUnidadesPorConteudo(val)}
                       placeholder="Ex: ML, UN, G, L, KG"
                       className="w-full px-3 py-2 border border-[#E5E8F0] bg-white rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1]"
                     />
-                    <datalist id="edit-unidades-conteudo-lista">
-                      <option value="UN">Unidade (UN)</option>
-                      <option value="ML">Mililitro (ML)</option>
-                      <option value="L">Litro (L)</option>
-                      <option value="G">Grama (G)</option>
-                      <option value="KG">Quilo (KG)</option>
-                      <option value="AMP">Ampola (AMP)</option>
-                      <option value="FA">Frasco-Ampola (FA)</option>
-                      <option value="TB">Tubo (TB)</option>
-                      <option value="TESTE">Teste / Reação (TESTE)</option>
-                      <option value="DOSE">Dose (DOSE)</option>
-                      <option value="COMP">Comprimido (COMP)</option>
-                    </datalist>
                   </div>
                 </div>
 

@@ -48,6 +48,7 @@ export interface FinanceiroDashboardFiltros {
   tipo?: string;
   custo?: string;
   fonteFinanceira?: string;
+  formaPagamento?: string;
   buscaTexto?: string;
 }
 
@@ -120,6 +121,9 @@ export default function FinanceiroDespesasDashboardView({
   const [fonteFiltro, setFonteFiltro] = useState<string>(() =>
     filtrosIniciais?.fonteFinanceira ? filtrosIniciais.fonteFinanceira : 'TODAS',
   );
+  const [formaPagamentoFiltro, setFormaPagamentoFiltro] = useState<string>(() =>
+    filtrosIniciais?.formaPagamento ? filtrosIniciais.formaPagamento : 'TODAS',
+  );
   const [buscaTexto, setBuscaTexto] = useState<string>(() => filtrosIniciais?.buscaTexto || '');
 
   // Sincroniza estados de filtro caso receba atualizações externas
@@ -131,6 +135,7 @@ export default function FinanceiroDespesasDashboardView({
     if (filtrosIniciais.tipo !== undefined) setTipoFiltro(filtrosIniciais.tipo || 'TODOS');
     if (filtrosIniciais.custo !== undefined) setCustoFiltro(filtrosIniciais.custo || 'TODOS');
     if (filtrosIniciais.fonteFinanceira !== undefined) setFonteFiltro(filtrosIniciais.fonteFinanceira || 'TODAS');
+    if (filtrosIniciais.formaPagamento !== undefined) setFormaPagamentoFiltro(filtrosIniciais.formaPagamento || 'TODAS');
     if (filtrosIniciais.buscaTexto !== undefined) setBuscaTexto(filtrosIniciais.buscaTexto);
   }, [
     filtrosIniciais?.dataInicio,
@@ -139,6 +144,7 @@ export default function FinanceiroDespesasDashboardView({
     filtrosIniciais?.tipo,
     filtrosIniciais?.custo,
     filtrosIniciais?.fonteFinanceira,
+    filtrosIniciais?.formaPagamento,
     filtrosIniciais?.buscaTexto,
   ]);
 
@@ -154,6 +160,10 @@ export default function FinanceiroDespesasDashboardView({
         parciais.fonteFinanceira !== undefined
           ? parciais.fonteFinanceira
           : (fonteFiltro === 'TODAS' ? '' : fonteFiltro),
+      formaPagamento:
+        parciais.formaPagamento !== undefined
+          ? parciais.formaPagamento
+          : (formaPagamentoFiltro === 'TODAS' ? '' : formaPagamentoFiltro),
       buscaTexto: parciais.buscaTexto !== undefined ? parciais.buscaTexto : buscaTexto,
     });
   };
@@ -234,6 +244,7 @@ export default function FinanceiroDespesasDashboardView({
     setTipoFiltro('TODOS');
     setCustoFiltro('TODOS');
     setFonteFiltro('TODAS');
+    setFormaPagamentoFiltro('TODAS');
     setBuscaTexto('');
     notificarFiltros({
       dataInicio: '',
@@ -242,6 +253,7 @@ export default function FinanceiroDespesasDashboardView({
       tipo: '',
       custo: '',
       fonteFinanceira: '',
+      formaPagamento: '',
       buscaTexto: '',
     });
   };
@@ -273,6 +285,13 @@ export default function FinanceiroDespesasDashboardView({
     const set = new Set<string>();
     if (catalogos?.fonte_financeira) catalogos.fonte_financeira.forEach((f) => f && set.add(f.trim()));
     despesas.forEach((d) => d.fonte_financeira && set.add(d.fonte_financeira.trim()));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [catalogos, despesas]);
+
+  const formasPagamentoUnicas = useMemo(() => {
+    const set = new Set<string>();
+    if (catalogos?.forma_pagamento) catalogos.forma_pagamento.forEach((f) => f && set.add(f.trim()));
+    despesas.forEach((d) => d.forma_pagamento && set.add(d.forma_pagamento.trim()));
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [catalogos, despesas]);
 
@@ -311,6 +330,11 @@ export default function FinanceiroDespesasDashboardView({
         if (f.toUpperCase() !== fonteFiltro.toUpperCase()) return false;
       }
 
+      if (formaPagamentoFiltro !== 'TODAS') {
+        const fp = String(d.forma_pagamento || '').trim();
+        if (fp.toUpperCase() !== formaPagamentoFiltro.toUpperCase()) return false;
+      }
+
       if (buscaNorm) {
         const desc = normalizeText(d.descricao);
         const uni = normalizeText(d.unidade);
@@ -322,7 +346,7 @@ export default function FinanceiroDespesasDashboardView({
 
       return true;
     });
-  }, [despesasUnificadas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, buscaTexto]);
+  }, [despesasUnificadas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, formaPagamentoFiltro, buscaTexto]);
 
   // KPIs
   const kpis = useMemo(() => {
@@ -440,7 +464,7 @@ export default function FinanceiroDespesasDashboardView({
   const dadosPorTipo = useMemo(() => {
     const map = new Map<string, { total: number; qtd: number }>();
     despesasFiltradas.forEach((d) => {
-      const t = (d.tipo && d.tipo.trim().toUpperCase()) || 'OUTROS';
+      const t = (d.tipo && d.tipo.trim().toUpperCase()) || 'SEM CATEGORIA';
       const cur = map.get(t) || { total: 0, qtd: 0 };
       cur.total += Number(d.valor) || 0;
       cur.qtd += 1;
@@ -731,7 +755,7 @@ export default function FinanceiroDespesasDashboardView({
         </div>
 
         {/* Linha de filtros avançados */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           {/* Data Início */}
           <div className="space-y-1">
             <label htmlFor="filtro-data-inicio" className="text-xs font-semibold text-slate-600">
@@ -835,6 +859,30 @@ export default function FinanceiroDespesasDashboardView({
               {custosUnicos.map((c) => (
                 <option key={c} value={c}>
                   {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Forma de Pagamento */}
+          <div className="space-y-1">
+            <label htmlFor="filtro-forma-pagamento" className="text-xs font-semibold text-slate-600">
+              Forma de Pagamento
+            </label>
+            <select
+              id="filtro-forma-pagamento"
+              value={formaPagamentoFiltro}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFormaPagamentoFiltro(val);
+                notificarFiltros({ formaPagamento: val === 'TODAS' ? '' : val });
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
+            >
+              <option value="TODAS">Todas as Formas</option>
+              {formasPagamentoUnicas.map((fp) => (
+                <option key={fp} value={fp}>
+                  {fp}
                 </option>
               ))}
             </select>

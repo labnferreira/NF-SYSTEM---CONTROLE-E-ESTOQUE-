@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -11,8 +12,8 @@ import {
   Layers,
   Loader2,
   Maximize2,
-  RefreshCw,
   SkipForward,
+  Sparkles,
   Trash2,
   Upload,
   Wallet,
@@ -204,6 +205,7 @@ const buildFormFromSuggestions = (
   raw: Record<string, unknown>,
   sourceText: string | undefined,
   regras: FinanceiroRegraImportacao[],
+  catalogosDisponiveis?: FinanceiroCatalogos,
 ): {
   form: FinanceiroDespesaPayload;
   regraAplicada: string | null;
@@ -251,9 +253,29 @@ const buildFormFromSuggestions = (
     if (regra.unidade) next.unidade = regra.unidade;
     if (regra.tipo) next.tipo = regra.tipo;
     if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
-    regraAplicadaText = `Regra aplicada automaticamente: ${regra.palavra_chave}`;
   } else {
     pendenteCriacao = regraPayloadFromSuggestion(raw, sourceText, regras);
+  }
+
+  // Validação estrita do Tipo contra o catálogo oficial:
+  // Se for "Outros" e não existir "Outros" no catálogo, ou se não estiver no catálogo, não atribui tipo fantasma.
+  if (next.tipo) {
+    const tipoTrim = next.tipo.trim();
+    if (tipoTrim.toLowerCase() === 'outros') {
+      const outrosExisteNoCatalogo = catalogosDisponiveis?.tipo?.some(
+        (t) => t.trim().toLowerCase() === 'outros'
+      );
+      if (!outrosExisteNoCatalogo) {
+        next.tipo = '';
+      }
+    } else if (catalogosDisponiveis?.tipo && catalogosDisponiveis.tipo.length > 0) {
+      const correspondente = catalogosDisponiveis.tipo.find(
+        (t) => t.trim().toLowerCase() === tipoTrim.toLowerCase()
+      );
+      if (correspondente) {
+        next.tipo = correspondente;
+      }
+    }
   }
 
   return { form: next, regraAplicada: regraAplicadaText, regraPendenteCriacao: pendenteCriacao };
@@ -272,6 +294,7 @@ export default function FinanceiroEntrada() {
   const [regraPendenteCriacao, setRegraPendenteCriacao] = useState<FinanceiroRegraImportacaoPayload | null>(null);
   const [criandoRegra, setCriandoRegra] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
+  const [isDragAddActive, setIsDragAddActive] = useState(false);
   const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
   const [modalSucesso, setModalSucesso] = useState<ModalSucessoDespesa | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
@@ -281,6 +304,21 @@ export default function FinanceiroEntrada() {
   const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
   const [currentQueueId, setCurrentQueueId] = useState<string | null>(null);
   const isProcessingQueueRef = useRef(false);
+  const fileQueueRef = useRef<FileQueueItem[]>(fileQueue);
+  const currentQueueIdRef = useRef<string | null>(currentQueueId);
+  const catalogosRef = useRef<FinanceiroCatalogos>(catalogos);
+
+  useEffect(() => {
+    catalogosRef.current = catalogos;
+  }, [catalogos]);
+
+  useEffect(() => {
+    fileQueueRef.current = fileQueue;
+  }, [fileQueue]);
+
+  useEffect(() => {
+    currentQueueIdRef.current = currentQueueId;
+  }, [currentQueueId]);
 
   const handleSincronizarComprovantes = async () => {
     try {
@@ -356,7 +394,7 @@ export default function FinanceiroEntrada() {
         };
 
         const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
-          buildFormFromSuggestions(initialForm, rawData, nextPending.file.name, regrasImportacao);
+          buildFormFromSuggestions(initialForm, rawData, nextPending.file.name, regrasImportacao, catalogosRef.current);
         parsedForm.descricao = fileNameDescription;
 
         setFileQueue((prev) =>
@@ -365,6 +403,7 @@ export default function FinanceiroEntrada() {
               ? {
                   ...item,
                   status: 'ready',
+                  auditoriaStatus: 'idle',
                   formState: parsedForm,
                   regraAplicada: rAplicada,
                   regraPendenteCriacao: rPendente,
@@ -411,22 +450,48 @@ export default function FinanceiroEntrada() {
     })();
   }, [fileQueue, regrasImportacao]);
 
+
+
   const onUploadFiles = (files: File[]) => {
     if (!files || files.length === 0) return;
     setError(null);
 
-    const newItems: FileQueueItem[] = files.map((file, idx) => ({
+    const prev = fileQueueRef.current;
+    // 1. Manter 100% dos arquivos já existentes (inclusive os salvos e em conferência)
+    // 2. Prevenir arquivos idênticos duplicados acidentalmente
+    const existingSignatures = new Set(
+      prev.map((it) => `${it.file.name}_${it.file.size}_${it.file.lastModified}`),
+    );
+
+    const filesToAdd = files.filter(
+      (file) => !existingSignatures.has(`${file.name}_${file.size}_${file.lastModified}`),
+    );
+
+    if (filesToAdd.length === 0) {
+      setSuccess('Todos os arquivos selecionados já estão na fila.');
+      return;
+    }
+
+    const newItems: FileQueueItem[] = filesToAdd.map((file, idx) => ({
       id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       file,
       status: 'pending',
     }));
 
-    setFileQueue((prev) => {
-      const activePrev = prev.filter((item) => item.status !== 'saved');
-      return [...activePrev, ...newItems];
-    });
+    const updated = [...prev, ...newItems];
+    fileQueueRef.current = updated;
+    setFileQueue(updated);
 
-    setCurrentQueueId((curr) => (curr ? curr : newItems[0].id));
+    // Se ainda não houver arquivo ativo, seleciona o primeiro dos novos
+    if (!currentQueueId || !prev.some((it) => it.id === currentQueueId)) {
+      setCurrentQueueId(newItems[0].id);
+    }
+
+    if (prev.length > 0) {
+      setSuccess(
+        `${newItems.length} novo(s) comprovante(s) adicionado(s) à fila! (Total: ${updated.length} arquivos)`,
+      );
+    }
   };
 
   const onDropFiles = async (event: React.DragEvent<HTMLLabelElement>) => {
@@ -439,7 +504,7 @@ export default function FinanceiroEntrada() {
   };
 
   const onSelectQueueItem = (itemId: string) => {
-    const target = fileQueue.find((it) => it.id === itemId);
+    const target = fileQueueRef.current.find((it) => it.id === itemId);
     if (!target) return;
     setCurrentQueueId(target.id);
     if (target.formState) {
@@ -452,9 +517,11 @@ export default function FinanceiroEntrada() {
 
   const onSkipCurrentFile = () => {
     if (!currentQueueId) return;
-    const updatedQueue = fileQueue.map((it) =>
+    const prevQueue = fileQueueRef.current;
+    const updatedQueue = prevQueue.map((it) =>
       it.id === currentQueueId ? { ...it, status: 'skipped' as const } : it,
     );
+    fileQueueRef.current = updatedQueue;
     setFileQueue(updatedQueue);
 
     const currentIndex = updatedQueue.findIndex((it) => it.id === currentQueueId);
@@ -490,6 +557,8 @@ export default function FinanceiroEntrada() {
     setRegraPendenteCriacao(null);
   };
 
+
+
   const onSave = async () => {
     setSaving(true);
     setError(null);
@@ -497,7 +566,7 @@ export default function FinanceiroEntrada() {
     try {
       let descricaoFinal = String(form.descricao || '').trim();
       if (currentQueueId) {
-        const itemAtual = fileQueue.find((it) => it.id === currentQueueId);
+        const itemAtual = fileQueueRef.current.find((it) => it.id === currentQueueId);
         if (itemAtual?.file) {
           descricaoFinal = itemAtual.file.name.replace(/\.[^.]+$/, '').trim();
         }
@@ -522,11 +591,13 @@ export default function FinanceiroEntrada() {
             forma_pagamento: payload.forma_pagamento || regraPendenteCriacao.forma_pagamento || null,
           };
           const createdRule = await financeiroCriarRegraImportacao(regraPayload);
-          setRegrasImportacao((current) =>
-            [...current, createdRule].sort((a, b) =>
-              a.palavra_chave.localeCompare(b.palavra_chave, 'pt-BR'),
-            ),
-          );
+          if (createdRule) {
+            setRegrasImportacao((current) =>
+              [...current, createdRule].sort((a, b) =>
+                (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'),
+              ),
+            );
+          }
         } catch (ruleError) {
           setError(formatarErro(ruleError));
           return;
@@ -540,13 +611,14 @@ export default function FinanceiroEntrada() {
       const regraMsg = regraAplicada || (regraPendenteCriacao ? `Regra criada: ${regraPendenteCriacao.palavra_chave}` : null);
 
       if (currentQueueId) {
-        const updatedQueue = fileQueue.map((it) =>
+        const prevQueue = fileQueueRef.current;
+        const updatedQueue = prevQueue.map((it) =>
           it.id === currentQueueId ? { ...it, status: 'saved' as const, savedPayload: payload } : it,
         );
-        setFileQueue(updatedQueue);
+        fileQueueRef.current = updatedQueue;
 
         const currentIndex = updatedQueue.findIndex((it) => it.id === currentQueueId);
-        const currentFileName = fileQueue[currentIndex]?.file.name || 'Arquivo';
+        const currentFileName = prevQueue[currentIndex]?.file.name || 'Arquivo';
 
         const nextItem =
           updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
@@ -558,6 +630,7 @@ export default function FinanceiroEntrada() {
         if (nextItem) {
           // Quando tiver mais de uma despesa na fila, a conferência é feita na última despesa!
           // Não interrompe com modal; avança diretamente para o próximo arquivo.
+          setFileQueue(updatedQueue);
           setCurrentQueueId(nextItem.id);
           const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
           if (nextItem.formState) {
@@ -569,7 +642,7 @@ export default function FinanceiroEntrada() {
             setRegraAplicada(null);
             setRegraPendenteCriacao(null);
           }
-          setSuccess(`Despesa de "${currentFileName}" salva com sucesso! Próximo arquivo carregado (${totalSalvos}/${totalFila}).`);
+          setSuccess(null);
           setModalSucesso(null);
         } else {
           // Chegou na ÚLTIMA despesa da fila: agora sim abre o modal para CONFERÊNCIA!
@@ -602,6 +675,7 @@ export default function FinanceiroEntrada() {
           const valorTotal = itensSalvos.reduce((acc, it) => acc + (Number(it.valor) || 0), 0);
 
           // E quando der a conferência, LIMPA A FILA:
+          fileQueueRef.current = [];
           setFileQueue([]);
           setCurrentQueueId(null);
           setForm(initialForm);
@@ -652,8 +726,8 @@ export default function FinanceiroEntrada() {
     }
   };
 
-  const setField = (key: keyof FinanceiroDespesaPayload, value: string) => {
-    const nextVal = key === 'valor' ? parseCurrencyInput(value) : value;
+  const setField = (key: keyof FinanceiroDespesaPayload, value: string | number) => {
+    const nextVal = key === 'valor' ? (typeof value === 'number' ? value : parseCurrencyInput(value)) : value;
     setForm((prev) => {
       const updated = { ...prev, [key]: nextVal };
       if (currentQueueId) {
@@ -665,29 +739,38 @@ export default function FinanceiroEntrada() {
     });
   };
 
+
+
   const renderSelect = (
     label: string,
     key: keyof FinanceiroDespesaPayload,
     options: string[] = [],
     id?: string,
-  ) => (
-    <div className="space-y-1">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-600">{label}</label>
-      <select
-        id={id}
-        value={String(form[key] || '')}
-        onChange={(e) => setField(key, e.target.value)}
-        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
-      >
-        <option value="">Selecione...</option>
-        {(options || []).map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
+  ) => {
+    const currentValue = String(form[key] || '');
+    const optionsComCurrent = currentValue && !options.includes(currentValue)
+      ? [currentValue, ...options]
+      : options;
+
+    return (
+      <div className="space-y-1">
+        <label htmlFor={id} className="text-xs font-medium text-zinc-600">{label}</label>
+        <select
+          id={id}
+          value={currentValue}
+          onChange={(e) => setField(key, e.target.value)}
+          className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+        >
+          <option value="">Selecione...</option>
+          {(optionsComCurrent || []).map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  };
 
   const totalFilesInQueue = fileQueue.length;
   const savedFilesInQueue = fileQueue.filter((it) => it.status === 'saved').length;
@@ -715,7 +798,17 @@ export default function FinanceiroEntrada() {
   }, [currentItem?.file]);
 
   return (
-    <div className="space-y-6">
+    <div
+      className="space-y-6"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const files = Array.from(e.dataTransfer.files || []);
+        if (files.length > 0) {
+          onUploadFiles(files);
+        }
+      }}
+    >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Link
@@ -736,7 +829,6 @@ export default function FinanceiroEntrada() {
 
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}
-      {regraAplicada ? <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">{regraAplicada}</div> : null}
       {regraPendenteCriacao ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2">
           <div className="font-semibold">Nova regra de importação detectada</div>
@@ -859,7 +951,7 @@ export default function FinanceiroEntrada() {
       )}
 
       {/* ÁREA PRINCIPAL: COM VISUALIZAÇÃO SE HOUVER ARQUIVO, OU GRID PADRÃO */}
-      {currentItem && filePreviewUrl ? (
+      {currentItem ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           {/* VISUALIZAÇÃO DA CONTA / PDF / IMAGEM */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
@@ -881,28 +973,36 @@ export default function FinanceiroEntrada() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  disabled={!filePreviewUrl}
                   onClick={() => setModalPreviewExpandido(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
                   title="Expandir visualização da conta"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Expandir</span>
                 </button>
-                <a
-                  href={filePreviewUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
-                  title="Abrir arquivo em nova aba"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Nova aba</span>
-                </a>
+                {filePreviewUrl ? (
+                  <a
+                    href={filePreviewUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
+                    title="Abrir arquivo em nova aba"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Nova aba</span>
+                  </a>
+                ) : null}
               </div>
             </div>
 
             <div className="w-full rounded-xl border border-zinc-200 bg-zinc-50 overflow-hidden flex items-center justify-center min-h-[580px]">
-              {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
+              {!filePreviewUrl ? (
+                <div className="flex flex-col items-center justify-center gap-2 text-zinc-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                  <span className="text-xs">Carregando visualização do arquivo...</span>
+                </div>
+              ) : currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
                 <iframe
                   src={filePreviewUrl}
                   title={`Visualização da Conta - ${currentItem.file.name}`}
@@ -1058,7 +1158,32 @@ export default function FinanceiroEntrada() {
             </div>
 
             {/* Adicionar mais arquivos */}
-            <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50/70 p-4 text-center">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragAddActive(true);
+              }}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                setIsDragAddActive(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setIsDragAddActive(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragAddActive(false);
+                const files = Array.from(e.dataTransfer.files || []);
+                if (files.length > 0) onUploadFiles(files);
+              }}
+              className={`rounded-2xl border border-dashed transition-all p-4 text-center ${
+                isDragAddActive
+                  ? 'border-indigo-500 bg-indigo-50/90 ring-2 ring-indigo-300'
+                  : 'border-zinc-300 bg-zinc-50/70 hover:bg-zinc-100/70'
+              }`}
+            >
               <label className="cursor-pointer inline-flex items-center justify-center gap-2 text-xs font-semibold text-indigo-700 hover:text-indigo-800">
                 <Upload className="w-4 h-4" />
                 <span>Adicionar mais comprovantes ou notas (PDF ou imagem)</span>

@@ -43,6 +43,11 @@ export const getGeminiApiKey = (): string => {
   return key.trim();
 };
 
+export type GeminiMediaPart = {
+  mimeType: string;
+  dataBase64: string;
+};
+
 export type GenerateContentOptions = {
   model?: string;
   systemInstruction?: string;
@@ -52,10 +57,11 @@ export type GenerateContentOptions = {
   responseSchema?: Record<string, unknown>;
   timeoutMs?: number;
   maxRetries?: number;
+  media?: GeminiMediaPart | GeminiMediaPart[];
 };
 
-const DEFAULT_GENERATE_MODEL = 'gemini-2.5-flash';
-const FALLBACK_GENERATE_MODEL = 'gemini-2.0-flash';
+const DEFAULT_GENERATE_MODEL = 'gemini-2.0-flash';
+const FALLBACK_GENERATE_MODEL = 'gemini-2.5-flash';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -73,14 +79,30 @@ export async function geminiGenerateContent(
   }
 
   const model = options.model || DEFAULT_GENERATE_MODEL;
-  const timeoutMs = options.timeoutMs ?? 25000;
-  const maxRetries = options.maxRetries ?? 2;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const maxRetries = options.maxRetries ?? 1;
   const url = `${API_BASE}/models/${model}:generateContent?key=${apiKey}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+
+  if (options.media) {
+    const mediaList = Array.isArray(options.media) ? options.media : [options.media];
+    for (const m of mediaList) {
+      if (m?.dataBase64 && m?.mimeType) {
+        parts.push({
+          inlineData: {
+            mimeType: m.mimeType,
+            data: m.dataBase64,
+          },
+        });
+      }
+    }
+  }
 
   const payload: Record<string, unknown> = {
     contents: [
       {
-        parts: [{ text: prompt }],
+        parts,
       },
     ],
     generationConfig: {
@@ -88,6 +110,7 @@ export async function geminiGenerateContent(
       ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
       ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
       ...(options.responseSchema ? { responseSchema: options.responseSchema } : {}),
+      ...(model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
   };
 

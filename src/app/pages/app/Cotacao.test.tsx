@@ -332,6 +332,62 @@ describe('Cotacao', () => {
     // Na tela principal, o resumo de itens selecionados não deve mais estar com o grupo Luvas
     expect(screen.queryByText('1 grupo(s) pronto(s) para seguir')).not.toBeInTheDocument();
   });
+
+  it('exibe botão para apagar grupo em Editar grupo e exige confirmação antes de excluir', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+
+    // Clica no botão "Editar grupo" da linha de Luvas
+    const btnEditarLuvas = screen.getByTitle('Editar dados do grupo Luvas');
+    expect(btnEditarLuvas).toBeInTheDocument();
+    fireEvent.click(btnEditarLuvas);
+
+    // O modal abre com os dados do grupo e o botão Excluir grupo visível
+    expect(await screen.findByDisplayValue('Luvas')).toBeInTheDocument();
+    const btnExcluirGrupo = screen.getByRole('button', { name: /Excluir grupo/i });
+    expect(btnExcluirGrupo).toBeInTheDocument();
+
+    // Clica no botão Excluir grupo
+    fireEvent.click(btnExcluirGrupo);
+
+    // Entra na primeira sessão de confirmação de exclusão
+    expect(await screen.findByText('Confirmar exclusão de grupo')).toBeInTheDocument();
+    expect(screen.getByText(/Deseja realmente apagar o grupo "Luvas"\?/i)).toBeInTheDocument();
+    expect(screen.getByText('Exclusão Definitiva')).toBeInTheDocument();
+
+    // Testa o cancelamento: ao clicar em Cancelar, deve voltar para o formulário de edição
+    const btnCancelarConfirmacao = screen.getByRole('button', { name: 'Cancelar' });
+    fireEvent.click(btnCancelarConfirmacao);
+
+    // Voltou para a tela de edição do grupo
+    expect(await screen.findByDisplayValue('Luvas')).toBeInTheDocument();
+    expect(screen.queryByText(/Deseja realmente apagar o grupo "Luvas"\?/i)).not.toBeInTheDocument();
+
+    // Clica novamente em Excluir grupo
+    fireEvent.click(screen.getByRole('button', { name: /Excluir grupo/i }));
+
+    // Confirma a exclusão definitiva
+    const btnConfirmarExclusao = await screen.findByRole('button', { name: /Sim, excluir grupo/i });
+    fireEvent.click(btnConfirmarExclusao);
+
+    // Verifica que salvarConfiguracoesEstoque foi chamado sem o grupo 'g1'
+    await waitFor(() => {
+      expect(salvarConfiguracoesEstoqueMock).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.not.arrayContaining([
+          expect.objectContaining({ id: 'g1' }),
+        ]),
+        expect.any(Array),
+      );
+    });
+
+    // Mensagem de sucesso da exclusão deve ser exibida
+    expect(await screen.findByText(/Grupo "Luvas" excluído com sucesso!/i)).toBeInTheDocument();
+
+    // O grupo Luvas não deve mais estar na listagem
+    expect(screen.queryByText('Luvas')).not.toBeInTheDocument();
+  });
 });
 
 

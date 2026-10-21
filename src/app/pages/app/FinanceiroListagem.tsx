@@ -29,6 +29,7 @@ type FinanceiroFiltros = {
   tipo: string;
   custo: string;
   fonteFinanceira: string;
+  formaPagamento: string;
   descricao: string;
 };
 
@@ -39,6 +40,7 @@ const filtrosIniciais: FinanceiroFiltros = {
   tipo: '',
   custo: '',
   fonteFinanceira: '',
+  formaPagamento: '',
   descricao: '',
 };
 
@@ -165,6 +167,12 @@ export default function FinanceiroListagem() {
     }
   };
 
+  const formasPagamentoOptions = useMemo(() => {
+    const fromCatalog = catalogos?.forma_pagamento || [];
+    const fromItems = items.map((i) => i.forma_pagamento).filter(Boolean) as string[];
+    return sortValues([...fromCatalog, ...fromItems]);
+  }, [catalogos?.forma_pagamento, items]);
+
   useEffect(() => {
     load();
   }, []);
@@ -177,6 +185,7 @@ export default function FinanceiroListagem() {
       filtrosAplicados.tipo ||
       filtrosAplicados.custo ||
       filtrosAplicados.fonteFinanceira ||
+      filtrosAplicados.formaPagamento ||
       filtrosAplicados.descricao.trim()
     );
   }, [filtrosAplicados]);
@@ -189,6 +198,7 @@ export default function FinanceiroListagem() {
       filtrosRascunho.tipo !== filtrosAplicados.tipo ||
       filtrosRascunho.custo !== filtrosAplicados.custo ||
       filtrosRascunho.fonteFinanceira !== filtrosAplicados.fonteFinanceira ||
+      filtrosRascunho.formaPagamento !== filtrosAplicados.formaPagamento ||
       filtrosRascunho.descricao.trim() !== filtrosAplicados.descricao.trim()
     );
   }, [filtrosRascunho, filtrosAplicados]);
@@ -209,6 +219,7 @@ export default function FinanceiroListagem() {
         if (filtrosAplicados.tipo && String(item.tipo || '').trim().toUpperCase() !== filtrosAplicados.tipo.toUpperCase()) return false;
         if (filtrosAplicados.custo && String(item.custo || '').trim().toUpperCase() !== filtrosAplicados.custo.toUpperCase()) return false;
         if (filtrosAplicados.fonteFinanceira && String(item.fonte_financeira || '').trim().toUpperCase() !== filtrosAplicados.fonteFinanceira.toUpperCase()) return false;
+        if (filtrosAplicados.formaPagamento && String(item.forma_pagamento || '').trim().toUpperCase() !== filtrosAplicados.formaPagamento.toUpperCase()) return false;
         if (descricaoFiltro && !normalizeText(item.descricao).includes(descricaoFiltro)) return false;
         return true;
       })
@@ -451,6 +462,7 @@ export default function FinanceiroListagem() {
             tipo: filtrosAplicados.tipo,
             custo: filtrosAplicados.custo,
             fonteFinanceira: filtrosAplicados.fonteFinanceira,
+            formaPagamento: filtrosAplicados.formaPagamento,
             buscaTexto: filtrosAplicados.descricao,
           }}
           onFiltrosChange={(novos) => {
@@ -463,6 +475,9 @@ export default function FinanceiroListagem() {
               ...(novos.custo !== undefined ? { custo: novos.custo === 'TODOS' ? '' : novos.custo } : {}),
               ...(novos.fonteFinanceira !== undefined
                 ? { fonteFinanceira: novos.fonteFinanceira === 'TODAS' ? '' : novos.fonteFinanceira }
+                : {}),
+              ...(novos.formaPagamento !== undefined
+                ? { formaPagamento: novos.formaPagamento === 'TODAS' ? '' : novos.formaPagamento }
                 : {}),
               ...(novos.buscaTexto !== undefined ? { descricao: novos.buscaTexto } : {}),
             });
@@ -559,6 +574,23 @@ export default function FinanceiroListagem() {
               ))}
             </select>
           </div>
+          <div className="space-y-1.5">
+            <label htmlFor="filtro-forma-pagamento" className="text-sm text-[#667085]">Forma de Pagamento</label>
+            <select
+              id="filtro-forma-pagamento"
+              aria-label="Forma de Pagamento"
+              value={filtrosRascunho.formaPagamento}
+              onChange={(e) => atualizarFiltro('formaPagamento', e.target.value)}
+              className={selectBaseClassName}
+            >
+              <option value="">Selecione</option>
+              {formasPagamentoOptions.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="space-y-1.5 md:col-span-2">
             <label className="text-sm text-[#667085]">Descrição</label>
             <div className="relative">
@@ -645,7 +677,7 @@ export default function FinanceiroListagem() {
               Aplique os filtros acima para exibir a listagem
             </h3>
             <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
-              Selecione uma data inicial/final, unidade, tipo, custo, fonte ou busque por descrição para visualizar os lançamentos de despesas.
+              Selecione uma data inicial/final, unidade, tipo, custo, fonte, forma de pagamento ou busque por descrição para visualizar os lançamentos de despesas.
             </p>
           </div>
         ) : (
@@ -683,6 +715,14 @@ export default function FinanceiroListagem() {
                               title={`${item.quantidadeIguais} lançamentos com mesma data, descrição e valor unificados`}
                             >
                               {item.quantidadeIguais}x unificados
+                            </span>
+                          )}
+                          {item.forma_pagamento && (
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs"
+                              title={`Forma de Pagamento: ${item.forma_pagamento}`}
+                            >
+                              💳 {item.forma_pagamento}
                             </span>
                           )}
                         </div>

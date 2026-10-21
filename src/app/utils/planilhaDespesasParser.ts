@@ -237,21 +237,21 @@ function processarFormatoTabular(rows: any[][]): DespesaImportadaItem[] {
 
     const dataRaw = colData !== -1 ? row[colData] : null;
     const date = formatarDataExcel(dataRaw, 0, new Date().getFullYear());
-    const tipoRaw = colTipo !== -1 ? String(row[colTipo] || '').trim().toUpperCase() : 'OUTROS';
+    const tipoRaw = colTipo !== -1 ? String(row[colTipo] || '').trim() : '';
     const unidadeRaw = colUnidade !== -1 ? String(row[colUnidade] || '').trim() : 'Matriz';
     const unidadeCanonico = obterNomeCanonicoUnidade(unidadeRaw) || unidadeRaw;
     const descRaw = colDescricao !== -1 ? String(row[colDescricao] || '').trim() : '';
 
     despesas.push({
       idTemporario: `tab-${i}`,
-      tipo: tipoRaw || 'OUTROS',
+      tipo: tipoRaw,
       unidade: unidadeCanonico,
       valor: val,
       data_transacao: date,
       vencimento: date,
       data_pagamento: date,
       competencia: date.slice(0, 7),
-      descricao: descRaw || `${tipoRaw} - ${unidadeCanonico} (Importação Planilha)`,
+      descricao: descRaw || (tipoRaw ? `${tipoRaw} - ${unidadeCanonico} (Importação Planilha)` : `${unidadeCanonico} (Importação Planilha)`),
     });
   }
 
