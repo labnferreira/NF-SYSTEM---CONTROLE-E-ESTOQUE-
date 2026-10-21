@@ -1009,13 +1009,6 @@ export default function Cotacao() {
                                   : (grupo.qtdPorApresentacaoFormatada || `${grupo.qtdPorApresentacao ?? 1} ${grupo.unidadeConteudo || grupo.unidade}`)}
                               </span>
                             </div>
-                            {typeof grupo.quantidadeTotal === 'number' &&
-                              grupo.totalAtual !== grupo.quantidadeTotal &&
-                              grupo.totalAtual > 0 && (
-                                <div className="text-[11px] text-[#3558C8] font-medium">
-                                  Total: {grupo.totalAtual} {grupo.unidade}
-                                </div>
-                              )}
                           </div>
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-600">

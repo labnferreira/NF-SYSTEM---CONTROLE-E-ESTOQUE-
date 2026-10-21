@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   FileText,
@@ -20,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
+import SelectDigitavel from '../../components/SelectDigitavel';
 import {
   FinanceiroCatalogos,
   FinanceiroDespesaPayload,
@@ -36,6 +39,10 @@ import { formatarErro } from '../../utils/formatarErro';
 import { listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
+import {
+  extrairPalavraChaveDeNomeArquivo,
+  encontrarRegraAplicavel,
+} from '../../utils/financeiroImportRulesDefaults';
 
 export interface FileQueueItem {
   id: string;
@@ -141,55 +148,26 @@ const formatCurrencyInput = (value: unknown) => {
   return currencyFormatter.format(parsed);
 };
 
-const encontrarRegraAplicavel = (
-  raw: Record<string, unknown>,
-  sourceText: string | undefined,
-  regras: FinanceiroRegraImportacao[],
-) => {
-  const base = normalizeText(
-    [
-      sourceText,
-      raw.descricao,
-      raw.tipo,
-      raw.custo,
-      raw.unidade,
-      raw.fonte_financeira,
-      raw.forma_pagamento,
-    ]
-      .filter(Boolean)
-      .join(' '),
-  );
-  if (!base) return null;
-  return (
-    regras.find((regra) => {
-      const palavra = normalizeText(regra.palavra_chave);
-      return palavra && base.includes(palavra);
-    }) || null
-  );
-};
-
 const regraPayloadFromSuggestion = (
   raw: Record<string, unknown>,
   sourceText: string | undefined,
   regras: FinanceiroRegraImportacao[],
 ): FinanceiroRegraImportacaoPayload | null => {
-  const descricaoNormalizada = String(getSuggestedValue(raw.descricao) || '').trim();
-  const nomeArquivo = sourceText ? String(sourceText).replace(/\.[^.]+$/, '').trim() : '';
-  const palavraChave = descricaoNormalizada || nomeArquivo;
-  if (!palavraChave) return null;
+  const palavraChaveArquivo = sourceText ? extrairPalavraChaveDeNomeArquivo(sourceText) : '';
+  const descricaoSugerida = String(getSuggestedValue(raw.descricao) || '').trim();
+  const palavraChaveDescricao = descricaoSugerida ? extrairPalavraChaveDeNomeArquivo(descricaoSugerida) : '';
+  const palavraChave = (palavraChaveArquivo || palavraChaveDescricao || descricaoSugerida).trim();
+  if (!palavraChave || palavraChave.length < 2) return null;
+
   const regraExistente = encontrarRegraAplicavel(
     {
       descricao: palavraChave,
-      custo: getSuggestedValue(raw.custo),
-      unidade: getSuggestedValue(raw.unidade),
-      tipo: getSuggestedValue(raw.tipo),
-      fonte_financeira: getSuggestedValue(raw.fonte_financeira),
-      forma_pagamento: getSuggestedValue(raw.forma_pagamento),
     },
     sourceText,
     regras,
   );
   if (regraExistente) return null;
+
   return {
     palavra_chave: palavraChave,
     custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
@@ -248,6 +226,7 @@ const buildFormFromSuggestions = (
   let pendenteCriacao: FinanceiroRegraImportacaoPayload | null = null;
 
   if (regra) {
+    regraAplicadaText = regra.palavra_chave;
     if (regra.custo) next.custo = regra.custo;
     if (regra.fonte_financeira) next.fonte_financeira = regra.fonte_financeira;
     if (regra.unidade) next.unidade = regra.unidade;
@@ -307,6 +286,39 @@ export default function FinanceiroEntrada() {
   const fileQueueRef = useRef<FileQueueItem[]>(fileQueue);
   const currentQueueIdRef = useRef<string | null>(currentQueueId);
   const catalogosRef = useRef<FinanceiroCatalogos>(catalogos);
+  const queueScrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll da esteira/carrinho para sempre acompanhar o item ativo em edição
+  useEffect(() => {
+    if (!currentQueueId) return;
+
+    const frameId = requestAnimationFrame(() => {
+      const container = queueScrollContainerRef.current;
+      if (!container) return;
+
+      const activeEl = container.querySelector<HTMLElement>(`[data-queue-id="${currentQueueId}"]`);
+      if (!activeEl) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const itemRect = activeEl.getBoundingClientRect();
+
+      // Calcula o ponto exato para centralizar suavemente a pílula ativa no carrinho
+      const currentScroll = container.scrollLeft;
+      const itemRelativeLeft = itemRect.left - containerRect.left;
+      const targetScrollLeft = currentScroll + itemRelativeLeft - (containerRect.width / 2) + (itemRect.width / 2);
+
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({
+          left: Math.max(0, targetScrollLeft),
+          behavior: 'smooth',
+        });
+      } else {
+        container.scrollLeft = Math.max(0, targetScrollLeft);
+      }
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [currentQueueId, fileQueue.length]);
 
   useEffect(() => {
     catalogosRef.current = catalogos;
@@ -507,11 +519,48 @@ export default function FinanceiroEntrada() {
     const target = fileQueueRef.current.find((it) => it.id === itemId);
     if (!target) return;
     setCurrentQueueId(target.id);
+    const fileNameDescription = target.file.name.replace(/\.[^.]+$/, '').trim();
     if (target.formState) {
-      const fileNameDescription = target.file.name.replace(/\.[^.]+$/, '').trim();
       setForm({ ...target.formState, descricao: fileNameDescription });
       setRegraAplicada(target.regraAplicada || null);
       setRegraPendenteCriacao(target.regraPendenteCriacao || null);
+    } else {
+      setForm({ ...initialForm, descricao: fileNameDescription });
+      setRegraAplicada(null);
+      setRegraPendenteCriacao(null);
+    }
+  };
+
+  const onPrevQueueItem = () => {
+    if (!currentQueueId) return;
+    const queue = fileQueueRef.current;
+    const currentIndex = queue.findIndex((it) => it.id === currentQueueId);
+    if (currentIndex > 0) {
+      onSelectQueueItem(queue[currentIndex - 1].id);
+    }
+  };
+
+  const onNextQueueItem = () => {
+    if (!currentQueueId) return;
+    const queue = fileQueueRef.current;
+    const currentIndex = queue.findIndex((it) => it.id === currentQueueId);
+    if (currentIndex >= 0 && currentIndex < queue.length - 1) {
+      onSelectQueueItem(queue[currentIndex + 1].id);
+    }
+  };
+
+  const handleScrollQueue = (direction: 'left' | 'right') => {
+    const container = queueScrollContainerRef.current;
+    if (!container) return;
+    const scrollAmount = Math.max(260, container.clientWidth * 0.6);
+    const target = direction === 'left' ? container.scrollLeft - scrollAmount : container.scrollLeft + scrollAmount;
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({
+        left: Math.max(0, target),
+        behavior: 'smooth',
+      });
+    } else {
+      container.scrollLeft = Math.max(0, target);
     }
   };
 
@@ -747,28 +796,15 @@ export default function FinanceiroEntrada() {
     options: string[] = [],
     id?: string,
   ) => {
-    const currentValue = String(form[key] || '');
-    const optionsComCurrent = currentValue && !options.includes(currentValue)
-      ? [currentValue, ...options]
-      : options;
-
     return (
-      <div className="space-y-1">
-        <label htmlFor={id} className="text-xs font-medium text-zinc-600">{label}</label>
-        <select
-          id={id}
-          value={currentValue}
-          onChange={(e) => setField(key, e.target.value)}
-          className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
-        >
-          <option value="">Selecione...</option>
-          {(optionsComCurrent || []).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      </div>
+      <SelectDigitavel
+        id={id}
+        label={label}
+        value={String(form[key] || '')}
+        onChange={(val) => setField(key, val)}
+        options={options}
+        placeholder="Selecione ou digite..."
+      />
     );
   };
 
@@ -830,17 +866,38 @@ export default function FinanceiroEntrada() {
       {error ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div> : null}
       {success ? <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{success}</div> : null}
       {regraPendenteCriacao ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2">
-          <div className="font-semibold">Nova regra de importação detectada</div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-            <div><span className="text-amber-700 font-medium">Palavra-chave:</span> {regraPendenteCriacao.palavra_chave}</div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-amber-950">Nova regra de importação detectada</span>
+            <span className="text-[11px] text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full font-semibold">
+              Classificação Automática
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 col-span-full">
+              <span className="text-amber-900 font-bold shrink-0">Palavra-chave da regra:</span>
+              <input
+                type="text"
+                value={regraPendenteCriacao.palavra_chave}
+                onChange={(e) =>
+                  setRegraPendenteCriacao((prev) =>
+                    prev ? { ...prev, palavra_chave: e.target.value } : null
+                  )
+                }
+                className="flex-1 min-w-[200px] max-w-md rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-amber-950 font-bold focus:outline-none focus:ring-2 focus:ring-amber-500 shadow-2xs"
+                placeholder="Ex: Aluguel Jatobá"
+                title="Você pode ajustar a palavra-chave que acionará esta regra nos próximos comprovantes"
+              />
+            </div>
             <div><span className="text-amber-700 font-medium">Categoria (Custo):</span> {String(form.custo || regraPendenteCriacao.custo || '—')}</div>
             <div><span className="text-amber-700 font-medium">Fonte Financeira:</span> {String(form.fonte_financeira || regraPendenteCriacao.fonte_financeira || '—')}</div>
             <div><span className="text-amber-700 font-medium">Unidade:</span> {String(form.unidade || regraPendenteCriacao.unidade || '—')}</div>
             <div><span className="text-amber-700 font-medium">Tipo:</span> {String(form.tipo || regraPendenteCriacao.tipo || '—')}</div>
             <div><span className="text-amber-700 font-medium">Forma de Pagamento:</span> {String(form.forma_pagamento || regraPendenteCriacao.forma_pagamento || '—')}</div>
           </div>
-          <div className="text-amber-800">Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada nas próximas importações.</div>
+          <div className="text-amber-800 text-xs">
+            Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada com precisão nas próximas importações que contiverem essa palavra-chave.
+          </div>
         </div>
       ) : null}
 
@@ -871,6 +928,27 @@ export default function FinanceiroEntrada() {
             </div>
 
             <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 border border-zinc-200 bg-white rounded-lg p-0.5 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => handleScrollQueue('left')}
+                  className="p-1 rounded-md text-zinc-600 hover:text-indigo-600 hover:bg-zinc-100 transition cursor-pointer"
+                  title="Rolar carrinho para a esquerda"
+                  aria-label="Rolar carrinho para a esquerda"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleScrollQueue('right')}
+                  className="p-1 rounded-md text-zinc-600 hover:text-indigo-600 hover:bg-zinc-100 transition cursor-pointer"
+                  title="Rolar carrinho para a direita"
+                  aria-label="Rolar carrinho para a direita"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={onClearQueue}
@@ -891,61 +969,96 @@ export default function FinanceiroEntrada() {
             />
           </div>
 
-          {/* Lista de pílulas dos arquivos */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5">
-            {fileQueue.map((item, idx) => {
-              const isCurrent = item.id === currentQueueId;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectQueueItem(item.id)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-all shrink-0 cursor-pointer ${
-                    isCurrent
-                      ? 'border-indigo-500 bg-indigo-50/90 text-indigo-950 ring-2 ring-indigo-400/40 shadow-2xs font-semibold'
-                      : item.status === 'saved'
-                      ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800'
-                      : item.status === 'processing'
-                      ? 'border-blue-300 bg-blue-50/70 text-blue-900 animate-pulse'
-                      : item.status === 'error'
-                      ? 'border-red-200 bg-red-50/60 text-red-800'
-                      : item.status === 'skipped'
-                      ? 'border-zinc-200 bg-zinc-100 text-zinc-500 line-through'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
-                  }`}
-                  title={`${item.file.name} - Clique para ver/editar`}
-                >
-                  <span className="text-[10px] font-bold opacity-60">#{idx + 1}</span>
-                  {item.status === 'saved' ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : item.status === 'processing' ? (
-                    <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-                  ) : item.status === 'error' ? (
-                    <AlertCircle className="w-3.5 h-3.5 text-red-500" />
-                  ) : item.status === 'ready' ? (
-                    <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                  ) : (
-                    <Clock className="w-3.5 h-3.5 text-zinc-400" />
-                  )}
-                  <span className="max-w-[130px] truncate">{item.file.name}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/90 border border-black/5 font-semibold">
-                    {item.status === 'saved'
-                      ? 'Salvo'
-                      : item.status === 'processing'
-                      ? 'Lendo...'
-                      : item.status === 'ready'
-                      ? isCurrent
-                        ? 'Em edição'
-                        : 'Pronto'
-                      : item.status === 'skipped'
-                      ? 'Pulado'
-                      : item.status === 'error'
-                      ? 'Erro'
-                      : 'Na fila'}
-                  </span>
-                </button>
-              );
-            })}
+          {/* Lista de pílulas dos arquivos (carrinho com scroll e acompanhamento automático) */}
+          <div className="relative flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleScrollQueue('left')}
+              className="hidden md:flex shrink-0 p-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-zinc-600 hover:text-indigo-600 shadow-2xs transition cursor-pointer"
+              title="Rolar carrinho para trás"
+              aria-label="Rolar carrinho para trás"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <div
+              ref={queueScrollContainerRef}
+              style={{ scrollbarWidth: 'thin' }}
+              className="flex-1 flex items-center gap-2 overflow-x-auto pb-2 pt-1 scroll-smooth"
+            >
+              {fileQueue.map((item, idx) => {
+                const isCurrent = item.id === currentQueueId;
+                return (
+                  <button
+                    key={item.id}
+                    data-queue-id={item.id}
+                    type="button"
+                    onClick={() => onSelectQueueItem(item.id)}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-all shrink-0 cursor-pointer ${
+                      isCurrent
+                        ? 'border-indigo-500 bg-indigo-50/90 text-indigo-950 ring-2 ring-indigo-400/40 shadow-2xs font-semibold'
+                        : item.status === 'saved'
+                        ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800'
+                        : item.status === 'processing'
+                        ? 'border-blue-300 bg-blue-50/70 text-blue-900 animate-pulse'
+                        : item.status === 'error'
+                        ? 'border-red-200 bg-red-50/60 text-red-800'
+                        : item.status === 'skipped'
+                        ? 'border-zinc-200 bg-zinc-100 text-zinc-500 line-through'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
+                    }`}
+                    title={`${item.file.name} - Clique para ver/editar`}
+                  >
+                    <span className="text-[10px] font-bold opacity-60">#{idx + 1}</span>
+                    {item.status === 'saved' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : item.status === 'processing' ? (
+                      <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
+                    ) : item.status === 'error' ? (
+                      <AlertCircle className="w-3.5 h-3.5 text-red-500" />
+                    ) : item.status === 'ready' ? (
+                      <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                    )}
+                    <span className="max-w-[130px] truncate">{item.file.name}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/90 border border-black/5 font-semibold">
+                      {item.status === 'saved'
+                        ? 'Salvo'
+                        : item.status === 'processing'
+                        ? 'Lendo...'
+                        : item.status === 'ready'
+                        ? isCurrent
+                          ? 'Em edição'
+                          : 'Pronto'
+                        : item.status === 'skipped'
+                        ? 'Pulado'
+                        : item.status === 'error'
+                        ? 'Erro'
+                        : 'Na fila'}
+                    </span>
+                    {item.regraAplicada && (
+                      <span
+                        className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold"
+                        title={`Regra aplicada: ${item.regraAplicada}`}
+                      >
+                        Regra: {item.regraAplicada}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleScrollQueue('right')}
+              className="hidden md:flex shrink-0 p-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-zinc-600 hover:text-indigo-600 shadow-2xs transition cursor-pointer"
+              title="Rolar carrinho para frente"
+              aria-label="Rolar carrinho para frente"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
@@ -1048,16 +1161,46 @@ export default function FinanceiroEntrada() {
                       Extraindo dados...
                     </span>
                   )}
+                  {regraAplicada && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md"
+                      title="Regra de importação correspondente aplicada automaticamente"
+                    >
+                      Regra: {regraAplicada}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={onSkipCurrentFile}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
-                  title="Pular este arquivo e ir para o próximo"
-                >
-                  <SkipForward className="w-3 h-3 text-indigo-600" />
-                  <span>Pular arquivo</span>
-                </button>
+                <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={onPrevQueueItem}
+                    disabled={currentItemIndex <= 0}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 disabled:opacity-40 disabled:cursor-not-allowed text-indigo-800 text-[11px] font-medium transition cursor-pointer"
+                    title="Voltar ao arquivo anterior"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Anterior</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNextQueueItem}
+                    disabled={currentItemIndex >= totalFilesInQueue - 1}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 disabled:opacity-40 disabled:cursor-not-allowed text-indigo-800 text-[11px] font-medium transition cursor-pointer"
+                    title="Avançar para o próximo arquivo"
+                  >
+                    <span>Próximo</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-indigo-600" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSkipCurrentFile}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer"
+                    title="Pular este arquivo e ir para o próximo"
+                  >
+                    <SkipForward className="w-3 h-3 text-indigo-600" />
+                    <span>Pular arquivo</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

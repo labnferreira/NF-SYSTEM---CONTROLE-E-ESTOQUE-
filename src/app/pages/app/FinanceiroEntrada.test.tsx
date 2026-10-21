@@ -345,6 +345,121 @@ describe('FinanceiroEntrada', () => {
       expect(screen.getAllByText('despesa_03.pdf').length).toBeGreaterThanOrEqual(1);
     });
   });
+
+  it('permite digitar diretamente nos campos de seleção (Unidade, Tipo, Custo, Fonte, Forma)', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const unidadeInput = screen.getByLabelText(/Unidade/i);
+    fireEvent.change(unidadeInput, { target: { value: 'Unidade Centro' } });
+    expect(unidadeInput).toHaveValue('Unidade Centro');
+
+    const tipoInput = screen.getByLabelText(/Tipo/i);
+    fireEvent.change(tipoInput, { target: { value: 'Despesa Extraordinária' } });
+    expect(tipoInput).toHaveValue('Despesa Extraordinária');
+
+    const custoInput = screen.getByLabelText(/Custo/i);
+    fireEvent.change(custoInput, { target: { value: 'TI e Sistemas' } });
+    expect(custoInput).toHaveValue('TI e Sistemas');
+
+    const fonteInput = screen.getByLabelText(/Fonte financeira/i);
+    fireEvent.change(fonteInput, { target: { value: 'Banco Inter Digital' } });
+    expect(fonteInput).toHaveValue('Banco Inter Digital');
+
+    const formaInput = screen.getByLabelText(/Forma de pagamento/i);
+    fireEvent.change(formaInput, { target: { value: 'Transferência TED' } });
+    expect(formaInput).toHaveValue('Transferência TED');
+  });
+
+  it('sugere palavra-chave limpa sem data e sem valor ao detectar novo comprovante e permite edição no banner', async () => {
+    const file = new File(['fake content'], '01.05 - 1.000,00 - Aluguel Jatobá.jpeg', { type: 'image/jpeg' });
+
+    vi.mocked(financeiroIngestArquivo).mockResolvedValue({
+      descricao: '01.05 - 1.000,00 - Aluguel Jatobá',
+      valor: 1000,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(await screen.findByText('Nova regra de importação detectada')).toBeInTheDocument();
+
+    const keywordInput = screen.getByPlaceholderText('Ex: Aluguel Jatobá') as HTMLInputElement;
+    expect(keywordInput).toBeInTheDocument();
+    expect(keywordInput.value).toBe('Aluguel Jatobá');
+
+    fireEvent.change(keywordInput, { target: { value: 'Jatobá Imóveis' } });
+    expect(keywordInput.value).toBe('Jatobá Imóveis');
+  });
+
+  it('permite navegar pelos itens da fila com os botões Anterior e Próximo e exibe botões de rolagem do carrinho', async () => {
+    const file1 = new File(['fake 1'], 'comprovante1.pdf', { type: 'application/pdf' });
+    const file2 = new File(['fake 2'], 'comprovante2.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo).mockResolvedValue({
+      descricao: 'Despesa Teste',
+      valor: 150,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file1, file2] } });
+
+    expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
+
+    // Verifica botões de navegação no card do item ativo
+    const btnAnterior = screen.getByTitle('Voltar ao arquivo anterior');
+    const btnProximo = screen.getByTitle('Avançar para o próximo arquivo');
+
+    expect(btnAnterior).toBeDisabled(); // Primeiro item ativo
+    expect(btnProximo).not.toBeDisabled();
+
+    // Avança para o próximo item com o botão Próximo
+    fireEvent.click(btnProximo);
+
+    expect(btnAnterior).not.toBeDisabled();
+    expect(btnProximo).toBeDisabled(); // Segundo (e último) item ativo
+
+    // Volta com o botão Anterior
+    fireEvent.click(btnAnterior);
+    expect(btnAnterior).toBeDisabled();
+
+    // Verifica que as pílulas da fila possuem o data-queue-id para acompanhamento
+    const queuePills = container.querySelectorAll('[data-queue-id]');
+    expect(queuePills.length).toBe(2);
+
+    // Verifica que os botões de rolagem do carrinho estão presentes
+    const scrollRightBtn = screen.getByTitle('Rolar carrinho para a direita');
+    expect(scrollRightBtn).toBeInTheDocument();
+    fireEvent.click(scrollRightBtn);
+  });
 });
+
 
 
