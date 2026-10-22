@@ -409,7 +409,7 @@ describe('FinanceiroEntrada', () => {
     expect(keywordInput.value).toBe('Jatobá Imóveis');
   });
 
-  it('permite navegar pelos itens da fila com os botões Anterior e Próximo e exibe botões de rolagem do carrinho', async () => {
+  it('acompanha a fila através de pílulas identificadas e botão de pular arquivo sem botões manuais redundantes', async () => {
     const file1 = new File(['fake 1'], 'comprovante1.pdf', { type: 'application/pdf' });
     const file2 = new File(['fake 2'], 'comprovante2.pdf', { type: 'application/pdf' });
 
@@ -433,31 +433,21 @@ describe('FinanceiroEntrada', () => {
 
     expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
 
-    // Verifica botões de navegação no card do item ativo
-    const btnAnterior = screen.getByTitle('Voltar ao arquivo anterior');
-    const btnProximo = screen.getByTitle('Avançar para o próximo arquivo');
+    // Garante que NÃO existem botões manuais 'Voltar ao arquivo anterior' ou 'Avançar para o próximo arquivo'
+    expect(screen.queryByTitle('Voltar ao arquivo anterior')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Avançar para o próximo arquivo')).not.toBeInTheDocument();
 
-    expect(btnAnterior).toBeDisabled(); // Primeiro item ativo
-    expect(btnProximo).not.toBeDisabled();
+    // Botão de pular arquivo deve existir normalmente
+    const btnPular = screen.getByTitle('Pular este arquivo e ir para o próximo');
+    expect(btnPular).toBeInTheDocument();
 
-    // Avança para o próximo item com o botão Próximo
-    fireEvent.click(btnProximo);
-
-    expect(btnAnterior).not.toBeDisabled();
-    expect(btnProximo).toBeDisabled(); // Segundo (e último) item ativo
-
-    // Volta com o botão Anterior
-    fireEvent.click(btnAnterior);
-    expect(btnAnterior).toBeDisabled();
-
-    // Verifica que as pílulas da fila possuem o data-queue-id para acompanhamento
+    // Verifica que as pílulas da fila possuem o data-queue-id para acompanhamento automático do carrinho
     const queuePills = container.querySelectorAll('[data-queue-id]');
     expect(queuePills.length).toBe(2);
 
-    // Verifica que os botões de rolagem do carrinho estão presentes
-    const scrollRightBtn = screen.getByTitle('Rolar carrinho para a direita');
-    expect(scrollRightBtn).toBeInTheDocument();
-    fireEvent.click(scrollRightBtn);
+    // Clicar na segunda pílula ativa o segundo arquivo na fila
+    fireEvent.click(queuePills[1]);
+    expect(screen.getAllByText(/comprovante2\.pdf/i).length).toBeGreaterThan(0);
   });
 });
 

@@ -4,10 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   ExternalLink,
   FileText,
@@ -531,39 +528,6 @@ export default function FinanceiroEntrada() {
     }
   };
 
-  const onPrevQueueItem = () => {
-    if (!currentQueueId) return;
-    const queue = fileQueueRef.current;
-    const currentIndex = queue.findIndex((it) => it.id === currentQueueId);
-    if (currentIndex > 0) {
-      onSelectQueueItem(queue[currentIndex - 1].id);
-    }
-  };
-
-  const onNextQueueItem = () => {
-    if (!currentQueueId) return;
-    const queue = fileQueueRef.current;
-    const currentIndex = queue.findIndex((it) => it.id === currentQueueId);
-    if (currentIndex >= 0 && currentIndex < queue.length - 1) {
-      onSelectQueueItem(queue[currentIndex + 1].id);
-    }
-  };
-
-  const handleScrollQueue = (direction: 'left' | 'right') => {
-    const container = queueScrollContainerRef.current;
-    if (!container) return;
-    const scrollAmount = Math.max(260, container.clientWidth * 0.6);
-    const target = direction === 'left' ? container.scrollLeft - scrollAmount : container.scrollLeft + scrollAmount;
-    if (typeof container.scrollTo === 'function') {
-      container.scrollTo({
-        left: Math.max(0, target),
-        behavior: 'smooth',
-      });
-    } else {
-      container.scrollLeft = Math.max(0, target);
-    }
-  };
-
   const onSkipCurrentFile = () => {
     if (!currentQueueId) return;
     const prevQueue = fileQueueRef.current;
@@ -928,27 +892,6 @@ export default function FinanceiroEntrada() {
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1 border border-zinc-200 bg-white rounded-lg p-0.5 shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => handleScrollQueue('left')}
-                  className="p-1 rounded-md text-zinc-600 hover:text-indigo-600 hover:bg-zinc-100 transition cursor-pointer"
-                  title="Rolar carrinho para a esquerda"
-                  aria-label="Rolar carrinho para a esquerda"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleScrollQueue('right')}
-                  className="p-1 rounded-md text-zinc-600 hover:text-indigo-600 hover:bg-zinc-100 transition cursor-pointer"
-                  title="Rolar carrinho para a direita"
-                  aria-label="Rolar carrinho para a direita"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-
               <button
                 type="button"
                 onClick={onClearQueue}
@@ -970,22 +913,11 @@ export default function FinanceiroEntrada() {
           </div>
 
           {/* Lista de pílulas dos arquivos (carrinho com scroll e acompanhamento automático) */}
-          <div className="relative flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleScrollQueue('left')}
-              className="hidden md:flex shrink-0 p-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-zinc-600 hover:text-indigo-600 shadow-2xs transition cursor-pointer"
-              title="Rolar carrinho para trás"
-              aria-label="Rolar carrinho para trás"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <div
-              ref={queueScrollContainerRef}
-              style={{ scrollbarWidth: 'thin' }}
-              className="flex-1 flex items-center gap-2 overflow-x-auto pb-2 pt-1 scroll-smooth"
-            >
+          <div
+            ref={queueScrollContainerRef}
+            style={{ scrollbarWidth: 'thin' }}
+            className="flex items-center gap-2 overflow-x-auto pb-2 pt-1 scroll-smooth"
+          >
               {fileQueue.map((item, idx) => {
                 const isCurrent = item.id === currentQueueId;
                 return (
@@ -1048,17 +980,6 @@ export default function FinanceiroEntrada() {
                   </button>
                 );
               })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleScrollQueue('right')}
-              className="hidden md:flex shrink-0 p-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-zinc-600 hover:text-indigo-600 shadow-2xs transition cursor-pointer"
-              title="Rolar carrinho para frente"
-              aria-label="Rolar carrinho para frente"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
           </div>
         </div>
       )}
@@ -1170,37 +1091,15 @@ export default function FinanceiroEntrada() {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 self-end sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={onPrevQueueItem}
-                    disabled={currentItemIndex <= 0}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 disabled:opacity-40 disabled:cursor-not-allowed text-indigo-800 text-[11px] font-medium transition cursor-pointer"
-                    title="Voltar ao arquivo anterior"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Anterior</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onNextQueueItem}
-                    disabled={currentItemIndex >= totalFilesInQueue - 1}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 disabled:opacity-40 disabled:cursor-not-allowed text-indigo-800 text-[11px] font-medium transition cursor-pointer"
-                    title="Avançar para o próximo arquivo"
-                  >
-                    <span>Próximo</span>
-                    <ChevronRight className="w-3.5 h-3.5 text-indigo-600" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onSkipCurrentFile}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer"
-                    title="Pular este arquivo e ir para o próximo"
-                  >
-                    <SkipForward className="w-3 h-3 text-indigo-600" />
-                    <span>Pular arquivo</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={onSkipCurrentFile}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
+                  title="Pular este arquivo e ir para o próximo"
+                >
+                  <SkipForward className="w-3 h-3 text-indigo-600" />
+                  <span>Pular arquivo</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

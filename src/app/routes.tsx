@@ -237,6 +237,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'financeiro/receita/caixas-devidos',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroReceita />
+          </RequireRole>
+        ),
+      },
+      {
         path: 'financeiro/receitas',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">

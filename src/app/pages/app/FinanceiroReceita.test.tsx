@@ -8,6 +8,7 @@ import FinanceiroReceita, {
 import * as amostrasApi from '../../utils/amostrasApi';
 
 import * as financeiroApi from '../../utils/financeiroApi';
+import * as faturamentoUnidadesService from '../../services/faturamentoUnidadesService';
 
 describe('FinanceiroReceita', () => {
   beforeEach(() => {
@@ -21,6 +22,7 @@ describe('FinanceiroReceita', () => {
     vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({ items: [], excluidos: [] });
     vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockImplementation(async (c) => c);
     vi.spyOn(financeiroApi, 'financeiroExcluirCaixaDiario').mockResolvedValue(true);
+    vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue([]);
   });
 
   const renderWithPeriod = () => {
@@ -1580,5 +1582,64 @@ describe('FinanceiroReceita', () => {
 
     // Não deve exibir o caixa da unidade fantasma/inexistente
     expect(screen.queryByText('Unidade Fantasma Inexistente')).not.toBeInTheDocument();
+  });
+
+  it('permite alternar para a aba Caixas Devidos, exibir o contador de pendências e abrir modal com preenchimento para lançar caixa', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u1', name: 'Monteiro' },
+    ]);
+    vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue([
+      {
+        unidadeId: 'u1',
+        unidadeNome: 'Monteiro',
+        data: '2026-10-15',
+        valorTotal: 750,
+      },
+    ]);
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    // O botão da aba Caixas Não Enviados deve exibir o badge com "1"
+    const btnAbaDevidos = await screen.findByRole('button', { name: /Caixas Não Enviados/i });
+    expect(btnAbaDevidos).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(btnAbaDevidos).getByText('1')).toBeInTheDocument();
+    });
+
+    // Clica na aba Caixas Não Enviados
+    fireEvent.click(btnAbaDevidos);
+
+    // A tela de controle de caixas não enviados deve renderizar
+    expect(await screen.findByText('Controle de Caixas Não Enviados pelas Unidades')).toBeInTheDocument();
+    expect(screen.getByText('Caixas Não Enviados (Atraso)')).toBeInTheDocument();
+    expect(screen.getByText('Unidades com Pendência')).toBeInTheDocument();
+
+    // Monteiro deve aparecer com 1 caixa devendo
+    expect(screen.getByText('Monteiro')).toBeInTheDocument();
+
+    // Clica no botão "Ver Detalhes" de Monteiro para abrir os detalhes
+    const btnVerificar = screen.getByRole('button', { name: /Ver Detalhes/i });
+    fireEvent.click(btnVerificar);
+
+    // Modal de detalhes deve abrir listando o faturamento do dia 15/10/2026
+    expect(await screen.findByText('Histórico diário de conciliação de faturamento e envios de caixa')).toBeInTheDocument();
+    expect(screen.getByText('15/10/2026')).toBeInTheDocument();
+
+    // Clica no botão "Lançar este Caixa"
+    const btnLancar = screen.getByRole('button', { name: /Lançar este Caixa/i });
+    fireEvent.click(btnLancar);
+
+    // Deve alternar para a aba Caixas Diários e abrir o modal de lançamento já preenchido
+    expect(await screen.findByRole('button', { name: /Salvar Caixa Diário/i })).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Monteiro')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('2026-10-15')).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import {
   AlertCircle,
@@ -28,6 +28,20 @@ import {
   Wallet,
 } from 'lucide-react';
 import FinanceiroReceitaDashboard from '../../components/FinanceiroReceitaDashboard';
+import ControleCaixasDevidosView from '../../components/ControleCaixasDevidosView';
+import {
+  conciliarFaturamentoComCaixas,
+  RelatorioCaixasDevidosGeral,
+  MapaRegrasDuplicidadesCaixa,
+  obterRegrasDuplicidadesCaixas,
+  salvarRegrasDuplicidadesCaixas,
+} from '../../services/conciliacaoCaixaFaturamentoService';
+import {
+  obterFaturamentoDiarioUnidadesMes,
+  FaturamentoDiarioUnidadeItem,
+  obterConfiguracaoUnidades,
+  MapaConfiguracaoUnidades,
+} from '../../services/faturamentoUnidadesService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import {
   EquipeUsuarioResumo,
@@ -185,16 +199,19 @@ export default function FinanceiroReceita() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const getAbaFromPath = (pathname: string): 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' => {
+  const getAbaFromPath = (
+    pathname: string
+  ): 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos' => {
     const p = pathname.toLowerCase();
     if (p.includes('/receita/dashboard') || p.includes('/receita/dashbord')) return 'dashboard';
     if (p.includes('/receita/diarios') || p.includes('/receita/diários')) return 'caixas_diarios';
     if (p.includes('/receita/pendentes')) return 'caixas_pendentes';
     if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) return 'caixas_resolver';
+    if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) return 'caixas_devidos';
 
     try {
       const saved = sessionStorage.getItem(SESSION_RECEITA_ABA_ATIVA);
-      if (saved && ['dashboard', 'caixas_diarios', 'caixas_pendentes', 'caixas_resolver'].includes(saved)) {
+      if (saved && ['dashboard', 'caixas_diarios', 'caixas_pendentes', 'caixas_resolver', 'caixas_devidos'].includes(saved)) {
         return saved as any;
       }
     } catch {
@@ -203,7 +220,9 @@ export default function FinanceiroReceita() {
     return 'caixas_diarios';
   };
 
-  const [abaAtiva, setAbaAtivaState] = useState<'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver'>(() => {
+  const [abaAtiva, setAbaAtivaState] = useState<
+    'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos'
+  >(() => {
     return getAbaFromPath(location.pathname);
   });
 
@@ -214,9 +233,12 @@ export default function FinanceiroReceita() {
     else if (p.includes('/receita/diarios') || p.includes('/receita/diários')) setAbaAtivaState('caixas_diarios');
     else if (p.includes('/receita/pendentes')) setAbaAtivaState('caixas_pendentes');
     else if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) setAbaAtivaState('caixas_resolver');
+    else if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) setAbaAtivaState('caixas_devidos');
   }, [location.pathname]);
 
-  const setAbaAtiva = (novaAba: 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver') => {
+  const setAbaAtiva = (
+    novaAba: 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos'
+  ) => {
     setAbaAtivaState(novaAba);
     try {
       sessionStorage.setItem(SESSION_RECEITA_ABA_ATIVA, novaAba);
@@ -368,6 +390,88 @@ const getHojeIso = () => {
     observacoes: '',
     origemPendenteId: undefined as string | undefined,
   });
+
+  // Estado e dados para a aba de Caixas Devidos (Conciliação D+1)
+  const [competenciaDevidos, setCompetenciaDevidos] = useState(() => {
+    return new Date().toISOString().slice(0, 7); // 'YYYY-MM'
+  });
+  const [faturamentoItensDevidos, setFaturamentoItensDevidos] = useState<FaturamentoDiarioUnidadeItem[]>([]);
+  const [carregandoFaturamentoDevidos, setCarregandoFaturamentoDevidos] = useState(false);
+  const [regrasDuplicidades, setRegrasDuplicidades] = useState<MapaRegrasDuplicidadesCaixa>({});
+  const [configUnidadesDevidos, setConfigUnidadesDevidos] = useState<MapaConfiguracaoUnidades>({});
+
+  const carregarFaturamentoDevidos = useCallback(async (comp?: string) => {
+    const c = comp || competenciaDevidos;
+    if (!c || !/^\d{4}-\d{2}$/.test(c)) return;
+    const [anoStr, mesStr] = c.split('-');
+    const ano = parseInt(anoStr, 10);
+    const mes = parseInt(mesStr, 10);
+
+    setCarregandoFaturamentoDevidos(true);
+    try {
+      const [envelope, regras, config] = await Promise.all([
+        obterFaturamentoDiarioUnidadesMes(ano, mes),
+        obterRegrasDuplicidadesCaixas().catch(() => ({})),
+        obterConfiguracaoUnidades().catch(() => ({})),
+      ]);
+      const itens = Array.isArray(envelope?.itens)
+        ? envelope.itens
+        : Array.isArray(envelope)
+          ? (envelope as unknown as FaturamentoDiarioUnidadeItem[])
+          : [];
+      setFaturamentoItensDevidos(itens);
+      if (regras) setRegrasDuplicidades(regras);
+      if (config) setConfigUnidadesDevidos(config);
+    } catch (err) {
+      console.warn('[FinanceiroReceita] Falha ao carregar faturamento diário para conciliação:', err);
+    } finally {
+      setCarregandoFaturamentoDevidos(false);
+    }
+  }, [competenciaDevidos]);
+
+  const handleSalvarRegrasDuplicidades = async (novasRegras: MapaRegrasDuplicidadesCaixa) => {
+    setRegrasDuplicidades(novasRegras);
+    await salvarRegrasDuplicidadesCaixas(novasRegras);
+    exibirSucessoMsg('Configuração de envio de caixas por duplicidades salva com sucesso!');
+  };
+
+  useEffect(() => {
+    void carregarFaturamentoDevidos(competenciaDevidos);
+  }, [competenciaDevidos, carregarFaturamentoDevidos]);
+
+  const relatorioDevidos = useMemo(() => {
+    const dataHojeIso = new Date().toISOString().slice(0, 10);
+    return conciliarFaturamentoComCaixas(
+      faturamentoItensDevidos,
+      todosCaixasLancadosDb,
+      dataHojeIso,
+      competenciaDevidos,
+      regrasDuplicidades,
+      configUnidadesDevidos
+    );
+  }, [faturamentoItensDevidos, todosCaixasLancadosDb, competenciaDevidos, regrasDuplicidades, configUnidadesDevidos]);
+
+  const handleLancarCaixaDevido = (unidadeNome: string, dataCaixaIso: string) => {
+    setCaixaEditandoId(null);
+    setForm({
+      unidadeNome: unidadeNome || 'Matriz',
+      dataCaixa: dataCaixaIso || new Date().toISOString().slice(0, 10),
+      dataRecebimento: new Date().toISOString().slice(0, 10),
+      valorDinheiro: '',
+      valorPix: '',
+      valorDebito: '',
+      valorCredito: '',
+      valorEnvioCaixa: '',
+      valorSaida: '',
+      valorOutros: '',
+      status: 'conferido',
+      responsavel: '',
+      observacoes: '',
+      origemPendenteId: undefined,
+    });
+    setModalNovoAberto(true);
+    setAbaAtiva('caixas_diarios');
+  };
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
@@ -1651,17 +1755,6 @@ const getHojeIso = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void recarregarTodosDados()}
-            disabled={carregandoCaixas || carregandoPendentes}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#E5E8F0] bg-white text-gray-700 text-sm font-semibold hover:bg-[#F5F7FB] hover:text-[#2952F3] shadow-xs transition cursor-pointer disabled:opacity-60"
-            title="Sincronizar caixas diários e lotes de amostras"
-          >
-            <RefreshCw className={`w-4 h-4 text-[#2952F3] ${carregandoCaixas || carregandoPendentes ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Atualizar</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleAbrirNovoCaixa}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer"
           >
@@ -1737,6 +1830,28 @@ const getHojeIso = () => {
                 }`}
               >
                 {caixasResolverVisiveis.length}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('caixas_devidos')}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
+              abaAtiva === 'caixas_devidos'
+                ? 'bg-[#2952F3] text-white shadow-sm'
+                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+            }`}
+          >
+            <Clock className="w-4 h-4" />
+            <span>Caixas Não Enviados</span>
+            {relatorioDevidos.totalGeralCaixasDevendo > 0 ? (
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                  abaAtiva === 'caixas_devidos' ? 'bg-white text-rose-700' : 'bg-rose-100 text-rose-800 animate-pulse'
+                }`}
+              >
+                {relatorioDevidos.totalGeralCaixasDevendo}
               </span>
             ) : null}
           </button>
@@ -2301,15 +2416,6 @@ const getHojeIso = () => {
                 Exibe as caixas e lotes que as unidades marcaram como enviadas em Amostras e aguardam conferência
               </p>
             </div>
-
-            <button
-              type="button"
-              onClick={() => void carregarCaixasPendentes()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${carregandoPendentes ? 'animate-spin' : ''}`} />
-              Atualizar
-            </button>
           </div>
 
           <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-950 flex items-center gap-2.5">
@@ -2482,8 +2588,8 @@ const getHojeIso = () => {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {resolverFiltrados.length > 0 ? (
+            {resolverFiltrados.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleExcluirTodosResolver}
@@ -2492,17 +2598,8 @@ const getHojeIso = () => {
                   <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                   Deletar tudo
                 </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={() => void carregarCaixasPendentes()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E5E8F0] bg-white text-xs font-medium text-gray-700 hover:bg-[#F5F7FB] transition cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${carregandoPendentes ? 'animate-spin' : ''}`} />
-                Atualizar
-              </button>
-            </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="rounded-2xl border border-rose-100 bg-rose-50/70 p-3.5 text-xs text-rose-950 flex items-center gap-2.5">
@@ -2643,6 +2740,20 @@ const getHojeIso = () => {
             </table>
           </div>
         </div>
+      ) : null}
+
+      {/* ABA 4: Caixas Devidos pelas Unidades (Conciliação D+1 com Faturamento Diário) */}
+      {abaAtiva === 'caixas_devidos' ? (
+        <ControleCaixasDevidosView
+          relatorio={relatorioDevidos}
+          carregando={carregandoFaturamentoDevidos}
+          onRecarregar={carregarFaturamentoDevidos}
+          onLancarCaixa={handleLancarCaixaDevido}
+          competenciaSelecionada={competenciaDevidos}
+          onMudarCompetencia={setCompetenciaDevidos}
+          regrasDuplicidades={regrasDuplicidades}
+          onSalvarRegrasDuplicidades={handleSalvarRegrasDuplicidades}
+        />
       ) : null}
 
       {/* Modal Registrar Caixa Diário */}

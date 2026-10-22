@@ -92,6 +92,12 @@ import {
   type FaturamentoDiarioEnvelope,
 } from '../../services/faturamentoUnidadesService';
 import {
+  obterRegrasDuplicidadesCaixas,
+  salvarRegrasDuplicidadesCaixas,
+  type MapaRegrasDuplicidadesCaixa,
+  encontrarRegraDuplicidade,
+} from '../../services/conciliacaoCaixaFaturamentoService';
+import {
   processarPlanilhaFaturamento,
   converterLinhasParaItensFaturamento,
   baixarPlanilhaModeloFaturamento,
@@ -304,6 +310,8 @@ export default function FinanceiroFaturamentoUnidades() {
   >('todas');
   const [mostrarOcultasNaTabela, setMostrarOcultasNaTabela] = useState<boolean>(false);
   const [unidadeConfigExpandida, setUnidadeConfigExpandida] = useState<string | null>(null);
+  const [regrasDuplicidadesCaixa, setRegrasDuplicidadesCaixa] = useState<MapaRegrasDuplicidadesCaixa>({});
+  const [regrasDuplicidadesCaixaRascunho, setRegrasDuplicidadesCaixaRascunho] = useState<MapaRegrasDuplicidadesCaixa>({});
 
   // Estados para Exportação em PDF do Quadro Esquemático
   const [modalExportarPdfQuadroAberto, setModalExportarPdfQuadroAberto] = useState<boolean>(false);
@@ -1807,6 +1815,12 @@ export default function FinanceiroFaturamentoUnidades() {
     setTermoBuscaConfigUnidades('');
     setFiltroTipoConfigUnidades('todas');
     setUnidadeConfigExpandida(null);
+    void obterRegrasDuplicidadesCaixas().then((r) => {
+      if (r) {
+        setRegrasDuplicidadesCaixa(r);
+        setRegrasDuplicidadesCaixaRascunho({ ...r });
+      }
+    });
     setModalConfigUnidadesAberta(true);
   };
 
@@ -1988,6 +2002,10 @@ export default function FinanceiroFaturamentoUnidades() {
 
       const salvo = await salvarConfiguracaoUnidades(payloadFinal);
       setConfigUnidades(salvo);
+      if (Object.keys(regrasDuplicidadesCaixaRascunho).length > 0) {
+        await salvarRegrasDuplicidadesCaixas(regrasDuplicidadesCaixaRascunho);
+        setRegrasDuplicidadesCaixa(regrasDuplicidadesCaixaRascunho);
+      }
       setModalConfigUnidadesAberta(false);
       const agoraSync = new Date();
       setUltimaSincronizacaoNuvem(agoraSync);
@@ -9577,6 +9595,43 @@ export default function FinanceiroFaturamentoUnidades() {
                                                   className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                                                 />
                                               </div>
+
+                                              {/* Seleção de Envio de Caixa à Matriz */}
+                                              {(() => {
+                                                const regraU = encontrarRegraDuplicidade(regrasDuplicidadesCaixaRascunho, uCanonico, uCanonico);
+                                                const dId = div.id || `div_${dIdx + 1}`;
+                                                const isEnvia = regraU?.modoEnvio === 'apenas_divisao'
+                                                  ? (regraU.divisaoId === dId || (regraU.divisaoNome && regraU.divisaoNome === div.nome))
+                                                  : (dIdx === 0 && !regraU);
+                                                return (
+                                                  <div className="pt-2 border-t border-indigo-100 flex items-center justify-between">
+                                                    <span className="text-[10px] font-bold text-gray-600">
+                                                      Manda caixa à matriz:
+                                                    </span>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setRegrasDuplicidadesCaixaRascunho((prev) => ({
+                                                          ...prev,
+                                                          [chaveNorm]: {
+                                                            unidadeNome: uCanonico,
+                                                            modoEnvio: 'apenas_divisao',
+                                                            divisaoId: dId,
+                                                            divisaoNome: div.nome || (dIdx === 0 ? 'Geral' : `Atendente ${dIdx}`),
+                                                          },
+                                                        }));
+                                                      }}
+                                                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                                                        isEnvia
+                                                          ? 'bg-indigo-600 text-white shadow-xs'
+                                                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                      }`}
+                                                    >
+                                                      {isEnvia ? '✓ Sim (Envia)' : 'Definir'}
+                                                    </button>
+                                                  </div>
+                                                );
+                                              })()}
                                             </div>
                                           ))}
                                         </div>
