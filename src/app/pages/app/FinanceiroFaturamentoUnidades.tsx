@@ -5174,167 +5174,171 @@ export default function FinanceiroFaturamentoUnidades() {
           </div>
         )}
 
-      {/* KPI CARDS CONSOLIDADOS DO MÊS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Total Faturado no Mês */}
-        <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/50 p-6 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">
-              Faturamento Consolidado
-            </span>
-            <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
-              <TrendingUp className="w-5 h-5" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-              {formatMoney(dadosFaturamento.totalFaturadoGeral)}
-            </h3>
-            <div className="flex items-center gap-1.5 mt-2 text-xs text-blue-700 font-semibold">
-              <span>Mês: {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Card 2: Meta Geral Consolidada */}
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              Meta Total do Mês
-            </span>
-            <span className="p-2.5 rounded-2xl bg-amber-50 text-amber-600">
-              <Target className="w-5 h-5" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-              {formatMoney(dadosFaturamento.totalMetaGeral)}
-            </h3>
-            <div className="flex items-center justify-between mt-2 text-xs text-gray-500">
-              <span>{dadosFaturamento.totalUnidadesComMeta} un. com meta:</span>
-              <span className={`font-bold ${dadosFaturamento.pctMetaGeral >= 1 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                {formatPercent(dadosFaturamento.pctMetaGeral)}
-              </span>
-            </div>
-            <div className="w-full bg-gray-100 h-2 rounded-full mt-1.5 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${dadosFaturamento.pctMetaGeral >= 1 ? 'bg-emerald-500' : 'bg-[#2952F3]'
-                  }`}
-                style={{ width: `${Math.min(100, dadosFaturamento.pctMetaGeral * 100)}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Card 3: Metas Batidas */}
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              Unidades com Meta Batida
-            </span>
-            <span className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="w-5 h-5" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-              {dadosFaturamento.qtdMetasBatidas} <span className="text-base text-gray-400 font-semibold">/ {dadosFaturamento.totalUnidadesComMeta}</span>
-            </h3>
-            <p className="mt-2 text-xs text-emerald-700 font-medium">
-              {dadosFaturamento.totalUnidadesComMeta === 0
-                ? 'Nenhuma unidade configurada com meta'
-                : dadosFaturamento.qtdMetasBatidas === dadosFaturamento.totalUnidadesComMeta
-                  ? '🎉 100% das unidades com meta bateram a meta!'
-                  : `${dadosFaturamento.totalUnidadesComMeta - dadosFaturamento.qtdMetasBatidas} unidades em busca da meta`}
-            </p>
-          </div>
-        </div>
-
-        {/* Card 4: Comparativo com Mês Anterior */}
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              Mês Anterior (Realizado)
-            </span>
-            <span className="p-2.5 rounded-2xl bg-purple-50 text-purple-600">
-              <Calendar className="w-5 h-5" />
-            </span>
-          </div>
-          <div className="mt-4">
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-              {formatMoney(dadosFaturamento.totalMesAntGeral)}
-            </h3>
-            <div className="flex items-center gap-1.5 mt-2 text-xs">
-              {dadosFaturamento.totalFaturadoGeral >= dadosFaturamento.totalMesAntGeral ? (
-                <span className="text-emerald-700 font-bold flex items-center gap-0.5">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  +
-                  {dadosFaturamento.totalMesAntGeral > 0
-                    ? formatPercent((dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMesAntGeral) / dadosFaturamento.totalMesAntGeral)
-                    : '100%'} vs mês anterior
+      {/* KPI CARDS CONSOLIDADOS DO MÊS E FAIXA DE FORMAS DE PAGAMENTO (OCULTOS NA ABA DE COMISSÕES) */}
+      {modoVisao !== 'comissoes' && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Card 1: Total Faturado no Mês */}
+            <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/50 p-6 shadow-xs flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">
+                  Faturamento Consolidado
                 </span>
-              ) : (
-                <span className="text-rose-700 font-bold flex items-center gap-0.5">
-                  <TrendingDown className="w-3.5 h-3.5" />
-                  {formatPercent((dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMesAntGeral) / dadosFaturamento.totalMesAntGeral)} vs mês anterior
+                <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
+                  <TrendingUp className="w-5 h-5" />
                 </span>
+              </div>
+              <div className="mt-4">
+                <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+                  {formatMoney(dadosFaturamento.totalFaturadoGeral)}
+                </h3>
+                <div className="flex items-center gap-1.5 mt-2 text-xs text-blue-700 font-semibold">
+                  <span>Mês: {mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Card 2: Meta Geral Consolidada */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Meta Total do Mês
+                </span>
+                <span className="p-2.5 rounded-2xl bg-amber-50 text-amber-600">
+                  <Target className="w-5 h-5" />
+                </span>
+              </div>
+              <div className="mt-4">
+                <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+                  {formatMoney(dadosFaturamento.totalMetaGeral)}
+                </h3>
+                <div className="flex items-center justify-between mt-2 text-xs text-gray-500">
+                  <span>{dadosFaturamento.totalUnidadesComMeta} un. com meta:</span>
+                  <span className={`font-bold ${dadosFaturamento.pctMetaGeral >= 1 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {formatPercent(dadosFaturamento.pctMetaGeral)}
+                  </span>
+                </div>
+                <div className="w-full bg-gray-100 h-2 rounded-full mt-1.5 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${dadosFaturamento.pctMetaGeral >= 1 ? 'bg-emerald-500' : 'bg-[#2952F3]'
+                      }`}
+                    style={{ width: `${Math.min(100, dadosFaturamento.pctMetaGeral * 100)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Card 3: Metas Batidas */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Unidades com Meta Batida
+                </span>
+                <span className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-600">
+                  <CheckCircle2 className="w-5 h-5" />
+                </span>
+              </div>
+              <div className="mt-4">
+                <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+                  {dadosFaturamento.qtdMetasBatidas} <span className="text-base text-gray-400 font-semibold">/ {dadosFaturamento.totalUnidadesComMeta}</span>
+                </h3>
+                <p className="mt-2 text-xs text-emerald-700 font-medium">
+                  {dadosFaturamento.totalUnidadesComMeta === 0
+                    ? 'Nenhuma unidade configurada com meta'
+                    : dadosFaturamento.qtdMetasBatidas === dadosFaturamento.totalUnidadesComMeta
+                      ? '🎉 100% das unidades com meta bateram a meta!'
+                      : `${dadosFaturamento.totalUnidadesComMeta - dadosFaturamento.qtdMetasBatidas} unidades em busca da meta`}
+                </p>
+              </div>
+            </div>
+
+            {/* Card 4: Comparativo com Mês Anterior */}
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-xs flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Mês Anterior (Realizado)
+                </span>
+                <span className="p-2.5 rounded-2xl bg-purple-50 text-purple-600">
+                  <Calendar className="w-5 h-5" />
+                </span>
+              </div>
+              <div className="mt-4">
+                <h3 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+                  {formatMoney(dadosFaturamento.totalMesAntGeral)}
+                </h3>
+                <div className="flex items-center gap-1.5 mt-2 text-xs">
+                  {dadosFaturamento.totalFaturadoGeral >= dadosFaturamento.totalMesAntGeral ? (
+                    <span className="text-emerald-700 font-bold flex items-center gap-0.5">
+                      <TrendingUp className="w-3.5 h-3.5" />
+                      +
+                      {dadosFaturamento.totalMesAntGeral > 0
+                        ? formatPercent((dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMesAntGeral) / dadosFaturamento.totalMesAntGeral)
+                        : '100%'} vs mês anterior
+                    </span>
+                  ) : (
+                    <span className="text-rose-700 font-bold flex items-center gap-0.5">
+                      <TrendingDown className="w-3.5 h-3.5" />
+                      {formatPercent((dadosFaturamento.totalFaturadoGeral - dadosFaturamento.totalMesAntGeral) / dadosFaturamento.totalMesAntGeral)} vs mês anterior
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Faixa de Totais por Forma de Pagamento no Fechamento Mensal */}
+          {dadosFaturamento.isNovoModeloMesAtual && dadosFaturamento.totalFaturadoGeral > 0 && (
+            <div className={`grid grid-cols-2 ${(dadosFaturamento.totalOutrosGeral || 0) > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3.5 bg-white p-4 sm:p-5 rounded-3xl border border-emerald-200/80 shadow-xs`}>
+              <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                <div className="p-2.5 rounded-xl bg-emerald-100 text-emerald-800">
+                  <Banknote className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-gray-500 block">Dinheiro (Espécie)</span>
+                  <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalDinheiroGeral)}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100">
+                <div className="p-2.5 rounded-xl bg-blue-100 text-[#2952F3]">
+                  <QrCode className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-gray-500 block">Pix</span>
+                  <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalPixGeral)}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                <div className="p-2.5 rounded-xl bg-indigo-100 text-indigo-800">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-gray-500 block">Cartão Débito</span>
+                  <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalDebitoGeral)}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100">
+                <div className="p-2.5 rounded-xl bg-purple-100 text-purple-800">
+                  <Wallet className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-gray-500 block">Cartão Crédito</span>
+                  <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalCreditoGeral)}</span>
+                </div>
+              </div>
+              {(dadosFaturamento.totalOutrosGeral || 0) > 0 && (
+                <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-100">
+                  <div className="p-2.5 rounded-xl bg-amber-100 text-amber-800">
+                    <Landmark className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-gray-500 block">Outros Meios</span>
+                    <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalOutrosGeral)}</span>
+                  </div>
+                </div>
               )}
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Faixa de Totais por Forma de Pagamento no Fechamento Mensal */}
-      {dadosFaturamento.isNovoModeloMesAtual && dadosFaturamento.totalFaturadoGeral > 0 && (
-        <div className={`grid grid-cols-2 ${(dadosFaturamento.totalOutrosGeral || 0) > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3.5 bg-white p-4 sm:p-5 rounded-3xl border border-emerald-200/80 shadow-xs`}>
-          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-            <div className="p-2.5 rounded-xl bg-emerald-100 text-emerald-800">
-              <Banknote className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-gray-500 block">Dinheiro (Espécie)</span>
-              <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalDinheiroGeral)}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100">
-            <div className="p-2.5 rounded-xl bg-blue-100 text-[#2952F3]">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-gray-500 block">Pix</span>
-              <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalPixGeral)}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-100">
-            <div className="p-2.5 rounded-xl bg-indigo-100 text-indigo-800">
-              <CreditCard className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-gray-500 block">Cartão Débito</span>
-              <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalDebitoGeral)}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-purple-50/70 border border-purple-100">
-            <div className="p-2.5 rounded-xl bg-purple-100 text-purple-800">
-              <Wallet className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-gray-500 block">Cartão Crédito</span>
-              <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalCreditoGeral)}</span>
-            </div>
-          </div>
-          {(dadosFaturamento.totalOutrosGeral || 0) > 0 && (
-            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-100">
-              <div className="p-2.5 rounded-xl bg-amber-100 text-amber-800">
-                <Landmark className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-gray-500 block">Outros Meios</span>
-                <span className="text-base font-extrabold text-gray-900">{formatMoney(dadosFaturamento.totalOutrosGeral)}</span>
-              </div>
-            </div>
           )}
-        </div>
+        </>
       )}
 
       {/* BARRA DE FILTROS E ALTERNÂNCIA DE VISÃO */}

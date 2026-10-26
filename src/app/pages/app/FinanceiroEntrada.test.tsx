@@ -22,6 +22,10 @@ vi.mock('../../utils/financeiroApi', () => ({
 
 vi.mock('../../utils/unidadesApi', () => ({
   listarUnidades: vi.fn(),
+  isUnidadeAtiva: vi.fn((u) => {
+    if (typeof u === 'string') return true;
+    return u?.ativo !== false;
+  }),
 }));
 
 vi.mock('../../services/contasPagarSupabaseService', () => ({
@@ -156,22 +160,16 @@ describe('FinanceiroEntrada', () => {
     // Ao clicar em salvar o 1º arquivo
     fireEvent.click(salvarBtn);
 
-    await waitFor(() => {
-      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
-      expect(financeiroCriarDespesa).toHaveBeenCalledWith(
-        expect.objectContaining({
-          descricao: 'comprovante_01',
-        }),
-      );
-    });
+    // O 1º arquivo NÃO deve ser gravado no backend imediatamente (espera confirmação no final)
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
 
-    // Após salvar o 1º, a tela deve avançar automaticamente para o 2º arquivo da fila
+    // Após avançar o 1º, a tela deve avançar automaticamente para o 2º arquivo da fila
     await waitFor(() => {
       expect(screen.getAllByText(/comprovante_02\.pdf/i).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByRole('button', { name: /(Salvar despesa|Criar regra)/i })).toBeInTheDocument();
     });
 
-    // Como tem mais de uma despesa, a conferência NÃO é feita no 1º arquivo (sem modal intermediário)
+    // Como tem mais de uma despesa, a conferência NÃO é exibida no 1º arquivo (sem modal intermediário)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     // A descrição do 2º arquivo deve ter sido carregada
@@ -184,8 +182,31 @@ describe('FinanceiroEntrada', () => {
     });
     fireEvent.click(salvarBtn2);
 
+    // Ao clicar no último arquivo, abre a conferência prévia, MAS ainda NÃO grava no backend!
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
+
+    // Na última despesa, a conferência prévia é exibida no modal
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('Conferência de Despesas Lançadas')).toBeInTheDocument();
+    expect(screen.getByText(/Lote de 2 despesas pronto para salvar/i)).toBeInTheDocument();
+    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
+    expect(screen.getByText('comprovante_02')).toBeInTheDocument();
+
+    // Deve conter os botões de confirmação e voltar
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar e Salvar no Sistema/i });
+    expect(btnConfirmar).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Voltar e Corrigir/i })).toBeInTheDocument();
+
+    // Apenas ao clicar em 'Confirmar e Salvar no Sistema', grava tudo no backend!
+    fireEvent.click(btnConfirmar);
+
     await waitFor(() => {
       expect(financeiroCriarDespesa).toHaveBeenCalledTimes(2);
+      expect(financeiroCriarDespesa).toHaveBeenCalledWith(
+        expect.objectContaining({
+          descricao: 'comprovante_01',
+        }),
+      );
       expect(financeiroCriarDespesa).toHaveBeenLastCalledWith(
         expect.objectContaining({
           descricao: 'comprovante_02',
@@ -193,12 +214,8 @@ describe('FinanceiroEntrada', () => {
       );
     });
 
-    // Na última despesa, a conferência é exibida no modal
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Conferência de Despesas Lançadas')).toBeInTheDocument();
-    expect(screen.getByText(/Lote de 2 despesas finalizado/i)).toBeInTheDocument();
-    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
-    expect(screen.getByText('comprovante_02')).toBeInTheDocument();
+    // Modal avança para a etapa de sucesso
+    expect(await screen.findByText(/Lote de 2 despesas salvo com sucesso/i)).toBeInTheDocument();
 
     // E quando der a conferência, a fila é limpa!
     expect(screen.queryByText(/Fila de Leitura Sequencial/i)).not.toBeInTheDocument();
@@ -209,7 +226,7 @@ describe('FinanceiroEntrada', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('exibe modal de confirmação de sucesso com detalhes ao salvar despesa avulsa', async () => {
+  it('exibe modal de conferência prévia e só salva despesa avulsa após confirmação explícita', async () => {
     render(
       <MemoryRouter>
         <FinanceiroEntrada />
@@ -230,11 +247,35 @@ describe('FinanceiroEntrada', () => {
     const salvarBtn = screen.getByRole('button', { name: /^Salvar despesa$/i });
     fireEvent.click(salvarBtn);
 
-    // O modal deve ser exibido
+    // O modal de conferência prévia deve ser exibido, mas o backend AINDA NÃO deve ter sido chamado
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Despesa Lançada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByText('Conferência da Despesa')).toBeInTheDocument();
     expect(screen.getByText('Compra de Suprimentos TI')).toBeInTheDocument();
     expect(screen.getByText('R$ 450,00')).toBeInTheDocument();
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
+
+    // Botões de ação do modal
+    const btnVoltar = screen.getByRole('button', { name: /Voltar e Corrigir/i });
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar e Salvar no Sistema/i });
+    expect(btnVoltar).toBeInTheDocument();
+    expect(btnConfirmar).toBeInTheDocument();
+
+    // Clica em confirmar e salvar no sistema
+    fireEvent.click(btnConfirmar);
+
+    // Agora sim a API deve ter sido chamada com os dados
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
+      expect(financeiroCriarDespesa).toHaveBeenCalledWith(
+        expect.objectContaining({
+          descricao: 'Compra de Suprimentos TI',
+          valor: 450,
+        }),
+      );
+    });
+
+    // O modal transiciona para etapa de sucesso
+    expect(await screen.findByText('Despesa Lançada com Sucesso!')).toBeInTheDocument();
 
     // Link para Dados Detalhados
     const linkDetalhes = screen.getByRole('link', { name: /Ver Dados Detalhados/i });
@@ -246,6 +287,42 @@ describe('FinanceiroEntrada', () => {
 
     // Modal deve ter sido fechado
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('permite cancelar pelo botão Voltar e Corrigir sem salvar nada no sistema', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const descInput = screen.getByLabelText(/^Descrição$/i);
+    fireEvent.change(descInput, { target: { value: 'Despesa para Cancelar' } });
+
+    const valorInput = screen.getByLabelText(/^Valor$/i);
+    fireEvent.change(valorInput, { target: { value: '120,00' } });
+
+    const salvarBtn = screen.getByRole('button', { name: /^Salvar despesa$/i });
+    fireEvent.click(salvarBtn);
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
+
+    // Clica em Voltar e Corrigir
+    const btnVoltar = screen.getByRole('button', { name: /Voltar e Corrigir/i });
+    fireEvent.click(btnVoltar);
+
+    // Modal fechou
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Nada foi enviado ao backend
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
+    // O formulário continua com os valores intactos para o usuário poder alterar
+    expect(descInput).toHaveValue('Despesa para Cancelar');
+    expect(valorInput).toHaveValue('120,00');
   });
 
   it('permite adicionar mais arquivos à fila sem perder os arquivos anteriores', async () => {
@@ -320,16 +397,17 @@ describe('FinanceiroEntrada', () => {
 
     expect(await screen.findByText(/Fila de Leitura Sequencial/i)).toBeInTheDocument();
 
-    // Salva o primeiro arquivo
+    // Salva o primeiro arquivo na esteira para ir ao próximo
     const salvarBtn = await screen.findByRole('button', {
       name: /(Salvar despesa|Criar regra) e ir para o próximo \(1\/2\)/i,
     });
     fireEvent.click(salvarBtn);
 
     await waitFor(() => {
-      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
       expect(screen.getByText(/1 de 2 despesas salvas/i)).toBeInTheDocument();
     });
+    // Não gravou no backend ainda (aguarda fim da esteira e confirmação)
+    expect(financeiroCriarDespesa).not.toHaveBeenCalled();
 
     // Adiciona o terceiro arquivo
     const inputAdicionarMais = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -448,6 +526,39 @@ describe('FinanceiroEntrada', () => {
     // Clicar na segunda pílula ativa o segundo arquivo na fila
     fireEvent.click(queuePills[1]);
     expect(screen.getAllByText(/comprovante2\.pdf/i).length).toBeGreaterThan(0);
+  });
+
+  it('exibe na seleção de unidades as novas unidades cadastradas em configuração e oculta inativas', async () => {
+    vi.mocked(listarUnidades).mockResolvedValueOnce([
+      { id: '1', slug: 'brejinho', nome: 'Brejinho', cidade: 'Brejinho', ativo: true },
+      { id: '2', slug: 'unidade-sousa', nome: 'Unidade Sousa', cidade: 'Sousa', ativo: true },
+      { id: '3', slug: 'posto-central', nome: 'Posto Central', cidade: 'Patos', ativo: true },
+      { id: '4', slug: 'unidade-inativa', nome: 'Unidade Inativa', cidade: 'Pombal', ativo: false },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(listarUnidades).toHaveBeenCalled();
+    });
+
+    const unidadeSelect = screen.getByLabelText(/^Unidade$/i);
+    expect(unidadeSelect).toBeInTheDocument();
+
+    // Dispara focus no seletor digitável para abrir as opções
+    fireEvent.focus(unidadeSelect);
+
+    // As novas unidades cadastradas devem estar disponíveis nas opções
+    expect(await screen.findByText('Unidade Sousa')).toBeInTheDocument();
+    expect(screen.getByText('Posto Central')).toBeInTheDocument();
+    expect(screen.getByText('Brejinho')).toBeInTheDocument();
+
+    // A unidade inativa não deve aparecer nas opções
+    expect(screen.queryByText('Unidade Inativa')).not.toBeInTheDocument();
   });
 });
 

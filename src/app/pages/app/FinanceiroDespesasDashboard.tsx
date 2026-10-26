@@ -10,7 +10,7 @@ import {
   financeiroListarCatalogos,
   financeiroListarDespesas,
 } from '../../utils/financeiroApi';
-import { listarUnidades } from '../../utils/unidadesApi';
+import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 
 export default function FinanceiroDespesasDashboard() {
@@ -41,10 +41,16 @@ export default function FinanceiroDespesasDashboard() {
       setDespesas(Array.isArray(despesasData) ? despesasData : []);
       if (catalogosData) setCatalogos(catalogosData);
 
-      const nomesUnidades = Array.isArray(unidadesData)
-        ? unidadesData.map((u: any) => String(u?.nome || '')).filter(Boolean)
-        : [];
-      setUnidadesOptions(deduplicarUnidades(nomesUnidades));
+      const cadastradas = (Array.isArray(unidadesData) ? unidadesData : [])
+        .filter((u: any) => u && isUnidadeAtiva(u))
+        .map((u: any) => String(u?.nome || '').trim())
+        .filter(Boolean);
+
+      setUnidadesOptions(
+        cadastradas.length > 0
+          ? deduplicarUnidades(cadastradas, cadastradas)
+          : deduplicarUnidades(catalogosData?.unidade || []),
+      );
     } catch (err) {
       setError(String(err));
     } finally {

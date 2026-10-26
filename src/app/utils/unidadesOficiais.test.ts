@@ -105,4 +105,29 @@ describe('unidadesOficiais', () => {
       'Vista Serrana',
     ]);
   });
+
+  it('preserva unidades novas cadastradas em configuração sem transformá-las em Matriz', () => {
+    // Unidades novas que não existiam no rol legado de 20
+    expect(normalizarNomeUnidade('Unidade Sousa')).toBe('Unidade Sousa');
+    expect(normalizarNomeUnidade('Posto Guarabira')).toBe('Posto Guarabira');
+    expect(normalizarNomeUnidade('Filial Campina Grande')).toBe('Filial Campina Grande');
+
+    const listaComNovas = [
+      'Jatobááá',
+      'Unidade Sousa',
+      'Filial Campina Grande',
+      'MATRIZ',
+      'Posto Guarabira',
+      'Unidade Sousa', // duplicata
+    ];
+
+    const resultado = deduplicarUnidades(listaComNovas);
+    expect(resultado).toEqual([
+      'Filial Campina Grande',
+      'Jatobá',
+      'Matriz',
+      'Posto Guarabira',
+      'Unidade Sousa',
+    ]);
+  });
 });

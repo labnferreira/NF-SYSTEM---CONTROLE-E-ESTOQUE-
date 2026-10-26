@@ -163,6 +163,14 @@ export default function ControleCaixasDevidosView({
     });
   }, [relatorio?.unidades, busca, filtroStatus]);
 
+  const totalEmDia = useMemo(() => {
+    return (relatorio?.unidades || []).filter((u) => u.totalCaixasDevendo === 0).length;
+  }, [relatorio?.unidades]);
+
+  const totalCriticos = useMemo(() => {
+    return (relatorio?.unidades || []).filter((u) => u.statusGeral === 'critico').length;
+  }, [relatorio?.unidades]);
+
   // Mantém a unidade aberta sincronizada caso o relatório mude
   const unidadeAtualModal = useMemo(() => {
     if (!unidadeModalAberta) return null;
@@ -275,6 +283,9 @@ export default function ControleCaixasDevidosView({
               <h2 className="text-base sm:text-lg font-bold text-gray-900 tracking-tight">
                 Controle de Caixas Não Enviados pelas Unidades
               </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Unidades com faturamento em /app/financeiro/faturamento/unidades, identificando as que faltam mandar ou não seus caixas.
+              </p>
             </div>
           </div>
         </div>
@@ -431,13 +442,13 @@ export default function ControleCaixasDevidosView({
                 {relatorio.totalUnidadesComAtraso}
               </span>
               <span className="text-xs font-semibold text-zinc-500">
-                de {relatorio.unidades.length} unidades ativas
+                de {relatorio.unidades.length} com faturamento
               </span>
             </div>
             <p className="text-[11px] text-zinc-500 mt-1">
               {relatorio.totalUnidadesComAtraso === 0
-                ? 'Todas as unidades estão com envios em dia!'
-                : 'Necessitam de cobrança ou envio do malote'}
+                ? 'Todas as unidades estão com envios em dia (não falta mandar)!'
+                : `${totalEmDia} em dia (não falta mandar) · ${relatorio.totalUnidadesComAtraso} falta(m) mandar`}
             </p>
           </div>
         </div>
@@ -498,18 +509,7 @@ export default function ControleCaixasDevidosView({
                   : 'text-amber-800 hover:text-amber-950'
               }`}
             >
-              Com Pendência ({relatorio.totalUnidadesComAtraso})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroStatus('criticos')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
-                filtroStatus === 'criticos'
-                  ? 'bg-rose-600 text-white shadow-2xs font-bold'
-                  : 'text-rose-700 hover:text-rose-900'
-              }`}
-            >
-              Críticos
+              Faltam Mandar ({relatorio.totalUnidadesComAtraso})
             </button>
             <button
               type="button"
@@ -520,7 +520,18 @@ export default function ControleCaixasDevidosView({
                   : 'text-emerald-700 hover:text-emerald-900'
               }`}
             >
-              Em Dia
+              Não Faltam Mandar ({totalEmDia})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltroStatus('criticos')}
+              className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+                filtroStatus === 'criticos'
+                  ? 'bg-rose-600 text-white shadow-2xs font-bold'
+                  : 'text-rose-700 hover:text-rose-900'
+              }`}
+            >
+              Críticos ({totalCriticos})
             </button>
           </div>
         </div>
@@ -533,9 +544,9 @@ export default function ControleCaixasDevidosView({
             <thead>
               <tr className="border-b border-[#E5E8F0] text-[11px] font-bold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
                 <th className="py-3 px-4">Unidade</th>
-                <th className="py-3 px-4 text-center">Dias Faturados</th>
+                <th className="py-3 px-4 text-center">Dias / Faturamento</th>
                 <th className="py-3 px-4 text-center">Caixas Entregues</th>
-                <th className="py-3 px-4 text-center">Caixas Não Enviados</th>
+                <th className="py-3 px-4 text-center">Caixas Não Enviados (Falta Mandar)</th>
                 <th className="py-3 px-4 text-center">Maior Atraso</th>
                 <th className="py-3 px-4 text-right">Faturamento sem Caixa</th>
                 <th className="py-3 px-4 text-center">Status</th>
@@ -624,17 +635,21 @@ export default function ControleCaixasDevidosView({
 
                       <td className="py-3.5 px-4 text-center">
                         {u.totalCaixasDevendo > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-xs animate-pulse">
-                            <AlertTriangle className="w-3 h-3 text-rose-600" />
-                            {u.totalCaixasDevendo} {u.totalCaixasDevendo === 1 ? 'caixa' : 'caixas'}
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-100 border border-rose-200 text-rose-800 font-bold text-xs animate-pulse">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>{u.totalCaixasDevendo} {u.totalCaixasDevendo === 1 ? 'caixa' : 'caixas'}</span>
+                            <span className="text-[10px] text-rose-700 font-semibold">(Falta mandar)</span>
                           </span>
                         ) : u.totalCaixasNoPrazo > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-medium">
-                            <Clock className="w-3 h-3 text-blue-600" />
-                            {u.totalCaixasNoPrazo} no prazo
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-semibold">
+                            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span>{u.totalCaixasNoPrazo} no prazo</span>
                           </span>
                         ) : (
-                          <span className="text-zinc-400 font-medium">0</span>
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Não falta mandar</span>
+                          </span>
                         )}
                       </td>
 
@@ -670,15 +685,18 @@ export default function ControleCaixasDevidosView({
                       <td className="py-3.5 px-4 text-center">
                         {isCritico ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 border border-rose-200 text-rose-800 font-bold text-[11px]">
-                            Crítico
+                            <span>Crítico</span>
+                            <span className="text-[10px] text-rose-700 font-normal">(Falta Mandar)</span>
                           </span>
                         ) : isAtencao ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-amber-900 font-bold text-[11px]">
-                            Atenção
+                            <span>Atenção</span>
+                            <span className="text-[10px] text-amber-800 font-normal">(Falta Mandar)</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-200 text-emerald-800 font-semibold text-[11px]">
-                            Em Dia
+                            <span>Em Dia</span>
+                            <span className="text-[10px] text-emerald-700 font-normal">(Não Falta Mandar)</span>
                           </span>
                         )}
                       </td>

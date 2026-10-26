@@ -93,6 +93,12 @@ describe('FinanceiroFaturamentoUnidades', () => {
     const btnDiario = screen.getByRole('button', { name: /^Metas Diárias$/i });
     fireEvent.click(btnDiario);
     expect(await screen.findByText(/Dia 01/i)).toBeInTheDocument();
+
+    // Permite alternar para o modo de comissões e garante que os cards consolidados de faturamento e formas de pagamento não apareçam
+    const btnComissoes = screen.getByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(btnComissoes);
+    expect(screen.queryByText(/Faturamento Consolidado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Meta Total do Mês/i)).not.toBeInTheDocument();
   }, 15000);
 
   it('no mês de Agosto/2026 ou posterior, ativa modelo independente e exibe botões de importação', async () => {

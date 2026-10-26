@@ -1,6 +1,7 @@
 import { CaixaDiarioItem } from '../utils/financeiroApi';
 import {
   FaturamentoDiarioUnidadeItem,
+  FaturamentoUnidadeMesItem,
   MapaConfiguracaoUnidades,
   obterEscoposMatrizFaturamento,
   obterEscoposAlvoPersistencia,
@@ -217,7 +218,8 @@ export function encontrarRegraDuplicidade(
 export const detectarUnidadesComDuplicidades = (
   faturamentoItens: FaturamentoDiarioUnidadeItem[],
   configUnidades?: MapaConfiguracaoUnidades,
-  regrasAtuais?: MapaRegrasDuplicidadesCaixa
+  regrasAtuais?: MapaRegrasDuplicidadesCaixa,
+  faturamentoMensalItens?: FaturamentoUnidadeMesItem[]
 ): UnidadeComDuplicidadeInfo[] => {
   const mapaUnidades = new Map<
     string,
@@ -260,7 +262,7 @@ export const detectarUnidadesComDuplicidades = (
     }
   }
 
-  // 2. Unidades com divisões/atendentes encontradas nos faturamentoItens
+  // 2. Unidades com divisões/atendentes encontradas nos faturamentoItens diários
   for (const it of faturamentoItens || []) {
     if (!it?.unidadeNome) continue;
     const canon = obterNomeCanonicoUnidade(it.unidadeNome);
@@ -292,7 +294,39 @@ export const detectarUnidadesComDuplicidades = (
     }
   }
 
-  // 3. Monta lista final filtrando quem tem 2 ou mais divisões
+  // 3. Unidades com divisões encontradas no faturamentoMensalItens
+  for (const it of faturamentoMensalItens || []) {
+    if (!it?.unidadeNome) continue;
+    const canon = obterNomeCanonicoUnidade(it.unidadeNome);
+    const norm = normalizarTexto(canon);
+    const divId = (it.divisaoId || '').trim();
+    const divNome = (it.divisaoNome || '').trim();
+
+    if (divId || divNome) {
+      let entry = mapaUnidades.get(norm);
+      if (!entry) {
+        entry = {
+          canonico: canon,
+          nomeExibicao: canon,
+          divisoesMap: new Map(),
+        };
+        mapaUnidades.set(norm, entry);
+      }
+      const chaveDiv = divId || normalizarTexto(divNome);
+      const existente = entry.divisoesMap.get(chaveDiv);
+      if (existente) {
+        existente.total += Number(it.valorTotal) || 0;
+      } else {
+        entry.divisoesMap.set(chaveDiv, {
+          id: divId || chaveDiv,
+          nome: divNome || (chaveDiv === 'geral' ? 'Geral / Base' : divId),
+          total: Number(it.valorTotal) || 0,
+        });
+      }
+    }
+  }
+
+  // 4. Monta lista final filtrando quem tem 2 ou mais divisões
   const resultado: UnidadeComDuplicidadeInfo[] = [];
   for (const [, data] of mapaUnidades.entries()) {
     if (data.divisoesMap.size > 1) {
@@ -386,8 +420,9 @@ export const gerarChaveConciliacao = (dataIso: string, unidadeNome: string): str
 };
 
 /**
- * Motor central de conciliação entre o Faturamento Diário das Unidades e os Caixas Registrados na Matriz,
- * com suporte completo a regras de duplicidades configuradas pelo usuário.
+ * Motor central de conciliação entre o Faturamento das Unidades (/app/financeiro/faturamento/unidades)
+ * e os Caixas Registrados na Matriz, com suporte a regras de duplicidades e visualização
+ * de todas as unidades com faturamento (mostrando tanto as que faltam mandar quanto as que não faltam mandar).
  */
 export const conciliarFaturamentoComCaixas = (
   faturamentoItens: FaturamentoDiarioUnidadeItem[],
@@ -395,19 +430,35 @@ export const conciliarFaturamentoComCaixas = (
   dataHojeIso: string = new Date().toISOString().slice(0, 10),
   competenciaFiltro?: string, // 'YYYY-MM' ou undefined para tudo
   regrasDuplicidades?: MapaRegrasDuplicidadesCaixa,
-  configUnidades?: MapaConfiguracaoUnidades
+  configUnidades?: MapaConfiguracaoUnidades,
+  faturamentoMensalItens?: FaturamentoUnidadeMesItem[],
+  unidadesCadastradas?: { nome: string; id?: string }[]
 ): RelatorioCaixasDevidosGeral => {
-  // 1. Indexa os caixas registrados na matriz por chave (dataCaixa + unidade)
+  // 1. Indexa os caixas registrados na matriz por chave (dataCaixa + unidade) e agrupa por unidade no mês
   const caixasMap = new Map<string, CaixaDiarioItem>();
+  const caixasPorUnidadeNoMesMap = new Map<string, CaixaDiarioItem[]>();
+
   for (const c of caixasRecebidos || []) {
     if (!c?.dataCaixa || !c?.unidadeNome) continue;
     const chave = gerarChaveConciliacao(c.dataCaixa, c.unidadeNome);
     if (!caixasMap.has(chave) || c.status === 'conferido') {
       caixasMap.set(chave, c);
     }
+
+    const dataCaixaIso = c.dataCaixa.trim().slice(0, 10);
+    if (!competenciaFiltro || dataCaixaIso.startsWith(competenciaFiltro)) {
+      const canonU = obterNomeCanonicoUnidade(c.unidadeNome);
+      const normU = normalizarTexto(canonU);
+      let listaCx = caixasPorUnidadeNoMesMap.get(normU);
+      if (!listaCx) {
+        listaCx = [];
+        caixasPorUnidadeNoMesMap.set(normU, listaCx);
+      }
+      listaCx.push(c);
+    }
   }
 
-  // 2. Filtra e agrupa faturamentos por unidade e dia, aplicando as regras de duplicidades
+  // 2. Filtra e agrupa faturamentos diários por unidade e dia, aplicando as regras de duplicidades
   const faturamentosPorDiaMap = new Map<
     string,
     {
@@ -424,6 +475,8 @@ export const conciliarFaturamentoComCaixas = (
       valorOutros: number;
     }
   >();
+
+  const unidadesComDiarioSet = new Set<string>();
 
   // Coleta divisões observadas por unidade para alimentar os indicadores
   const divisoesObservadasPorUnidade = new Map<
@@ -443,6 +496,10 @@ export const conciliarFaturamentoComCaixas = (
 
     const canonico = obterNomeCanonicoUnidade(it.unidadeNome);
     const normChave = normalizarTexto(canonico || it.unidadeNome);
+
+    if (configUnidades?.[normChave]?.temFaturamento === false) {
+      continue;
+    }
 
     // Registra a divisão observada
     const divId = (it.divisaoId || '').trim();
@@ -487,6 +544,8 @@ export const conciliarFaturamentoComCaixas = (
       continue;
     }
 
+    unidadesComDiarioSet.add(normChave);
+
     const chave = gerarChaveConciliacao(dataIso, it.unidadeNome);
     const existente = faturamentosPorDiaMap.get(chave);
     if (existente) {
@@ -517,9 +576,113 @@ export const conciliarFaturamentoComCaixas = (
     }
   }
 
-  // 3. Avalia o status de cada dia faturado e agrupa por unidade
+  // 3. Processa e consolida faturamentos mensais para unidades de /app/financeiro/faturamento/unidades
+  const faturamentoMensalPorUnidadeMap = new Map<
+    string,
+    {
+      unidadeNome: string;
+      unidadeCanonico: string;
+      divisaoId?: string;
+      divisaoNome?: string;
+      valorTotal: number;
+      valorDinheiro: number;
+      valorPix: number;
+      valorDebito: number;
+      valorCredito: number;
+      valorOutros: number;
+    }
+  >();
+
+  for (const it of faturamentoMensalItens || []) {
+    if (!it?.unidadeNome) continue;
+    const valorTot = Number(it.valorTotal) || 0;
+    if (valorTot <= 0) continue;
+
+    if (competenciaFiltro && /^\d{4}-\d{2}$/.test(competenciaFiltro)) {
+      const [aStr, mStr] = competenciaFiltro.split('-');
+      const anoComp = parseInt(aStr, 10);
+      const mesComp = parseInt(mStr, 10);
+      if (it.ano && it.ano !== anoComp) continue;
+      if (it.mes && it.mes !== mesComp) continue;
+    }
+
+    const canonico = obterNomeCanonicoUnidade(it.unidadeNome);
+    const normChave = normalizarTexto(canonico || it.unidadeNome);
+
+    if (configUnidades?.[normChave]?.temFaturamento === false) {
+      continue;
+    }
+
+    // Registra a divisão observada
+    const divId = (it.divisaoId || '').trim();
+    const divNome = (it.divisaoNome || '').trim();
+    if (divId || divNome) {
+      let divMap = divisoesObservadasPorUnidade.get(normChave);
+      if (!divMap) {
+        divMap = new Map();
+        divisoesObservadasPorUnidade.set(normChave, divMap);
+      }
+      const ch = divId || normalizarTexto(divNome);
+      const ex = divMap.get(ch);
+      if (ex) {
+        ex.total += valorTot;
+      } else {
+        divMap.set(ch, { id: divId || ch, nome: divNome || divId, total: valorTot });
+      }
+    }
+
+    // Regra de Duplicidades
+    const regra = encontrarRegraDuplicidade(regrasDuplicidades, it.unidadeNome, canonico);
+    let ignorarPorDuplicidade = false;
+
+    if (regra && regra.modoEnvio === 'apenas_divisao') {
+      const itDivId = divId.toLowerCase();
+      const itDivNome = normalizarTexto(divNome);
+      const regraDivId = (regra.divisaoId || '').trim().toLowerCase();
+      const regraDivNome = normalizarTexto(regra.divisaoNome || '');
+
+      const ehDivisaoEscolhida =
+        (regraDivId && (itDivId === regraDivId || itDivId.includes(regraDivId) || regraDivId.includes(itDivId))) ||
+        (regraDivNome && (itDivNome === regraDivNome || itDivNome.includes(regraDivNome) || regraDivNome.includes(itDivNome))) ||
+        (!it.divisaoId && !it.divisaoNome && (regraDivId.includes('1') || regraDivNome.includes('geral')));
+
+      if (!ehDivisaoEscolhida) {
+        ignorarPorDuplicidade = true;
+      }
+    }
+
+    if (ignorarPorDuplicidade) {
+      continue;
+    }
+
+    const ex = faturamentoMensalPorUnidadeMap.get(normChave);
+    if (ex) {
+      ex.valorTotal += valorTot;
+      ex.valorDinheiro += Number(it.valorDinheiro) || 0;
+      ex.valorPix += Number(it.valorPix) || 0;
+      ex.valorDebito += Number(it.valorDebito) || 0;
+      ex.valorCredito += Number(it.valorCredito) || 0;
+      ex.valorOutros += Number(it.valorOutros) || 0;
+    } else {
+      faturamentoMensalPorUnidadeMap.set(normChave, {
+        unidadeNome: canonico || it.unidadeNome,
+        unidadeCanonico: canonico,
+        divisaoId: divId || undefined,
+        divisaoNome: divNome || undefined,
+        valorTotal: valorTot,
+        valorDinheiro: Number(it.valorDinheiro) || 0,
+        valorPix: Number(it.valorPix) || 0,
+        valorDebito: Number(it.valorDebito) || 0,
+        valorCredito: Number(it.valorCredito) || 0,
+        valorOutros: Number(it.valorOutros) || 0,
+      });
+    }
+  }
+
+  // 4. Constrói o resumo e conciliação por unidade
   const unidadesMap = new Map<string, ResumoCaixasUnidade>();
 
+  // 4.1 Processa unidades que possuem faturamento diário detalhado
   for (const [chave, faturamento] of faturamentosPorDiaMap.entries()) {
     const caixaExistente = caixasMap.get(chave);
     const dataLimite = calcularDataLimiteEnvio(faturamento.data);
@@ -607,7 +770,128 @@ export const conciliarFaturamentoComCaixas = (
     }
   }
 
-  // 4. Conclui indicadores individuais por unidade
+  // 4.2 Processa unidades com faturamento em /app/financeiro/faturamento/unidades sem diário detalhado
+  for (const [normUnidade, fatMensal] of faturamentoMensalPorUnidadeMap.entries()) {
+    if (unidadesMap.has(normUnidade)) {
+      continue;
+    }
+
+    const regraAtiva = encontrarRegraDuplicidade(regrasDuplicidades, fatMensal.unidadeNome, fatMensal.unidadeCanonico);
+    const cfgU = configUnidades?.[normUnidade];
+    const divMap = divisoesObservadasPorUnidade.get(normUnidade);
+
+    const divisoesLista: DivisaoOpcaoDuplicidade[] = [];
+    if (cfgU && cfgU.qtdDivisoes && cfgU.qtdDivisoes > 1 && Array.isArray(cfgU.divisoes)) {
+      cfgU.divisoes.forEach((d, idx) => {
+        divisoesLista.push({
+          id: d.id || `div_${idx + 1}`,
+          nome: d.nome || (idx === 0 ? 'Geral / Base' : `Atendente ${idx}`),
+        });
+      });
+    } else if (divMap && divMap.size > 1) {
+      divisoesLista.push(...Array.from(divMap.values()));
+    }
+
+    const caixasNoMes = caixasPorUnidadeNoMesMap.get(normUnidade) || [];
+    const qtdCaixasEnviados = caixasNoMes.length;
+
+    let anoCompetencia = new Date().getFullYear();
+    let mesCompetencia = new Date().getMonth() + 1;
+    if (competenciaFiltro && /^\d{4}-\d{2}$/.test(competenciaFiltro)) {
+      const [a, m] = competenciaFiltro.split('-').map(Number);
+      anoCompetencia = a;
+      mesCompetencia = m;
+    }
+    const ultimoDiaDoMes = new Date(anoCompetencia, mesCompetencia, 0).getDate();
+    const dataFimMesIso = `${anoCompetencia}-${String(mesCompetencia).padStart(2, '0')}-${String(ultimoDiaDoMes).padStart(2, '0')}`;
+    const dataRefFaturamento = dataFimMesIso <= dataHojeIso ? dataFimMesIso : dataHojeIso;
+
+    const dataLimite = calcularDataLimiteEnvio(dataRefFaturamento);
+    const { diasEmAtraso, status: statusCalculado } = calcularDiasAtraso(dataLimite, dataHojeIso);
+
+    const resumoUnidade: ResumoCaixasUnidade = {
+      unidadeNome: fatMensal.unidadeNome,
+      unidadeCanonico: fatMensal.unidadeCanonico,
+      totalDiasFaturados: qtdCaixasEnviados > 0 ? qtdCaixasEnviados : 1,
+      totalCaixasEnviados: qtdCaixasEnviados,
+      totalCaixasDevendo: 0,
+      totalCaixasNoPrazo: 0,
+      valorTotalFaturadoSemCaixa: 0,
+      valorTotalDinheiroSemCaixa: 0,
+      maiorAtrasoDias: 0,
+      statusGeral: 'em_dia',
+      diasDevidos: [],
+      todosOsDias: [],
+      temDuplicidades: divisoesLista.length > 1,
+      duplicidadesIdentificadas: divisoesLista.length > 1 ? divisoesLista : undefined,
+      duplicidadeConfigurada: regraAtiva,
+    };
+
+    if (qtdCaixasEnviados > 0) {
+      // Unidade com faturamento no mês e caixas já entregues à matriz -> Em dia!
+      resumoUnidade.statusGeral = 'em_dia';
+      caixasNoMes.forEach((cx) => {
+        resumoUnidade.todosOsDias.push({
+          dataFaturamento: cx.dataCaixa || dataRefFaturamento,
+          unidadeNome: fatMensal.unidadeNome,
+          unidadeCanonico: fatMensal.unidadeCanonico,
+          valorFaturadoTotal: fatMensal.valorTotal,
+          valorDinheiro: Number(cx.valorDinheiro) || 0,
+          valorPix: Number(cx.valorPix) || 0,
+          valorDebito: Number(cx.valorDebito) || 0,
+          valorCredito: Number(cx.valorCredito) || 0,
+          valorOutros: Number(cx.valorOutros) || 0,
+          dataLimiteEnvio: dataLimite,
+          diasEmAtraso: 0,
+          status: 'enviado',
+          caixaRegistradoId: cx.id,
+          dataRecebimentoCaixa: cx.dataRecebimento,
+        });
+      });
+    } else {
+      // Unidade faturou em /app/financeiro/faturamento/unidades, mas NÃO enviou caixa à matriz
+      const ehAtrasado = statusCalculado === 'em_atraso';
+      const statusFinal: 'enviado' | 'no_prazo' | 'em_atraso' = ehAtrasado ? 'em_atraso' : 'no_prazo';
+
+      const itemDevido: CaixaDevidoItem = {
+        dataFaturamento: dataRefFaturamento,
+        unidadeNome: fatMensal.unidadeNome,
+        unidadeCanonico: fatMensal.unidadeCanonico,
+        divisaoId: fatMensal.divisaoId,
+        divisaoNome: fatMensal.divisaoNome,
+        valorFaturadoTotal: fatMensal.valorTotal,
+        valorDinheiro: fatMensal.valorDinheiro,
+        valorPix: fatMensal.valorPix,
+        valorDebito: fatMensal.valorDebito,
+        valorCredito: fatMensal.valorCredito,
+        valorOutros: fatMensal.valorOutros,
+        dataLimiteEnvio: dataLimite,
+        diasEmAtraso: ehAtrasado ? (diasEmAtraso > 0 ? diasEmAtraso : 1) : 0,
+        status: statusFinal,
+      };
+
+      resumoUnidade.todosOsDias.push(itemDevido);
+
+      // Toda unidade com faturamento registrado no mês que não entregou caixas à matriz falta mandar seus caixas
+      resumoUnidade.totalCaixasDevendo = 1;
+      resumoUnidade.valorTotalFaturadoSemCaixa = fatMensal.valorTotal;
+      resumoUnidade.valorTotalDinheiroSemCaixa = fatMensal.valorDinheiro;
+      resumoUnidade.diasDevidos.push(itemDevido);
+
+      if (ehAtrasado) {
+        resumoUnidade.maiorAtrasoDias = itemDevido.diasEmAtraso;
+        resumoUnidade.statusGeral = resumoUnidade.maiorAtrasoDias >= 3 ? 'critico' : 'atencao';
+      } else {
+        resumoUnidade.totalCaixasNoPrazo = 1;
+        resumoUnidade.maiorAtrasoDias = 0;
+        resumoUnidade.statusGeral = 'atencao';
+      }
+    }
+
+    unidadesMap.set(normUnidade, resumoUnidade);
+  }
+
+  // 5. Conclui indicadores individuais por unidade
   const listaUnidades: ResumoCaixasUnidade[] = Array.from(unidadesMap.values()).map((u) => {
     u.diasDevidos.sort((a, b) => a.dataFaturamento.localeCompare(b.dataFaturamento));
     u.todosOsDias.sort((a, b) => b.dataFaturamento.localeCompare(a.dataFaturamento));
@@ -623,6 +907,7 @@ export const conciliarFaturamentoComCaixas = (
     return u;
   });
 
+  // Ordenação: unidades que faltam mandar caixas (com mais atrasos) aparecem primeiro, seguidas pelas que estão em dia
   listaUnidades.sort((a, b) => {
     if (b.totalCaixasDevendo !== a.totalCaixasDevendo) {
       return b.totalCaixasDevendo - a.totalCaixasDevendo;
@@ -633,7 +918,7 @@ export const conciliarFaturamentoComCaixas = (
     return a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR');
   });
 
-  // 5. Consolida totais gerais
+  // 6. Consolida totais gerais
   let totalGeralCaixasDevendo = 0;
   let totalGeralCaixasEnviados = 0;
   let totalUnidadesComAtraso = 0;
@@ -660,7 +945,8 @@ export const conciliarFaturamentoComCaixas = (
   const unidadesComDuplicidades = detectarUnidadesComDuplicidades(
     faturamentoItens,
     configUnidades,
-    regrasDuplicidades
+    regrasDuplicidades,
+    faturamentoMensalItens
   );
 
   return {

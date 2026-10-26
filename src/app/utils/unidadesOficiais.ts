@@ -39,11 +39,13 @@ const normalizarTexto = (str: string) =>
  * Mapeia qualquer variação de nome de unidade (ex.: "CACImba de Areia", "Jatobááá",
  * "sta Terezinha", "Vista serrana", "MATRIZ", "Casa", "Desterro") para a sua
  * respectiva unidade oficial única entre as 20 unidades da matriz.
+ * Se o nome for de uma unidade nova cadastrada em Configuração, preserva o nome da unidade.
  */
 export function normalizarNomeUnidade(
   nome?: string | null,
   descricao?: string | null,
   fallback = 'Matriz',
+  unidadesCadastradas?: string[],
 ): string {
   const raw = String(nome || '').trim();
   const desc = normalizarTexto(String(descricao || ''));
@@ -51,7 +53,15 @@ export function normalizarNomeUnidade(
 
   if (!norm && !desc) return fallback;
 
-  // 1. Regras por radical de nome
+  // 0. Se fornecidas unidades cadastradas em configuração, tenta correspondência direta nelas primeiro
+  if (unidadesCadastradas && unidadesCadastradas.length > 0) {
+    const matchCadastrada = unidadesCadastradas.find(
+      (u) => normalizarTexto(u) === norm || normalizarTexto(u) === normalizarTexto(raw),
+    );
+    if (matchCadastrada) return matchCadastrada;
+  }
+
+  // 1. Regras por radical de nome das 20 unidades oficiais legadas
   if (norm.includes('cacimba')) return 'Cacimba de Areia';
   if (norm.includes('catingueira')) return 'Catingueira';
   if (norm.includes('conceicao')) return 'Conceição';
@@ -85,6 +95,10 @@ export function normalizarNomeUnidade(
 
   // 2. Análise por descrição se fornecida
   if (desc) {
+    if (unidadesCadastradas && unidadesCadastradas.length > 0) {
+      const matchDesc = unidadesCadastradas.find((u) => desc.includes(normalizarTexto(u)));
+      if (matchDesc) return matchDesc;
+    }
     if (desc.includes('cacimba')) return 'Cacimba de Areia';
     if (desc.includes('catingueira')) return 'Catingueira';
     if (desc.includes('conceicao')) return 'Conceição';
@@ -107,14 +121,21 @@ export function normalizarNomeUnidade(
   );
   if (matchOficial) return matchOficial;
 
+  // 4. Se o nome original foi informado e não corresponde aos termos da matriz nem das 20 legadas,
+  // preserva o próprio nome informado (garantindo que novas unidades cadastradas em Configuração não sejam descartadas)
+  if (raw) return raw;
+
   return fallback;
 }
 
 /**
  * Deduplica estritamente uma lista de nomes de unidades, mapeando todas as duplicatas
- * para a sua unidade oficial canônica e retornando exatamente 1 ocorrência por unidade.
+ * conhecidas para a sua unidade oficial e preservando novas unidades cadastradas.
  */
-export function deduplicarUnidades(lista?: (string | null | undefined)[]): string[] {
+export function deduplicarUnidades(
+  lista?: (string | null | undefined)[],
+  unidadesCadastradas?: string[],
+): string[] {
   if (!lista || lista.length === 0) {
     return [...UNIDADES_OFICIAIS];
   }
@@ -122,13 +143,13 @@ export function deduplicarUnidades(lista?: (string | null | undefined)[]): strin
   const set = new Set<string>();
   for (const item of lista) {
     if (!item) continue;
-    const oficial = normalizarNomeUnidade(item);
+    const trimmed = String(item).trim();
+    if (!trimmed) continue;
+    const oficial = normalizarNomeUnidade(trimmed, undefined, trimmed, unidadesCadastradas);
     if (oficial) {
       set.add(oficial);
     }
   }
 
-  // Se por acaso o conjunto resultante tiver menos unidades que as 20 oficiais,
-  // ou se for para garantir dropdowns completos, retorna em ordem alfabética pt-BR
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }

@@ -309,5 +309,107 @@ describe('conciliacaoCaixaFaturamentoService', () => {
       expect(recuperadas['matriz']).toBeDefined();
       expect(recuperadas['matriz'].divisaoNome).toBe('Geral');
     });
+
+    it('contém as unidades com faturamento de /app/financeiro/faturamento/unidades, mostrando as que faltam mandar ou não seus caixas', () => {
+      const hoje = '2026-11-05';
+      const competencia = '2026-10';
+
+      // Faturamento mensal vindo de /app/financeiro/faturamento/unidades
+      const itensFaturamentoMensal = [
+        // Unidade 1: faturou R$ 15.000, mas não enviou nenhum caixa
+        {
+          id: 'fat-1',
+          ano: 2026,
+          mes: 10,
+          unidadeNome: 'Monteiro',
+          valorTotal: 15000,
+          valorDinheiro: 3000,
+          valorPix: 7000,
+          valorDebito: 3000,
+          valorCredito: 2000,
+        },
+        // Unidade 2: faturou R$ 22.000 e já enviou seus caixas à matriz
+        {
+          id: 'fat-2',
+          ano: 2026,
+          mes: 10,
+          unidadeNome: 'Arcoverde',
+          valorTotal: 22000,
+          valorDinheiro: 4000,
+          valorPix: 10000,
+          valorDebito: 5000,
+          valorCredito: 3000,
+        },
+        // Unidade 3: cadastrada com faturamento zerado (não deve constar)
+        {
+          id: 'fat-3',
+          ano: 2026,
+          mes: 10,
+          unidadeNome: 'Unidade Inativa Sem Faturamento',
+          valorTotal: 0,
+          valorDinheiro: 0,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+        },
+      ];
+
+      // Caixas registrados na Matriz para a competência
+      const caixasMatriz: CaixaDiarioItem[] = [
+        {
+          id: 'cx-arc-1',
+          unidadeNome: 'Arcoverde',
+          dataCaixa: '2026-10-15',
+          dataRecebimento: '2026-10-16',
+          valorDinheiro: 4000,
+          valorPix: 10000,
+          valorDebito: 5000,
+          valorCredito: 3000,
+          valorTotal: 22000,
+          status: 'conferido',
+          responsavel: 'Tesouraria',
+        },
+      ];
+
+      const relatorio = conciliarFaturamentoComCaixas(
+        [],
+        caixasMatriz,
+        hoje,
+        competencia,
+        undefined,
+        undefined,
+        itensFaturamentoMensal
+      );
+
+      // Deve conter exatamente as unidades que tiveram faturamento em /app/financeiro/faturamento/unidades
+      expect(relatorio.unidades.length).toBe(2);
+      const nomes = relatorio.unidades.map((u) => u.unidadeNome);
+      expect(nomes).toContain('Monteiro');
+      expect(nomes).toContain('Arcoverde');
+      expect(nomes).not.toContain('Unidade Inativa Sem Faturamento');
+
+      // Unidade que FALTA mandar caixa (Monteiro)
+      const uFaltaMandar = relatorio.unidades.find((u) => u.unidadeNome === 'Monteiro');
+      expect(uFaltaMandar).toBeDefined();
+      expect(uFaltaMandar?.totalCaixasDevendo).toBe(1);
+      expect(uFaltaMandar?.totalCaixasEnviados).toBe(0);
+      expect(uFaltaMandar?.valorTotalFaturadoSemCaixa).toBe(15000);
+      expect(uFaltaMandar?.valorTotalDinheiroSemCaixa).toBe(3000);
+      expect(uFaltaMandar?.statusGeral).toBe('critico');
+
+      // Unidade que NÃO FALTA mandar caixa (Arcoverde)
+      const uNaoFaltaMandar = relatorio.unidades.find((u) => u.unidadeNome === 'Arcoverde');
+      expect(uNaoFaltaMandar).toBeDefined();
+      expect(uNaoFaltaMandar?.totalCaixasDevendo).toBe(0);
+      expect(uNaoFaltaMandar?.totalCaixasEnviados).toBe(1);
+      expect(uNaoFaltaMandar?.valorTotalFaturadoSemCaixa).toBe(0);
+      expect(uNaoFaltaMandar?.statusGeral).toBe('em_dia');
+
+      // Totais consolidados
+      expect(relatorio.totalGeralCaixasDevendo).toBe(1);
+      expect(relatorio.totalGeralCaixasEnviados).toBe(1);
+      expect(relatorio.totalUnidadesComAtraso).toBe(1);
+      expect(relatorio.valorGeralRetidoSemEnvio).toBe(15000);
+    });
   });
 });

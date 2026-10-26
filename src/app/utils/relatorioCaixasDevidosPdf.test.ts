@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   gerarRelatorioCaixasDevidosPdf,
+  imprimirRelatorioCaixasDevidosPdf,
   formatarCompetenciaRotulo,
   formatarMoedaPdf,
   formatarDataIsoPdf,
@@ -101,5 +102,21 @@ describe('relatorioCaixasDevidosPdf', () => {
     expect(doc).toBeDefined();
     // Apenas Petrolina deve ser gerada, pois Juazeiro tem 0 caixas devendo
     expect(doc.getNumberOfPages()).toBe(1);
+  });
+
+  it('executa a impressão direta via imprimirRelatorioCaixasDevidosPdf acionando window.print', () => {
+    const printSpy = vi.fn();
+    window.print = printSpy;
+
+    const ok = imprimirRelatorioCaixasDevidosPdf({
+      competencia: '2026-10',
+      unidadeSelecionada: 'Petrolina',
+      unidades: mockUnidades,
+      apenasCaixasDevidos: true,
+      incluirAssinatura: true,
+    });
+
+    expect(ok).toBe(true);
+    expect(printSpy).toHaveBeenCalled();
   });
 });

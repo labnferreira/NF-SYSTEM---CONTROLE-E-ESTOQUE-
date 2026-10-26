@@ -39,9 +39,15 @@ import {
 import {
   obterFaturamentoDiarioUnidadesMes,
   FaturamentoDiarioUnidadeItem,
+  obterFaturamentoUnidadesMes,
+  FaturamentoUnidadeMesItem,
   obterConfiguracaoUnidades,
   MapaConfiguracaoUnidades,
 } from '../../services/faturamentoUnidadesService';
+import {
+  obterDadosModeloParaMes,
+  converterModeloParaEnvelope,
+} from '../../data/faturamentoModeloNFSYSTEM';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import {
   EquipeUsuarioResumo,
@@ -391,11 +397,13 @@ const getHojeIso = () => {
     origemPendenteId: undefined as string | undefined,
   });
 
-  // Estado e dados para a aba de Caixas Devidos (Conciliação D+1)
+  // Estado e dados para a aba de Caixas Devidos (Conciliação D+1 e Unidades de Faturamento)
   const [competenciaDevidos, setCompetenciaDevidos] = useState(() => {
     return new Date().toISOString().slice(0, 7); // 'YYYY-MM'
   });
   const [faturamentoItensDevidos, setFaturamentoItensDevidos] = useState<FaturamentoDiarioUnidadeItem[]>([]);
+  const [faturamentoMensalItensDevidos, setFaturamentoMensalItensDevidos] = useState<FaturamentoUnidadeMesItem[]>([]);
+  const [unidadesCadastradasDevidos, setUnidadesCadastradasDevidos] = useState<UnidadeResumo[]>([]);
   const [carregandoFaturamentoDevidos, setCarregandoFaturamentoDevidos] = useState(false);
   const [regrasDuplicidades, setRegrasDuplicidades] = useState<MapaRegrasDuplicidadesCaixa>({});
   const [configUnidadesDevidos, setConfigUnidadesDevidos] = useState<MapaConfiguracaoUnidades>({});
@@ -409,21 +417,32 @@ const getHojeIso = () => {
 
     setCarregandoFaturamentoDevidos(true);
     try {
-      const [envelope, regras, config] = await Promise.all([
+      const [envelopeDiario, envelopeMensal, regras, config, unidadesRes] = await Promise.all([
         obterFaturamentoDiarioUnidadesMes(ano, mes),
+        obterFaturamentoUnidadesMes(ano, mes).catch(() => null),
         obterRegrasDuplicidadesCaixas().catch(() => ({})),
         obterConfiguracaoUnidades().catch(() => ({})),
+        listarUnidades().catch(() => []),
       ]);
-      const itens = Array.isArray(envelope?.itens)
-        ? envelope.itens
-        : Array.isArray(envelope)
-          ? (envelope as unknown as FaturamentoDiarioUnidadeItem[])
+
+      const itensDiarios = Array.isArray(envelopeDiario?.itens)
+        ? envelopeDiario.itens
+        : Array.isArray(envelopeDiario)
+          ? (envelopeDiario as unknown as FaturamentoDiarioUnidadeItem[])
           : [];
-      setFaturamentoItensDevidos(itens);
+
+      // Fallback para o modelo oficial de faturamento das unidades se não houver envelope mensal gravado
+      const modAtual = obterDadosModeloParaMes(ano, mes);
+      const envelopeAtual = envelopeMensal || (modAtual ? converterModeloParaEnvelope(modAtual) : null);
+      const itensMensais = Array.isArray(envelopeAtual?.itens) ? envelopeAtual.itens : [];
+
+      setFaturamentoItensDevidos(itensDiarios);
+      setFaturamentoMensalItensDevidos(itensMensais);
       if (regras) setRegrasDuplicidades(regras);
       if (config) setConfigUnidadesDevidos(config);
+      if (unidadesRes) setUnidadesCadastradasDevidos(unidadesRes);
     } catch (err) {
-      console.warn('[FinanceiroReceita] Falha ao carregar faturamento diário para conciliação:', err);
+      console.warn('[FinanceiroReceita] Falha ao carregar faturamento para conciliação:', err);
     } finally {
       setCarregandoFaturamentoDevidos(false);
     }
@@ -439,6 +458,19 @@ const getHojeIso = () => {
     void carregarFaturamentoDevidos(competenciaDevidos);
   }, [competenciaDevidos, carregarFaturamentoDevidos]);
 
+  // Sincronização em tempo real caso o faturamento de unidades ou status cadastral mude em outra tela/aba
+  useEffect(() => {
+    const recarregar = () => {
+      void carregarFaturamentoDevidos(competenciaDevidos);
+    };
+    window.addEventListener('faturamento_remoto_atualizado', recarregar);
+    window.addEventListener('unidades_status_updated', recarregar);
+    return () => {
+      window.removeEventListener('faturamento_remoto_atualizado', recarregar);
+      window.removeEventListener('unidades_status_updated', recarregar);
+    };
+  }, [carregarFaturamentoDevidos, competenciaDevidos]);
+
   const relatorioDevidos = useMemo(() => {
     const dataHojeIso = new Date().toISOString().slice(0, 10);
     return conciliarFaturamentoComCaixas(
@@ -447,9 +479,19 @@ const getHojeIso = () => {
       dataHojeIso,
       competenciaDevidos,
       regrasDuplicidades,
-      configUnidadesDevidos
+      configUnidadesDevidos,
+      faturamentoMensalItensDevidos,
+      unidadesCadastradasDevidos
     );
-  }, [faturamentoItensDevidos, todosCaixasLancadosDb, competenciaDevidos, regrasDuplicidades, configUnidadesDevidos]);
+  }, [
+    faturamentoItensDevidos,
+    todosCaixasLancadosDb,
+    competenciaDevidos,
+    regrasDuplicidades,
+    configUnidadesDevidos,
+    faturamentoMensalItensDevidos,
+    unidadesCadastradasDevidos,
+  ]);
 
   const handleLancarCaixaDevido = (unidadeNome: string, dataCaixaIso: string) => {
     setCaixaEditandoId(null);

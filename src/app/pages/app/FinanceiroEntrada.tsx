@@ -33,7 +33,7 @@ import {
   financeiroListarRegrasImportacao,
 } from '../../utils/financeiroApi';
 import { formatarErro } from '../../utils/formatarErro';
-import { listarUnidades } from '../../utils/unidadesApi';
+import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
 import {
@@ -63,14 +63,25 @@ export interface ConferenciaDespesaItem {
   forma_pagamento?: string | null;
 }
 
-export interface ModalSucessoDespesa {
+export interface DespesaParaSalvar {
+  payload: FinanceiroDespesaPayload;
+  regraPendenteCriacao?: FinanceiroRegraImportacaoPayload | null;
+  regraAplicada?: string | null;
+  fileQueueId?: string;
+}
+
+export interface ModalConfirmacaoDespesa {
+  etapa: 'conferir' | 'sucesso';
   titulo: string;
   mensagem: string;
   totalDespesas: number;
   valorTotal: number;
   itensConferencia: ConferenciaDespesaItem[];
+  despesasParaSalvar: DespesaParaSalvar[];
   regraAplicada?: string | null;
 }
+
+export type ModalSucessoDespesa = ModalConfirmacaoDespesa;
 
 const initialForm: FinanceiroDespesaPayload = {
   data_transacao: '',
@@ -149,6 +160,7 @@ const regraPayloadFromSuggestion = (
   raw: Record<string, unknown>,
   sourceText: string | undefined,
   regras: FinanceiroRegraImportacao[],
+  unidadesDisponiveis?: string[],
 ): FinanceiroRegraImportacaoPayload | null => {
   const palavraChaveArquivo = sourceText ? extrairPalavraChaveDeNomeArquivo(sourceText) : '';
   const descricaoSugerida = String(getSuggestedValue(raw.descricao) || '').trim();
@@ -165,11 +177,19 @@ const regraPayloadFromSuggestion = (
   );
   if (regraExistente) return null;
 
+  let unidadeSugerida: string | null = null;
+  if (raw.unidade) {
+    const rawUnidadeStr = String(getSuggestedValue(raw.unidade) || '').trim();
+    if (rawUnidadeStr) {
+      unidadeSugerida = normalizarNomeUnidade(rawUnidadeStr, undefined, rawUnidadeStr, unidadesDisponiveis);
+    }
+  }
+
   return {
     palavra_chave: palavraChave,
     custo: String(getSuggestedValue(raw.custo) || '').trim() || null,
     fonte_financeira: String(getSuggestedValue(raw.fonte_financeira) || '').trim() || null,
-    unidade: raw.unidade ? normalizarNomeUnidade(String(getSuggestedValue(raw.unidade) || '')) : null,
+    unidade: unidadeSugerida,
     tipo: String(getSuggestedValue(raw.tipo) || '').trim() || null,
     forma_pagamento: String(getSuggestedValue(raw.forma_pagamento) || '').trim() || null,
   };
@@ -181,6 +201,7 @@ const buildFormFromSuggestions = (
   sourceText: string | undefined,
   regras: FinanceiroRegraImportacao[],
   catalogosDisponiveis?: FinanceiroCatalogos,
+  unidadesDisponiveis?: string[],
 ): {
   form: FinanceiroDespesaPayload;
   regraAplicada: string | null;
@@ -204,7 +225,8 @@ const buildFormFromSuggestions = (
     const suggested = getSuggestedValue(raw[key]);
     if (suggested === undefined || suggested === null || String(suggested).trim() === '') continue;
     if (key === 'unidade') {
-      next[key] = normalizarNomeUnidade(String(suggested), raw.descricao as string);
+      const sugerida = String(suggested).trim();
+      next[key] = normalizarNomeUnidade(sugerida, raw.descricao as string, sugerida, unidadesDisponiveis);
       continue;
     }
     if (key === 'valor') {
@@ -230,7 +252,7 @@ const buildFormFromSuggestions = (
     if (regra.tipo) next.tipo = regra.tipo;
     if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
   } else {
-    pendenteCriacao = regraPayloadFromSuggestion(raw, sourceText, regras);
+    pendenteCriacao = regraPayloadFromSuggestion(raw, sourceText, regras, unidadesDisponiveis);
   }
 
   // Validação estrita do Tipo contra o catálogo oficial:
@@ -272,7 +294,8 @@ export default function FinanceiroEntrada() {
   const [isDragActive, setIsDragActive] = useState(false);
   const [isDragAddActive, setIsDragAddActive] = useState(false);
   const [sincronizandoComprovantes, setSincronizandoComprovantes] = useState(false);
-  const [modalSucesso, setModalSucesso] = useState<ModalSucessoDespesa | null>(null);
+  const [modalConfirmacao, setModalConfirmacao] = useState<ModalConfirmacaoDespesa | null>(null);
+  const [salvandoConfirmacao, setSalvandoConfirmacao] = useState(false);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [modalPreviewExpandido, setModalPreviewExpandido] = useState(false);
 
@@ -283,6 +306,7 @@ export default function FinanceiroEntrada() {
   const fileQueueRef = useRef<FileQueueItem[]>(fileQueue);
   const currentQueueIdRef = useRef<string | null>(currentQueueId);
   const catalogosRef = useRef<FinanceiroCatalogos>(catalogos);
+  const unidadesOptionsRef = useRef<string[]>(unidadesOptions);
   const queueScrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll da esteira/carrinho para sempre acompanhar o item ativo em edição
@@ -322,6 +346,10 @@ export default function FinanceiroEntrada() {
   }, [catalogos]);
 
   useEffect(() => {
+    unidadesOptionsRef.current = unidadesOptions;
+  }, [unidadesOptions]);
+
+  useEffect(() => {
     fileQueueRef.current = fileQueue;
   }, [fileQueue]);
 
@@ -359,9 +387,18 @@ export default function FinanceiroEntrada() {
           listarUnidades(),
         ]);
         setCatalogos(catalogosData || defaultCatalogos);
-        setUnidadesOptions(
-          deduplicarUnidades((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
-        );
+
+        // A seleção de unidade deve ser as que estão cadastradas em Configuração (/app/configuracoes/unidades)
+        const unidadesCadastradas = (Array.isArray(unidadesData) ? unidadesData : [])
+          .filter((u) => u && isUnidadeAtiva(u))
+          .map((unidade) => String(unidade?.nome || '').trim())
+          .filter(Boolean);
+
+        const opcoesUnidades = unidadesCadastradas.length > 0
+          ? deduplicarUnidades(unidadesCadastradas, unidadesCadastradas)
+          : deduplicarUnidades(catalogosData?.unidade || []);
+
+        setUnidadesOptions(opcoesUnidades);
         setRegrasImportacao(Array.isArray(regrasData) ? regrasData : []);
       } catch (e) {
         setError(formatarErro(e));
@@ -403,7 +440,14 @@ export default function FinanceiroEntrada() {
         };
 
         const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
-          buildFormFromSuggestions(initialForm, rawData, nextPending.file.name, regrasImportacao, catalogosRef.current);
+          buildFormFromSuggestions(
+            initialForm,
+            rawData,
+            nextPending.file.name,
+            regrasImportacao,
+            catalogosRef.current,
+            unidadesOptionsRef.current,
+          );
         parsedForm.descricao = fileNameDescription;
 
         setFileQueue((prev) =>
@@ -555,187 +599,250 @@ export default function FinanceiroEntrada() {
         setRegraPendenteCriacao(null);
       }
     } else {
-      setCurrentQueueId(null);
-      setForm(initialForm);
-      setRegraAplicada(null);
-      setRegraPendenteCriacao(null);
+      const itensProntos = updatedQueue.filter((it) => it.status === 'saved' && (it.savedPayload || it.formState));
+      if (itensProntos.length > 0) {
+        const despesasParaSalvar: DespesaParaSalvar[] = itensProntos.map((it) => ({
+          payload: it.savedPayload || it.formState!,
+          regraPendenteCriacao: it.regraPendenteCriacao,
+          regraAplicada: it.regraAplicada,
+          fileQueueId: it.id,
+        }));
+        const itensConferencia: ConferenciaDespesaItem[] = despesasParaSalvar.map((it) => ({
+          descricao: String(it.payload.descricao || 'Despesa'),
+          valor: it.payload.valor ?? null,
+          data_transacao: it.payload.data_transacao,
+          competencia: it.payload.competencia,
+          unidade: it.payload.unidade,
+          custo: it.payload.custo,
+          tipo: it.payload.tipo,
+          forma_pagamento: it.payload.forma_pagamento,
+        }));
+        const valorTotal = itensConferencia.reduce((acc, it) => acc + (Number(it.valor) || 0), 0);
+        setModalConfirmacao({
+          etapa: 'conferir',
+          titulo: itensProntos.length > 1 ? 'Conferência de Despesas Lançadas' : 'Conferência da Despesa',
+          mensagem: `Confira os dados antes de salvar no sistema (${itensProntos.length} despesa(s)).`,
+          totalDespesas: itensProntos.length,
+          valorTotal,
+          itensConferencia,
+          despesasParaSalvar,
+        });
+      } else {
+        setCurrentQueueId(null);
+        setForm(initialForm);
+        setRegraAplicada(null);
+        setRegraPendenteCriacao(null);
+      }
     }
   };
 
   const onClearQueue = () => {
+    fileQueueRef.current = [];
     setFileQueue([]);
     setCurrentQueueId(null);
     setForm(initialForm);
     setRegraAplicada(null);
     setRegraPendenteCriacao(null);
+    setModalConfirmacao(null);
   };
 
-
-
   const onSave = async () => {
-    setSaving(true);
     setError(null);
     setSuccess(null);
-    try {
-      let descricaoFinal = String(form.descricao || '').trim();
-      if (currentQueueId) {
-        const itemAtual = fileQueueRef.current.find((it) => it.id === currentQueueId);
-        if (itemAtual?.file) {
-          descricaoFinal = itemAtual.file.name.replace(/\.[^.]+$/, '').trim();
-        }
+
+    let descricaoFinal = String(form.descricao || '').trim();
+    if (currentQueueId) {
+      const itemAtual = fileQueueRef.current.find((it) => it.id === currentQueueId);
+      if (itemAtual?.file) {
+        descricaoFinal = itemAtual.file.name.replace(/\.[^.]+$/, '').trim();
       }
+    }
 
-      const payload: FinanceiroDespesaPayload = {
-        ...form,
-        unidade: form.unidade ? normalizarNomeUnidade(form.unidade, descricaoFinal || form.descricao) : null,
-        descricao: descricaoFinal || form.descricao,
-        competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
-      };
+    const payloadAtual: FinanceiroDespesaPayload = {
+      ...form,
+      unidade: form.unidade ? normalizarNomeUnidade(form.unidade, descricaoFinal || form.descricao, form.unidade, unidadesOptionsRef.current) : null,
+      descricao: descricaoFinal || form.descricao,
+      competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
+    };
 
-      if (regraPendenteCriacao?.palavra_chave.trim()) {
-        setCriandoRegra(true);
-        try {
-          const regraPayload: FinanceiroRegraImportacaoPayload = {
-            palavra_chave: regraPendenteCriacao.palavra_chave.trim(),
-            custo: payload.custo || regraPendenteCriacao.custo || null,
-            fonte_financeira: payload.fonte_financeira || regraPendenteCriacao.fonte_financeira || null,
-            unidade: payload.unidade || regraPendenteCriacao.unidade || null,
-            tipo: payload.tipo || regraPendenteCriacao.tipo || null,
-            forma_pagamento: payload.forma_pagamento || regraPendenteCriacao.forma_pagamento || null,
-          };
-          const createdRule = await financeiroCriarRegraImportacao(regraPayload);
-          if (createdRule) {
-            setRegrasImportacao((current) =>
-              [...current, createdRule].sort((a, b) =>
-                (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'),
-              ),
-            );
-          }
-        } catch (ruleError) {
-          setError(formatarErro(ruleError));
-          return;
-        } finally {
-          setCriandoRegra(false);
-        }
-      }
+    const regraMsg = regraAplicada || (regraPendenteCriacao ? `Regra: ${regraPendenteCriacao.palavra_chave}` : null);
 
-      await financeiroCriarDespesa(payload);
+    if (currentQueueId) {
+      const prevQueue = fileQueueRef.current;
+      const currentIndex = prevQueue.findIndex((it) => it.id === currentQueueId);
 
-      const regraMsg = regraAplicada || (regraPendenteCriacao ? `Regra criada: ${regraPendenteCriacao.palavra_chave}` : null);
+      // Marca o item atual como conferido na fila com seu payload
+      const updatedQueue = prevQueue.map((it) =>
+        it.id === currentQueueId
+          ? {
+              ...it,
+              status: 'saved' as const,
+              savedPayload: payloadAtual,
+              formState: payloadAtual,
+              regraPendenteCriacao: regraPendenteCriacao,
+              regraAplicada: regraAplicada,
+            }
+          : it,
+      );
+      fileQueueRef.current = updatedQueue;
+      setFileQueue(updatedQueue);
 
-      if (currentQueueId) {
-        const prevQueue = fileQueueRef.current;
-        const updatedQueue = prevQueue.map((it) =>
-          it.id === currentQueueId ? { ...it, status: 'saved' as const, savedPayload: payload } : it,
-        );
-        fileQueueRef.current = updatedQueue;
+      // Busca próximo item pendente
+      const nextItem =
+        updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
+        updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
 
-        const currentIndex = updatedQueue.findIndex((it) => it.id === currentQueueId);
-        const currentFileName = prevQueue[currentIndex]?.file.name || 'Arquivo';
-
-        const nextItem =
-          updatedQueue.slice(currentIndex + 1).find((it) => it.status !== 'saved' && it.status !== 'skipped') ||
-          updatedQueue.find((it) => it.status !== 'saved' && it.status !== 'skipped');
-
-        const totalSalvos = updatedQueue.filter((it) => it.status === 'saved').length;
-        const totalFila = updatedQueue.length;
-
-        if (nextItem) {
-          // Quando tiver mais de uma despesa na fila, a conferência é feita na última despesa!
-          // Não interrompe com modal; avança diretamente para o próximo arquivo.
-          setFileQueue(updatedQueue);
-          setCurrentQueueId(nextItem.id);
-          const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
-          if (nextItem.formState) {
-            setForm({ ...nextItem.formState, descricao: nextFileName });
-            setRegraAplicada(nextItem.regraAplicada || null);
-            setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
-          } else {
-            setForm({ ...initialForm, descricao: nextFileName });
-            setRegraAplicada(null);
-            setRegraPendenteCriacao(null);
-          }
-          setSuccess(null);
-          setModalSucesso(null);
+      if (nextItem) {
+        // Se ainda há próximo item, avança para o próximo SEM salvar no sistema!
+        setCurrentQueueId(nextItem.id);
+        const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
+        if (nextItem.formState) {
+          setForm({ ...nextItem.formState, descricao: nextFileName });
+          setRegraAplicada(nextItem.regraAplicada || null);
+          setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
         } else {
-          // Chegou na ÚLTIMA despesa da fila: agora sim abre o modal para CONFERÊNCIA!
-          const itensSalvos: ConferenciaDespesaItem[] = updatedQueue
-            .filter((it) => it.status === 'saved' && it.savedPayload)
-            .map((it) => ({
-              descricao: String(it.savedPayload?.descricao || it.file.name.replace(/\.[^.]+$/, '').trim()),
-              valor: it.savedPayload?.valor ?? null,
-              data_transacao: it.savedPayload?.data_transacao,
-              competencia: it.savedPayload?.competencia,
-              unidade: it.savedPayload?.unidade,
-              custo: it.savedPayload?.custo,
-              tipo: it.savedPayload?.tipo,
-              forma_pagamento: it.savedPayload?.forma_pagamento,
-            }));
-
-          if (itensSalvos.length === 0) {
-            itensSalvos.push({
-              descricao: String(payload.descricao || currentFileName),
-              valor: payload.valor,
-              data_transacao: payload.data_transacao,
-              competencia: payload.competencia,
-              unidade: payload.unidade,
-              custo: payload.custo,
-              tipo: payload.tipo,
-              forma_pagamento: payload.forma_pagamento,
-            });
-          }
-
-          const valorTotal = itensSalvos.reduce((acc, it) => acc + (Number(it.valor) || 0), 0);
-
-          // E quando der a conferência, LIMPA A FILA:
-          fileQueueRef.current = [];
-          setFileQueue([]);
-          setCurrentQueueId(null);
-          setForm(initialForm);
+          setForm({ ...initialForm, descricao: nextFileName });
           setRegraAplicada(null);
           setRegraPendenteCriacao(null);
-
-          setSuccess(`Sucesso! Todas as ${totalSalvos} despesas da fila foram lançadas.`);
-          setModalSucesso({
-            titulo: totalSalvos > 1 ? 'Conferência de Despesas Lançadas' : 'Despesa Lançada com Sucesso!',
-            mensagem: totalSalvos > 1
-              ? `Conferência final: todas as ${totalSalvos} despesas do lote foram lançadas com sucesso!`
-              : 'Despesa lançada com sucesso no sistema!',
-            totalDespesas: totalSalvos,
-            valorTotal,
-            itensConferencia: itensSalvos,
-            regraAplicada: regraMsg,
-          });
         }
-      } else {
-        // Despesa única / avulsa (sem fila)
-        setForm(initialForm);
-        setRegraAplicada(null);
-        setRegraPendenteCriacao(null);
-        setSuccess('Despesa lançada com sucesso.');
-        const itemUnico: ConferenciaDespesaItem = {
-          descricao: String(payload.descricao || 'Despesa avulsa'),
-          valor: payload.valor,
-          data_transacao: payload.data_transacao,
-          competencia: payload.competencia,
-          unidade: payload.unidade,
-          custo: payload.custo,
-          tipo: payload.tipo,
-          forma_pagamento: payload.forma_pagamento,
-        };
-        setModalSucesso({
-          titulo: 'Despesa Lançada com Sucesso!',
-          mensagem: 'Despesa lançada com sucesso no sistema!',
-          totalDespesas: 1,
-          valorTotal: Number(payload.valor) || 0,
-          itensConferencia: [itemUnico],
-          regraAplicada: regraMsg,
+        setSuccess(null);
+        setModalConfirmacao(null);
+        return;
+      }
+
+      // Chegou ao fim da fila (ou lote completo pronto): abre modal para CONFERÊNCIA E CONFIRMAÇÃO
+      const itensProntos = updatedQueue.filter((it) => it.status !== 'skipped' && (it.savedPayload || it.formState));
+      const despesasParaSalvar: DespesaParaSalvar[] = itensProntos.map((it) => ({
+        payload: it.savedPayload || it.formState || payloadAtual,
+        regraPendenteCriacao: it.regraPendenteCriacao,
+        regraAplicada: it.regraAplicada,
+        fileQueueId: it.id,
+      }));
+
+      if (despesasParaSalvar.length === 0) {
+        despesasParaSalvar.push({
+          payload: payloadAtual,
+          regraPendenteCriacao,
+          regraAplicada,
+          fileQueueId: currentQueueId,
         });
       }
+
+      const itensConferencia: ConferenciaDespesaItem[] = despesasParaSalvar.map((it) => ({
+        descricao: String(it.payload.descricao || 'Despesa'),
+        valor: it.payload.valor ?? null,
+        data_transacao: it.payload.data_transacao,
+        competencia: it.payload.competencia,
+        unidade: it.payload.unidade,
+        custo: it.payload.custo,
+        tipo: it.payload.tipo,
+        forma_pagamento: it.payload.forma_pagamento,
+      }));
+
+      const valorTotal = itensConferencia.reduce((acc, it) => acc + (Number(it.valor) || 0), 0);
+      const totalDespesas = despesasParaSalvar.length;
+
+      setModalConfirmacao({
+        etapa: 'conferir',
+        titulo: totalDespesas > 1 ? 'Conferência de Despesas Lançadas' : 'Conferência da Despesa',
+        mensagem: totalDespesas > 1
+          ? `Confira os dados do lote (${totalDespesas} despesas) antes de salvar no sistema.`
+          : 'Confira os dados da despesa antes de gravar no sistema.',
+        totalDespesas,
+        valorTotal,
+        itensConferencia,
+        despesasParaSalvar,
+        regraAplicada: regraMsg,
+      });
+    } else {
+      // Despesa única / avulsa (sem fila): abre modal para CONFERÊNCIA E CONFIRMAÇÃO
+      const itemUnico: ConferenciaDespesaItem = {
+        descricao: String(payloadAtual.descricao || 'Despesa avulsa'),
+        valor: payloadAtual.valor,
+        data_transacao: payloadAtual.data_transacao,
+        competencia: payloadAtual.competencia,
+        unidade: payloadAtual.unidade,
+        custo: payloadAtual.custo,
+        tipo: payloadAtual.tipo,
+        forma_pagamento: payloadAtual.forma_pagamento,
+      };
+
+      setModalConfirmacao({
+        etapa: 'conferir',
+        titulo: 'Conferência da Despesa',
+        mensagem: 'Confira os dados antes de gravar a despesa no sistema.',
+        totalDespesas: 1,
+        valorTotal: Number(payloadAtual.valor) || 0,
+        itensConferencia: [itemUnico],
+        despesasParaSalvar: [
+          {
+            payload: payloadAtual,
+            regraPendenteCriacao,
+            regraAplicada,
+          },
+        ],
+        regraAplicada: regraMsg,
+      });
+    }
+  };
+
+  const onConfirmarESalvarNoSistema = async () => {
+    if (!modalConfirmacao || modalConfirmacao.despesasParaSalvar.length === 0) return;
+    setSalvandoConfirmacao(true);
+    setError(null);
+    try {
+      const { despesasParaSalvar, totalDespesas } = modalConfirmacao;
+
+      for (const item of despesasParaSalvar) {
+        if (item.regraPendenteCriacao?.palavra_chave?.trim()) {
+          try {
+            const regraPayload: FinanceiroRegraImportacaoPayload = {
+              palavra_chave: item.regraPendenteCriacao.palavra_chave.trim(),
+              custo: item.payload.custo || item.regraPendenteCriacao.custo || null,
+              fonte_financeira: item.payload.fonte_financeira || item.regraPendenteCriacao.fonte_financeira || null,
+              unidade: item.payload.unidade || item.regraPendenteCriacao.unidade || null,
+              tipo: item.payload.tipo || item.regraPendenteCriacao.tipo || null,
+              forma_pagamento: item.payload.forma_pagamento || item.regraPendenteCriacao.forma_pagamento || null,
+            };
+            const createdRule = await financeiroCriarRegraImportacao(regraPayload);
+            if (createdRule) {
+              setRegrasImportacao((current) =>
+                [...current, createdRule].sort((a, b) =>
+                  (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'),
+                ),
+              );
+            }
+          } catch (ruleError) {
+            console.error('Erro ao cadastrar regra:', ruleError);
+          }
+        }
+
+        await financeiroCriarDespesa(item.payload);
+      }
+
+      fileQueueRef.current = [];
+      setFileQueue([]);
+      setCurrentQueueId(null);
+      setForm(initialForm);
+      setRegraAplicada(null);
+      setRegraPendenteCriacao(null);
+
+      const msgSucesso = totalDespesas > 1
+        ? `Lote de ${totalDespesas} despesas finalizado com sucesso no sistema!`
+        : 'Despesa lançada com sucesso no sistema!';
+
+      setSuccess(msgSucesso);
+
+      setModalConfirmacao({
+        ...modalConfirmacao,
+        etapa: 'sucesso',
+        titulo: totalDespesas > 1 ? 'Conferência de Despesas Lançadas' : 'Despesa Lançada com Sucesso!',
+        mensagem: msgSucesso,
+      });
     } catch (e) {
       setError(formatarErro(e));
     } finally {
-      setSaving(false);
+      setSalvandoConfirmacao(false);
     }
   };
 
@@ -1454,41 +1561,64 @@ export default function FinanceiroEntrada() {
         </div>
       )}
 
-      {/* MODAL DE CONFIRMAÇÃO E CONFERÊNCIA DE SUCESSO */}
-      {modalSucesso && (
+      {/* MODAL DE CONFIRMAÇÃO E CONFERÊNCIA DE DESPESAS */}
+      {modalConfirmacao && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="modal-sucesso-titulo"
+          aria-labelledby="modal-confirmacao-titulo"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setModalSucesso(null);
+            if (e.target === e.currentTarget && !salvandoConfirmacao) {
+              setModalConfirmacao(null);
+            }
           }}
         >
           <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-zinc-100 overflow-hidden flex flex-col max-h-[90vh]">
             {/* Barra superior decorativa */}
-            <div className="h-2 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
+            <div
+              className={`h-2 w-full bg-gradient-to-r ${
+                modalConfirmacao.etapa === 'conferir'
+                  ? 'from-indigo-600 via-blue-600 to-cyan-500'
+                  : 'from-emerald-500 via-teal-500 to-indigo-600'
+              }`}
+            />
 
             {/* Cabeçalho do modal */}
             <div className="p-6 pb-4 flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 shadow-xs ring-4 ring-emerald-50">
-                  <CheckCircle2 className="w-6 h-6" />
+                <div
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-xs ring-4 ${
+                    modalConfirmacao.etapa === 'conferir'
+                      ? 'bg-indigo-100 text-indigo-600 ring-indigo-50'
+                      : 'bg-emerald-100 text-emerald-600 ring-emerald-50'
+                  }`}
+                >
+                  {modalConfirmacao.etapa === 'conferir' ? (
+                    modalConfirmacao.totalDespesas > 1 ? (
+                      <Layers className="w-6 h-6" />
+                    ) : (
+                      <FileText className="w-6 h-6" />
+                    )
+                  ) : (
+                    <CheckCircle2 className="w-6 h-6" />
+                  )}
                 </div>
                 <div>
-                  <h3 id="modal-sucesso-titulo" className="text-lg font-bold text-zinc-900 leading-tight">
-                    {modalSucesso.titulo}
+                  <h3 id="modal-confirmacao-titulo" className="text-lg font-bold text-zinc-900 leading-tight">
+                    {modalConfirmacao.titulo}
                   </h3>
                   <p className="text-xs text-zinc-500 mt-1">
-                    {modalSucesso.mensagem}
+                    {modalConfirmacao.mensagem}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setModalSucesso(null)}
-                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
-                title="Fechar confirmação"
+                disabled={salvandoConfirmacao}
+                onClick={() => setModalConfirmacao(null)}
+                className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition cursor-pointer disabled:opacity-40"
+                title="Fechar"
                 aria-label="Fechar"
               >
                 <X className="w-5 h-5" />
@@ -1497,36 +1627,75 @@ export default function FinanceiroEntrada() {
 
             {/* Conteúdo com a conferência das despesas */}
             <div className="px-6 py-2 overflow-y-auto space-y-3.5 flex-1 text-sm">
-              {/* Barra de resumo quando houver mais de uma despesa no lote */}
-              {modalSucesso.itensConferencia.length > 1 && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 flex items-center justify-between gap-3">
-                  <div className="text-xs">
-                    <span className="text-emerald-900 font-bold block">
-                      Lote de {modalSucesso.totalDespesas} despesas finalizado
+              {/* Alerta de confirmação prévia na etapa de conferência */}
+              {modalConfirmacao.etapa === 'conferir' && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 flex items-start gap-2.5 text-xs text-indigo-900">
+                  <AlertCircle className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block">Atenção para conferência prévia:</span>
+                    <span>
+                      {modalConfirmacao.totalDespesas > 1
+                        ? `Foram revisadas ${modalConfirmacao.totalDespesas} despesas. Nenhuma despesa foi gravada ainda. Ao clicar em "Confirmar e Salvar no Sistema", todas serão registradas de uma só vez.`
+                        : 'Esta despesa ainda NÃO foi salva no sistema. Confira os valores e detalhes abaixo antes de confirmar o salvamento definitivo.'}
                     </span>
-                    <span className="text-emerald-700 text-[11px]">
-                      Todas as despesas foram gravadas e conferidas com sucesso.
+                  </div>
+                </div>
+              )}
+
+              {/* Barra de resumo quando houver mais de uma despesa no lote */}
+              {modalConfirmacao.itensConferencia.length > 1 && (
+                <div
+                  className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
+                    modalConfirmacao.etapa === 'conferir'
+                      ? 'border-indigo-200 bg-indigo-50/60'
+                      : 'border-emerald-200 bg-emerald-50/70'
+                  }`}
+                >
+                  <div className="text-xs">
+                    <span
+                      className={`font-bold block ${
+                        modalConfirmacao.etapa === 'conferir' ? 'text-indigo-950' : 'text-emerald-900'
+                      }`}
+                    >
+                      Lote de {modalConfirmacao.totalDespesas} despesas {modalConfirmacao.etapa === 'conferir' ? 'pronto para salvar' : 'salvo com sucesso'}
+                    </span>
+                    <span
+                      className={`text-[11px] ${
+                        modalConfirmacao.etapa === 'conferir' ? 'text-indigo-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {modalConfirmacao.etapa === 'conferir'
+                        ? 'Revise os dados abaixo antes de persistir no sistema.'
+                        : 'Todas as despesas foram gravadas e conferidas com sucesso.'}
                     </span>
                   </div>
                   <div className="text-right shrink-0">
-                    <span className="text-[10px] uppercase font-bold text-emerald-800/80 block">
+                    <span
+                      className={`text-[10px] uppercase font-bold block ${
+                        modalConfirmacao.etapa === 'conferir' ? 'text-indigo-800/80' : 'text-emerald-800/80'
+                      }`}
+                    >
                       Valor Total
                     </span>
-                    <span className="text-base font-extrabold text-emerald-900">
-                      {`R$ ${currencyFormatter.format(modalSucesso.valorTotal)}`}
+                    <span
+                      className={`text-base font-extrabold ${
+                        modalConfirmacao.etapa === 'conferir' ? 'text-indigo-950' : 'text-emerald-900'
+                      }`}
+                    >
+                      {`R$ ${currencyFormatter.format(modalConfirmacao.valorTotal)}`}
                     </span>
                   </div>
                 </div>
               )}
 
               {/* Se houver múltiplas despesas, lista de conferência das despesas do lote */}
-              {modalSucesso.itensConferencia.length > 1 ? (
+              {modalConfirmacao.itensConferencia.length > 1 ? (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-zinc-500 uppercase tracking-wider px-1">
-                    Lista de Conferência ({modalSucesso.itensConferencia.length} despesas)
+                    Lista de Conferência ({modalConfirmacao.itensConferencia.length} despesas)
                   </div>
                   <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
-                    {modalSucesso.itensConferencia.map((item, idx) => (
+                    {modalConfirmacao.itensConferencia.map((item, idx) => (
                       <div
                         key={idx}
                         className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
@@ -1546,9 +1715,19 @@ export default function FinanceiroEntrada() {
                             {item.unidade && (
                               <span>• Unidade: <strong className="text-zinc-700">{item.unidade}</strong></span>
                             )}
+                            {item.custo && (
+                              <span>• Custo: <strong className="text-zinc-700">{item.custo}</strong></span>
+                            )}
+                            {item.tipo && (
+                              <span>• Tipo: <strong className="text-zinc-700">{item.tipo}</strong></span>
+                            )}
                           </div>
                         </div>
-                        <div className="text-sm font-bold text-emerald-800 shrink-0 self-end sm:self-center">
+                        <div
+                          className={`text-sm font-bold shrink-0 self-end sm:self-center ${
+                            modalConfirmacao.etapa === 'conferir' ? 'text-indigo-900' : 'text-emerald-800'
+                          }`}
+                        >
                           {item.valor !== null && Number.isFinite(item.valor)
                             ? `R$ ${currencyFormatter.format(item.valor)}`
                             : 'R$ 0,00'}
@@ -1559,66 +1738,82 @@ export default function FinanceiroEntrada() {
                 </div>
               ) : (
                 /* Card detalhado de despesa única */
-                <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-emerald-100/80 pb-2.5">
-                    <span className="text-xs font-semibold text-emerald-900 uppercase tracking-wider">
+                <div
+                  className={`rounded-xl border p-4 space-y-3 ${
+                    modalConfirmacao.etapa === 'conferir'
+                      ? 'border-indigo-100 bg-indigo-50/40'
+                      : 'border-emerald-100 bg-emerald-50/50'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center justify-between gap-2 border-b pb-2.5 ${
+                      modalConfirmacao.etapa === 'conferir'
+                        ? 'border-indigo-100/80 text-indigo-900'
+                        : 'border-emerald-100/80 text-emerald-900'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider">
                       Descrição da Despesa
                     </span>
-                    <span className="text-base font-bold text-emerald-800">
-                      {modalSucesso.itensConferencia[0]?.valor !== null &&
-                      Number.isFinite(modalSucesso.itensConferencia[0]?.valor)
-                        ? `R$ ${currencyFormatter.format(modalSucesso.itensConferencia[0]?.valor)}`
+                    <span
+                      className={`text-base font-bold ${
+                        modalConfirmacao.etapa === 'conferir' ? 'text-indigo-900' : 'text-emerald-800'
+                      }`}
+                    >
+                      {modalConfirmacao.itensConferencia[0]?.valor !== null &&
+                      Number.isFinite(modalConfirmacao.itensConferencia[0]?.valor)
+                        ? `R$ ${currencyFormatter.format(modalConfirmacao.itensConferencia[0]?.valor)}`
                         : 'R$ 0,00'}
                     </span>
                   </div>
 
                   <div className="font-semibold text-zinc-900 text-sm break-all">
-                    {modalSucesso.itensConferencia[0]?.descricao}
+                    {modalConfirmacao.itensConferencia[0]?.descricao}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs text-zinc-600">
-                    {modalSucesso.itensConferencia[0]?.data_transacao && (
+                    {modalConfirmacao.itensConferencia[0]?.data_transacao && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Data da Transação</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.data_transacao}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.data_transacao}</span>
                       </div>
                     )}
-                    {modalSucesso.itensConferencia[0]?.competencia && (
+                    {modalConfirmacao.itensConferencia[0]?.competencia && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Competência</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.competencia}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.competencia}</span>
                       </div>
                     )}
-                    {modalSucesso.itensConferencia[0]?.unidade && (
+                    {modalConfirmacao.itensConferencia[0]?.unidade && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Unidade</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.unidade}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.unidade}</span>
                       </div>
                     )}
-                    {modalSucesso.itensConferencia[0]?.forma_pagamento && (
+                    {modalConfirmacao.itensConferencia[0]?.forma_pagamento && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Forma de Pagamento</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.forma_pagamento}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.forma_pagamento}</span>
                       </div>
                     )}
-                    {modalSucesso.itensConferencia[0]?.custo && (
+                    {modalConfirmacao.itensConferencia[0]?.custo && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Categoria / Custo</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.custo}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.custo}</span>
                       </div>
                     )}
-                    {modalSucesso.itensConferencia[0]?.tipo && (
+                    {modalConfirmacao.itensConferencia[0]?.tipo && (
                       <div>
                         <span className="text-zinc-400 block font-medium">Tipo</span>
-                        <span className="font-semibold text-zinc-800">{modalSucesso.itensConferencia[0]?.tipo}</span>
+                        <span className="font-semibold text-zinc-800">{modalConfirmacao.itensConferencia[0]?.tipo}</span>
                       </div>
                     )}
                   </div>
 
-                  {modalSucesso.regraAplicada && (
+                  {modalConfirmacao.regraAplicada && (
                     <div className="text-[11px] text-blue-700 bg-blue-50/80 rounded-lg p-2 border border-blue-100 flex items-center gap-1.5 font-medium">
                       <FileText className="w-3.5 h-3.5 shrink-0" />
-                      <span>{modalSucesso.regraAplicada}</span>
+                      <span>{modalConfirmacao.regraAplicada}</span>
                     </div>
                   )}
                 </div>
@@ -1627,22 +1822,56 @@ export default function FinanceiroEntrada() {
 
             {/* Rodapé com botões de ação */}
             <div className="p-4 px-6 bg-zinc-50 border-t border-zinc-100 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-              <Link
-                to="/app/financeiro/listagem"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold transition cursor-pointer order-2 sm:order-1 shadow-2xs"
-              >
-                <span>Ver Dados Detalhados</span>
-                <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
-              </Link>
+              {modalConfirmacao.etapa === 'conferir' ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={salvandoConfirmacao}
+                    onClick={() => setModalConfirmacao(null)}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold transition cursor-pointer order-2 sm:order-1 shadow-2xs disabled:opacity-50"
+                  >
+                    <span>Voltar e Corrigir</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setModalSucesso(null)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer order-1 sm:order-2"
-              >
-                <span>OK, Entendido</span>
-                <CheckCircle2 className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    disabled={salvandoConfirmacao}
+                    onClick={onConfirmarESalvarNoSistema}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer order-1 sm:order-2 disabled:opacity-70"
+                  >
+                    {salvandoConfirmacao ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Salvando no Sistema...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Confirmar e Salvar no Sistema</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    to="/app/financeiro/listagem"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 text-xs font-semibold transition cursor-pointer order-2 sm:order-1 shadow-2xs"
+                  >
+                    <span>Ver Dados Detalhados</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => setModalConfirmacao(null)}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer order-1 sm:order-2"
+                  >
+                    <span>OK, Entendido</span>
+                    <CheckCircle2 className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

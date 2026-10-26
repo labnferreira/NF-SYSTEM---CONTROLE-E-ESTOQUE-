@@ -13,7 +13,7 @@ import {
   financeiroListarCatalogos,
   financeiroListarDespesas,
 } from '../../utils/financeiroApi';
-import { listarUnidades } from '../../utils/unidadesApi';
+import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { extrairDataDespesa, unificarDespesasRepetidas } from '../../utils/financeiroDeduplicacao';
 
@@ -148,8 +148,15 @@ export default function FinanceiroListagem() {
           forma_pagamento: [],
         },
       );
+      const cadastradas = (Array.isArray(unidadesData) ? unidadesData : [])
+        .filter((u) => u && isUnidadeAtiva(u))
+        .map((unidade) => String(unidade?.nome || '').trim())
+        .filter(Boolean);
+
       setUnidadesOptions(
-        deduplicarUnidades((Array.isArray(unidadesData) ? unidadesData : []).map((unidade) => String(unidade?.nome || ''))),
+        cadastradas.length > 0
+          ? deduplicarUnidades(cadastradas, cadastradas)
+          : deduplicarUnidades(catalogosData?.unidade || []),
       );
     } catch (e) {
       setError(String(e));

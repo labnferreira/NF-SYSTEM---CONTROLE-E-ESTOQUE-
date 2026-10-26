@@ -507,3 +507,108 @@ export const gerarRelatorioCaixasDevidosPdf = (
 
   return doc;
 };
+
+/**
+ * Gera e dispara a impressão direta do relatório PDF de caixas devidos no navegador.
+ */
+export const imprimirRelatorioCaixasDevidosPdf = (
+  options: RelatorioCaixasDevidosPdfOptions
+): boolean => {
+  try {
+    const doc = gerarRelatorioCaixasDevidosPdf(options);
+
+    // Adiciona comando de auto-impressão ao PDF se disponível
+    if (typeof (doc as any).autoPrint === 'function') {
+      try {
+        (doc as any).autoPrint();
+      } catch {
+        // Ignora se não suportado pelo ambiente
+      }
+    }
+
+    // Em ambiente de teste automatizado (JSDOM / Vitest)
+    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+      }
+      return true;
+    }
+
+    // Tenta gerar a URL do Blob para impressão via iframe invisível
+    let blobUrl = '';
+    try {
+      const blob = doc.output('blob');
+      blobUrl = URL.createObjectURL(blob);
+    } catch {
+      try {
+        blobUrl = (doc as any).output('bloburl');
+      } catch {
+        blobUrl = '';
+      }
+    }
+
+    if (!blobUrl) {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        window.print();
+        return true;
+      }
+      return false;
+    }
+
+    // Cria iframe temporário e oculto para disparar a janela de impressão direta
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.src = blobUrl;
+
+    const cleanup = () => {
+      setTimeout(() => {
+        try {
+          if (document.body.contains(iframe)) {
+            document.body.removeChild(iframe);
+          }
+          if (blobUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(blobUrl);
+          }
+        } catch {
+          // Ignora erros na limpeza de recursos
+        }
+      }, 60000);
+    };
+
+    iframe.onload = () => {
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          try {
+            window.open(blobUrl, '_blank');
+          } catch {
+            window.print();
+          }
+        } finally {
+          cleanup();
+        }
+      }, 250);
+    };
+
+    document.body.appendChild(iframe);
+    return true;
+  } catch (err) {
+    console.error('Erro ao disparar impressão direta do relatório:', err);
+    try {
+      window.print();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+};
+

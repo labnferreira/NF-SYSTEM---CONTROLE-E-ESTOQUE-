@@ -1642,4 +1642,94 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByDisplayValue('Monteiro')).toBeInTheDocument();
     expect(screen.getByDisplayValue('2026-10-15')).toBeInTheDocument();
   });
+
+  it('exibe na aba Caixas Não Enviados todas as unidades com faturamento em /app/financeiro/faturamento/unidades, diferenciando as que faltam mandar das que não faltam mandar caixas', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u1', name: 'Petrolina' },
+      { id: 'u2', name: 'Arcoverde' },
+    ]);
+    vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano: 2026,
+      mes: 10,
+      itens: [
+        {
+          id: 'f1',
+          ano: 2026,
+          mes: 10,
+          unidadeNome: 'Petrolina',
+          valorTotal: 30000,
+          valorDinheiro: 5000,
+          valorPix: 15000,
+          valorDebito: 5000,
+          valorCredito: 5000,
+        },
+        {
+          id: 'f2',
+          ano: 2026,
+          mes: 10,
+          unidadeNome: 'Arcoverde',
+          valorTotal: 20000,
+          valorDinheiro: 2000,
+          valorPix: 10000,
+          valorDebito: 4000,
+          valorCredito: 4000,
+        },
+      ],
+    });
+    // Apenas Arcoverde enviou caixa à matriz; Petrolina não enviou nenhum
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-arc-1',
+          unidadeNome: 'Arcoverde',
+          dataCaixa: '2026-10-10',
+          dataRecebimento: '2026-10-11',
+          valorTotal: 20000,
+          valorDinheiro: 2000,
+          valorPix: 10000,
+          valorDebito: 4000,
+          valorCredito: 4000,
+          status: 'conferido',
+          responsavel: 'Tesouraria',
+        },
+      ],
+      excluidos: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaDevidos = await screen.findByRole('button', { name: /Caixas Não Enviados/i });
+    fireEvent.click(btnAbaDevidos);
+
+    // Ambas as unidades com faturamento devem estar presentes na tabela
+    expect(await screen.findByText('Petrolina')).toBeInTheDocument();
+    expect(screen.getByText('Arcoverde')).toBeInTheDocument();
+
+    // Petrolina falta mandar caixa e Arcoverde não falta mandar
+    expect(screen.getAllByText(/Falta mandar/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Não falta mandar/i).length).toBeGreaterThan(0);
+
+    // Filtro rápido "Faltam Mandar"
+    const btnFaltamMandar = screen.getByRole('button', { name: /^Faltam Mandar/i });
+    fireEvent.click(btnFaltamMandar);
+    expect(screen.getByText('Petrolina')).toBeInTheDocument();
+    expect(screen.queryByText('Arcoverde')).not.toBeInTheDocument();
+
+    // Filtro rápido "Não Faltam Mandar"
+    const btnNaoFaltamMandar = screen.getByRole('button', { name: /^Não Faltam Mandar/i });
+    fireEvent.click(btnNaoFaltamMandar);
+    expect(screen.getByText('Arcoverde')).toBeInTheDocument();
+    expect(screen.queryByText('Petrolina')).not.toBeInTheDocument();
+
+    // Filtro rápido "Todas"
+    const btnTodas = screen.getByRole('button', { name: /^Todas \(/i });
+    fireEvent.click(btnTodas);
+    expect(screen.getByText('Petrolina')).toBeInTheDocument();
+    expect(screen.getByText('Arcoverde')).toBeInTheDocument();
+  });
 });

@@ -334,6 +334,43 @@ describe('ControleCaixasDevidosView', () => {
     expect(spyGerar).toHaveBeenCalled();
     expect(saveMock).toHaveBeenCalled();
   });
+
+  it('permite acionar a impressão direta pelo botão Imprimir Direto dentro do modal de relatório PDF', () => {
+    const spyImprimir = vi
+      .spyOn(pdfGenerator, 'imprimirRelatorioCaixasDevidosPdf')
+      .mockReturnValue(true);
+
+    render(
+      <ControleCaixasDevidosView
+        relatorio={mockRelatorio}
+        competenciaSelecionada="2026-10"
+        onMudarCompetencia={vi.fn()}
+      />
+    );
+
+    // Abre o modal de PDF
+    const btnHeaderPdf = screen.getByRole('button', { name: /Relatório PDF/i });
+    fireEvent.click(btnHeaderPdf);
+
+    // O botão "Imprimir Direto" deve estar presente no modal
+    const btnImprimirDireto = screen.getByRole('button', { name: /Imprimir Direto/i });
+    expect(btnImprimirDireto).toBeInTheDocument();
+
+    // Clica no botão "Imprimir Direto"
+    fireEvent.click(btnImprimirDireto);
+
+    // Deve ter disparado a função imprimirRelatorioCaixasDevidosPdf
+    expect(spyImprimir).toHaveBeenCalledWith(
+      expect.objectContaining({
+        competencia: '2026-10',
+        unidadeSelecionada: 'Petrolina',
+        apenasCaixasDevidos: true,
+      })
+    );
+
+    // Deve exibir feedback de sucesso para o usuário
+    expect(screen.getByText(/Diálogo de impressão aberto/i)).toBeInTheDocument();
+  });
 });
 
 

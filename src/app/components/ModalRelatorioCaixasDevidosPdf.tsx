@@ -3,6 +3,7 @@ import {
   FileText,
   X,
   Download,
+  Printer,
   Building2,
   Calendar,
   AlertTriangle,
@@ -11,10 +12,12 @@ import {
   Banknote,
   QrCode,
   Check,
+  Loader2,
 } from 'lucide-react';
 import { ResumoCaixasUnidade } from '../services/conciliacaoCaixaFaturamentoService';
 import {
   gerarRelatorioCaixasDevidosPdf,
+  imprimirRelatorioCaixasDevidosPdf,
   formatarCompetenciaRotulo,
   formatarMoedaPdf,
 } from '../utils/relatorioCaixasDevidosPdf';
@@ -51,7 +54,9 @@ export default function ModalRelatorioCaixasDevidosPdf({
 
   const [incluirAssinatura, setIncluirAssinatura] = useState(true);
   const [gerando, setGerando] = useState(false);
+  const [imprimindo, setImprimindo] = useState(false);
   const [sucesso, setSucesso] = useState(false);
+  const [sucessoImpressao, setSucessoImpressao] = useState(false);
 
   // Sincroniza unidade inicial quando o modal abre garantindo foco em unidade devendo
   useEffect(() => {
@@ -71,6 +76,7 @@ export default function ModalRelatorioCaixasDevidosPdf({
         setUnidadeSelecionada('');
       }
       setSucesso(false);
+      setSucessoImpressao(false);
     }
   }, [aberto, unidadeInicial, unidadesComPendencia]);
 
@@ -161,6 +167,30 @@ export default function ModalRelatorioCaixasDevidosPdf({
       console.error('Erro ao gerar relatório PDF:', err);
     } finally {
       setGerando(false);
+    }
+  };
+
+  const handleImprimirDireto = () => {
+    try {
+      setImprimindo(true);
+      const sucessoEnvio = imprimirRelatorioCaixasDevidosPdf({
+        competencia,
+        unidadeSelecionada,
+        unidades,
+        apenasCaixasDevidos: true,
+        incluirAssinatura,
+      });
+
+      if (sucessoEnvio) {
+        setSucessoImpressao(true);
+        setTimeout(() => {
+          setSucessoImpressao(false);
+        }, 4000);
+      }
+    } catch (err) {
+      console.error('Erro ao disparar impressão direta:', err);
+    } finally {
+      setImprimindo(false);
     }
   };
 
@@ -323,22 +353,43 @@ export default function ModalRelatorioCaixasDevidosPdf({
               <span>Relatório PDF baixado com sucesso!</span>
             </div>
           )}
+
+          {sucessoImpressao && (
+            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
+              <Printer className="w-4 h-4 text-[#2952F3]" />
+              <span>Diálogo de impressão aberto! Enviando relatório direto para a impressora...</span>
+            </div>
+          )}
         </div>
 
         {/* Rodapé com Botões de Ação */}
-        <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-[#F1F3F9]">
+        <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-4 border-t border-[#F1F3F9]">
           <button
             type="button"
             onClick={onFechar}
-            className="px-4 py-2 rounded-xl border border-[#E5E8F0] text-xs font-semibold text-gray-700 hover:bg-gray-50 transition cursor-pointer"
+            className="px-4 py-2.5 rounded-xl border border-[#E5E8F0] text-xs font-semibold text-gray-700 hover:bg-gray-50 transition cursor-pointer text-center"
           >
             Fechar
           </button>
           <button
             type="button"
+            onClick={handleImprimirDireto}
+            disabled={imprimindo || gerando || unidadesComPendencia.length === 0}
+            className="inline-flex items-center justify-center p-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2952F3] border border-blue-200 transition cursor-pointer disabled:opacity-60 shadow-2xs"
+            title={imprimindo ? 'Enviando para impressão...' : 'Imprimir Direto'}
+            aria-label="Imprimir Direto"
+          >
+            {imprimindo ? (
+              <Loader2 className="w-4 h-4 text-[#2952F3] animate-spin" />
+            ) : (
+              <Printer className="w-4 h-4 text-[#2952F3]" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={handleGerarPdf}
-            disabled={gerando || unidadesComPendencia.length === 0}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2952F3] hover:bg-[#1F3C88] text-white text-xs font-bold shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-60"
+            disabled={imprimindo || gerando || unidadesComPendencia.length === 0}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#2952F3] hover:bg-[#1F3C88] text-white text-xs font-bold shadow-md hover:shadow-lg transition cursor-pointer disabled:opacity-60"
           >
             <Download className="w-4 h-4" />
             <span>{gerando ? 'Gerando Relatório PDF...' : 'Baixar Relatório em PDF'}</span>
