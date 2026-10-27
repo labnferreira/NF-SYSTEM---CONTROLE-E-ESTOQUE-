@@ -273,28 +273,155 @@ describe('financeiroApi fallback local', () => {
     expect(ingestaoFoto.descricao).toBe('21.09 - 150,00');
   });
 
-  it('garante que a descrição é sempre rigorosamente o nome do arquivo (sem extensão) mesmo com resposta remota discordante', async () => {
-    const { financeiroIngestArquivo, inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+  it('extrai a descrição do pagamento de Pix Sicredi pelo texto logo acima do valor (Foto 1)', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
 
-    // 1. inferirDadosFinanceirosDeTexto com texto contendo descrição diferente
+    const textoPixSicredi = `
+Comprovante de Pagamento Pix
+
+Sicredi
+
+Salário Set 26
+Valor: R$ 1.502,55
+
+Realizado em: 29/09/2026 - 15:51:23
+Solicitante: IGOR NOBREGA FERREIRA
+Cooperativa e conta origem: 2201/69323-5
+Nome do destinatário: MARIA EDUARDA TORRES PEREIRA
+CPF do destinatário: ***.140.644-**
+Instituição do destinatário: NU PAGAMENTOS - IP
+Nome do pagador: Igor Nobrega Ferreira Eireli
+CNPJ do pagador: 21.346.312/0001-21
+Instituição do pagador: BANCO COOPERATIVO SICREDI S.A.
+ID da transação: E35571249202609291847490yTfFKahi
+Autenticação Eletrônica: E355.7124.9202.6092.9184.7490.yTfF.Kahi
+`;
+
+    const res = inferirDadosFinanceirosDeTexto(textoPixSicredi, 'comprovante_pix_aleatorio.pdf');
+    expect(res.descricao).toBe('Salário Set 26');
+    expect(res.valor).toBe(1502.55);
+    expect(res.forma_pagamento).toBe('PIX');
+    expect(res.data_transacao).toBe('2026-09-29');
+  });
+
+  it('extrai a descrição do pagamento de Boleto Sicredi em "Descrição do Pagamento:" (Foto 2)', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+
+    const textoBoletoSicredi = `
+Sicredi
+Associado: IGOR NOBREGA FERREIRA EIRELI
+Cooperativa: 2201
+Conta Corrente: 69323-5
+
+Boletos
+
+Cooperativa Origem: 02201
+Conta Origem: 69323-5
+CPF/CNPJ Pagador Efetivo: 21.346.312/0001-21
+Instituição Emissora: BCO DO BRASIL S A
+Razão Social Beneficiário: DIAGNOSTICA INDUSTRIA E COMERCIO LTDA ME
+Nome Fantasia Beneficiário: DIAGNOSTICA INDUSTRIA E COMERCIO LTDA
+CPF/CNPJ Beneficiário: 11.462.456/0002-70
+Nome Pagador: IGOR NOBREGA FERREIRA LTDA
+CPF/CNPJ Pagador: 21.346.312/0001-21
+Número de Controle: 3276468353
+Código de Barras: 00190000090338097700300118710177115520000094819
+Data de Vencimento: 28/08/2026
+Data da Transação: 01/09/2026
+Hora da Transação: 17:12
+Data do Pagamento: 01/09/2026
+Valor do Título (R$): 948,19
+Valor do Desconto (R$): 0,00
+Valor do Juros/Mora (R$): 5,04
+Valor da Multa (R$): 18,96
+Valor do Abatimento (R$): 0,00
+Valor Pago (R$): 972,19
+Descrição do Pagamento: CDH Reagentes
+Autenticação Eletrônica: 3098.1C69.02AF.C334.7FE6.E72C.885.
+`;
+
+    const res = inferirDadosFinanceirosDeTexto(textoBoletoSicredi, 'arquivo_boleto_123.pdf');
+    expect(res.descricao).toBe('CDH Reagentes');
+    expect(res.valor).toBe(972.19);
+    expect(res.data_transacao).toBe('2026-09-01');
+    expect(res.forma_pagamento).toBe('Boleto');
+  });
+
+  it('extrai a descrição do pagamento de Contas de Consumo Sicredi em "Descrição do Pagamento:" (Foto 3)', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+
+    const textoConsumoSicredi = `
+Sicredi
+Associado: IGOR NOBREGA FERREIRA EIRELI
+Cooperativa: 2201
+Conta Corrente: 69323-5
+
+Contas de Consumo
+
+Cooperativa Origem: 02201
+Conta Origem: 69323-5
+Número de Controle: 3279453761
+Tipo de Pagamento: Telecomunicações
+Nome da Empresa: TIM CELULAR-COD.BARRAS
+Linha Digitável: 846700000017949701095216300015717568701113695434
+Data do Pagamento: 03/09/2026
+Hora do Pagamento: 17:16:39
+Valor Total (R$): 194,97
+Descrição do Pagamento: TIM Matriz Ago 26
+Autenticação Eletrônica: CF5D.0D0A.D9DE.16D3.4063.6010.A24C.CBF8
+`;
+
+    const res = inferirDadosFinanceirosDeTexto(textoConsumoSicredi, 'comprovante_consumo.pdf');
+    expect(res.descricao).toBe('TIM Matriz Ago 26');
+    expect(res.valor).toBe(194.97);
+    expect(res.data_transacao).toBe('2026-09-03');
+  });
+
+  it('extrai corretamente "Internet BrisaNet Matriz" em boleto com nome sicredi_1790188185.pdf', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+
+    const textoBoletoBrisanet = `
+Conta Origem: 69323-5
+CPF/CNPJ Pagador Efetivo: 21.346.312/0001-21
+Instituição Emissora: BCO BRADESCO S A
+Razão Social Beneficiário: BRISANET
+Nome Fantasia Beneficiário: BRISANET
+CPF/CNPJ Beneficiário: 04.601.397/0001-28
+Nome Pagador: IGOR NOBREGA FERREIRA
+CPF/CNPJ Pagador: 090.221.184-60
+Número de Controle: 3302534977
+Código de Barras: 2379238702200033873621000022850511580000009990
+Data de Vencimento: 25/09/2026
+Data da Transação: 23/09/2026
+Hora da Transação: 15:29
+Data do Pagamento: 23/09/2026
+Valor do Título (R$): 99,90
+Valor do Desconto (R$): 0,00
+Valor do Juros/Mora (R$): 0,00
+Valor da Multa (R$): 0,00
+Valor do Abatimento (R$): 0,00
+Valor Pago (R$): 99,90
+Descrição do Pagamento: Internet BrisaNet Matriz
+Autenticação Eletrônica: FFD9.41BA.E23C.EE8F.74F7.148D.D20...
+`;
+
+    const res = inferirDadosFinanceirosDeTexto(textoBoletoBrisanet, 'sicredi_1790188185.pdf');
+    expect(res.descricao).toBe('Internet BrisaNet Matriz');
+    expect(res.valor).toBe(99.9);
+    expect(res.data_transacao).toBe('2026-09-23');
+    expect(res.vencimento).toBe('2026-09-25');
+    expect(res.forma_pagamento).toBe('Boleto');
+    expect(res.unidade).toBe('Matriz');
+  });
+
+  it('usa o nome do arquivo como fallback seguro se o documento não possuir descrição interna identificável', async () => {
+    const { inferirDadosFinanceirosDeTexto } = await import('./financeiroApi');
+
+    // Documento sem campo de descrição nem linha descritiva
     const resLocal = inferirDadosFinanceirosDeTexto(
-      'Pagamento Sabesp água e saneamento R$ 120,00 em 10/05/2026',
+      'Comprovante genérico valor R$ 120,00 em 10/05/2026',
       'Conta_Agua_Maio_2026.pdf',
     );
     expect(resLocal.descricao).toBe('Conta_Agua_Maio_2026');
-
-    // 2. financeiroIngestArquivo com arquivo de texto cujo endpoint remoto retorna descrição própria
-    const file = new File(['texto do boleto'], 'Boleto_Energia_Enel.txt', { type: 'text/plain' });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      createJsonResponse({
-        descricao: 'Enel Distribuição São Paulo',
-        valor: 340.2,
-        data_transacao: '2026-06-15',
-      }),
-    );
-
-    const resArquivo = await financeiroIngestArquivo(file);
-    expect(resArquivo.descricao).toBe('Boleto_Energia_Enel');
-    expect(resArquivo.valor).toBe(340.2);
   });
 });

@@ -147,9 +147,9 @@ describe('FinanceiroEntrada', () => {
       expect(financeiroIngestArquivo).toHaveBeenCalledWith(file2);
     });
 
-    // O formulário deve estar com os dados do primeiro arquivo ativo (descrição é sempre o nome do arquivo)
+    // O formulário deve estar com os dados do primeiro arquivo ativo (priorizando a descrição extraída do documento)
     const descInput = screen.getByLabelText(/Descrição/i) as HTMLInputElement;
-    expect(descInput.value).toBe('comprovante_01');
+    expect(descInput.value).toBe('Comprovante Luz');
 
     // Botão de salvar deve indicar o próximo arquivo da fila
     const salvarBtn = await screen.findByRole('button', {
@@ -172,9 +172,9 @@ describe('FinanceiroEntrada', () => {
     // Como tem mais de uma despesa, a conferência NÃO é exibida no 1º arquivo (sem modal intermediário)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // A descrição do 2º arquivo deve ter sido carregada
+    // A descrição do 2º arquivo deve ter sido carregada do documento
     const descInput2 = screen.getByLabelText(/Descrição/i) as HTMLInputElement;
-    expect(descInput2.value).toBe('comprovante_02');
+    expect(descInput2.value).toBe('Comprovante Internet');
 
     // Botão de salvar o 2º arquivo (último da fila)
     const salvarBtn2 = screen.getByRole('button', {
@@ -189,8 +189,8 @@ describe('FinanceiroEntrada', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Conferência de Despesas Lançadas')).toBeInTheDocument();
     expect(screen.getByText(/Lote de 2 despesas pronto para salvar/i)).toBeInTheDocument();
-    expect(screen.getByText('comprovante_01')).toBeInTheDocument();
-    expect(screen.getByText('comprovante_02')).toBeInTheDocument();
+    expect(screen.getByText('Comprovante Luz')).toBeInTheDocument();
+    expect(screen.getByText('Comprovante Internet')).toBeInTheDocument();
 
     // Deve conter os botões de confirmação e voltar
     const btnConfirmar = screen.getByRole('button', { name: /Confirmar e Salvar no Sistema/i });
@@ -204,12 +204,12 @@ describe('FinanceiroEntrada', () => {
       expect(financeiroCriarDespesa).toHaveBeenCalledTimes(2);
       expect(financeiroCriarDespesa).toHaveBeenCalledWith(
         expect.objectContaining({
-          descricao: 'comprovante_01',
+          descricao: 'Comprovante Luz',
         }),
       );
       expect(financeiroCriarDespesa).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          descricao: 'comprovante_02',
+          descricao: 'Comprovante Internet',
         }),
       );
     });
@@ -487,6 +487,40 @@ describe('FinanceiroEntrada', () => {
     expect(keywordInput.value).toBe('Jatobá Imóveis');
   });
 
+  it('utiliza a descrição do documento "Internet BrisaNet Matriz" e não o nome do arquivo "sicredi_1790188185" nem palavra-chave "sicredi"', async () => {
+    const file = new File(['fake content'], 'sicredi_1790188185.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo).mockResolvedValue({
+      descricao: 'Internet BrisaNet Matriz',
+      valor: 99.9,
+      data_transacao: '2026-09-23',
+      vencimento: '2026-09-25',
+      forma_pagamento: 'Boleto',
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // A descrição no formulário DEVE ser Internet BrisaNet Matriz
+    const descInput = (await screen.findByLabelText(/^Descrição$/i)) as HTMLInputElement;
+    expect(descInput.value).toBe('Internet BrisaNet Matriz');
+
+    // A palavra-chave da regra sugerida DEVE ser baseada na descrição (e JAMAIS 'sicredi')
+    const keywordInput = screen.getByPlaceholderText('Ex: Aluguel Jatobá') as HTMLInputElement;
+    expect(keywordInput.value).toBe('Internet BrisaNet Matriz');
+    expect(keywordInput.value).not.toBe('sicredi');
+  });
+
   it('acompanha a fila através de pílulas identificadas e botão de pular arquivo sem botões manuais redundantes', async () => {
     const file1 = new File(['fake 1'], 'comprovante1.pdf', { type: 'application/pdf' });
     const file2 = new File(['fake 2'], 'comprovante2.pdf', { type: 'application/pdf' });
@@ -559,6 +593,71 @@ describe('FinanceiroEntrada', () => {
 
     // A unidade inativa não deve aparecer nas opções
     expect(screen.queryByText('Unidade Inativa')).not.toBeInTheDocument();
+  });
+
+  it('seleciona automaticamente a unidade ao digitar na descrição o nome de alguma unidade sem considerar acentos', async () => {
+    vi.mocked(listarUnidades).mockResolvedValueOnce([
+      { id: '1', slug: 'matriz', nome: 'Matriz', cidade: 'Patos', ativo: true },
+      { id: '2', slug: 'jatoba', nome: 'Jatobá', cidade: 'Patos', ativo: true },
+      { id: '3', slug: 'conceicao', nome: 'Conceição', cidade: 'Conceição', ativo: true },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(listarUnidades).toHaveBeenCalled();
+    });
+
+    const descInput = screen.getByLabelText(/^Descrição$/i);
+    const unidadeInput = screen.getByLabelText(/^Unidade$/i);
+
+    // Inicialmente sem unidade
+    expect(unidadeInput).toHaveValue('');
+
+    // Digita "Internet BrisaNet Matriz" -> Deve selecionar automaticamente "Matriz"
+    fireEvent.change(descInput, { target: { value: 'Internet BrisaNet Matriz' } });
+    expect(unidadeInput).toHaveValue('Matriz');
+
+    // Digita "Aluguel Jatoba" (sem acento) -> Deve selecionar automaticamente "Jatobá"
+    fireEvent.change(descInput, { target: { value: 'Aluguel Jatoba' } });
+    expect(unidadeInput).toHaveValue('Jatobá');
+
+    // Digita "Energia Conceicao" (sem acento) -> Deve selecionar automaticamente "Conceição"
+    fireEvent.change(descInput, { target: { value: 'Energia Conceicao' } });
+    expect(unidadeInput).toHaveValue('Conceição');
+  });
+
+  it('seleciona automaticamente a unidade e sugere regra com a unidade ao ingerir comprovante com unidade na descrição', async () => {
+    const file = new File(['conteudo'], 'sicredi_1790188185.pdf', { type: 'application/pdf' });
+    vi.mocked(financeiroIngestArquivo).mockResolvedValueOnce({
+      descricao: 'Internet BrisaNet Matriz',
+      valor: 99.9,
+      forma_pagamento: 'Boleto',
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => {
+      const unidadeInput = screen.getByLabelText(/^Unidade$/i);
+      expect(unidadeInput).toHaveValue('Matriz');
+    });
+
+    // O banner de sugestão de regra e o campo de descrição devem conter "Internet BrisaNet Matriz"
+    expect(screen.getByText(/Palavra-chave da regra:/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('Internet BrisaNet Matriz').length).toBe(2);
+    expect(screen.getByText(/Unidade:/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Matriz/i).length).toBeGreaterThanOrEqual(1);
   });
 });
 

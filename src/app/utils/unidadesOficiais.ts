@@ -35,6 +35,104 @@ const normalizarTexto = (str: string) =>
     .toLowerCase()
     .trim();
 
+function contemTermo(textoNorm: string, termoNorm: string): boolean {
+  if (!textoNorm || !termoNorm) return false;
+  const escaped = termoNorm.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const pattern = escaped.replace(/\s+/g, '\\s+');
+  const regex = new RegExp(`(?:^|[^a-z0-9])${pattern}(?:[^a-z0-9]|$)`, 'i');
+  return regex.test(textoNorm);
+}
+
+/**
+ * Varre um texto (como nome/descrição de uma despesa) procurando referências
+ * a nomes de unidades cadastradas ou oficiais da matriz, sem considerar acentos
+ * ou maiúsculas/minúsculas.
+ * Se encontrar, retorna o nome oficial ou cadastrado exato da unidade.
+ */
+export function detectarUnidadeDeTexto(
+  texto?: string | null,
+  unidadesDisponiveis?: string[],
+): string | null {
+  const rawText = String(texto || '').trim();
+  if (!rawText) return null;
+
+  const descNorm = normalizarTexto(rawText);
+  if (!descNorm) return null;
+
+  // 1. Unidades cadastradas em Configuração (se fornecidas)
+  // Ordenadas por comprimento decrescente do nome normalizado para testar nomes mais específicos primeiro
+  if (unidadesDisponiveis && unidadesDisponiveis.length > 0) {
+    const cadastradasOrdenadas = [...unidadesDisponiveis]
+      .filter((u): u is string => Boolean(u && typeof u === 'string' && u.trim()))
+      .sort((a, b) => normalizarTexto(b).length - normalizarTexto(a).length);
+
+    for (const u of cadastradasOrdenadas) {
+      const uNorm = normalizarTexto(u);
+      if (!uNorm) continue;
+      if (contemTermo(descNorm, uNorm)) {
+        return u;
+      }
+      // Se tiver prefixo tipo "Unidade X", "Posto X", "Filial X", tenta o radical
+      const semPrefixo = uNorm.replace(/^(unidade|posto|laboratorio|filial)\s+/g, '').trim();
+      if (semPrefixo && semPrefixo.length >= 3 && contemTermo(descNorm, semPrefixo)) {
+        return u;
+      }
+    }
+  }
+
+  // 2. Apelidos e termos das 20 unidades oficiais legadas (ordenados por especificidade)
+  const regrasOficiais: Array<{ termos: string[]; unidade: UnidadeOficial }> = [
+    { termos: ['pm areia de barauna', 'areia de barauna', 'barauna'], unidade: 'PM Areia de Baraúna' },
+    { termos: ['pm brejinho'], unidade: 'PM Brejinho' },
+    { termos: ['pm salgadinho'], unidade: 'PM Salgadinho' },
+    { termos: ['cacimba de areia', 'cacimba'], unidade: 'Cacimba de Areia' },
+    { termos: ['s. jose de espinharas', 's jose de espinharas', 'sao jose de espinharas', 'espinharas'], unidade: 'S. José de Espinharas' },
+    { termos: ['s. jose do sabugi', 's jose do sabugi', 'sao jose do sabugi', 'sabugi'], unidade: 'S. José do Sabugi' },
+    { termos: ['sao jose do egito', 's. jose do egito', 's jose do egito', 'egito'], unidade: 'São José do Egito' },
+    { termos: ['santa terezinha', 'santa teresinha', 'sta terezinha', 'sta teresinha', 'terezinha', 'teresinha'], unidade: 'Santa Terezinha' },
+    { termos: ['vista serrana', 'vistaserrana'], unidade: 'Vista Serrana' },
+    { termos: ['serra negra', 'serranegra'], unidade: 'Serra Negra' },
+    { termos: ['rodoshoping', 'rodoshopping', 'rodo shopping'], unidade: 'Rodoshoping' },
+    { termos: ['catingueira'], unidade: 'Catingueira' },
+    { termos: ['conceicao'], unidade: 'Conceição' },
+    { termos: ['condado'], unidade: 'Condado' },
+    { termos: ['detran'], unidade: 'DETRAN' },
+    { termos: ['jatoba', 'jatob'], unidade: 'Jatobá' },
+    { termos: ['brejinho'], unidade: 'Brejinho' },
+    { termos: ['salgadinho'], unidade: 'PM Salgadinho' },
+    { termos: ['teixeira', 'desterro'], unidade: 'Teixeira' },
+    { termos: ['tuparetama'], unidade: 'Tuparetama' },
+    { termos: ['matriz', 'patos', 'gertrudes'], unidade: 'Matriz' },
+  ];
+
+  for (const regra of regrasOficiais) {
+    for (const termo of regra.termos) {
+      if (contemTermo(descNorm, termo)) {
+        if (unidadesDisponiveis && unidadesDisponiveis.length > 0) {
+          const matchCadastrada = unidadesDisponiveis.find(
+            (u) => normalizarTexto(u) === normalizarTexto(regra.unidade),
+          );
+          if (matchCadastrada) return matchCadastrada;
+        }
+        return regra.unidade;
+      }
+    }
+  }
+
+  // 3. Busca nas unidades oficiais padrão caso nenhuma regra de apelido tenha disparado
+  const oficiaisOrdenadas = [...UNIDADES_OFICIAIS].sort(
+    (a, b) => normalizarTexto(b).length - normalizarTexto(a).length,
+  );
+  for (const oficial of oficiaisOrdenadas) {
+    const oNorm = normalizarTexto(oficial);
+    if (contemTermo(descNorm, oNorm)) {
+      return oficial;
+    }
+  }
+
+  return null;
+}
+
 /**
  * Mapeia qualquer variação de nome de unidade (ex.: "CACImba de Areia", "Jatobááá",
  * "sta Terezinha", "Vista serrana", "MATRIZ", "Casa", "Desterro") para a sua
@@ -93,26 +191,10 @@ export function normalizarNomeUnidade(
     return 'Matriz';
   }
 
-  // 2. Análise por descrição se fornecida
+  // 2. Análise por descrição se fornecida (varredura sem considerar acentos)
   if (desc) {
-    if (unidadesCadastradas && unidadesCadastradas.length > 0) {
-      const matchDesc = unidadesCadastradas.find((u) => desc.includes(normalizarTexto(u)));
-      if (matchDesc) return matchDesc;
-    }
-    if (desc.includes('cacimba')) return 'Cacimba de Areia';
-    if (desc.includes('catingueira')) return 'Catingueira';
-    if (desc.includes('conceicao')) return 'Conceição';
-    if (desc.includes('condado')) return 'Condado';
-    if (desc.includes('detran')) return 'DETRAN';
-    if (desc.includes('jatoba')) return 'Jatobá';
-    if (desc.includes('rodo')) return 'Rodoshoping';
-    if (desc.includes('espinharas')) return 'S. José de Espinharas';
-    if (desc.includes('sabugi')) return 'S. José do Sabugi';
-    if (desc.includes('egito')) return 'São José do Egito';
-    if (desc.includes('teixeira')) return 'Teixeira';
-    if (desc.includes('terezinha')) return 'Santa Terezinha';
-    if (desc.includes('brejinho')) return 'Brejinho';
-    if (desc.includes('tuparetama')) return 'Tuparetama';
+    const matchDesc = detectarUnidadeDeTexto(descricao, unidadesCadastradas);
+    if (matchDesc) return matchDesc;
   }
 
   // 3. Busca exata ou insensível na lista oficial

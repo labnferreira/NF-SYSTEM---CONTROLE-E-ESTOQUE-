@@ -34,7 +34,7 @@ import {
 } from '../../utils/financeiroApi';
 import { formatarErro } from '../../utils/formatarErro';
 import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
-import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
+import { normalizarNomeUnidade, deduplicarUnidades, detectarUnidadeDeTexto } from '../../utils/unidadesOficiais';
 import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
 import {
   extrairPalavraChaveDeNomeArquivo,
@@ -156,17 +156,36 @@ const formatCurrencyInput = (value: unknown) => {
   return currencyFormatter.format(parsed);
 };
 
+const ehTermoBancarioGenerico = (t: string): boolean => {
+  const norm = String(t || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!norm || norm.length < 2) return true;
+  return /^(sicredi|bradesco|itau|santander|inter|nubank|caixa|bb|banco|comprovante|recibo|boleto|pix|transferencia|extrato|documento|arquivo|despesa)(\s*_\d+|\s*\d+)?$/i.test(
+    norm,
+  );
+};
+
 const regraPayloadFromSuggestion = (
   raw: Record<string, unknown>,
   sourceText: string | undefined,
   regras: FinanceiroRegraImportacao[],
   unidadesDisponiveis?: string[],
 ): FinanceiroRegraImportacaoPayload | null => {
-  const palavraChaveArquivo = sourceText ? extrairPalavraChaveDeNomeArquivo(sourceText) : '';
   const descricaoSugerida = String(getSuggestedValue(raw.descricao) || '').trim();
   const palavraChaveDescricao = descricaoSugerida ? extrairPalavraChaveDeNomeArquivo(descricaoSugerida) : '';
-  const palavraChave = (palavraChaveArquivo || palavraChaveDescricao || descricaoSugerida).trim();
-  if (!palavraChave || palavraChave.length < 2) return null;
+  const palavraChaveArquivo = sourceText ? extrairPalavraChaveDeNomeArquivo(sourceText) : '';
+
+  // Prioriza a palavra-chave que veio da descrição real do documento (ex: "Internet BrisaNet Matriz" -> "Internet BrisaNet Matriz" ou "Brisanet")
+  // e NUNCA aceita nomes genéricos de instituições bancárias como "sicredi"
+  const palavraChave = (
+    (palavraChaveDescricao && !ehTermoBancarioGenerico(palavraChaveDescricao) ? palavraChaveDescricao : '') ||
+    (descricaoSugerida && !ehTermoBancarioGenerico(descricaoSugerida) ? descricaoSugerida : '') ||
+    (palavraChaveArquivo && !ehTermoBancarioGenerico(palavraChaveArquivo) ? palavraChaveArquivo : '')
+  ).trim();
+  if (!palavraChave || palavraChave.length < 2 || ehTermoBancarioGenerico(palavraChave)) return null;
 
   const regraExistente = encontrarRegraAplicavel(
     {
@@ -183,6 +202,10 @@ const regraPayloadFromSuggestion = (
     if (rawUnidadeStr) {
       unidadeSugerida = normalizarNomeUnidade(rawUnidadeStr, undefined, rawUnidadeStr, unidadesDisponiveis);
     }
+  }
+  if (!unidadeSugerida) {
+    const textoVarredura = String(descricaoSugerida || sourceText || '').trim();
+    unidadeSugerida = detectarUnidadeDeTexto(textoVarredura, unidadesDisponiveis);
   }
 
   return {
@@ -253,6 +276,20 @@ const buildFormFromSuggestions = (
     if (regra.forma_pagamento) next.forma_pagamento = regra.forma_pagamento;
   } else {
     pendenteCriacao = regraPayloadFromSuggestion(raw, sourceText, regras, unidadesDisponiveis);
+  }
+
+  // Se a unidade não veio definida, realiza varredura automática no nome/descrição da despesa (sem acentos)
+  if (!next.unidade) {
+    const textoVarredura = String(next.descricao || raw.descricao || sourceText || '').trim();
+    if (textoVarredura) {
+      const unidadeDetectada = detectarUnidadeDeTexto(textoVarredura, unidadesDisponiveis);
+      if (unidadeDetectada) {
+        next.unidade = unidadeDetectada;
+        if (pendenteCriacao && !pendenteCriacao.unidade) {
+          pendenteCriacao.unidade = unidadeDetectada;
+        }
+      }
+    }
   }
 
   // Validação estrita do Tipo contra o catálogo oficial:
@@ -434,9 +471,10 @@ export default function FinanceiroEntrada() {
       try {
         const data = await financeiroIngestArquivo(nextPending.file);
         const fileNameDescription = nextPending.file.name.replace(/\.[^.]+$/, '').trim();
+        const descricaoExtraida = (data?.descricao && String(data.descricao).trim()) || fileNameDescription;
         const rawData = {
           ...(data as Record<string, unknown>),
-          descricao: fileNameDescription,
+          descricao: descricaoExtraida,
         };
 
         const { form: parsedForm, regraAplicada: rAplicada, regraPendenteCriacao: rPendente } =
@@ -448,7 +486,16 @@ export default function FinanceiroEntrada() {
             catalogosRef.current,
             unidadesOptionsRef.current,
           );
-        parsedForm.descricao = fileNameDescription;
+        parsedForm.descricao = descricaoExtraida;
+        if (!parsedForm.unidade) {
+          const uDetectada = detectarUnidadeDeTexto(descricaoExtraida, unidadesOptionsRef.current);
+          if (uDetectada) {
+            parsedForm.unidade = uDetectada;
+            if (rPendente && !rPendente.unidade) {
+              rPendente.unidade = uDetectada;
+            }
+          }
+        }
 
         setFileQueue((prev) =>
           prev.map((item) =>
@@ -475,9 +522,12 @@ export default function FinanceiroEntrada() {
           return curr;
         });
       } catch (err) {
+        const fallbackDesc = nextPending.file.name.replace(/\.[^.]+$/, '').trim();
+        const fallbackUnidade = detectarUnidadeDeTexto(fallbackDesc, unidadesOptionsRef.current);
         const fallbackForm: FinanceiroDespesaPayload = {
           ...initialForm,
-          descricao: nextPending.file.name.replace(/\.[^.]+$/, '').trim(),
+          descricao: fallbackDesc,
+          unidade: fallbackUnidade || initialForm.unidade,
         };
         setFileQueue((prev) =>
           prev.map((item) =>
@@ -562,11 +612,17 @@ export default function FinanceiroEntrada() {
     setCurrentQueueId(target.id);
     const fileNameDescription = target.file.name.replace(/\.[^.]+$/, '').trim();
     if (target.formState) {
-      setForm({ ...target.formState, descricao: fileNameDescription });
+      const desc = target.formState.descricao || fileNameDescription;
+      let targetUnidade = target.formState.unidade;
+      if (!targetUnidade) {
+        targetUnidade = detectarUnidadeDeTexto(desc, unidadesOptionsRef.current) || '';
+      }
+      setForm({ ...target.formState, descricao: desc, unidade: targetUnidade });
       setRegraAplicada(target.regraAplicada || null);
       setRegraPendenteCriacao(target.regraPendenteCriacao || null);
     } else {
-      setForm({ ...initialForm, descricao: fileNameDescription });
+      const unidadeAuto = detectarUnidadeDeTexto(fileNameDescription, unidadesOptionsRef.current) || '';
+      setForm({ ...initialForm, descricao: fileNameDescription, unidade: unidadeAuto });
       setRegraAplicada(null);
       setRegraPendenteCriacao(null);
     }
@@ -590,11 +646,17 @@ export default function FinanceiroEntrada() {
       setCurrentQueueId(nextItem.id);
       const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
       if (nextItem.formState) {
-        setForm({ ...nextItem.formState, descricao: nextFileName });
+        const desc = nextItem.formState.descricao || nextFileName;
+        let nextUnidade = nextItem.formState.unidade;
+        if (!nextUnidade) {
+          nextUnidade = detectarUnidadeDeTexto(desc, unidadesOptionsRef.current) || '';
+        }
+        setForm({ ...nextItem.formState, descricao: desc, unidade: nextUnidade });
         setRegraAplicada(nextItem.regraAplicada || null);
         setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
       } else {
-        setForm({ ...initialForm, descricao: nextFileName });
+        const unidadeAuto = detectarUnidadeDeTexto(nextFileName, unidadesOptionsRef.current) || '';
+        setForm({ ...initialForm, descricao: nextFileName, unidade: unidadeAuto });
         setRegraAplicada(null);
         setRegraPendenteCriacao(null);
       }
@@ -651,7 +713,7 @@ export default function FinanceiroEntrada() {
     setSuccess(null);
 
     let descricaoFinal = String(form.descricao || '').trim();
-    if (currentQueueId) {
+    if (!descricaoFinal && currentQueueId) {
       const itemAtual = fileQueueRef.current.find((it) => it.id === currentQueueId);
       if (itemAtual?.file) {
         descricaoFinal = itemAtual.file.name.replace(/\.[^.]+$/, '').trim();
@@ -697,7 +759,8 @@ export default function FinanceiroEntrada() {
         setCurrentQueueId(nextItem.id);
         const nextFileName = nextItem.file.name.replace(/\.[^.]+$/, '').trim();
         if (nextItem.formState) {
-          setForm({ ...nextItem.formState, descricao: nextFileName });
+          const desc = nextItem.formState.descricao || nextFileName;
+          setForm({ ...nextItem.formState, descricao: desc });
           setRegraAplicada(nextItem.regraAplicada || null);
           setRegraPendenteCriacao(nextItem.regraPendenteCriacao || null);
         } else {
@@ -849,7 +912,16 @@ export default function FinanceiroEntrada() {
   const setField = (key: keyof FinanceiroDespesaPayload, value: string | number) => {
     const nextVal = key === 'valor' ? (typeof value === 'number' ? value : parseCurrencyInput(value)) : value;
     setForm((prev) => {
-      const updated = { ...prev, [key]: nextVal };
+      let updated = { ...prev, [key]: nextVal };
+
+      // Se a descrição for alterada, executa varredura automática no nome da despesa para selecionar unidade
+      if (key === 'descricao' && typeof nextVal === 'string') {
+        const unidadeDetectada = detectarUnidadeDeTexto(nextVal, unidadesOptionsRef.current);
+        if (unidadeDetectada) {
+          updated = { ...updated, unidade: unidadeDetectada };
+        }
+      }
+
       if (currentQueueId) {
         setFileQueue((q) =>
           q.map((it) => (it.id === currentQueueId ? { ...it, formState: updated } : it)),

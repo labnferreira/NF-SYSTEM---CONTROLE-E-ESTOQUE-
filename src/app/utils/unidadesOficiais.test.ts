@@ -130,4 +130,47 @@ describe('unidadesOficiais', () => {
       'Unidade Sousa',
     ]);
   });
+
+  it('detecta unidades por varredura no nome da despesa ignorando acentos e maiúsculas/minúsculas', async () => {
+    const { detectarUnidadeDeTexto } = await import('./unidadesOficiais');
+
+    // Matriz
+    expect(detectarUnidadeDeTexto('Internet BrisaNet Matriz')).toBe('Matriz');
+    expect(detectarUnidadeDeTexto('internet brisanet matriz')).toBe('Matriz');
+    expect(detectarUnidadeDeTexto('MATRIZ - CONTA DE TELEFONE')).toBe('Matriz');
+    expect(detectarUnidadeDeTexto('TIM Matriz Ago 26')).toBe('Matriz');
+
+    // Jatobá (com e sem acento)
+    expect(detectarUnidadeDeTexto('Aluguel Jatobá')).toBe('Jatobá');
+    expect(detectarUnidadeDeTexto('aluguel jatoba')).toBe('Jatobá');
+    expect(detectarUnidadeDeTexto('JATOBA - AGUA')).toBe('Jatobá');
+
+    // Conceição (com e sem acento e c cedilha)
+    expect(detectarUnidadeDeTexto('Energia Conceição')).toBe('Conceição');
+    expect(detectarUnidadeDeTexto('energia conceicao')).toBe('Conceição');
+
+    // São José do Egito / Sabugi / Espinharas
+    expect(detectarUnidadeDeTexto('Internet Sao Jose do Egito')).toBe('São José do Egito');
+    expect(detectarUnidadeDeTexto('Despesa S. José do Sabugi')).toBe('S. José do Sabugi');
+    expect(detectarUnidadeDeTexto('despesa sabugi')).toBe('S. José do Sabugi');
+    expect(detectarUnidadeDeTexto('Agua Espinharas')).toBe('S. José de Espinharas');
+
+    // PM Brejinho vs Brejinho (mais específico primeiro)
+    expect(detectarUnidadeDeTexto('Serviços PM Brejinho')).toBe('PM Brejinho');
+    expect(detectarUnidadeDeTexto('Serviços Brejinho')).toBe('Brejinho');
+
+    // PM Areia de Baraúna
+    expect(detectarUnidadeDeTexto('Agua Areia de Barauna')).toBe('PM Areia de Baraúna');
+    expect(detectarUnidadeDeTexto('Agua Barauna')).toBe('PM Areia de Baraúna');
+
+    // Unidades dinâmicas cadastradas em Configuração
+    const unidadesCadastradas = ['Guarabira', 'Filial Pombal', 'Matriz', 'Jatobá'];
+    expect(detectarUnidadeDeTexto('Energia Eletrica Guarabira', unidadesCadastradas)).toBe('Guarabira');
+    expect(detectarUnidadeDeTexto('energia eletrica guarabira', unidadesCadastradas)).toBe('Guarabira');
+    expect(detectarUnidadeDeTexto('Conta Pombal', unidadesCadastradas)).toBe('Filial Pombal');
+
+    // Quando não tem unidade
+    expect(detectarUnidadeDeTexto('CDH Reagentes')).toBeNull();
+    expect(detectarUnidadeDeTexto('Compra de Material de Escritorio')).toBeNull();
+  });
 });

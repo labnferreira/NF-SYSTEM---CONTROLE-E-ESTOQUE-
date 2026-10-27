@@ -24,7 +24,7 @@ export const normalizeText = (value: unknown): string =>
 export const extrairPalavraChaveDeNomeArquivo = (fileName: string): string => {
   if (!fileName) return '';
 
-  let name = String(fileName).replace(/\.[^.]+$/, '').trim();
+  let name = String(fileName).replace(/\.[a-zA-Z0-9]{1,5}$/, '').trim();
 
   // Remove prefixos comuns no início
   name = name.replace(/^(?:foto|imagem|scan)[\s_\-]+/i, ' ');

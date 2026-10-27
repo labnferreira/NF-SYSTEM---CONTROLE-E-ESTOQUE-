@@ -2,6 +2,7 @@ import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { extrairTextoBrutoDoPdf, renderizarPaginaPdfParaImagem } from '../services/pdfImport/PdfTextExtractor';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
+import { detectarUnidadeDeTexto } from './unidadesOficiais';
 
 export type FinanceiroCatalogos = {
   custo: string[];
@@ -839,7 +840,7 @@ const extrairValorHeuristico = (texto: string, fileName?: string): number | null
 const extrairFormaPagamentoHeuristica = (texto: string): string | null => {
   const t = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (t.includes('pix')) return 'PIX';
-  if (t.includes('boleto')) return 'Boleto';
+  if (t.includes('boleto') || t.includes('codigo de barras') || t.includes('linha digitavel')) return 'Boleto';
   if (
     t.includes('transferencia') ||
     t.includes('ted') ||
@@ -876,18 +877,105 @@ const extrairVencimentoHeuristico = (texto: string): string | null => {
   return null;
 };
 
-const extrairDescricaoHeuristica = (texto: string, fileName?: string): string => {
-  if (fileName) {
-    return fileName.replace(/\.[^.]+$/, '').trim();
-  }
-  const linhas = texto.split('\n').map((l) => l.trim()).filter(Boolean);
-  const linhaUtil = linhas.find(
-    (l) =>
-      l.length > 4 &&
-      !/^(comprovante|extrato|banco|autentic|chave|sac|ouvidoria|data|valor|pagamento|recebimento|total)/i.test(l) &&
-      !/^\d{2}[\/\-\.]\d{2}[\/\-\.]\d{2,4}/.test(l),
+const ehLinhaGenericaOuCabecalhoComprovante = (linha: string): boolean => {
+  const l = linha.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  if (!l || l.length < 2) return true;
+  return /^(comprovante(\s+de\s+(pagamento|transferencia|pix|deposito))?|sicredi|banco\s+cooperativo\s+sicredi(\s+s\.?a\.?)?|boletos?|contas?\s+de\s+consumo|extrato|recibo|via\s+(cliente|banco)|autenticacao(\s+eletronica)?|sac|ouvidoria|dados\s+do\s+pagamento|dados\s+da\s+transacao)$/i.test(
+    l,
   );
-  if (linhaUtil) return linhaUtil.slice(0, 100);
+};
+
+export const extrairDescricaoHeuristica = (texto: string, fileName?: string): string => {
+  const fileNameClean = fileName ? fileName.replace(/\.[^.]+$/, '').trim() : '';
+  const textoLimpo = (texto || '').trim();
+
+  if (textoLimpo) {
+    // Normaliza espaços em branco especiais como non-breaking space \u00A0
+    const textoNormalizado = textoLimpo.replace(/[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g, ' ');
+
+    // 1. Padrão Global "Descrição do Pagamento" em qualquer posição do texto (Fotos 2 e 3 e boleto Brisanet)
+    // Ex: "Descrição do Pagamento: Internet BrisaNet Matriz" ou "Descrição do Pagamento: CDH Reagentes"
+    const regexDescricaoGlobal = /(?:descri[cç][aã]o(?:\s+do\s+pagamento|\s+da\s+transfer[eê]ncia|\s+do\s+pix)?|identifica[cç][aã]o(?:\s+do\s+pagamento|\s+no\s+extrato)?)\s*[:=\-]?\s*([^\r\n]+)/i;
+    const matchGlobal = textoNormalizado.match(regexDescricaoGlobal);
+    if (matchGlobal) {
+      let val = matchGlobal[1].trim();
+      val = val.replace(/\s*(?:autentica[cç][aã]o|c[oó]digo|data\s+do|valor\s+pago|linha\s+digit[aá]vel).*$/i, '').trim();
+      if (val && val.length >= 2 && !ehLinhaGenericaOuCabecalhoComprovante(val)) {
+        return val.slice(0, 100);
+      }
+    }
+
+    const linhas = textoNormalizado
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    // 1b. Varredura por linhas caso o valor da descrição esteja na linha de baixo ou em coluna
+    for (let i = 0; i < linhas.length; i++) {
+      const linha = linhas[i];
+      if (/descri[cç][aã]o(?:\s+do\s+pagamento|\s+da\s+transfer[eê]ncia|\s+do\s+pix)?|identifica[cç][aã]o(?:\s+do\s+pagamento|\s+no\s+extrato)?/i.test(linha)) {
+        const posDiv = linha.search(/[:=\-]/);
+        let val = posDiv !== -1 ? linha.slice(posDiv + 1).trim() : '';
+        if (!val && i + 1 < linhas.length) {
+          val = linhas[i + 1].trim();
+        }
+        val = val.replace(/\s*(?:autentica[cç][aã]o|c[oó]digo|data\s+do|valor\s+pago|linha\s+digit[aá]vel).*$/i, '').trim();
+        if (val && val.length >= 2 && !ehLinhaGenericaOuCabecalhoComprovante(val)) {
+          return val.slice(0, 100);
+        }
+      }
+    }
+
+    // 2. Padrão Pix Sicredi (Foto 1): o nome/identificador que está logo acima da linha do valor
+    // No comprovante Pix Sicredi:
+    // "Comprovante de Pagamento Pix"
+    // "Sicredi"
+    // "Salário Set 26"
+    // "Valor: R$ 1.502,55"
+    const idxValor = linhas.findIndex((l) =>
+      /^(?:valor(?:\s*total|\s*pago|\s*do\s*t[ií]tulo|\s*da\s*transa[cç][aã]o)?|\bvalor)\s*[:=\-]?\s*r?\$?\s*[\d\.,]+/i.test(l) ||
+      /\bvalor(?:\s*total|\s*pago)?\s*[:=\-]?\s*r\$\s*[\d\.,]+/i.test(l),
+    );
+
+    if (idxValor > 0) {
+      // Procura a linha imediatamente acima do valor que não seja cabeçalho genérico nem metadados
+      for (let j = idxValor - 1; j >= 0; j--) {
+        const linhaAcima = linhas[j].trim();
+        if (!linhaAcima) continue;
+        if (ehLinhaGenericaOuCabecalhoComprovante(linhaAcima)) continue;
+
+        // Se for uma linha válida de descrição/identificador (ex: "Salário Set 26")
+        if (
+          linhaAcima.length >= 2 &&
+          !/^\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}/.test(linhaAcima) &&
+          !/^(?:cooperativa|conta|cpf|cnpj|autentica|controle|hora|institui|banco|favorecido|destinat|pagador|solicitante|chave|associado)/i.test(
+            linhaAcima,
+          )
+        ) {
+          return linhaAcima.slice(0, 100);
+        }
+        break;
+      }
+    }
+
+    // 3. Padrão complementar: Razão Social / Nome Fantasia Beneficiário / Nome da Empresa
+    for (const linha of linhas) {
+      if (/(?:nome\s+fantasia\s+benefici[aá]rio|raz[aã]o\s+social\s+benefici[aá]rio|nome\s+da\s+empresa|nome\s+do\s+destinat[aá]rio|nome\s+do\s+benefici[aá]rio|nome\s+do\s+favorecido)/i.test(linha)) {
+        const posDiv = linha.search(/[:=\-]/);
+        let val = posDiv !== -1 ? linha.slice(posDiv + 1).trim() : '';
+        val = val.replace(/\s*(?:cpf|cnpj|institui|autentica|linha).*$/i, '').trim();
+        if (val && val.length >= 2 && !ehLinhaGenericaOuCabecalhoComprovante(val)) {
+          return val.slice(0, 100);
+        }
+      }
+    }
+  }
+
+  // 4. Fallback: nome do arquivo limpo sem extensão
+  if (fileNameClean) {
+    return fileNameClean;
+  }
+
   return 'Despesa importada';
 };
 
@@ -898,6 +986,7 @@ export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string)
   const formaPagamento = extrairFormaPagamentoHeuristica(texto);
   const descricao = extrairDescricaoHeuristica(texto, fileName);
   const competencia = data ? data.slice(0, 7) : vencimento ? vencimento.slice(0, 7) : null;
+  const unidade = detectarUnidadeDeTexto(descricao || texto || fileName || '');
 
   return {
     data_transacao: data,
@@ -907,6 +996,7 @@ export const inferirDadosFinanceirosDeTexto = (texto: string, fileName?: string)
     vencimento,
     forma_pagamento: formaPagamento,
     descricao,
+    unidade,
   };
 };
 
@@ -941,9 +1031,33 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
       const extracao = await extrairTextoBrutoDoPdf(file);
       if (extracao.sucesso && extracao.textoBruto.trim()) {
         const local = inferirDadosFinanceirosDeTexto(extracao.textoBruto, file.name);
+        const descricaoExtraida =
+          local.descricao && local.descricao.trim() !== '' && local.descricao !== 'Despesa importada'
+            ? local.descricao
+            : fileNameClean;
+
         try {
           const resultadoRemoto = await financeiroIngestTexto(extracao.textoBruto, file.name);
           if (resultadoRemoto && Object.values(resultadoRemoto).some((v) => v != null)) {
+            // Se a extração local encontrou a descrição real do comprovante (diferente do nome do arquivo),
+            // ela DEVE ter prioridade absoluta sobre o backend que apenas copiou o nome do arquivo recebido!
+            const localEhEspecifica =
+              descricaoExtraida &&
+              descricaoExtraida !== fileNameClean &&
+              descricaoExtraida !== 'Despesa importada';
+
+            const remotoEhApenasNomeArquivo =
+              !resultadoRemoto.descricao ||
+              resultadoRemoto.descricao.trim() === '' ||
+              resultadoRemoto.descricao === fileNameClean ||
+              resultadoRemoto.descricao === 'Despesa importada';
+
+            const descFinal = localEhEspecifica
+              ? descricaoExtraida
+              : !remotoEhApenasNomeArquivo
+              ? resultadoRemoto.descricao!
+              : descricaoExtraida;
+
             return {
               ...resultadoRemoto,
               data_transacao: resultadoRemoto.data_transacao || local.data_transacao,
@@ -952,7 +1066,7 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
               forma_pagamento: resultadoRemoto.forma_pagamento || local.forma_pagamento,
               competencia: resultadoRemoto.competencia || local.competencia,
               vencimento: resultadoRemoto.vencimento || local.vencimento,
-              descricao: fileNameClean,
+              descricao: descFinal,
             };
           }
         } catch {
@@ -960,7 +1074,7 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
         }
         return {
           ...local,
-          descricao: fileNameClean,
+          descricao: descricaoExtraida,
         };
       } else {
         // PDF escaneado / imagem: tenta renderizar página 1 para imagem e processar
@@ -973,7 +1087,12 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
             if (resultadoImagem && Object.values(resultadoImagem).some((v) => v != null)) {
               return {
                 ...resultadoImagem,
-                descricao: fileNameClean,
+                descricao:
+                  resultadoImagem.descricao &&
+                  resultadoImagem.descricao.trim() !== '' &&
+                  resultadoImagem.descricao !== 'Despesa importada'
+                    ? resultadoImagem.descricao
+                    : fileNameClean,
               };
             }
           }
@@ -987,7 +1106,10 @@ export const financeiroIngestArquivo = async (file: File): Promise<IngestRespons
     const local = inferirDadosFinanceirosDeTexto('', file.name);
     return {
       ...local,
-      descricao: fileNameClean,
+      descricao:
+        local.descricao && local.descricao.trim() !== '' && local.descricao !== 'Despesa importada'
+          ? local.descricao
+          : fileNameClean,
     };
   }
 
