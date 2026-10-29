@@ -708,9 +708,39 @@ export default function FinanceiroEntrada() {
     setModalConfirmacao(null);
   };
 
-  const onSave = async () => {
+  const onDescartarRegraPendente = () => {
+    setRegraPendenteCriacao(null);
+    if (currentQueueId) {
+      const updatedQueue = fileQueueRef.current.map((it) =>
+        it.id === currentQueueId ? { ...it, regraPendenteCriacao: null } : it,
+      );
+      fileQueueRef.current = updatedQueue;
+      setFileQueue(updatedQueue);
+    }
+  };
+
+  const onDescartarTodasRegrasModalConfirmacao = () => {
+    setModalConfirmacao((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        despesasParaSalvar: prev.despesasParaSalvar.map((it) => ({
+          ...it,
+          regraPendenteCriacao: null,
+        })),
+        regraAplicada: null,
+      };
+    });
+  };
+
+  const onSave = async (criarRegra: boolean = true) => {
     setError(null);
     setSuccess(null);
+
+    const regraParaSalvar = criarRegra ? regraPendenteCriacao : null;
+    if (!criarRegra) {
+      setRegraPendenteCriacao(null);
+    }
 
     let descricaoFinal = String(form.descricao || '').trim();
     if (!descricaoFinal && currentQueueId) {
@@ -727,7 +757,7 @@ export default function FinanceiroEntrada() {
       competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
     };
 
-    const regraMsg = regraAplicada || (regraPendenteCriacao ? `Regra: ${regraPendenteCriacao.palavra_chave}` : null);
+    const regraMsg = regraAplicada || (regraParaSalvar ? `Regra: ${regraParaSalvar.palavra_chave}` : null);
 
     if (currentQueueId) {
       const prevQueue = fileQueueRef.current;
@@ -741,7 +771,7 @@ export default function FinanceiroEntrada() {
               status: 'saved' as const,
               savedPayload: payloadAtual,
               formState: payloadAtual,
-              regraPendenteCriacao: regraPendenteCriacao,
+              regraPendenteCriacao: regraParaSalvar,
               regraAplicada: regraAplicada,
             }
           : it,
@@ -785,7 +815,7 @@ export default function FinanceiroEntrada() {
       if (despesasParaSalvar.length === 0) {
         despesasParaSalvar.push({
           payload: payloadAtual,
-          regraPendenteCriacao,
+          regraPendenteCriacao: regraParaSalvar,
           regraAplicada,
           fileQueueId: currentQueueId,
         });
@@ -840,7 +870,7 @@ export default function FinanceiroEntrada() {
         despesasParaSalvar: [
           {
             payload: payloadAtual,
-            regraPendenteCriacao,
+            regraPendenteCriacao: regraParaSalvar,
             regraAplicada,
           },
         ],
@@ -1011,10 +1041,21 @@ export default function FinanceiroEntrada() {
       {regraPendenteCriacao ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-amber-950">Nova regra de importação detectada</span>
-            <span className="text-[11px] text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full font-semibold">
-              Classificação Automática
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-amber-950">Nova regra de importação detectada</span>
+              <span className="text-[11px] text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full font-semibold">
+                Classificação Automática
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onDescartarRegraPendente}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 hover:text-amber-950 transition cursor-pointer shadow-2xs"
+              title="Ignorar esta sugestão e não cadastrar a regra no sistema"
+            >
+              <X className="w-3.5 h-3.5 text-amber-700" />
+              <span>Dispensar regra</span>
+            </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1">
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 col-span-full">
@@ -1038,8 +1079,17 @@ export default function FinanceiroEntrada() {
             <div><span className="text-amber-700 font-medium">Tipo:</span> {String(form.tipo || regraPendenteCriacao.tipo || '—')}</div>
             <div><span className="text-amber-700 font-medium">Forma de Pagamento:</span> {String(form.forma_pagamento || regraPendenteCriacao.forma_pagamento || '—')}</div>
           </div>
-          <div className="text-amber-800 text-xs">
-            Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada com precisão nas próximas importações que contiverem essa palavra-chave.
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-amber-200/60 text-amber-800 text-xs">
+            <span>
+              Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada com precisão nas próximas importações que contiverem essa palavra-chave.
+            </span>
+            <button
+              type="button"
+              onClick={onDescartarRegraPendente}
+              className="text-amber-900 font-semibold underline hover:text-amber-950 shrink-0 cursor-pointer text-left sm:text-right"
+            >
+              Ignorar regra nesta despesa
+            </button>
           </div>
         </div>
       ) : null}
@@ -1358,10 +1408,23 @@ export default function FinanceiroEntrada() {
                   <SkipForward className="w-3.5 h-3.5" />
                   <span>Pular e ir para o próximo</span>
                 </button>
-                <div className="flex items-center gap-2 ml-auto">
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {regraPendenteCriacao && (
+                    <button
+                      type="button"
+                      onClick={() => onSave(false)}
+                      disabled={saving || criandoRegra || currentItem?.status === 'processing'}
+                      className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-60 transition cursor-pointer shadow-2xs"
+                      title="Salvar esta despesa sem criar a regra de importação"
+                    >
+                      {currentItemIndex < totalFilesInQueue - 1
+                        ? `Salvar sem regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                        : 'Salvar sem regra'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={onSave}
+                    onClick={() => onSave(true)}
                     disabled={saving || criandoRegra || currentItem?.status === 'processing'}
                     className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
                   >
@@ -1504,11 +1567,21 @@ export default function FinanceiroEntrada() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                {regraPendenteCriacao && (
+                  <button
+                    type="button"
+                    onClick={() => onSave(false)}
+                    disabled={saving || criandoRegra}
+                    className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-60 transition cursor-pointer shadow-2xs"
+                    title="Salvar esta despesa sem criar a regra de importação"
+                  >
+                    Salvar sem regra
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onSave}
+                  onClick={() => onSave(true)}
                   disabled={saving || criandoRegra}
                   className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
                 >
@@ -1516,7 +1589,6 @@ export default function FinanceiroEntrada() {
                   {regraPendenteCriacao ? 'Criar regra e salvar despesa' : 'Salvar despesa'}
                 </button>
               </div>
-            </div>
           </div>
 
           <div className="rounded-xl border border-[#E5E8F0] bg-white p-6 space-y-4">
@@ -1881,6 +1953,32 @@ export default function FinanceiroEntrada() {
                       </div>
                     )}
                   </div>
+
+                  {modalConfirmacao.despesasParaSalvar.some((it) => it.regraPendenteCriacao) && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span className="truncate">
+                          Regra a cadastrar:{' '}
+                          <strong>
+                            {modalConfirmacao.despesasParaSalvar
+                              .filter((it) => it.regraPendenteCriacao?.palavra_chave)
+                              .map((it) => it.regraPendenteCriacao?.palavra_chave)
+                              .join(', ')}
+                          </strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onDescartarTodasRegrasModalConfirmacao}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950 underline shrink-0 cursor-pointer"
+                        title="Salvar apenas as despesas sem cadastrar estas regras no sistema"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Dispensar regras</span>
+                      </button>
+                    </div>
+                  )}
 
                   {modalConfirmacao.regraAplicada && (
                     <div className="text-[11px] text-blue-700 bg-blue-50/80 rounded-lg p-2 border border-blue-100 flex items-center gap-1.5 font-medium">

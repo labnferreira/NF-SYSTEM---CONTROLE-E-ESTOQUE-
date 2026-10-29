@@ -86,6 +86,7 @@ export type EstoqueGrupoResumo = {
   unidadeConteudo?: string;
   unidadeEmbalagem?: string;
   qtdPorApresentacaoFormatada?: string;
+  justificativaNaoCotado?: string;
 };
 
 type ApresentacaoRegistro = {

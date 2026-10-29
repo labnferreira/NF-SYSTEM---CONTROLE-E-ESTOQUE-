@@ -659,6 +659,81 @@ describe('FinanceiroEntrada', () => {
     expect(screen.getByText(/Unidade:/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Matriz/i).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('permite ao usuário descartar a criação da regra pelo botão "Não criar regra" no banner', async () => {
+    const file = new File(['conteudo'], 'Transporte_Amostras.pdf', { type: 'application/pdf' });
+    vi.mocked(financeiroIngestArquivo).mockResolvedValueOnce({
+      descricao: 'Transporte de amostras',
+      valor: 200,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    // Banner de nova regra detectada deve aparecer
+    expect(await screen.findByText(/Nova regra de importação detectada/i)).toBeInTheDocument();
+
+    // Botão "Dispensar regra" está presente no banner
+    const btnDispensar = screen.getByRole('button', { name: /Dispensar regra/i });
+    expect(btnDispensar).toBeInTheDocument();
+
+    // Clica em "Dispensar regra"
+    fireEvent.click(btnDispensar);
+
+    // O banner amarelo deve sumir
+    await waitFor(() => {
+      expect(screen.queryByText(/Nova regra de importação detectada/i)).not.toBeInTheDocument();
+    });
+
+    // O botão principal não deve mais conter "Criar regra" e passa a ser "Salvar despesa"
+    expect(screen.queryByRole('button', { name: /Criar regra/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Salvar despesa/i })).toBeInTheDocument();
+  });
+
+  it('permite salvar despesa sem criar regra usando o botão "Salvar sem regra"', async () => {
+    const file = new File(['conteudo'], 'Transporte_Amostras.pdf', { type: 'application/pdf' });
+    vi.mocked(financeiroIngestArquivo).mockResolvedValueOnce({
+      descricao: 'Transporte de amostras',
+      valor: 200,
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(await screen.findByText(/Nova regra de importação detectada/i)).toBeInTheDocument();
+
+    // O botão "Salvar sem regra e ir para o próximo" (ou sem criar regra) deve estar disponível
+    const btnSalvarSemRegra = screen.getByRole('button', { name: /Salvar sem regra/i });
+    expect(btnSalvarSemRegra).toBeInTheDocument();
+
+    fireEvent.click(btnSalvarSemRegra);
+
+    // Abre o modal de conferência
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/Conferência da Despesa/i)).toBeInTheDocument();
+
+    // Clica em Confirmar e Salvar no Sistema
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar e Salvar no Sistema/i });
+    fireEvent.click(btnConfirmar);
+
+    await waitFor(() => {
+      // A despesa foi criada, mas NENHUMA regra foi criada!
+      expect(financeiroCriarDespesa).toHaveBeenCalled();
+      expect(financeiroCriarRegraImportacao).not.toHaveBeenCalled();
+    });
+  });
 });
 
 

@@ -2058,7 +2058,7 @@ export default function CotacaoFinal() {
         <div className="px-6 py-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-4">
             <button
-              onClick={() => navigate('/app')}
+              onClick={() => navigate('/cotacao/pdfs')}
               className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 transition cursor-pointer"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

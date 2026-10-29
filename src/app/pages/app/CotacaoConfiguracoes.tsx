@@ -317,7 +317,7 @@ export default function CotacaoConfiguracoes() {
         <div className="mb-4 flex items-center">
           <button
             type="button"
-            onClick={() => navigate('/app')}
+            onClick={() => navigate('/cotacao/pdfs')}
             className="inline-flex items-center gap-2 rounded-xl border border-[#D7DCEC] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition cursor-pointer"
           >
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

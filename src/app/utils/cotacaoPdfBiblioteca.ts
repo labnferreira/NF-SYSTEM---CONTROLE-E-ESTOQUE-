@@ -42,6 +42,7 @@ export const buildDefaultCotacaoPdfConfig = (): CotacaoPdfConfig => {
 };
 
 const normalizarStatus = (status: unknown): CotacaoPdfBibliotecaStatus => {
+  if (status === 'pedido_recebido') return 'pedido_recebido';
   if (status === 'pedido_realizado') return 'pedido_realizado';
   if (status === 'retorno_recebido') return 'retorno_recebido';
   return 'pendente';
@@ -269,5 +270,168 @@ export const confirmarPedidoRealizadoBiblioteca = (
     pedidoRealizadoPor: opcoes?.desfazer ? undefined : userName,
   }));
 };
+
+export const marcarPedidoRecebidoBiblioteca = (
+  id: string,
+  opcoes?: { desfazer?: boolean },
+) => {
+  const session = getSession();
+  const userName = String(session?.nome || session?.email || '').trim();
+  const now = new Date().toISOString();
+
+  return atualizarCotacaoPdfBiblioteca(id, (item) => ({
+    ...item,
+    status: opcoes?.desfazer ? 'pedido_realizado' : 'pedido_recebido',
+    pedidoRecebidoEm: opcoes?.desfazer ? undefined : now,
+    pedidoRecebidoPor: opcoes?.desfazer ? undefined : userName,
+  }));
+};
+
+export const atualizarStatusCotacaoPdfBiblioteca = (
+  id: string,
+  novoStatus: CotacaoPdfBibliotecaStatus,
+) => {
+  const session = getSession();
+  const userName = String(session?.nome || session?.email || '').trim();
+  const now = new Date().toISOString();
+
+  return atualizarCotacaoPdfBiblioteca(id, (item) => {
+    const atualizacoes: Partial<CotacaoPdfBibliotecaItem> = {
+      status: novoStatus,
+    };
+    if (novoStatus === 'pedido_realizado' && !item.pedidoRealizadoEm) {
+      atualizacoes.pedidoRealizadoEm = now;
+      atualizacoes.pedidoRealizadoPor = userName;
+    }
+    if (novoStatus === 'pedido_recebido' && !item.pedidoRecebidoEm) {
+      atualizacoes.pedidoRecebidoEm = now;
+      atualizacoes.pedidoRecebidoPor = userName;
+    }
+    return {
+      ...item,
+      ...atualizacoes,
+    };
+  });
+};
+
+export type ConfirmarPedidoItensResultado = {
+  cotacaoAtualizada: CotacaoPdfBibliotecaItem | null;
+  novaCotacaoCriada: CotacaoPdfBibliotecaItem | null;
+  totalItensPedidos: number;
+  totalItensPendentes: number;
+};
+
+export type ConfirmarPedidoItensOpcoes = {
+  nomeNovaCotacao?: string;
+  justificativasPorItem?: Record<string, string>;
+};
+
+export const confirmarPedidoComDivisaoDeItensBiblioteca = async (
+  pdfId: string,
+  itemIdsConfirmados: string[],
+  opcoes?: ConfirmarPedidoItensOpcoes,
+): Promise<ConfirmarPedidoItensResultado> => {
+  const atuais = listarCotacaoPdfBiblioteca();
+  const index = atuais.findIndex((item) => item.id === pdfId);
+  if (index === -1) {
+    return {
+      cotacaoAtualizada: null,
+      novaCotacaoCriada: null,
+      totalItensPedidos: 0,
+      totalItensPendentes: 0,
+    };
+  }
+
+  const cotaAtual = atuais[index];
+  const todosOsGrupos = cotaAtual.subgrupo?.grupos || [];
+  const setConfirmados = new Set(itemIdsConfirmados);
+
+  const itensPedidos = todosOsGrupos.filter((g) => setConfirmados.has(g.id));
+  const itensNaoPedidos = todosOsGrupos
+    .filter((g) => !setConfirmados.has(g.id))
+    .map((g) => {
+      const just = String(opcoes?.justificativasPorItem?.[g.id] || '').trim();
+      return {
+        ...g,
+        justificativaNaoCotado: just || g.justificativaNaoCotado || undefined,
+      };
+    });
+
+  const session = getSession();
+  const userName = String(session?.nome || session?.email || '').trim();
+  const now = new Date().toISOString();
+
+  // 1. Atualiza a cotação original para conter apenas os itens pedidos (ou todos se todos foram pedidos)
+  const cotaOriginalAtualizada: CotacaoPdfBibliotecaItem = {
+    ...cotaAtual,
+    subgrupo: {
+      ...cotaAtual.subgrupo,
+      grupos: itensPedidos.length > 0 ? itensPedidos : todosOsGrupos,
+    },
+    status: 'pedido_realizado',
+    pedidoRealizadoEm: now,
+    pedidoRealizadoPor: userName,
+    justificativasNaoCotados: opcoes?.justificativasPorItem || cotaAtual.justificativasNaoCotados,
+    updatedAt: now,
+  };
+
+  atuais[index] = normalizarBibliotecaItem(cotaOriginalAtualizada);
+  salvarCotacaoPdfBiblioteca(atuais);
+
+  let novaCotacaoCriada: CotacaoPdfBibliotecaItem | null = null;
+
+  // 2. Se houver itens que não foram pedidos, cria uma nova cotação com eles
+  if (itensNaoPedidos.length > 0) {
+    const nomeBase = opcoes?.nomeNovaCotacao?.trim() || `${cotaAtual.nome} (Itens pendentes)`;
+    const subgrupoNovo: CotacaoSubgrupo = {
+      id: `cotacao-pendente-${crypto.randomUUID()}`,
+      nome: nomeBase,
+      grupos: itensNaoPedidos,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const [nova] = await cadastrarCotacaoPdfBiblioteca([subgrupoNovo]);
+
+    const linhasJustificativas = itensNaoPedidos
+      .filter((g) => Boolean(g.justificativaNaoCotado))
+      .map((g) => `• ${g.nome}: ${g.justificativaNaoCotado}`);
+
+    const prefixoObs = linhasJustificativas.length > 0
+      ? `Motivo da pendência na cotação anterior:\n${linhasJustificativas.join('\n')}`
+      : '';
+
+    const obsFinal = prefixoObs
+      ? cotaAtual.config?.observacoes
+        ? `${prefixoObs}\n\n${cotaAtual.config.observacoes}`
+        : prefixoObs
+      : cotaAtual.config?.observacoes || '';
+
+    if (nova) {
+      atualizarCotacaoPdfBiblioteca(nova.id, (it) => ({
+        ...it,
+        config: {
+          ...it.config,
+          observacoes: obsFinal,
+        },
+        subgrupo: {
+          ...it.subgrupo,
+          grupos: itensNaoPedidos,
+        },
+      }));
+      novaCotacaoCriada = listarCotacaoPdfBiblioteca().find((i) => i.id === nova.id) || nova;
+    } else {
+      novaCotacaoCriada = null;
+    }
+  }
+
+  return {
+    cotacaoAtualizada: cotaOriginalAtualizada,
+    novaCotacaoCriada,
+    totalItensPedidos: itensPedidos.length,
+    totalItensPendentes: itensNaoPedidos.length,
+  };
+};
+
 
 

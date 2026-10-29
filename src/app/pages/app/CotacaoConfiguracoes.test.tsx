@@ -5,6 +5,15 @@ import CotacaoConfiguracoes from './CotacaoConfiguracoes';
 import type { CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { atualizarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
 
+const navigateMock = vi.fn();
+vi.mock('react-router', async () => {
+  const actual = await vi.importActual('react-router');
+  return {
+    ...actual,
+    useNavigate: () => navigateMock,
+  };
+});
+
 const createMockPdfItem = (): CotacaoPdfBibliotecaItem => ({
   id: 'pdf-teste-1',
   nome: 'Cotação de Materiais',
@@ -254,6 +263,27 @@ describe('CotacaoConfiguracoes (Ajustes da cotação e modificação de itens)',
       expect(screen.getByText(/15 CX - Seringa Descartável 10ml/i)).toBeInTheDocument();
       expect(screen.getByText(/5 UN - Luva de Procedimento Cirúrgico/i)).toBeInTheDocument();
     });
+  });
+
+  it('navega para /cotacao/pdfs ao clicar no botão Voltar', async () => {
+    navigateMock.mockClear();
+
+    render(
+      <MemoryRouter initialEntries={['/cotacao/pdfs/pdf-teste-1']}>
+        <Routes>
+          <Route path="/cotacao/pdfs/:pdfId" element={<CotacaoConfiguracoes />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Prévia do PDF')).toBeInTheDocument();
+
+    const botaoVoltar = screen.getByRole('button', { name: /^Voltar$/i });
+    expect(botaoVoltar).toBeInTheDocument();
+
+    fireEvent.click(botaoVoltar);
+
+    expect(navigateMock).toHaveBeenCalledWith('/cotacao/pdfs');
   });
 });
 

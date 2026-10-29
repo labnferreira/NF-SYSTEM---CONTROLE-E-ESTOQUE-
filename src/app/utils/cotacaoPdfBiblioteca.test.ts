@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { CotacaoSubgrupo } from '../types/cotacao';
 import { criarCotacaoFinalPdf, limparCotacaoFinalPdfs, listarCotacaoFinalPdfs, salvarOuAtualizarCotacaoFinalPdf } from './cotacaoFinalPdfs';
 import {
+  atualizarStatusCotacaoPdfBiblioteca,
   cadastrarCotacaoPdfBiblioteca,
+  confirmarPedidoComDivisaoDeItensBiblioteca,
+  confirmarPedidoRealizadoBiblioteca,
   limparVinculosCotacaoFinalBiblioteca,
   listarCotacaoPdfBiblioteca,
+  marcarPedidoRecebidoBiblioteca,
   vincularCotacaoFinalNaBiblioteca,
 } from './cotacaoPdfBiblioteca';
 import { reservarNumerosCotacao } from './cotacaoPdfNumeracaoApi';
@@ -273,5 +277,145 @@ describe('vincularCotacaoFinalNaBiblioteca', () => {
     expect(listarCotacaoFinalPdfs()).toEqual([]);
     expect(listarCotacaoPdfBiblioteca()[0]?.status).toBe('pendente');
     expect(listarCotacaoPdfBiblioteca()[0]?.cotacaoFinalVinculada).toBeNull();
+  });
+
+  describe('confirmarPedidoComDivisaoDeItensBiblioteca', () => {
+    it('confirma pedido para todos os itens sem criar nova cotacao quando todos estao marcados', async () => {
+      const subgrupoCom2Itens: CotacaoSubgrupo = {
+        id: 'subgrupo-2-itens',
+        nome: 'Materiais Gerais',
+        grupos: [
+          {
+            id: 'grp-1',
+            nome: 'Agulha 25x7',
+            estoqueMinimo: 50,
+            totalAtual: 10,
+            unidade: 'CX',
+            itensRelacionados: 1,
+            status: 'baixo',
+          },
+          {
+            id: 'grp-2',
+            nome: 'Seringa 20ml',
+            estoqueMinimo: 100,
+            totalAtual: 20,
+            unidade: 'UN',
+            itensRelacionados: 2,
+            status: 'baixo',
+          },
+        ],
+      };
+
+      const [preview] = await cadastrarCotacaoPdfBiblioteca([subgrupoCom2Itens], {
+        reservarNumeros: async () => ['010'],
+      });
+
+      const resultado = await confirmarPedidoComDivisaoDeItensBiblioteca(preview.id, ['grp-1', 'grp-2']);
+
+      expect(resultado.cotacaoAtualizada?.status).toBe('pedido_realizado');
+      expect(resultado.cotacaoAtualizada?.subgrupo.grupos).toHaveLength(2);
+      expect(resultado.novaCotacaoCriada).toBeNull();
+      expect(resultado.totalItensPedidos).toBe(2);
+      expect(resultado.totalItensPendentes).toBe(0);
+
+      const biblioteca = listarCotacaoPdfBiblioteca();
+      expect(biblioteca).toHaveLength(1);
+      expect(biblioteca[0].status).toBe('pedido_realizado');
+    });
+
+    it('confirma os itens marcados e cria automaticamente nova cotacao com os itens nao marcados', async () => {
+      const subgrupoCom2Itens: CotacaoSubgrupo = {
+        id: 'subgrupo-parcial',
+        nome: 'Descartaveis Hospitalares',
+        grupos: [
+          {
+            id: 'grp-1',
+            nome: 'Luva Cirurgica 7.5',
+            estoqueMinimo: 40,
+            totalAtual: 5,
+            unidade: 'PAR',
+            itensRelacionados: 1,
+            status: 'baixo',
+          },
+          {
+            id: 'grp-2',
+            nome: 'Gaze Estéril',
+            estoqueMinimo: 200,
+            totalAtual: 15,
+            unidade: 'PCT',
+            itensRelacionados: 1,
+            status: 'baixo',
+          },
+        ],
+      };
+
+      const [preview] = await cadastrarCotacaoPdfBiblioteca([subgrupoCom2Itens], {
+        reservarNumeros: async () => ['011'],
+      });
+
+      // Apenas grp-1 foi feito o pedido; grp-2 ficou pendente
+      const resultado = await confirmarPedidoComDivisaoDeItensBiblioteca(preview.id, ['grp-1']);
+
+      expect(resultado.cotacaoAtualizada?.status).toBe('pedido_realizado');
+      // Cotacao original fica apenas com o item que teve pedido feito
+      expect(resultado.cotacaoAtualizada?.subgrupo.grupos).toHaveLength(1);
+      expect(resultado.cotacaoAtualizada?.subgrupo.grupos[0].id).toBe('grp-1');
+
+      // Nova cotacao criada com o item que nao teve pedido feito
+      expect(resultado.novaCotacaoCriada).not.toBeNull();
+      expect(resultado.novaCotacaoCriada?.status).toBe('pendente');
+      expect(resultado.novaCotacaoCriada?.nome).toContain('Descartaveis Hospitalares (Itens pendentes)');
+      expect(resultado.novaCotacaoCriada?.subgrupo.grupos).toHaveLength(1);
+      expect(resultado.novaCotacaoCriada?.subgrupo.grupos[0].id).toBe('grp-2');
+
+      expect(resultado.totalItensPedidos).toBe(1);
+      expect(resultado.totalItensPendentes).toBe(1);
+
+      // Biblioteca agora contem 2 cotacoes: a original realizada e a nova pendente
+      const biblioteca = listarCotacaoPdfBiblioteca();
+      expect(biblioteca).toHaveLength(2);
+      const original = biblioteca.find((item) => item.id === preview.id);
+      const nova = biblioteca.find((item) => item.id === resultado.novaCotacaoCriada?.id);
+
+      expect(original?.status).toBe('pedido_realizado');
+      expect(original?.subgrupo.grupos).toHaveLength(1);
+      expect(nova?.status).toBe('pendente');
+      expect(nova?.subgrupo.grupos).toHaveLength(1);
+    });
+
+    it('permite alterar o status para pedido_recebido e reverter para pedido_realizado', async () => {
+      setSession({
+        userId: 'usr-1',
+        nome: 'Almoxarife Teste',
+        email: 'almoxarife@teste.com',
+      } as any);
+
+      const [preview] = await cadastrarCotacaoPdfBiblioteca([criarSubgrupo()], {
+        reservarNumeros: async () => ['099'],
+      });
+
+      // 1. Confirma pedido realizado
+      confirmarPedidoRealizadoBiblioteca(preview.id);
+      let itens = listarCotacaoPdfBiblioteca();
+      expect(itens[0].status).toBe('pedido_realizado');
+      expect(itens[0].pedidoRealizadoPor).toBe('Almoxarife Teste');
+
+      // 2. Altera para pedido_recebido
+      marcarPedidoRecebidoBiblioteca(preview.id);
+      itens = listarCotacaoPdfBiblioteca();
+      expect(itens[0].status).toBe('pedido_recebido');
+      expect(itens[0].pedidoRecebidoPor).toBe('Almoxarife Teste');
+      expect(itens[0].pedidoRecebidoEm).toBeDefined();
+
+      // 3. Reverte para pedido_realizado se necessário
+      marcarPedidoRecebidoBiblioteca(preview.id, { desfazer: true });
+      itens = listarCotacaoPdfBiblioteca();
+      expect(itens[0].status).toBe('pedido_realizado');
+
+      // 4. Teste com atualizarStatusCotacaoPdfBiblioteca
+      atualizarStatusCotacaoPdfBiblioteca(preview.id, 'pedido_recebido');
+      itens = listarCotacaoPdfBiblioteca();
+      expect(itens[0].status).toBe('pedido_recebido');
+    });
   });
 });

@@ -1,5 +1,6 @@
 import type { CotacaoFinalPdfItem } from '../types/cotacao';
 import type { ProdutoLeitura } from '../types/nfe';
+import { listarCotacaoPdfBiblioteca, marcarPedidoRecebidoBiblioteca } from './cotacaoPdfBiblioteca';
 import { getSession } from './session';
 
 export type PedidoRecebimentoPendenteItem = {
@@ -161,18 +162,77 @@ const normalizarPedido = (item: any): PedidoRecebimentoPendente => ({
 });
 
 export const listarPedidosRecebimentoPendentes = (): PedidoRecebimentoPendente[] => {
+  let pedidosBase: PedidoRecebimentoPendente[] = [];
   try {
     const raw = localStorage.getItem(getPedidosPendentesStorageKey());
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed
-          .map((item) => normalizarPedido(item))
-          .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
-      : [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        pedidosBase = parsed.map((item) => normalizarPedido(item));
+      }
+    }
   } catch {
-    return [];
+    pedidosBase = [];
   }
+
+  // Integrar cotações da biblioteca marcadas como "pedido_realizado"
+  try {
+    const cotacoesBiblioteca = listarCotacaoPdfBiblioteca();
+    const mapExistentes = new Map(pedidosBase.map((p) => [p.id, p]));
+
+    for (const preview of cotacoesBiblioteca) {
+      if (preview.status !== 'pedido_realizado' && preview.status !== 'pedido_recebido') continue;
+
+      const existente = mapExistentes.get(preview.id) || pedidosBase.find((p) => p.cotacaoPdfId === preview.id);
+      if (existente) {
+        if (preview.status === 'pedido_recebido' && existente.status !== 'finalizado') {
+          existente.status = 'finalizado';
+        }
+        continue;
+      }
+
+      const itensEsperados: PedidoRecebimentoPendenteItem[] = (preview.subgrupo?.grupos || []).map((grupo) => {
+        const nomeProduto = String(grupo.nome || '').trim();
+        const grupoNome = String(grupo.descricao || grupo.nome || '').trim();
+        return {
+          id: grupo.id,
+          codigo: '',
+          nomeProduto,
+          grupo: grupoNome,
+          quantidade: String(grupo.quantidadeSolicitada ?? grupo.totalAtual ?? 1),
+          unidade: grupo.unidade || grupo.unidadeConteudo || 'UN',
+          palavrasChave: Array.from(new Set([...tokenizarTexto(nomeProduto), ...tokenizarTexto(grupoNome)])),
+          valorUnitario: '',
+          valorTotal: '',
+        };
+      });
+
+      const nomeExibicao = preview.config?.numeroCotacao
+        ? `Cotação #${preview.config.numeroCotacao} - ${preview.nome}`
+        : preview.nome;
+
+      const novoPedido: PedidoRecebimentoPendente = {
+        id: preview.id,
+        cotacaoFinalId: preview.cotacaoFinalVinculada?.finalPdfId || '',
+        cotacaoPdfId: preview.id,
+        nome: nomeExibicao,
+        fornecedorId: '',
+        fornecedorNome: preview.pedidoRealizadoPor || 'Pedido Realizado',
+        valorTotal: preview.cotacaoFinalVinculada?.valorTotal || '',
+        status: preview.status === 'pedido_recebido' ? 'finalizado' : 'pendente',
+        itensEsperados,
+        createdAt: preview.createdAt,
+        updatedAt: preview.pedidoRealizadoEm || preview.updatedAt || preview.createdAt,
+      };
+
+      pedidosBase.push(novoPedido);
+      mapExistentes.set(novoPedido.id, novoPedido);
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar cotações da biblioteca para pedidos pendentes:', err);
+  }
+
+  return pedidosBase.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 };
 
 const salvarPedidosRecebimentoPendentes = (items: PedidoRecebimentoPendente[]) => {
@@ -234,6 +294,14 @@ export const marcarPedidoRecebimentoFinalizado = (id: string) => {
       : item,
   );
   salvarPedidosRecebimentoPendentes(next);
+
+  // Também sincroniza o status para pedido_recebido na biblioteca de cotações se for o mesmo id
+  try {
+    marcarPedidoRecebidoBiblioteca(id);
+  } catch {
+    // Ignora se não for da biblioteca
+  }
+
   return next;
 };
 

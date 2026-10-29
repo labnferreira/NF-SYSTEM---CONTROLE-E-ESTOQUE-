@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Layers,
+  Loader2,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import CotacaoFlowGuide from '../../components/CotacaoFlowGuide';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import {
@@ -21,6 +30,7 @@ import {
   COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT,
   atualizarCotacaoPdfBiblioteca,
   cadastrarCotacaoPdfBiblioteca,
+  confirmarPedidoComDivisaoDeItensBiblioteca,
   confirmarPedidoRealizadoBiblioteca,
   listarCotacaoPdfBiblioteca,
   removerCotacaoPdfBiblioteca,
@@ -55,6 +65,14 @@ const normalizarTextoBusca = (value: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+
+export const MOTIVOS_JUSTIFICATIVA_SUGESTOES = [
+  'Sem estoque no fornecedor',
+  'Preço acima do orçamento',
+  'Prazo de entrega inviável',
+  'Fornecedor não cotou este item',
+  'Aguardando especificação técnica',
+] as const;
 
 type ProdutoCotacao = {
   id: string;
@@ -91,28 +109,129 @@ export default function CotacaoBibliotecaPdfs() {
   const [quantidadesPorGrupoId, setQuantidadesPorGrupoId] = useState<Record<string, number>>({});
   const [termoPesquisaGrupo, setTermoPesquisaGrupo] = useState('');
   const [pdfPendenteConfirmarPedido, setPdfPendenteConfirmarPedido] = useState<CotacaoPdfBibliotecaItem | null>(null);
-  const [filtroStatus, setFiltroStatus] = useState<'todos' | 'pendentes' | 'realizados'>('todos');
+  const [itensPedidoMarcados, setItensPedidoMarcados] = useState<string[]>([]);
+  const [justificativasPorItem, setJustificativasPorItem] = useState<Record<string, string>>({});
+  const [tentouSalvarSemJustificativa, setTentouSalvarSemJustificativa] = useState(false);
+  const [salvandoPedidoComItens, setSalvandoPedidoComItens] = useState(false);
 
-  const totalPendentes = pdfs.filter((pdf) => !pdf.cotacaoFinalVinculada && (pdf.status || 'pendente') === 'pendente').length;
-  const totalRealizados = pdfs.filter((pdf) => !pdf.cotacaoFinalVinculada && pdf.status === 'pedido_realizado').length;
-  const totalGeral = pdfs.filter((pdf) => !pdf.cotacaoFinalVinculada).length;
+  const pdfsVisiveis = pdfs.filter(
+    (pdf) => !pdf.cotacaoFinalVinculada && (pdf.status || 'pendente') === 'pendente',
+  );
 
+  const totalPendentes = pdfsVisiveis.length;
+  const totalHistoricoPedidos = pdfs.filter(
+    (pdf) => !pdf.cotacaoFinalVinculada && (pdf.status === 'pedido_realizado' || pdf.status === 'pedido_recebido'),
+  ).length;
   const pdfsPendentes = totalPendentes;
-  const pdfsVisiveis = pdfs.filter((pdf) => {
-    if (pdf.cotacaoFinalVinculada) return false;
-    if (filtroStatus === 'pendentes') return (pdf.status || 'pendente') === 'pendente';
-    if (filtroStatus === 'realizados') return pdf.status === 'pedido_realizado';
-    return true;
-  });
+
+  const abrirModalConfirmarPedido = (pdf: CotacaoPdfBibliotecaItem) => {
+    setPdfPendenteConfirmarPedido(pdf);
+    const todosIds = (pdf.subgrupo?.grupos || []).map((g) => g.id);
+    setItensPedidoMarcados(todosIds);
+    const initJust: Record<string, string> = {};
+    (pdf.subgrupo?.grupos || []).forEach((g) => {
+      if (g.justificativaNaoCotado) {
+        initJust[g.id] = g.justificativaNaoCotado;
+      }
+    });
+    setJustificativasPorItem(initJust);
+    setTentouSalvarSemJustificativa(false);
+  };
+
+  const fecharModalConfirmarPedido = () => {
+    setPdfPendenteConfirmarPedido(null);
+    setItensPedidoMarcados([]);
+    setJustificativasPorItem({});
+    setTentouSalvarSemJustificativa(false);
+    setSalvandoPedidoComItens(false);
+  };
+
+  const handleDefinirJustificativa = (grupoId: string, texto: string) => {
+    setJustificativasPorItem((prev) => ({
+      ...prev,
+      [grupoId]: texto,
+    }));
+  };
+
+  const handleCopiarJustificativaParaTodos = (texto: string) => {
+    if (!pdfPendenteConfirmarPedido) return;
+    const gruposNaoMarcados = (pdfPendenteConfirmarPedido.subgrupo?.grupos || []).filter(
+      (g) => !itensPedidoMarcados.includes(g.id),
+    );
+    setJustificativasPorItem((prev) => {
+      const next = { ...prev };
+      gruposNaoMarcados.forEach((g) => {
+        next[g.id] = texto;
+      });
+      return next;
+    });
+  };
+
+  const toggleItemPedidoMarcado = (id: string) => {
+    setItensPedidoMarcados((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const marcarTodosItensPedido = () => {
+    if (!pdfPendenteConfirmarPedido) return;
+    const todosIds = (pdfPendenteConfirmarPedido.subgrupo?.grupos || []).map((g) => g.id);
+    setItensPedidoMarcados(todosIds);
+  };
+
+  const desmarcarTodosItensPedido = () => {
+    setItensPedidoMarcados([]);
+  };
+
+  const handleConfirmarPedidoComItens = async () => {
+    if (!pdfPendenteConfirmarPedido || itensPedidoMarcados.length === 0) return;
+
+    const gruposNaoMarcados = (pdfPendenteConfirmarPedido.subgrupo?.grupos || []).filter(
+      (g) => !itensPedidoMarcados.includes(g.id),
+    );
+
+    const pendentesSemJustificativa = gruposNaoMarcados.filter(
+      (g) => !justificativasPorItem[g.id]?.trim(),
+    );
+
+    if (pendentesSemJustificativa.length > 0) {
+      setTentouSalvarSemJustificativa(true);
+      return;
+    }
+
+    try {
+      setSalvandoPedidoComItens(true);
+      const resultado = await confirmarPedidoComDivisaoDeItensBiblioteca(
+        pdfPendenteConfirmarPedido.id,
+        itensPedidoMarcados,
+        { justificativasPorItem },
+      );
+      setPdfs(listarCotacaoPdfBiblioteca());
+      const msg = resultado.novaCotacaoCriada
+        ? `Pedido confirmado para ${resultado.totalItensPedidos} item(ns) e movido para o Histórico de Grupos. Nova cotação "${resultado.novaCotacaoCriada.nome}" criada na Pré-visualização com ${resultado.totalItensPendentes} item(ns) pendente(s).`
+        : `Pedido de "${pdfPendenteConfirmarPedido.nome}" marcado como realizado com sucesso e movido para o Histórico de Grupos!`;
+
+      fecharModalConfirmarPedido();
+      navigate('/cotacao/grupos', { state: { mensagemFluxo: msg } });
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : 'Não foi possível confirmar o pedido.');
+    } finally {
+      setSalvandoPedidoComItens(false);
+    }
+  };
 
   const handleConfirmarPedidoRealizado = (pdf: CotacaoPdfBibliotecaItem, desfazer = false) => {
     confirmarPedidoRealizadoBiblioteca(pdf.id, { desfazer });
     setPdfs(listarCotacaoPdfBiblioteca());
-    setFeedback(
-      desfazer
-        ? `Status de "${pdf.nome}" retornado para pendente.`
-        : `Pedido de "${pdf.nome}" marcado como realizado com sucesso!`
-    );
+    if (!desfazer) {
+      navigate('/cotacao/grupos', {
+        state: {
+          mensagemFluxo: `Pedido de "${pdf.nome}" marcado como realizado e movido para o Histórico de Grupos com sucesso!`,
+        },
+      });
+    } else {
+      setFeedback(`Status de "${pdf.nome}" retornado para pendente na pré-visualização.`);
+    }
   };
 
   const proximaAcaoBiblioteca =
@@ -377,40 +496,21 @@ export default function CotacaoBibliotecaPdfs() {
                 Acompanhe o status, confirme pedidos realizados e ajuste as cotações cadastradas.
               </p>
             </div>
-            {/* Filtros de Status */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 text-xs font-medium">
+            {/* Atalho para Histórico de Pedidos Realizados */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setFiltroStatus('todos')}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  filtroStatus === 'todos'
-                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => navigate('/cotacao/grupos')}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer shadow-2xs"
+                title="Acessar o histórico de pedidos realizados e recebidos"
               >
-                Todos ({totalGeral})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroStatus('pendentes')}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  filtroStatus === 'pendentes'
-                    ? 'bg-white text-amber-700 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Pendentes ({totalPendentes})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroStatus('realizados')}
-                className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
-                  filtroStatus === 'realizados'
-                    ? 'bg-white text-emerald-700 shadow-xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Pedidos Feitos ({totalRealizados})
+                <span>Ver pedidos no Histórico</span>
+                {totalHistoricoPedidos > 0 && (
+                  <span className="rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5">
+                    {totalHistoricoPedidos} no histórico
+                  </span>
+                )}
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
               </button>
             </div>
           </div>
@@ -431,33 +531,21 @@ export default function CotacaoBibliotecaPdfs() {
             </div>
           ) : pdfsVisiveis.length === 0 ? (
             <div className="px-6 py-10 text-sm text-gray-500">
-              {filtroStatus === 'realizados'
-                ? 'Nenhum pedido marcado como realizado ainda.'
-                : filtroStatus === 'pendentes'
-                  ? 'Todas as pré-visualizações desta etapa já tiveram o pedido realizado!'
-                  : 'Nenhuma cotação encontrada para os filtros selecionados.'}
+              {totalHistoricoPedidos > 0
+                ? 'Todas as cotações pendentes já tiveram seu pedido confirmado e foram movidas para o Histórico!'
+                : 'Nenhuma cotação pendente de pedido no momento.'}
             </div>
           ) : (
             <div className="divide-y divide-[#F1F3F9]">
               {pdfsVisiveis.map((pdf) => {
-                const pedidoRealizado = pdf.status === 'pedido_realizado';
                 return (
                   <div key={pdf.id} className="px-6 py-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50/50 transition">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-base font-semibold text-gray-900">{pdf.nome}</p>
-                        {pedidoRealizado ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                            <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                            </svg>
-                            Pedido Realizado
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-medium text-amber-700">
-                            Pendente de Pedido
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-medium text-amber-700">
+                          Pendente de Pedido
+                        </span>
                       </div>
 
                       <p className="text-sm text-gray-500 mt-1">{formatarRotuloNumeroCotacao(pdf.config.numeroCotacao)}</p>
@@ -481,47 +569,33 @@ export default function CotacaoBibliotecaPdfs() {
                         </button>
                         <span>•</span>
                         <span>Criado em {formatarData(pdf.createdAt)}</span>
-                        {pdf.pedidoRealizadoEm ? (
-                          <>
-                            <span>•</span>
-                            <span className="text-emerald-700 font-medium">
-                              Confirmado em {formatarData(pdf.pedidoRealizadoEm)}
-                              {pdf.pedidoRealizadoPor ? ` por ${pdf.pedidoRealizadoPor}` : ''}
-                            </span>
-                          </>
-                        ) : null}
                       </div>
 
                       <p className="text-[11px] text-gray-400 mt-1">
                         Cadastrado por {String(pdf.createdByName || '').trim() || 'Usuário não identificado'}
                       </p>
+
+                      {pdf.subgrupo.grupos.some((g) => g.justificativaNaoCotado) && (
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1 w-fit">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>Originada de cotação anterior com justificativas de pendência</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Ações do Card */}
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* Botão de Confirmação de Pedido Realizado */}
-                      {pedidoRealizado ? (
-                        <button
-                          type="button"
-                          onClick={() => handleConfirmarPedidoRealizado(pdf, true)}
-                          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-                          title="Voltar status para pendente caso o pedido ainda não tenha sido enviado"
-                        >
-                          Desfazer pedido
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setPdfPendenteConfirmarPedido(pdf)}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
-                          aria-label={`Confirmar que o pedido de ${pdf.nome} já foi feito`}
-                        >
-                          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                          </svg>
-                          <span>Confirmar Pedido Feito</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => abrirModalConfirmarPedido(pdf)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
+                        aria-label={`Confirmar que o pedido de ${pdf.nome} já foi feito`}
+                      >
+                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                        </svg>
+                        <span>Confirmar Pedido Feito</span>
+                      </button>
 
                       {/* Botão Ajustes / Visualização */}
                       <button
@@ -586,54 +660,336 @@ export default function CotacaoBibliotecaPdfs() {
           </DialogContent>
         </Dialog>
 
+        {/* MODAL DE CONFIRMAÇÃO DE ITENS COTADOS DO PEDIDO */}
         <Dialog
           open={Boolean(pdfPendenteConfirmarPedido)}
-          onOpenChange={(open) => (!open ? setPdfPendenteConfirmarPedido(null) : undefined)}
+          onOpenChange={(open) => (!open ? fecharModalConfirmarPedido() : undefined)}
         >
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-gray-900">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-                  <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                  </svg>
-                </span>
-                Confirmar Pedido Realizado
-              </DialogTitle>
-              <DialogDescription className="pt-2 text-sm text-gray-600 leading-relaxed">
-                {pdfPendenteConfirmarPedido ? (
-                  <>
-                    Deseja confirmar que o pedido para a cotação{' '}
-                    <strong className="text-gray-900">"{pdfPendenteConfirmarPedido.nome}"</strong> (
-                    {formatarRotuloNumeroCotacao(pdfPendenteConfirmarPedido.config.numeroCotacao)}) já foi formalizado e enviado ao fornecedor?
-                  </>
-                ) : (
-                  'Confirme a realização deste pedido.'
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="gap-2 sm:gap-0">
+          <DialogContent className="sm:max-w-xl md:max-w-2xl max-h-[92vh] flex flex-col overflow-hidden p-0 rounded-2xl">
+            {/* Faixa decorativa superior */}
+            <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600" />
+
+            <div className="p-6 pb-2 space-y-3">
+              <DialogHeader className="text-left space-y-1">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 shadow-2xs">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <DialogTitle className="text-base font-bold text-gray-900 leading-tight">
+                      Confirmar Pedido Realizado
+                    </DialogTitle>
+                    <p className="text-xs text-gray-500 font-medium">
+                      {pdfPendenteConfirmarPedido?.nome}{' '}
+                      <span className="text-indigo-600 font-semibold">
+                        ({formatarRotuloNumeroCotacao(pdfPendenteConfirmarPedido?.config.numeroCotacao)})
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <DialogDescription className="text-xs text-gray-600 pt-1 leading-relaxed">
+                  Confira abaixo os itens desta cotação. Marque os que foram <strong>cotados com sucesso</strong> e tiveram o pedido realizado. Os itens desmarcados exigem uma <strong>justificativa</strong> e serão agrupados automaticamente em uma <strong>nova cotação</strong> para continuidade.
+                </DialogDescription>
+              </DialogHeader>
+
+              {/* Barra de Ações Rápidas e Contadores */}
+              {pdfPendenteConfirmarPedido && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      {itensPedidoMarcados.length} cotado(s) com sucesso
+                    </span>
+                    {(pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) - itensPedidoMarcados.length > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                        <ArrowRight className="w-3 h-3 text-amber-600" />
+                        {(pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) - itensPedidoMarcados.length} p/ nova cotação
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={marcarTodosItensPedido}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline px-1.5 py-0.5 cursor-pointer"
+                    >
+                      Marcar todos
+                    </button>
+                    <span className="text-gray-300">•</span>
+                    <button
+                      type="button"
+                      onClick={desmarcarTodosItensPedido}
+                      className="text-xs font-semibold text-gray-500 hover:text-gray-700 hover:underline px-1.5 py-0.5 cursor-pointer"
+                    >
+                      Desmarcar todos
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Lista com scroll dos itens cotados */}
+            <div className="px-6 py-2 overflow-y-auto max-h-[420px] space-y-2.5">
+              {pdfPendenteConfirmarPedido?.subgrupo?.grupos && pdfPendenteConfirmarPedido.subgrupo.grupos.length > 0 ? (
+                (() => {
+                  const totalGrupos = pdfPendenteConfirmarPedido.subgrupo.grupos.length;
+                  const totalDesmarcados = totalGrupos - itensPedidoMarcados.length;
+
+                  return pdfPendenteConfirmarPedido.subgrupo.grupos.map((grupo) => {
+                    const marcado = itensPedidoMarcados.includes(grupo.id);
+                    const justificativaAtual = justificativasPorItem[grupo.id] || '';
+                    const semJustificativa = !marcado && tentouSalvarSemJustificativa && !justificativaAtual.trim();
+
+                    return (
+                      <div
+                        key={grupo.id}
+                        onClick={() => toggleItemPedidoMarcado(grupo.id)}
+                        className={`flex flex-col p-3 rounded-xl border text-xs cursor-pointer transition select-none ${
+                          marcado
+                            ? 'border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50/80 shadow-2xs'
+                            : semJustificativa
+                              ? 'border-red-300 bg-red-50/40 shadow-xs'
+                              : 'border-amber-200/90 bg-amber-50/30 hover:bg-amber-50/50 text-gray-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={marcado}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                toggleItemPedidoMarcado(grupo.id);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <span
+                                className={`font-semibold block truncate ${
+                                  marcado ? 'text-gray-900' : 'text-gray-700'
+                                }`}
+                              >
+                                {grupo.nome}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-0.5">
+                                <span>
+                                  Quantidade:{' '}
+                                  <strong className="text-gray-700">
+                                    {grupo.quantidadeSolicitada ?? grupo.totalAtual ?? 1}{' '}
+                                    {grupo.unidade || grupo.unidadeConteudo || 'UN'}
+                                  </strong>
+                                </span>
+                                {grupo.categoria && (
+                                  <span className="text-gray-400">• {grupo.categoria}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {marcado ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100/80 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                <Check className="w-3 h-3 text-emerald-700" />
+                                Cotado com sucesso
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-100/90 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                <ArrowRight className="w-3 h-3 text-amber-700" />
+                                Pendente (Nova cotação)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Bloco de Justificativa para grupo não cotado */}
+                        {!marcado && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-2.5 pt-2.5 border-t border-amber-200/70 flex flex-col gap-2 cursor-default"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <label
+                                htmlFor={`justificativa-${grupo.id}`}
+                                className="text-[11px] font-semibold text-amber-950 flex items-center gap-1.5"
+                              >
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span>Motivo pelo qual não foi cotado com sucesso:</span>
+                                <span className="text-red-500 font-bold" title="Obrigatório">*</span>
+                              </label>
+
+                              {totalDesmarcados > 1 && justificativaAtual.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopiarJustificativaParaTodos(justificativaAtual)}
+                                  className="text-[10px] font-semibold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer"
+                                  title="Copiar esta justificativa para todos os outros itens desmarcados"
+                                >
+                                  Aplicar a todos os desmarcados
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Sugestões rápidas de motivos */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {MOTIVOS_JUSTIFICATIVA_SUGESTOES.map((motivo) => {
+                                const isAtivo = justificativaAtual === motivo;
+                                return (
+                                  <button
+                                    key={motivo}
+                                    type="button"
+                                    onClick={() =>
+                                      handleDefinirJustificativa(grupo.id, isAtivo ? '' : motivo)
+                                    }
+                                    className={`text-[10px] px-2.5 py-0.5 rounded-full border transition cursor-pointer select-none font-medium ${
+                                      isAtivo
+                                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                                        : 'bg-white text-gray-700 border-gray-200 hover:bg-amber-50 hover:border-amber-300'
+                                    }`}
+                                  >
+                                    {motivo}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Campo de texto livre */}
+                            <div>
+                              <input
+                                id={`justificativa-${grupo.id}`}
+                                type="text"
+                                value={justificativaAtual}
+                                onChange={(e) => handleDefinirJustificativa(grupo.id, e.target.value)}
+                                placeholder="Ou digite o motivo (ex: item indisponível no catálogo do fornecedor)..."
+                                className={`w-full text-xs rounded-lg px-2.5 py-1.5 bg-white border transition focus:outline-none focus:ring-1 ${
+                                  semJustificativa
+                                    ? 'border-red-400 focus:border-red-500 focus:ring-red-400 text-red-900 bg-red-50/30 placeholder-red-300'
+                                    : 'border-gray-200 focus:border-amber-500 focus:ring-amber-400 text-gray-800 placeholder-gray-400'
+                                }`}
+                              />
+                              {semJustificativa && (
+                                <p className="text-[10px] font-semibold text-red-600 mt-1 flex items-center gap-1">
+                                  <span>* Por favor, informe uma justificativa para este item desmarcado.</span>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()
+              ) : (
+                <div className="text-center py-6 text-xs text-gray-500">
+                  Nenhum item encontrado nesta cotação.
+                </div>
+              )}
+            </div>
+
+            {/* Caixa de resumo contextual */}
+            <div className="px-6 py-2">
+              {pdfPendenteConfirmarPedido && (
+                (() => {
+                  const total = pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0;
+                  const marcados = itensPedidoMarcados.length;
+                  const pendentes = total - marcados;
+
+                  if (marcados === total && total > 0) {
+                    return (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900 flex items-start gap-2.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold">Todos os itens foram cotados com sucesso e terão o pedido confirmado.</span>
+                          <p className="text-[11px] text-emerald-800 mt-0.5">
+                            Esta cotação será finalizada integralmente e nenhum item restante ficará pendente.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (marcados > 0 && pendentes > 0) {
+                    const pendentesSemJustificativa = (pdfPendenteConfirmarPedido.subgrupo?.grupos || [])
+                      .filter((g) => !itensPedidoMarcados.includes(g.id))
+                      .filter((g) => !justificativasPorItem[g.id]?.trim()).length;
+
+                    return (
+                      <div
+                        className={`rounded-xl border p-3 text-xs flex items-start gap-2.5 transition ${
+                          pendentesSemJustificativa > 0 && tentouSalvarSemJustificativa
+                            ? 'border-red-300 bg-red-50 text-red-900'
+                            : 'border-amber-200 bg-amber-50/90 text-amber-950'
+                        }`}
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold">
+                            {marcados} item(ns) cotado(s) com sucesso • {pendentes} item(ns) remanescente(s)
+                          </span>
+                          <p className="text-[11px] text-amber-800 mt-0.5">
+                            Uma <strong>nova cotação pendente</strong> será criada automaticamente com os {pendentes} item(ns) desmarcados contendo as justificativas para você dar andamento posteriormente!
+                          </p>
+                          {pendentesSemJustificativa > 0 && (
+                            <p
+                              className={`text-[11px] font-bold mt-1 ${
+                                tentouSalvarSemJustificativa ? 'text-red-700' : 'text-amber-900'
+                              }`}
+                            >
+                              ⚠️ {pendentesSemJustificativa} item(ns) desmarcado(s) ainda precisa(m) de justificativa preenchida.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Nenhum item marcado como cotado com sucesso.</span>
+                        <p className="text-[11px] text-red-700 mt-0.5">
+                          Marque ao menos um item que teve o pedido efetuado para prosseguir, ou clique em Cancelar.
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+
+            {/* Rodapé com botões de ação */}
+            <DialogFooter className="p-4 px-6 bg-gray-50/90 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => setPdfPendenteConfirmarPedido(null)}
-                className="rounded-xl border border-[#E5E8F0] bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-[#F8FAFC] transition cursor-pointer"
+                disabled={salvandoPedidoComItens}
+                onClick={fecharModalConfirmarPedido}
+                className="w-full sm:w-auto rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer shadow-2xs disabled:opacity-50"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (pdfPendenteConfirmarPedido) {
-                    handleConfirmarPedidoRealizado(pdfPendenteConfirmarPedido, false);
-                    setPdfPendenteConfirmarPedido(null);
-                  }
-                }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
+                disabled={itensPedidoMarcados.length === 0 || salvandoPedidoComItens}
+                onClick={handleConfirmarPedidoComItens}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                </svg>
-                Confirmar Pedido
+                {salvandoPedidoComItens ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin mr-1" />
+                    Processando...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" />
+                    {pdfPendenteConfirmarPedido &&
+                    itensPedidoMarcados.length < (pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) ? (
+                      `Confirmar (${itensPedidoMarcados.length}) e Criar Nova Cotação (${(pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) - itensPedidoMarcados.length})`
+                    ) : (
+                      'Confirmar Pedido Realizado'
+                    )}
+                  </>
+                )}
               </button>
             </DialogFooter>
           </DialogContent>
