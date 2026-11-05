@@ -107,5 +107,22 @@ describe('EstoqueCentral - Troca de Abas Fluida e Estável', () => {
       expect(tabEstoque).toHaveAttribute('data-state', 'active');
       expect(tabResumo).toHaveAttribute('data-state', 'inactive');
     });
+
+    // 5. Garante que a aba Inspeção de pedidos não existe
+    expect(screen.queryByRole('tab', { name: /Inspeção/i })).toBeNull();
+  });
+
+  it('não exibe a aba Inspeção de pedidos e redireciona ?aba=inspecao para a aba Estoque', async () => {
+    render(
+      <MemoryRouter initialEntries={['/estoque-central?aba=inspecao']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole('tab', { name: /Inspeção/i })).toBeNull();
+    expect(screen.queryByText(/Pedidos pendentes de recebimento/i)).toBeNull();
+
+    const tabEstoque = await screen.findByRole('tab', { name: /^Estoque$/i });
+    expect(tabEstoque).toHaveAttribute('data-state', 'active');
   });
 });

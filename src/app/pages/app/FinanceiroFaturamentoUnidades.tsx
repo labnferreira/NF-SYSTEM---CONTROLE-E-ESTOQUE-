@@ -865,12 +865,10 @@ export default function FinanceiroFaturamentoUnidades() {
       if (!isMountedRef.current || idReq !== requisicaoAtualRef.current) return;
       setUnidadesList(resUnidades || []);
       setConfigUnidades(cfgUnidades || {});
-      if (cfgComissoes && Object.keys(cfgComissoes).length > 0 && !copiandoRegrasMesAnteriorRef.current) {
-        regrasComissaoRef.current = cfgComissoes;
-        setRegrasComissao(cfgComissoes);
-      } else if (!cfgComissoes && !copiandoRegrasMesAnteriorRef.current) {
-        regrasComissaoRef.current = {};
-        setRegrasComissao({});
+      if (!copiandoRegrasMesAnteriorRef.current) {
+        const comissoesCarregadas = cfgComissoes && typeof cfgComissoes === 'object' ? cfgComissoes : {};
+        regrasComissaoRef.current = comissoesCarregadas;
+        setRegrasComissao(comissoesCarregadas);
       }
       if (cfgColabs && !modalConfigColaboradoresAbertaRef.current) {
         configColaboradoresRef.current = cfgColabs;
@@ -3111,6 +3109,9 @@ export default function FinanceiroFaturamentoUnidades() {
           }
         }
 
+        const isUnidadeInativa = u.visivelNoFaturamento === false || Boolean(u.isCadastradaInativa);
+        const isUnidadeAtiva = !isUnidadeInativa;
+
         const resumoPrefeituras = calcularPagamentosPrefeiturasPorUnidadeMes(
           u.unidade,
           anoSelecionado,
@@ -3120,39 +3121,68 @@ export default function FinanceiroFaturamentoUnidades() {
         );
 
         const aplicarPrefeiturasNaRegra = (regraOriginal: RegraComissaoUnidade): RegraComissaoUnidade => {
-          if (resumoPrefeituras.totalPago <= 0) return regraOriginal;
           const r: RegraComissaoUnidade = { ...regraOriginal };
-          const baseAtual = Number(r.comissaoPrefeituraBase || 0);
-          if (baseAtual === 0) {
+          const temVinculo =
+            Array.isArray(resumoPrefeituras?.prefeiturasVinculadas) &&
+            resumoPrefeituras.prefeiturasVinculadas.length > 0;
+
+          // Se a unidade possui prefeituras vinculadas ou pagamentos registrados no mês
+          if (temVinculo || resumoPrefeituras.totalPago > 0) {
+            // A base do mês de referência é estritamente o valor pago pelas prefeituras neste mês
             r.comissaoPrefeituraBase = resumoPrefeituras.totalPago;
             if (!r.comissaoPrefeituraPercentual) {
               r.comissaoPrefeituraPercentual = 5.0;
             }
-          }
-          if (Array.isArray(r.comissoesEspeciais)) {
-            const idxPref = r.comissoesEspeciais.findIndex((e) => e.categoria === 'prefeitura');
+
+            const listaEsp = Array.isArray(r.comissoesEspeciais) ? [...r.comissoesEspeciais] : [];
+            const idxPref = listaEsp.findIndex(
+              (e) =>
+                e.categoria === 'prefeitura' ||
+                e.id === 'esp_prefeitura' ||
+                e.id?.startsWith('esp_pref_') ||
+                e.nome?.toLowerCase().includes('prefeitura')
+            );
+
+            const nomePref =
+              resumoPrefeituras.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+              resumoPrefeituras.prefeiturasVinculadas.join(', ') ||
+              'Prefeitura';
+
             if (idxPref >= 0) {
-              if (!r.comissoesEspeciais[idxPref].base || r.comissoesEspeciais[idxPref].base === 0) {
-                const novas = [...r.comissoesEspeciais];
-                novas[idxPref] = {
-                  ...novas[idxPref],
-                  base: resumoPrefeituras.totalPago,
-                };
+              listaEsp[idxPref] = {
+                ...listaEsp[idxPref],
+                nome: listaEsp[idxPref].nome || nomePref,
+                percentual: listaEsp[idxPref].percentual || r.comissaoPrefeituraPercentual || 5.0,
+                base: resumoPrefeituras.totalPago,
+              };
+              r.comissoesEspeciais = listaEsp;
+            } else if (resumoPrefeituras.totalPago > 0) {
+              listaEsp.push({
+                id: `esp_pref_auto_${u.unidade}`,
+                categoria: 'prefeitura',
+                nome: nomePref,
+                percentual: r.comissaoPrefeituraPercentual || 5.0,
+                base: resumoPrefeituras.totalPago,
+              });
+              r.comissoesEspeciais = listaEsp;
+            } else if (r.comissoesEspeciais) {
+              r.comissoesEspeciais = listaEsp;
+            }
+          } else {
+            // Unidade sem vínculo com prefeitura: se tiver item automático de prefeitura de meses anteriores, zera a base
+            if (Array.isArray(r.comissoesEspeciais)) {
+              let alterou = false;
+              const novas = r.comissoesEspeciais.map((esp) => {
+                if (esp.id?.startsWith('esp_pref_auto_')) {
+                  alterou = true;
+                  return { ...esp, base: 0 };
+                }
+                return esp;
+              });
+              if (alterou) {
                 r.comissoesEspeciais = novas;
+                r.comissaoPrefeituraBase = 0;
               }
-            } else {
-              r.comissoesEspeciais = [
-                ...r.comissoesEspeciais,
-                {
-                  id: `esp_pref_auto_${u.unidade}`,
-                  categoria: 'prefeitura',
-                  nome:
-                    resumoPrefeituras.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
-                    'Prefeitura',
-                  percentual: r.comissaoPrefeituraPercentual || 5.0,
-                  base: resumoPrefeituras.totalPago,
-                },
-              ];
             }
           }
           return r;
@@ -3192,7 +3222,7 @@ export default function FinanceiroFaturamentoUnidades() {
             const regra = aplicarPrefeiturasNaRegra(regraBase);
             if (regra.supervisorVendasAtivo) {
               const apuracaoSup = calcularApuracaoSupervisorVendas(
-                dadosFaturamento.unidadesStats,
+                dadosFaturamento.unidadesStats.filter((st) => st.visivelNoFaturamento !== false && !st.isCadastradaInativa),
                 regra.supervisorPercentualBateuMeta ?? 1,
                 regra.supervisorPercentualNaoBateuMeta ?? 0.5
               );
@@ -3210,27 +3240,28 @@ export default function FinanceiroFaturamentoUnidades() {
               regra
             );
 
-            totalPagoGeral += calc.valorFinal;
-            totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
-            totalPortoSeguroGeral += calc.portoSeguroValor;
-            totalAjudaCustoGeral += calc.ajudaCustoValor;
-            totalBonusMetaGeral += calc.bonusMetaValor;
-            totalBonusMetaPadraoGeral += (calc.bonusMetaPadraoValor || 0);
-            totalBonusMetaFaixasGeral += (calc.bonusMetaFaixasValor || 0);
-            totalBonusFaturamentoGeral += calc.bonusFaturamentoValor;
-            totalComissaoHojeGeral += calc.comissaoHojeValor;
-            totalComissoesEspeciaisGeral +=
-              calc.comissoesEspeciaisTotal !== undefined
-                ? calc.comissoesEspeciaisTotal
-                : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
-            totalSupervisorGeral += calc.supervisorValorTotal || 0;
+            if (isUnidadeAtiva) {
+              totalPagoGeral += calc.valorFinal;
+              totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
+              totalPortoSeguroGeral += calc.portoSeguroValor;
+              totalAjudaCustoGeral += calc.ajudaCustoValor;
+              totalBonusMetaGeral += calc.bonusMetaValor;
+              totalBonusMetaPadraoGeral += (calc.bonusMetaPadraoValor || 0);
+              totalBonusMetaFaixasGeral += (calc.bonusMetaFaixasValor || 0);
+              totalBonusFaturamentoGeral += calc.bonusFaturamentoValor;
+              totalComissaoHojeGeral += calc.comissaoHojeValor;
+              totalComissoesEspeciaisGeral +=
+                calc.comissoesEspeciaisTotal !== undefined
+                  ? calc.comissoesEspeciaisTotal
+                  : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
+              totalSupervisorGeral += calc.supervisorValorTotal || 0;
 
-
-            if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
-              qtdUnidadesBonificadas++;
-            }
-            if (calc.portoSeguroAtivo) {
-              qtdPortoSeguroAtivo++;
+              if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
+                qtdUnidadesBonificadas++;
+              }
+              if (calc.portoSeguroAtivo) {
+                qtdPortoSeguroAtivo++;
+              }
             }
 
             lista.push({
@@ -3251,7 +3282,7 @@ export default function FinanceiroFaturamentoUnidades() {
           const regra = aplicarPrefeiturasNaRegra(regraOriginal);
           if (regra.supervisorVendasAtivo) {
             const apuracaoSup = calcularApuracaoSupervisorVendas(
-              dadosFaturamento.unidadesStats,
+              dadosFaturamento.unidadesStats.filter((st) => st.visivelNoFaturamento !== false && !st.isCadastradaInativa),
               regra.supervisorPercentualBateuMeta ?? 1,
               regra.supervisorPercentualNaoBateuMeta ?? 0.5
             );
@@ -3269,26 +3300,28 @@ export default function FinanceiroFaturamentoUnidades() {
             regra
           );
 
-          totalPagoGeral += calc.valorFinal;
-          totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
-          totalPortoSeguroGeral += calc.portoSeguroValor;
-          totalAjudaCustoGeral += calc.ajudaCustoValor;
-          totalBonusMetaGeral += calc.bonusMetaValor;
-          totalBonusMetaPadraoGeral += (calc.bonusMetaPadraoValor || 0);
-          totalBonusMetaFaixasGeral += (calc.bonusMetaFaixasValor || 0);
-          totalBonusFaturamentoGeral += calc.bonusFaturamentoValor;
-          totalComissaoHojeGeral += calc.comissaoHojeValor;
-          totalComissoesEspeciaisGeral +=
-            calc.comissoesEspeciaisTotal !== undefined
-              ? calc.comissoesEspeciaisTotal
-              : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
-          totalSupervisorGeral += calc.supervisorValorTotal || 0;
+          if (isUnidadeAtiva) {
+            totalPagoGeral += calc.valorFinal;
+            totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
+            totalPortoSeguroGeral += calc.portoSeguroValor;
+            totalAjudaCustoGeral += calc.ajudaCustoValor;
+            totalBonusMetaGeral += calc.bonusMetaValor;
+            totalBonusMetaPadraoGeral += (calc.bonusMetaPadraoValor || 0);
+            totalBonusMetaFaixasGeral += (calc.bonusMetaFaixasValor || 0);
+            totalBonusFaturamentoGeral += calc.bonusFaturamentoValor;
+            totalComissaoHojeGeral += calc.comissaoHojeValor;
+            totalComissoesEspeciaisGeral +=
+              calc.comissoesEspeciaisTotal !== undefined
+                ? calc.comissoesEspeciaisTotal
+                : calc.comissaoPascValor + calc.comissaoMedicoValor + calc.comissaoPrefeituraValor;
+            totalSupervisorGeral += calc.supervisorValorTotal || 0;
 
-          if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
-            qtdUnidadesBonificadas++;
-          }
-          if (calc.portoSeguroAtivo) {
-            qtdPortoSeguroAtivo++;
+            if (calc.bateuMeta && (calc.bonusMetaValor > 0 || calc.bonusFaturamentoValor > 0)) {
+              qtdUnidadesBonificadas++;
+            }
+            if (calc.portoSeguroAtivo) {
+              qtdPortoSeguroAtivo++;
+            }
           }
 
           lista.push({
@@ -3316,7 +3349,7 @@ export default function FinanceiroFaturamentoUnidades() {
 
       qtdUnidadesBonificadas,
       qtdPortoSeguroAtivo,
-      totalUnidadesComissao: lista.length,
+      totalUnidadesComissao: lista.filter((it) => it.visivelNoFaturamento !== false && !it.isCadastradaInativa).length,
     };
   }, [
     dadosFaturamento.unidadesStats,
@@ -3330,6 +3363,9 @@ export default function FinanceiroFaturamentoUnidades() {
 
   const comissoesFiltradas = useMemo(() => {
     return dadosComissoes.lista.filter((item) => {
+      if (!mostrarOcultasNaTabela && (item.visivelNoFaturamento === false || item.isCadastradaInativa)) {
+        return false;
+      }
       if (termoBuscaComissao.trim()) {
         const t = termoBuscaComissao.toLowerCase().trim();
         const nomeCompleto = `${item.unidade} ${item.divisaoNome || ''} ${item.nomeColaborador || ''} ${item.cargoColaborador || ''}`.toLowerCase();
@@ -3346,7 +3382,7 @@ export default function FinanceiroFaturamentoUnidades() {
       }
       return true;
     });
-  }, [dadosComissoes.lista, termoBuscaComissao, filtroComissao]);
+  }, [dadosComissoes.lista, termoBuscaComissao, filtroComissao, mostrarOcultasNaTabela]);
 
   const handleAbrirModalComissao = (item: (typeof dadosComissoes.lista)[0]) => {
     const bateu = item.temMeta && item.meta > 0 ? item.faturamentoAtual >= (item.meta - 0.009) : Boolean(item.metaBatida);
@@ -3393,20 +3429,35 @@ export default function FinanceiroFaturamentoUnidades() {
           faturamentosPrefeituras,
           vinculosPrefeituras
         );
+        const temVinculoModal =
+          Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
+          resumoPrefModal.prefeiturasVinculadas.length > 0;
+
         if (Array.isArray(item.regra.comissoesEspeciais) && item.regra.comissoesEspeciais.length > 0) {
           const listaEsp = item.regra.comissoesEspeciais.map((esp) => {
             let baseNum = normalizarBaseEspecial(esp.base, item.faturamentoAtual);
-            if (
-              (esp.categoria === 'prefeitura' || esp.id === 'esp_prefeitura' || esp.nome.toLowerCase().includes('prefeitura')) &&
-              (!baseNum || baseNum === 0) &&
-              resumoPrefModal.totalPago > 0
-            ) {
+            const isPref =
+              esp.categoria === 'prefeitura' ||
+              esp.id === 'esp_prefeitura' ||
+              esp.id?.startsWith('esp_pref_') ||
+              esp.nome?.toLowerCase().includes('prefeitura');
+
+            if (isPref && (temVinculoModal || resumoPrefModal.totalPago > 0)) {
+              // A base da prefeitura vinculada deve refletir estritamente os pagamentos do mês de referência
               baseNum = resumoPrefModal.totalPago;
+            } else if (isPref && esp.id?.startsWith('esp_pref_auto_')) {
+              baseNum = 0;
             }
             return {
               id: esp.id || `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
               categoria: esp.categoria || 'plano_saude',
-              nome: esp.nome || 'PASC',
+              nome:
+                isPref && temVinculoModal
+                  ? (resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+                    resumoPrefModal.prefeiturasVinculadas.join(', ') ||
+                    esp.nome ||
+                    'Prefeitura')
+                  : (esp.nome || 'PASC'),
               percentual: String(esp.percentual ?? 5),
               base: garantirMascaraMoeda(baseNum),
             };
@@ -3419,6 +3470,7 @@ export default function FinanceiroFaturamentoUnidades() {
               categoria: 'prefeitura' as const,
               nome:
                 resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+                resumoPrefModal.prefeiturasVinculadas.join(', ') ||
                 'Prefeitura',
               percentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
               base: garantirMascaraMoeda(resumoPrefModal.totalPago),
@@ -3430,7 +3482,7 @@ export default function FinanceiroFaturamentoUnidades() {
         const pascBaseNum = normalizarBaseEspecial(item.regra.comissaoPascBase, item.faturamentoAtual);
         const medBaseNum = normalizarBaseEspecial(item.regra.comissaoMedicoBase, item.faturamentoAtual);
         let prefBaseNum = normalizarBaseEspecial(item.regra.comissaoPrefeituraBase, item.faturamentoAtual);
-        if ((!prefBaseNum || prefBaseNum === 0) && resumoPrefModal.totalPago > 0) {
+        if (temVinculoModal || resumoPrefModal.totalPago > 0) {
           prefBaseNum = resumoPrefModal.totalPago;
         }
         return [
@@ -3453,6 +3505,7 @@ export default function FinanceiroFaturamentoUnidades() {
             categoria: 'prefeitura' as const,
             nome:
               resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+              resumoPrefModal.prefeiturasVinculadas.join(', ') ||
               'Prefeitura',
             percentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
             base: garantirMascaraMoeda(prefBaseNum),
@@ -3469,8 +3522,6 @@ export default function FinanceiroFaturamentoUnidades() {
       ),
       comissaoPrefeituraPercentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
       comissaoPrefeituraBase: (() => {
-        const b = normalizarBaseEspecial(item.regra.comissaoPrefeituraBase, item.faturamentoAtual);
-        if (b > 0) return garantirMascaraMoeda(b);
         const resumoPrefModal = calcularPagamentosPrefeiturasPorUnidadeMes(
           item.unidade,
           anoSelecionado,
@@ -3478,7 +3529,15 @@ export default function FinanceiroFaturamentoUnidades() {
           faturamentosPrefeituras,
           vinculosPrefeituras
         );
-        return garantirMascaraMoeda(resumoPrefModal.totalPago);
+        const temVinculoModal =
+          Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
+          resumoPrefModal.prefeiturasVinculadas.length > 0;
+        if (temVinculoModal || resumoPrefModal.totalPago > 0) {
+          return garantirMascaraMoeda(resumoPrefModal.totalPago);
+        }
+        const b = normalizarBaseEspecial(item.regra.comissaoPrefeituraBase, item.faturamentoAtual);
+        if (b > 0) return garantirMascaraMoeda(b);
+        return '0,00';
       })(),
       descontoToxicologicoAtivo: Boolean(item.regra.descontoToxicologicoAtivo),
       toxicologicoPrecoUnitario: item.regra.toxicologicoPrecoUnitario !== undefined
@@ -3940,7 +3999,11 @@ export default function FinanceiroFaturamentoUnidades() {
         'Observações',
       ];
 
-      const linhasDados = dadosComissoes.lista.map((item) => [
+      const listaExportar = mostrarOcultasNaTabela
+        ? dadosComissoes.lista
+        : dadosComissoes.lista.filter((item) => item.visivelNoFaturamento !== false && !item.isCadastradaInativa);
+
+      const linhasDados = listaExportar.map((item) => [
         item.unidade,
         item.divisaoNome || 'Geral',
         item.nomeColaborador
@@ -4297,7 +4360,9 @@ export default function FinanceiroFaturamentoUnidades() {
       currentY = desenharHeaderTabela(currentY);
 
       // ─── LINHAS DA TABELA DE COMISSÕES ───
-      const listaComissoes = dadosComissoes.lista;
+      const listaComissoes = mostrarOcultasNaTabela
+        ? dadosComissoes.lista
+        : dadosComissoes.lista.filter((item) => item.visivelNoFaturamento !== false && !item.isCadastradaInativa);
 
       listaComissoes.forEach((item, idx) => {
         // Verificar se precisa quebrar de página
@@ -6629,6 +6694,29 @@ export default function FinanceiroFaturamentoUnidades() {
                 <Coins className="w-3.5 h-3.5" />
                 <span>Ajuda de Custo</span>
               </button>
+
+              {nomesUnidades.some(
+                (u) =>
+                  configUnidades[normalizarTexto(obterNomeCanonicoUnidade(u))]?.visivelNoFaturamento === false ||
+                  isUnidadeInativaNoCadastro(u, unidadesList)
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarOcultasNaTabela(!mostrarOcultasNaTabela)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${mostrarOcultasNaTabela
+                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                    : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                    }`}
+                  title={mostrarOcultasNaTabela ? 'Ocultar unidades desativadas' : 'Exibir também unidades desativadas'}
+                >
+                  {mostrarOcultasNaTabela ? (
+                    <EyeOff className="w-3.5 h-3.5 text-blue-600" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5 text-gray-400" />
+                  )}
+                  <span>{mostrarOcultasNaTabela ? 'Ocultar Inativas' : 'Mostrar Inativas'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -6673,7 +6761,11 @@ export default function FinanceiroFaturamentoUnidades() {
                       return (
                         <tr
                           key={item.identificadorUnico}
-                          className="hover:bg-blue-50/30 transition-colors group"
+                          className={`hover:bg-blue-50/30 transition-colors group ${
+                            item.visivelNoFaturamento === false || item.isCadastradaInativa
+                              ? 'opacity-50 bg-gray-50/40'
+                              : ''
+                          }`}
                         >
                           {/* Unidade e Divisão */}
                           <td className="py-2.5 px-2.5">
@@ -6685,6 +6777,19 @@ export default function FinanceiroFaturamentoUnidades() {
                                 {item.divisaoNome && (
                                   <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
                                     {item.divisaoNome}
+                                  </span>
+                                )}
+                                {item.isCadastradaInativa && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0"
+                                    title="Esta unidade foi desativada no cadastro geral de unidades"
+                                  >
+                                    Desativada no Cadastro
+                                  </span>
+                                )}
+                                {item.visivelNoFaturamento === false && !item.isCadastradaInativa && (
+                                  <span className="text-[9px] px-1 py-0.5 rounded-md bg-gray-200 text-gray-600 font-normal shrink-0">
+                                    Inativa
                                   </span>
                                 )}
                               </div>
@@ -6732,7 +6837,11 @@ export default function FinanceiroFaturamentoUnidades() {
 
                           {/* Status da Meta */}
                           <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                            {calc.bateuMeta ? (
+                            {item.visivelNoFaturamento === false || item.isCadastradaInativa ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-semibold bg-gray-100 text-gray-500 border border-gray-200">
+                                Unidade Inativa
+                              </span>
+                            ) : calc.bateuMeta ? (
                               <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                                 <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
                                 <span>Alcançada</span>
@@ -10316,7 +10425,7 @@ export default function FinanceiroFaturamentoUnidades() {
                                           const pB = colab.supervisorPercentualBateuMeta ?? 1.0;
                                           const pNB = colab.supervisorPercentualNaoBateuMeta ?? 0.5;
                                           const apuracao = calcularApuracaoSupervisorVendas(
-                                            dadosFaturamento.unidadesStats,
+                                            dadosFaturamento.unidadesStats.filter((st) => st.visivelNoFaturamento !== false && !st.isCadastradaInativa),
                                             pB,
                                             pNB
                                           );
@@ -12304,7 +12413,7 @@ export default function FinanceiroFaturamentoUnidades() {
                         const pBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta);
                         const pNaoBateuNum = converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta);
                         const apuracao = calcularApuracaoSupervisorVendas(
-                          dadosFaturamento.unidadesStats,
+                          dadosFaturamento.unidadesStats.filter((st) => st.visivelNoFaturamento !== false && !st.isCadastradaInativa),
                           pBateuNum,
                           pNaoBateuNum
                         );
@@ -12541,7 +12650,7 @@ export default function FinanceiroFaturamentoUnidades() {
 
               const apuracaoSupervisorSimulada = modalComissaoAberta.supervisorVendasAtivo
                 ? calcularApuracaoSupervisorVendas(
-                  dadosFaturamento.unidadesStats,
+                  dadosFaturamento.unidadesStats.filter((st) => st.visivelNoFaturamento !== false && !st.isCadastradaInativa),
                   converterStringParaNumero(modalComissaoAberta.supervisorPercentualBateuMeta),
                   converterStringParaNumero(modalComissaoAberta.supervisorPercentualNaoBateuMeta)
                 )

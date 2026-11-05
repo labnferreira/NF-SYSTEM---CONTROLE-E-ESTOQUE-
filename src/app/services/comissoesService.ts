@@ -1270,9 +1270,28 @@ export const copiarRegrasComissaoMesAnterior = async (
   // Clona as regras para o mês destino
   const regrasDestino: MapaRegrasComissao = {};
   for (const [chave, regra] of chavesValidas) {
+    const comissoesEspeciaisClonadas = Array.isArray(regra.comissoesEspeciais)
+      ? regra.comissoesEspeciais.map((esp) => {
+          const isPref =
+            esp.categoria === 'prefeitura' ||
+            esp.id === 'esp_prefeitura' ||
+            esp.id?.startsWith('esp_pref_') ||
+            esp.nome?.toLowerCase().includes('prefeitura');
+          return isPref
+            ? {
+                ...esp,
+                base: 0,
+                valorCalculado: 0,
+              }
+            : { ...esp };
+        })
+      : regra.comissoesEspeciais;
+
     regrasDestino[chave] = {
       ...regra,
       valorAjusteManual: 0,
+      comissaoPrefeituraBase: 0,
+      comissoesEspeciais: comissoesEspeciaisClonadas,
     };
   }
 

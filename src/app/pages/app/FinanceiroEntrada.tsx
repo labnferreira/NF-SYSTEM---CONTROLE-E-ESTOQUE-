@@ -1079,17 +1079,10 @@ export default function FinanceiroEntrada() {
             <div><span className="text-amber-700 font-medium">Tipo:</span> {String(form.tipo || regraPendenteCriacao.tipo || '—')}</div>
             <div><span className="text-amber-700 font-medium">Forma de Pagamento:</span> {String(form.forma_pagamento || regraPendenteCriacao.forma_pagamento || '—')}</div>
           </div>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-amber-200/60 text-amber-800 text-xs">
+          <div className="pt-1 border-t border-amber-200/60 text-amber-800 text-xs">
             <span>
               Ao salvar esta despesa, a regra acima será criada automaticamente e aplicada com precisão nas próximas importações que contiverem essa palavra-chave.
             </span>
-            <button
-              type="button"
-              onClick={onDescartarRegraPendente}
-              className="text-amber-900 font-semibold underline hover:text-amber-950 shrink-0 cursor-pointer text-left sm:text-right"
-            >
-              Ignorar regra nesta despesa
-            </button>
           </div>
         </div>
       ) : null}

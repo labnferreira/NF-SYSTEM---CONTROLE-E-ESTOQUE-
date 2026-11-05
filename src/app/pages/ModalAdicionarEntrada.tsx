@@ -849,7 +849,7 @@ export default function ModalAdicionarEntrada(vars: any) {
   } = useSugestaoGrupos({
     produtos: produtosLeitura,
     grupos: gruposPersonalizadosDisponiveis || [],
-    ativo: etapaModalAdicionarProduto === 3,
+    ativo: etapaModalAdicionarProduto === 2 || etapaModalAdicionarProduto === 3,
     onAtualizarGrupoProduto: handleAtualizarGrupoProdutoIa,
     onAtualizarVariosGruposProdutos: handleAtualizarVariosGruposIa,
   });
@@ -1064,7 +1064,7 @@ export default function ModalAdicionarEntrada(vars: any) {
 
     return { textoFormatado, valorNumerico };
   };
-  const validarETrocarEtapa = (novaEtapa: 1 | 2 | 3 | 4 | 5) => {
+  const validarETrocarEtapa = (novaEtapa: 1 | 2 | 3 | 4) => {
     const atual = etapaModalAdicionarProduto;
     if (novaEtapa === atual) return;
     if (novaEtapa < atual) {
@@ -1073,16 +1073,13 @@ export default function ModalAdicionarEntrada(vars: any) {
       setEtapaModalAdicionarProduto(novaEtapa);
       return;
     }
-    for (let proxEtapa = ((atual + 1) as 1 | 2 | 3 | 4 | 5); proxEtapa <= novaEtapa; proxEtapa = ((proxEtapa + 1) as 1 | 2 | 3 | 4 | 5)) {
-      const saindo = ((proxEtapa - 1) as 1 | 2 | 3 | 4 | 5);
+    for (let proxEtapa = ((atual + 1) as 1 | 2 | 3 | 4); proxEtapa <= novaEtapa; proxEtapa = ((proxEtapa + 1) as 1 | 2 | 3 | 4)) {
+      const saindo = ((proxEtapa - 1) as 1 | 2 | 3 | 4);
       if (saindo === 1) {
         if (typeof setEtapa1MensagemErro === 'function') setEtapa1MensagemErro('');
         if (typeof setEtapa3MensagemErro === 'function') setEtapa3MensagemErro('');
       }
       if (saindo === 2) {
-        if (typeof setEtapa3MensagemErro === 'function') setEtapa3MensagemErro('');
-      }
-      if (saindo === 3) {
         const msg = verificarEtapa3PodeAvancar(
           typeof obterEstadoClassificacaoGrupo !== 'undefined' ? obterEstadoClassificacaoGrupo : null,
           typeof gruposPersonalizadosDisponiveis !== 'undefined' ? gruposPersonalizadosDisponiveis : []
@@ -1099,9 +1096,9 @@ export default function ModalAdicionarEntrada(vars: any) {
   const podeIrParaEtapa = (destino: number): { permitido: boolean; motivo?: string } => {
     const atual = etapaModalAdicionarProduto;
     if (destino <= atual) return { permitido: true };
-    if (destino > 5) return { permitido: false, motivo: 'Etapa indisponível' };
+    if (destino > 4) return { permitido: false, motivo: 'Etapa indisponível' };
     for (let saindo = atual; saindo < destino; saindo++) {
-      if (saindo === 3) {
+      if (saindo === 2) {
         const msg = verificarEtapa3PodeAvancar(
           typeof obterEstadoClassificacaoGrupo !== 'undefined' ? obterEstadoClassificacaoGrupo : null,
           typeof gruposPersonalizadosDisponiveis !== 'undefined' ? gruposPersonalizadosDisponiveis : []
@@ -1148,13 +1145,12 @@ export default function ModalAdicionarEntrada(vars: any) {
 
             
             <div className="px-5 sm:px-8 py-3.5 border-b border-[#E5E8F0] shrink-0 bg-[#FCFCFF]">
-              <div className="grid grid-cols-5 gap-2 sm:gap-4 max-w-[1100px] mx-auto">
+              <div className="grid grid-cols-4 gap-2 sm:gap-4 max-w-[900px] mx-auto">
                 {[
-                  { n: 1, label: 'Pedido', hint: 'Vincular pedido' },
-                  { n: 2, label: 'XML', hint: 'Importar arquivo' },
-                  { n: 3, label: 'Produtos', hint: 'Conferir itens' },
-                  { n: 4, label: 'Conferência', hint: 'Validar e ajustar' },
-                  { n: 5, label: 'Finalizar', hint: 'Concluir entrada' },
+                  { n: 1, label: 'XML', hint: 'Importar arquivo' },
+                  { n: 2, label: 'Produtos', hint: 'Conferir itens' },
+                  { n: 3, label: 'Conferência', hint: 'Validar e ajustar' },
+                  { n: 4, label: 'Finalizar', hint: 'Concluir entrada' },
                 ].map((step, idx, arr) => {
                   const ativo = etapaModalAdicionarProduto === step.n;
                   const concluido = etapaModalAdicionarProduto > step.n;
@@ -1169,7 +1165,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                             if (typeof setEtapa3MensagemErro === 'function' && disp.motivo) setEtapa3MensagemErro(disp.motivo);
                             return;
                           }
-                          validarETrocarEtapa(step.n as 1 | 2 | 3 | 4 | 5);
+                          validarETrocarEtapa(step.n as 1 | 2 | 3 | 4);
                         }}
                         title={bloqueado ? (disp.motivo || 'Conclua as etapas anteriores antes de avançar') : (ativo ? 'Etapa atual' : concluido ? `Voltar para etapa ${step.n} — ${step.label}` : `Ir para etapa ${step.n} — ${step.label}`)}
                         className={`shrink-0 inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 text-sm font-semibold transition ${
@@ -1218,169 +1214,10 @@ export default function ModalAdicionarEntrada(vars: any) {
             <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-0">
               
               <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-6 bg-[#FAFBFF]">
-                {etapaModalAdicionarProduto <= 4 && (
+                {etapaModalAdicionarProduto <= 3 && (
                   <div className="space-y-4 max-w-[1200px] mx-auto">
                     
                     {etapaModalAdicionarProduto === 1 && (
-                      <>
-                        
-                        {etapa1MensagemErro && (
-                          <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
-                            <p className="font-semibold">Selecione um pedido para continuar</p>
-                            <p className="mt-0.5 leading-5 break-words">{etapa1MensagemErro}</p>
-                          </div>
-                        )}
-
-                        <div className="rounded-2xl border border-[#D9E2FF] bg-white p-4 sm:p-5 space-y-4">
-                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-center text-[#3558C8] shrink-0">
-                                <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-                                </svg>
-                              </div>
-                              <div>
-                                <h3 className="text-sm font-semibold text-gray-900">
-                                  1. Pedido Vinculado
-                                </h3>
-                                <p className="text-xs text-gray-500 mt-0.5">
-                                  Selecione o pedido para vincular esta entrada.
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setPedidoRecebimentoSelecionadoId('')}
-                              className="text-xs font-medium text-[#3558C8] hover:text-[#2447B8]"
-                            >
-                              Limpar seleção
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.5fr)] gap-4">
-                            <div className="space-y-1.5">
-                              <label className="block text-xs font-medium text-gray-600">Pedido</label>
-                              <select
-                                value={pedidoRecebimentoSelecionadoId}
-                                onChange={(e) => setPedidoRecebimentoSelecionadoId(e.target.value)}
-                                className="w-full rounded-xl border border-[#C7D2FE] bg-white px-3 py-2.5 text-sm text-gray-700 outline-none transition focus:border-[#2563EB] focus:ring-2 focus:ring-[#DBEAFE]"
-                              >
-                                <option value="">Selecione um pedido...</option>
-                                {pedidosRecebimentoDisponiveis.map((pedido) => (
-                                  <option key={pedido.id} value={pedido.id}>
-                                    {pedido.nome} • {pedido.fornecedorNome || 'Fornecedor não informado'}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                            <div className="rounded-xl border border-[#C7D2FE] bg-[#F8FAFF] px-3 py-3 space-y-1.5">
-                              <label className="flex items-start gap-2 cursor-pointer select-none">
-                                <input
-                                  type="checkbox"
-                                  checked
-                                  readOnly
-                                  className="mt-0.5 w-4 h-4 rounded border-[#C7D2FE] text-[#2563EB] focus:ring-[#DBEAFE]"
-                                />
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-xs font-semibold text-gray-800">
-                                    Conferir automaticamente
-                                  </p>
-                                  <p className="text-[11px] text-gray-500 mt-0.5">
-                                    Ativar conferência automática dos itens recebidos.
-                                  </p>
-                                </div>
-                              </label>
-                            </div>
-                          </div>
-
-                          {pedidoRecebimentoSelecionado ? (
-                            <>
-                              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                                <div className="rounded-xl border border-[#E5E8F0] bg-white px-3 py-2.5">
-                                  <p className="text-[11px] uppercase tracking-[0.12em] text-gray-400">Itens esperados</p>
-                                  <p className="mt-1 text-base font-semibold text-gray-900">
-                                    {pedidoRecebimentoSelecionado.itensEsperados.length}
-                                  </p>
-                                </div>
-                                <div className="rounded-xl border border-green-200 bg-green-50 px-3 py-2.5">
-                                  <p className="text-[11px] uppercase tracking-[0.12em] text-green-700">Conferidos</p>
-                                  <p className="mt-1 text-base font-semibold text-green-800">
-                                    {conferenciaPedidoSelecionado?.itensEncontrados.length || 0}
-                                  </p>
-                                </div>
-                                <div
-                                  className={`rounded-xl px-3 py-2.5 border ${
-                                    conferenciaPedidoSelecionado?.itensFaltantes.length
-                                      ? 'border-red-200 bg-red-50'
-                                      : 'border-green-200 bg-green-50'
-                                  }`}
-                                >
-                                  <p
-                                    className={`text-[11px] uppercase tracking-[0.12em] ${
-                                      conferenciaPedidoSelecionado?.itensFaltantes.length
-                                        ? 'text-red-600'
-                                        : 'text-green-700'
-                                    }`}
-                                  >
-                                    Status do pedido
-                                  </p>
-                                  <p
-                                    className={`mt-1 text-sm font-semibold ${
-                                      conferenciaPedidoSelecionado?.itensFaltantes.length
-                                        ? 'text-red-700'
-                                        : 'text-green-800'
-                                    }`}
-                                  >
-                                    {conferenciaPedidoSelecionado?.itensFaltantes.length
-                                      ? `${conferenciaPedidoSelecionado.itensFaltantes.length} item(ns) ainda faltam`
-                                      : 'Todos os itens do pedido foram localizados'}
-                                  </p>
-                                </div>
-                              </div>
-
-                              {conferenciaPedidoSelecionado?.itensFaltantes.length ? (
-                                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-3">
-                                  <p className="text-sm font-semibold text-red-700">
-                                    Itens pendentes de conferência
-                                  </p>
-                                  <p className="text-xs text-red-600 mt-1">
-                                    Se finalizar agora, o sistema cria automaticamente um novo pedido apenas com estes itens faltantes.
-                                  </p>
-                                  <div className="mt-2 flex flex-wrap gap-2">
-                                    {(conferenciaPedidoSelecionado?.itensFaltantes ?? []).map((registro) => {
-                                      const motivos: string[] = [];
-                                      if (!registro.encontrado) motivos.push('GP ausente');
-                                      if (registro.quantidadeFaltante > 0) motivos.push('Qtd. menor');
-                                      if (registro.divergenciaValorUnitario) motivos.push('Vlr. unitário divergente');
-                                      if (registro.divergenciaValorTotal) motivos.push('Vlr. total divergente');
-                                      return (
-                                        <div
-                                          key={registro.item.id}
-                                          className="flex flex-wrap items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-700"
-                                        >
-                                          <span>{registro.item.grupo || registro.item.nomeProduto}</span>
-                                          {motivos.length > 0 ? (
-                                            <span className="rounded-full bg-red-100 text-red-700 px-1.5 py-0.5 text-[10px]">
-                                              {motivos.join(' • ')}
-                                            </span>
-                                          ) : null}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              ) : null}
-                            </>
-                          ) : (
-                            <div className="rounded-xl border border-dashed border-[#C7D2FE] bg-white px-4 py-4 text-sm text-gray-500">
-                              Selecione um pedido pendente para ativar a conferência automática dos itens recebidos.
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    )}
-                        
-                    {etapaModalAdicionarProduto === 2 && (
                         <div className="rounded-2xl border border-[#E5E8F0] bg-white p-4 sm:p-5 space-y-4">
                           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                             <div className="flex items-center gap-3">
@@ -1390,7 +1227,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 </svg>
                               </div>
                               <div>
-                                <h3 className="text-sm font-semibold text-gray-900">2. Importação da NF-e (XML)</h3>
+                                <h3 className="text-sm font-semibold text-gray-900">1. Importação da NF-e (XML)</h3>
                                 <p className="text-xs text-gray-500 mt-0.5">
                                   Importe o arquivo XML da NF-e ou informe a chave de acesso.
                                 </p>
@@ -1456,7 +1293,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                     )}
                         
                     
-                    {etapaModalAdicionarProduto === 3 && (
+                    {etapaModalAdicionarProduto === 2 && (
                       <div className="space-y-4">
                         {/* === Adicionar Manualmente === */}
                         <div className="rounded-2xl border border-green-200 bg-green-50 p-4 sm:p-5 space-y-4">
@@ -2099,17 +1936,17 @@ export default function ModalAdicionarEntrada(vars: any) {
                               </svg>
                             </div>
                             <p className="text-sm font-semibold text-gray-900">Nenhum produto listado</p>
-                            <p className="text-xs text-gray-500 mt-1 max-w-md">Volte à etapa 2 para importar o XML da NF-e, ou abra o formulário "Adicionar Manualmente" acima para lançar os itens um a um.</p>
+                            <p className="text-xs text-gray-500 mt-1 max-w-md">Volte à etapa 1 para importar o XML da NF-e, ou abra o formulário "Adicionar Manualmente" acima para lançar os itens um a um.</p>
                           </div>
                         )}
                       </div>
                     )}
 
-                    {etapaModalAdicionarProduto === 4 && (
+                    {etapaModalAdicionarProduto === 3 && (
                       <div className="rounded-2xl border border-[#E5E8F0] bg-white">
                         <div className="border-b border-[#E5E8F0] px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                           <div>
-                            <p className="text-sm font-semibold text-gray-900">4. Resumo da conferência</p>
+                            <p className="text-sm font-semibold text-gray-900">3. Resumo da conferência</p>
                             <p className="mt-0.5 text-xs text-gray-500">
                               Conferência por GP + quantidade + valores (unitário e total). Atualizada ao trocar pedido ou importar XML.
                             </p>
@@ -2169,7 +2006,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                             })
                           ) : (
                             <div className="px-4 sm:px-5 py-10 text-center text-sm text-gray-400">
-                              Vincule um pedido na etapa 1 para visualizar a conferência automática por GP.
+                              Importe um XML ou adicione produtos para visualizar a conferência automática por GP.
                             </div>
                           )}
                         </div>
@@ -2178,7 +2015,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                   </div>
                 )}
               <div className="space-y-4 max-w-[1200px] mx-auto">
-                    {etapaModalAdicionarProduto === 5 && (
+                    {etapaModalAdicionarProduto === 4 && (
                       <div className="rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden">
                         <div className="border-b border-[#E5E8F0] px-4 sm:px-6 py-4">
                           <div className="flex items-center gap-3">
@@ -2188,7 +2025,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                               </svg>
                             </div>
                             <div>
-                              <h3 className="text-base font-semibold text-gray-900">5. Resumo simplificado da entrada</h3>
+                              <h3 className="text-base font-semibold text-gray-900">4. Resumo simplificado da entrada</h3>
                               <p className="text-xs text-gray-500 mt-0.5">Confira os dados da entrada antes de concluir o lançamento no estoque.</p>
                             </div>
                           </div>
@@ -2427,7 +2264,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                 <button
                   type="button"
                   onClick={() =>
-                    setEtapaModalAdicionarProduto((prev) => (prev > 1 ? ((prev - 1) as 1 | 2 | 3 | 4 | 5) : prev))
+                    setEtapaModalAdicionarProduto((prev) => (prev > 1 ? ((prev - 1) as 1 | 2 | 3 | 4) : prev))
                   }
                   disabled={etapaModalAdicionarProduto === 1}
                   className="inline-flex items-center gap-2 py-2.5 px-4 rounded-lg border border-[#E5E8F0] bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
@@ -2437,21 +2274,20 @@ export default function ModalAdicionarEntrada(vars: any) {
                   </svg>
                   Voltar
                 </button>
-                {etapaModalAdicionarProduto < 5 ? (
+                {etapaModalAdicionarProduto < 4 ? (
                   <button
                     type="button"
                     onClick={() => {
-                      if (etapaModalAdicionarProduto === 3 && typeof despacharFeedbacksFinais === 'function') {
+                      if ((etapaModalAdicionarProduto === 2 || etapaModalAdicionarProduto === 3) && typeof despacharFeedbacksFinais === 'function') {
                         despacharFeedbacksFinais();
                       }
-                      validarETrocarEtapa(((etapaModalAdicionarProduto + 1) as 1 | 2 | 3 | 4 | 5));
+                      validarETrocarEtapa(((etapaModalAdicionarProduto + 1) as 1 | 2 | 3 | 4));
                     }}
                     className="inline-flex items-center gap-2 py-2.5 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-sm font-semibold text-white transition shadow-sm sm:min-w-[260px] sm:justify-center"
                   >
-                    {etapaModalAdicionarProduto === 1 && <>Continuar para importação do XML</>}
-                    {etapaModalAdicionarProduto === 2 && <>Continuar para Produtos</>}
-                    {etapaModalAdicionarProduto === 3 && <>Continuar para Conferência</>}
-                    {etapaModalAdicionarProduto === 4 && <>Continuar para Finalizar</>}
+                    {etapaModalAdicionarProduto === 1 && <>Continuar para Produtos</>}
+                    {etapaModalAdicionarProduto === 2 && <>Continuar para Conferência</>}
+                    {etapaModalAdicionarProduto === 3 && <>Continuar para Finalizar</>}
                     <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
                     </svg>

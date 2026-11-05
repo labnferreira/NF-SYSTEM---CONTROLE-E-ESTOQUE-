@@ -21,6 +21,7 @@ import Laudos from './pages/app/Laudos';
 import Equipamentos from './pages/app/Equipamentos';
 import Equipe from './pages/app/Equipe';
 import Relatorios from './pages/app/Relatorios';
+import Coleta from './pages/app/Coleta';
 import Amostras from './pages/app/Amostras';
 import AmostrasHistorico from './pages/app/AmostrasHistorico';
 import FinanceiroHome from './pages/app/FinanceiroHome';
@@ -161,6 +162,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="relatorios">
             <Relatorios />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'coleta',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="coleta">
+            <Coleta />
           </RequireRole>
         ),
       },

@@ -214,23 +214,55 @@ describe('comissoesService', () => {
     expect(res.salarioPrevisaoTotal).toBe(2500);
   });
 
-  it('GAP 11: copia regras de comissão do mês anterior com sucesso', async () => {
+  it('GAP 11: copia regras de comissão do mês anterior com sucesso e zera bases de prefeitura do mês de referência', async () => {
     const regrasMes7 = {
       [obterChaveComissao('Unidade Alpha')]: {
         unidadeNome: 'Unidade Alpha',
         portoSeguroValor: 1800,
         bonusMetaPercentual: 2,
         valorAjusteManual: 350, // ajuste avulso do mês 7
+        comissaoPrefeituraPercentual: 5,
+        comissaoPrefeituraBase: 12000, // pago em julho
+        comissoesEspeciais: [
+          {
+            id: 'esp_pref_auto_Alpha',
+            categoria: 'prefeitura' as const,
+            nome: 'Prefeitura Municipal',
+            percentual: 5,
+            base: 12000,
+            valorCalculado: 600,
+          },
+          {
+            id: 'esp_unimed',
+            categoria: 'plano_saude' as const,
+            nome: 'UNIMED',
+            percentual: 3,
+            base: 15000,
+            valorCalculado: 450,
+          },
+        ],
       },
     };
 
     await salvarRegrasComissaoMes(2026, 7, regrasMes7);
     const clonadas = await copiarRegrasComissaoMesAnterior(2026, 7, 2026, 8);
 
-    expect(clonadas[obterChaveComissao('Unidade Alpha')].portoSeguroValor).toBe(1800);
-    expect(clonadas[obterChaveComissao('Unidade Alpha')].bonusMetaPercentual).toBe(2);
+    const regraClonada = clonadas[obterChaveComissao('Unidade Alpha')];
+    expect(regraClonada.portoSeguroValor).toBe(1800);
+    expect(regraClonada.bonusMetaPercentual).toBe(2);
     // O ajuste manual temporário deve ter sido zerado na cópia
-    expect(clonadas[obterChaveComissao('Unidade Alpha')].valorAjusteManual).toBe(0);
+    expect(regraClonada.valorAjusteManual).toBe(0);
+    // As bases de prefeitura do mês de referência anterior devem ter sido zeradas na cópia
+    expect(regraClonada.comissaoPrefeituraBase).toBe(0);
+    expect(regraClonada.comissaoPrefeituraPercentual).toBe(5);
+    const prefClonada = regraClonada.comissoesEspeciais?.find((e) => e.categoria === 'prefeitura');
+    expect(prefClonada?.base).toBe(0);
+    expect(prefClonada?.valorCalculado).toBe(0);
+    expect(prefClonada?.percentual).toBe(5);
+    // Outros contratos mantêm suas configurações
+    const unimedClonada = regraClonada.comissoesEspeciais?.find((e) => e.categoria === 'plano_saude');
+    expect(unimedClonada?.nome).toBe('UNIMED');
+    expect(unimedClonada?.percentual).toBe(3);
   });
 
   it('constrói fórmula Excel =SE(...) dinâmica e avalia faixas de comissão (ex: >=10000 5%, >=8000 4%)', () => {

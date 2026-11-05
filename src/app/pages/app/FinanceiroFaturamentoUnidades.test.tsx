@@ -1735,6 +1735,79 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(spySalvar).toHaveBeenCalled();
   }, 30000);
 
+  it('garante que comissões especiais e bases de prefeituras vinculadas são restritas ao mês de referência e não vazam para meses sem pagamentos', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+
+    // Matriz está vinculada a 'Prefeitura de Patos'
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({
+      'Prefeitura de Patos': 'Matriz',
+    });
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({
+      'Prefeitura de Patos': 'Matriz',
+    });
+
+    // Nenhum pagamento de prefeitura registrado no mês atual
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+
+    // Simula que a regra herdada/salva de outro mês possuía uma base de prefeitura residual de R$ 10.000,00
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({
+      [comissoesService.obterChaveComissao('Matriz')]: {
+        unidadeNome: 'Matriz',
+        comissaoPrefeituraPercentual: 5,
+        comissaoPrefeituraBase: 10000,
+        comissoesEspeciais: [
+          {
+            id: 'esp_pref_auto_Matriz',
+            categoria: 'prefeitura',
+            nome: 'Prefeitura de Patos',
+            percentual: 5,
+            base: 10000,
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
+
+    // Abre o modal de Regras da Matriz
+    const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
+    fireEvent.click(btnEditar);
+
+    const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
+    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /5\. Especiais/i });
+    fireEvent.click(tabEspeciais);
+
+    // O banner deve alertar que não há pagamentos registrados no mês atual
+    expect(await within(modalRegras).findByText(/Nenhum pagamento registrado com data no mês de/i)).toBeInTheDocument();
+
+    // A base da prefeitura deve estar zerada (0,00) e a previsão de comissões especiais R$ 0,00
+    expect(within(modalRegras).getByDisplayValue('0,00')).toBeInTheDocument();
+    expect(within(modalRegras).getByText(/Previsão Comissões Especiais:/i)).toBeInTheDocument();
+    expect(within(modalRegras).getAllByText(/R\$\s*0,00/i).length).toBeGreaterThan(0);
+  }, 30000);
+
   it('aplica automaticamente pagamentos de prefeituras vinculadas na comissão da unidade no mês correspondente', async () => {
     const agora = new Date();
     const ano = agora.getFullYear();
@@ -1830,7 +1903,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     // Deve exibir o banner de pagamentos de prefeituras vinculadas no mês com o valor de R$ 20.000,00
     expect(await screen.findByText(/Pagamentos de Prefeituras Vinculadas/i)).toBeInTheDocument();
-    expect(screen.getByText(/Prefeitura de Cacimba/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Prefeitura de Cacimba/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/Total Pago: R\$ 20\.000,00/i)).toBeInTheDocument();
 
     // Confirma que o botão de salvar no módulo final está presente e funcional
@@ -3091,7 +3164,118 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.queryByRole('heading', { name: /Exportar Quadro Esquemático em PDF/i })).toBeNull();
     });
   }, 20000);
+
+  it('unidades inativas em Quadro Esquemático de Metas e Faturamento Mensal também são inativas em Apuração de Comissões & Bonificações', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+
+    // Teixeira está configurada como inativa no faturamento (visivelNoFaturamento = false)
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({
+      'matriz': { unidadeNome: 'Matriz', temFaturamento: true, temMeta: true, visivelNoFaturamento: true },
+      'serra negra': { unidadeNome: 'Serra Negra', temFaturamento: true, temMeta: true, visivelNoFaturamento: true },
+      'teixeira': { unidadeNome: 'Teixeira', temFaturamento: true, temMeta: true, visivelNoFaturamento: false },
+    });
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mes}_mtz`,
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 50000,
+          valorDinheiro: 20000,
+          valorPix: 30000,
+          metaPlanilha: 40000,
+          importadoEm: new Date().toISOString(),
+        },
+        {
+          id: `fat_${ano}_${mes}_sn`,
+          ano,
+          mes,
+          unidadeNome: 'Serra Negra',
+          valorTotal: 30000,
+          valorDinheiro: 10000,
+          valorPix: 20000,
+          metaPlanilha: 25000,
+          importadoEm: new Date().toISOString(),
+        },
+        {
+          id: `fat_${ano}_${mes}_tx`,
+          ano,
+          mes,
+          unidadeNome: 'Teixeira',
+          valorTotal: 15000,
+          valorDinheiro: 5000,
+          valorPix: 10000,
+          metaPlanilha: 20000,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Navega para a aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    // Aguarda carregar Apuração de Comissões & Bonificações
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    // Na tabela de comissões, Matriz e Serra Negra aparecem, mas Teixeira NÃO aparece por padrão
+    expect(await screen.findByText(/^Serra Negra$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^Teixeira$/i)).toBeNull();
+
+    // O botão "Todas" deve contabilizar apenas as 2 unidades ativas (Matriz e Serra Negra)
+    expect(screen.getByRole('button', { name: /^Todas \(2\)$/i })).toBeInTheDocument();
+
+    // Botão "Mostrar Inativas" deve estar disponível na barra de comissões
+    const btnMostrarInativas = screen.getByRole('button', { name: /Mostrar Inativas/i });
+    expect(btnMostrarInativas).toBeInTheDocument();
+
+    // Clica em "Mostrar Inativas"
+    fireEvent.click(btnMostrarInativas);
+
+    // Agora Teixeira passa a ser exibida na tabela de comissões
+    const itemTeixeira = await screen.findByText(/^Teixeira$/i);
+    expect(itemTeixeira).toBeInTheDocument();
+
+    // A linha de Teixeira deve ter opacidade reduzida e badge "Inativa"
+    const trTeixeira = itemTeixeira.closest('tr')!;
+    expect(trTeixeira.className).toContain('opacity-50');
+    expect(within(trTeixeira).getByText(/^Inativa$/i)).toBeInTheDocument();
+    expect(within(trTeixeira).getByText(/^Unidade Inativa$/i)).toBeInTheDocument();
+
+    // O botão deve ter mudado para "Ocultar Inativas"
+    const btnOcultarInativas = screen.getByRole('button', { name: /Ocultar Inativas/i });
+    expect(btnOcultarInativas).toBeInTheDocument();
+
+    // Clica em "Ocultar Inativas"
+    fireEvent.click(btnOcultarInativas);
+
+    // Teixeira volta a ser ocultada
+    await waitFor(() => {
+      expect(screen.queryByText(/^Teixeira$/i)).toBeNull();
+    });
+  }, 20000);
 });
+
 
 
 

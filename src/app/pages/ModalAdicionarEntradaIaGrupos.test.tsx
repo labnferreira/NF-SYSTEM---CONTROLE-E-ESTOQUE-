@@ -53,7 +53,7 @@ describe('ModalAdicionarEntrada - Vínculo Automático com IA', () => {
 
     render(
       <ModalAdicionarEntrada
-        etapaModalAdicionarProduto={3}
+        etapaModalAdicionarProduto={2}
         produtosLeitura={produtosMock}
         gruposPersonalizadosDisponiveis={gruposMock}
         atualizarGrupoProdutoLeitura={atualizarGrupoMock}

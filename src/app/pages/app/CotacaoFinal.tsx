@@ -1600,7 +1600,7 @@ export default function CotacaoFinal() {
       const mensagemComplementar = cotacaoComplementarCriada
         ? `Cotação complementar criada${cotacaoComplementarCriada.numero ? ` (${cotacaoComplementarCriada.numero})` : ''} com ${cotacaoComplementarCriada.grupos} item(ns)/grupo(s) faltante(s).`
         : '';
-      const mensagemSucesso = `${slotsParaFinalizar.length} pedido(s) finalizado(s) e enviado(s) para Estoque Central > Inspeção.${
+      const mensagemSucesso = `${slotsParaFinalizar.length} pedido(s) finalizado(s) e enviado(s) para Estoque Central.${
         mensagemComplementar ? ` ${mensagemComplementar}` : ''
       }${totalDeduplicadas > 0 ? ` ${totalDeduplicadas} cópia(s) idêntica(s) foram removidas no processo.` : ''}`;
 
@@ -1609,7 +1609,7 @@ export default function CotacaoFinal() {
           state: {
             pedidosFinalizados: slotsParaFinalizar.length,
             enviadosParaInspecao: true,
-            destinoInspecao: '/estoque-central?aba=inspecao',
+            destinoInspecao: '/estoque-central',
             mensagemFluxo: mensagemComplementar,
           },
         });
