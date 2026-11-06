@@ -273,4 +273,25 @@ describe('ConfiguracoesMatriz', () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it('exibe o módulo de Coleta no modal de Permissões da Classificação Organizacional', async () => {
+    getSessionMock.mockReturnValue({ role: 'gestor', nome: 'Angelica' });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Coordenador do Setor Técnico'],
+    });
+
+    render(<ConfiguracoesMatriz />);
+
+    await screen.findByDisplayValue('Laboratório NF');
+
+    const btnPermissoes = screen.getByRole('button', { name: 'Permissões' });
+    fireEvent.click(btnPermissoes);
+
+    expect(screen.getByText('Permissões da Classificação Organizacional')).toBeInTheDocument();
+    expect(screen.getByText('Coleta')).toBeInTheDocument();
+  });
 });

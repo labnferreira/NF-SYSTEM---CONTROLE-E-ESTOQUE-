@@ -63,6 +63,7 @@ const MODULOS_DISPONIVEIS = [
   { key: 'exames', label: 'Exames', categoria: 'Atendimento / Clínica' },
   { key: 'laudos', label: 'Laudos', categoria: 'Atendimento / Clínica' },
   { key: 'amostras', label: 'Amostras', categoria: 'Atendimento / Clínica' },
+  { key: 'coleta', label: 'Coleta', categoria: 'Atendimento / Clínica' },
   { key: 'equipamentos', label: 'Equipamentos', categoria: 'Operação' },
   { key: 'cotacao', label: 'Cotação', categoria: 'Operação' },
   { key: 'estoque', label: 'Estoque', categoria: 'Operação' },

@@ -60,6 +60,7 @@ export interface ItemComissaoEspecial {
   percentual: number; // Ex: 5.0 (5%)
   base: number; // Valor base em R$
   valorCalculado?: number; // Preenchido no cálculo
+  competenciaBase?: string; // Competência (YYYY-MM) em que a base foi lançada; não se repete em meses seguintes
 }
 
 export interface RegraComissaoUnidade {
@@ -102,6 +103,7 @@ export interface RegraComissaoUnidade {
 
   // Comissões Especiais Corporativas Dinâmicas (Planos de Saúde, Prefeituras, ONGs, Hospitais, Médicos)
   comissoesEspeciais?: ItemComissaoEspecial[];
+  competenciaBaseEspeciais?: string; // Competência (YYYY-MM) dos valores de base de comissões especiais corporativas
 
   // Campos legados para retrocompatibilidade
   comissaoPascPercentual?: number; // Padrão: 5% (0.05)
@@ -1103,6 +1105,72 @@ export function calcularComissaoUnidade(
 }
 
 /**
+ * Garante que os valores de base das Comissões Especiais Corporativas não se repitam
+ * em meses diferentes caso uma regra de outro mês tenha sido herdada ou carregada.
+ */
+export const sanitizarRegraComissaoEspeciaisParaMes = (
+  regra: RegraComissaoUnidade,
+  ano: number,
+  mes: number
+): RegraComissaoUnidade => {
+  if (!regra || typeof regra !== 'object') return regra;
+  const competenciaEsperada = `${ano}-${String(mes).padStart(2, '0')}`;
+  const regraDeOutroMes = Boolean(
+    regra.competenciaBaseEspeciais && regra.competenciaBaseEspeciais !== competenciaEsperada
+  );
+  const temItemDeOutroMes =
+    Array.isArray(regra.comissoesEspeciais) &&
+    regra.comissoesEspeciais.some(
+      (esp) => Boolean(esp?.competenciaBase && esp.competenciaBase !== competenciaEsperada)
+    );
+
+  if (!regraDeOutroMes && !temItemDeOutroMes) {
+    return regra;
+  }
+
+  const comissoesEspeciaisSanitizadas = Array.isArray(regra.comissoesEspeciais)
+    ? regra.comissoesEspeciais.map((esp) => {
+        const itemDeOutroMes =
+          regraDeOutroMes || Boolean(esp?.competenciaBase && esp.competenciaBase !== competenciaEsperada);
+        if (!itemDeOutroMes) return esp;
+        return {
+          ...esp,
+          base: 0,
+          valorCalculado: 0,
+          competenciaBase: competenciaEsperada,
+        };
+      })
+    : regra.comissoesEspeciais;
+
+  return {
+    ...regra,
+    ...(regraDeOutroMes
+      ? {
+          comissaoPascBase: 0,
+          comissaoMedicoBase: 0,
+          comissaoPrefeituraBase: 0,
+          competenciaBaseEspeciais: competenciaEsperada,
+        }
+      : {}),
+    comissoesEspeciais: comissoesEspeciaisSanitizadas,
+  };
+};
+
+export const sanitizarMapaRegrasComissaoParaMes = (
+  mapa: MapaRegrasComissao,
+  ano: number,
+  mes: number
+): MapaRegrasComissao => {
+  if (!mapa || typeof mapa !== 'object') return {};
+  const resultado: MapaRegrasComissao = { ...mapa };
+  for (const [chave, regra] of Object.entries(resultado)) {
+    if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
+    resultado[chave] = sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes);
+  }
+  return resultado;
+};
+
+/**
  * Carrega o mapa de regras de comissões para o mês especificado
  */
 export const obterRegrasComissaoMes = async (
@@ -1125,7 +1193,7 @@ export const obterRegrasComissaoMes = async (
   }
 
   if (isTestEnvSemMockFetch()) {
-    return cacheLocal || {};
+    return sanitizarMapaRegrasComissaoParaMes(cacheLocal || {}, ano, mes);
   }
 
   const escopos = obterEscoposMatrizFaturamento();
@@ -1188,6 +1256,11 @@ export const obterRegrasComissaoMes = async (
     }
   }
 
+  for (const [chave, regra] of Object.entries(consolidado)) {
+    if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
+    consolidado[chave] = sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes);
+  }
+
   if (typeof window !== 'undefined' && window.localStorage && Object.keys(consolidado).length > 0) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(consolidado));
@@ -1206,7 +1279,26 @@ export const salvarRegrasComissaoMes = async (
   mapa: MapaRegrasComissao
 ): Promise<MapaRegrasComissao> => {
   const agora = Date.now();
-  const mapaNormalizado: MapaRegrasComissao = { ...mapa };
+  const competenciaAtual = `${ano}-${String(mes).padStart(2, '0')}`;
+  const mapaNormalizado: MapaRegrasComissao = {};
+
+  for (const [chave, valor] of Object.entries(mapa || {})) {
+    if (chave.startsWith('_') || !valor || typeof valor !== 'object') {
+      (mapaNormalizado as any)[chave] = valor;
+      continue;
+    }
+    const regraLimpa = sanitizarRegraComissaoEspeciaisParaMes(valor, ano, mes);
+    mapaNormalizado[chave] = {
+      ...regraLimpa,
+      competenciaBaseEspeciais: regraLimpa.competenciaBaseEspeciais || competenciaAtual,
+      comissoesEspeciais: Array.isArray(regraLimpa.comissoesEspeciais)
+        ? regraLimpa.comissoesEspeciais.map((esp) => ({
+            ...esp,
+            competenciaBase: esp.competenciaBase || competenciaAtual,
+          }))
+        : regraLimpa.comissoesEspeciais,
+    };
+  }
   (mapaNormalizado as any)._atualizadoEm = agora;
 
   const storageKey = obterStorageKey(ano, mes);
@@ -1267,30 +1359,27 @@ export const copiarRegrasComissaoMesAnterior = async (
     throw new Error('Nenhuma regra encontrada no mês de origem para cópia.');
   }
 
-  // Clona as regras para o mês destino
+  const competenciaDestino = `${anoDestino}-${String(mesDestino).padStart(2, '0')}`;
+
+  // Clona as regras para o mês destino resetando os valores de base de TODAS as Comissões Especiais Corporativas
   const regrasDestino: MapaRegrasComissao = {};
   for (const [chave, regra] of chavesValidas) {
     const comissoesEspeciaisClonadas = Array.isArray(regra.comissoesEspeciais)
-      ? regra.comissoesEspeciais.map((esp) => {
-          const isPref =
-            esp.categoria === 'prefeitura' ||
-            esp.id === 'esp_prefeitura' ||
-            esp.id?.startsWith('esp_pref_') ||
-            esp.nome?.toLowerCase().includes('prefeitura');
-          return isPref
-            ? {
-                ...esp,
-                base: 0,
-                valorCalculado: 0,
-              }
-            : { ...esp };
-        })
+      ? regra.comissoesEspeciais.map((esp) => ({
+          ...esp,
+          base: 0,
+          valorCalculado: 0,
+          competenciaBase: competenciaDestino,
+        }))
       : regra.comissoesEspeciais;
 
     regrasDestino[chave] = {
       ...regra,
       valorAjusteManual: 0,
+      comissaoPascBase: 0,
+      comissaoMedicoBase: 0,
       comissaoPrefeituraBase: 0,
+      competenciaBaseEspeciais: competenciaDestino,
       comissoesEspeciais: comissoesEspeciaisClonadas,
     };
   }

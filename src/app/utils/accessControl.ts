@@ -70,6 +70,14 @@ export const getModulePermission = (session: Session | null, moduleKey: string):
   if (moduleKey === 'inicio') return { read: true, write: false, delete: false };
 
   const rights = session.permissions?.rights || {};
+  const normalizedKey = normalizeModuleKey(moduleKey);
+  if (normalizedKey === 'coleta' && rights.coleta && typeof rights.coleta === 'object') {
+    return {
+      read: Boolean(rights.coleta.read),
+      write: Boolean(rights.coleta.write),
+      delete: Boolean(rights.coleta.delete),
+    };
+  }
   const candidates = getCandidatesForModule(moduleKey);
   const merged = mergePermissions(candidates.map((candidate) => rights[candidate]));
   if (merged.read || merged.write || merged.delete) return merged;

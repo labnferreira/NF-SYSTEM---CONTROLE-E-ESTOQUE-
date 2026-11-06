@@ -3274,6 +3274,80 @@ describe('FinanceiroFaturamentoUnidades', () => {
       expect(screen.queryByText(/^Teixeira$/i)).toBeNull();
     });
   }, 20000);
+
+  it('reseta os valores de Base Faturamento em Comissões Especiais Corporativas nos meses seguintes para não repetir valores do mês anterior', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth() + 1;
+    const mesAnterior = mesAtual === 1 ? 12 : mesAtual - 1;
+    const anoMesAnterior = mesAtual === 1 ? anoAtual - 1 : anoAtual;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+
+    // Salva no mês anterior uma regra com valores preenchidos em Comissões Especiais Corporativas (PASC e Médico Parceiro)
+    const chaveMatriz = comissoesService.obterChaveComissao('Matriz');
+    const competenciaMesAnt = `${anoMesAnterior}-${String(mesAnterior).padStart(2, '0')}`;
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({
+      [chaveMatriz]: {
+        unidadeNome: 'Matriz',
+        salarioBase: 1068,
+        competenciaBaseEspeciais: competenciaMesAnt,
+        comissaoPascPercentual: 5,
+        comissaoPascBase: 3500,
+        comissaoMedicoPercentual: 5,
+        comissaoMedicoBase: 1800,
+        comissoesEspeciais: [
+          {
+            id: 'esp_pasc',
+            categoria: 'plano_saude',
+            nome: 'PASC',
+            percentual: 5,
+            base: 3500,
+            competenciaBase: competenciaMesAnt,
+          },
+          {
+            id: 'esp_medico',
+            categoria: 'medico',
+            nome: 'Médico Parceiro',
+            percentual: 5,
+            base: 1800,
+            competenciaBase: competenciaMesAnt,
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    const abaComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(abaComissoes);
+
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    const todasLinhasMatriz = await screen.findAllByText(/^Matriz$/i);
+    const linhaMatriz = todasLinhasMatriz[todasLinhasMatriz.length - 1].closest('tr')!;
+    const btnEditar = within(linhaMatriz).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
+    fireEvent.click(btnEditar);
+
+    const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
+    const abaEspeciais = await within(modalRegras).findByRole('button', { name: /5\. Especiais/i });
+    fireEvent.click(abaEspeciais);
+
+    expect(await within(modalRegras).findByText(/Comissões Especiais Corporativas/i)).toBeInTheDocument();
+    expect(within(modalRegras).getByText(/Total em bases corporativas:/i).parentElement?.textContent).toMatch(/R\$\s*0,00/);
+    expect(within(modalRegras).getAllByDisplayValue('0,00').length).toBeGreaterThanOrEqual(2);
+  }, 20000);
 });
 
 

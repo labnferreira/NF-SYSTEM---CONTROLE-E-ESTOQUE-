@@ -13,6 +13,7 @@ import {
   REGRA_COMISSAO_PADRAO,
   isUnidadeMatriz,
   calcularApuracaoSupervisorVendas,
+  sanitizarRegraComissaoEspeciaisParaMes,
 } from './comissoesService';
 
 describe('comissoesService', () => {
@@ -259,10 +260,81 @@ describe('comissoesService', () => {
     expect(prefClonada?.base).toBe(0);
     expect(prefClonada?.valorCalculado).toBe(0);
     expect(prefClonada?.percentual).toBe(5);
-    // Outros contratos mantêm suas configurações
+    // Outros contratos mantêm suas configurações de percentual e nome, mas zeram a base para o novo mês
     const unimedClonada = regraClonada.comissoesEspeciais?.find((e) => e.categoria === 'plano_saude');
     expect(unimedClonada?.nome).toBe('UNIMED');
     expect(unimedClonada?.percentual).toBe(3);
+    expect(unimedClonada?.base).toBe(0);
+    expect(unimedClonada?.valorCalculado).toBe(0);
+  });
+
+  it('reseta os valores de base de todas as Comissões Especiais Corporativas nos meses seguintes', async () => {
+    const chaveCacimba = obterChaveComissao('Cacimba de Areia');
+    const regrasOutubro = {
+      [chaveCacimba]: {
+        unidadeNome: 'Cacimba de Areia',
+        salarioBase: 1068,
+        comissaoPascPercentual: 5,
+        comissaoPascBase: 4000,
+        comissaoMedicoPercentual: 5,
+        comissaoMedicoBase: 2500,
+        comissaoPrefeituraPercentual: 5,
+        comissaoPrefeituraBase: 8000,
+        comissoesEspeciais: [
+          {
+            id: 'esp_pasc',
+            categoria: 'plano_saude' as const,
+            nome: 'PASC',
+            percentual: 5,
+            base: 4000,
+            valorCalculado: 200,
+          },
+          {
+            id: 'esp_medico',
+            categoria: 'medico' as const,
+            nome: 'Médico Parceiro',
+            percentual: 5,
+            base: 2500,
+            valorCalculado: 125,
+          },
+          {
+            id: 'esp_prefeitura',
+            categoria: 'prefeitura' as const,
+            nome: 'PM Cacimba de Areia',
+            percentual: 5,
+            base: 8000,
+            valorCalculado: 400,
+          },
+        ],
+      },
+    };
+
+    const salvoOutubro = await salvarRegrasComissaoMes(2026, 10, regrasOutubro);
+    expect(salvoOutubro[chaveCacimba].competenciaBaseEspeciais).toBe('2026-10');
+    expect(salvoOutubro[chaveCacimba].comissoesEspeciais?.map((c) => c.base)).toEqual([4000, 2500, 8000]);
+
+    // 1. Ao copiar para novembro/2026, todas as bases especiais corporativas devem vir zeradas
+    const copiadoNovembro = await copiarRegrasComissaoMesAnterior(2026, 10, 2026, 11);
+    const regraNov = copiadoNovembro[chaveCacimba];
+    expect(regraNov.comissaoPascBase).toBe(0);
+    expect(regraNov.comissaoMedicoBase).toBe(0);
+    expect(regraNov.comissaoPrefeituraBase).toBe(0);
+    expect(regraNov.comissoesEspeciais?.map((c) => ({ nome: c.nome, percentual: c.percentual, base: c.base }))).toEqual([
+      { nome: 'PASC', percentual: 5, base: 0 },
+      { nome: 'Médico Parceiro', percentual: 5, base: 0 },
+      { nome: 'PM Cacimba de Areia', percentual: 5, base: 0 },
+    ]);
+
+    // 2. Se uma regra salva em outubro/2026 for avaliada em novembro/2026, sanitizarRegraComissaoEspeciaisParaMes zera as bases
+    const sanitizadaParaNovembro = sanitizarRegraComissaoEspeciaisParaMes(
+      salvoOutubro[chaveCacimba],
+      2026,
+      11
+    );
+    expect(sanitizadaParaNovembro.comissaoPascBase).toBe(0);
+    expect(sanitizadaParaNovembro.comissaoMedicoBase).toBe(0);
+    expect(sanitizadaParaNovembro.comissaoPrefeituraBase).toBe(0);
+    expect(sanitizadaParaNovembro.comissoesEspeciais?.every((c) => c.base === 0)).toBe(true);
   });
 
   it('constrói fórmula Excel =SE(...) dinâmica e avalia faixas de comissão (ex: >=10000 5%, >=8000 4%)', () => {

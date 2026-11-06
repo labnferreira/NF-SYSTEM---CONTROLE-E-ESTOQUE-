@@ -149,6 +149,8 @@ import {
   calcularApuracaoSupervisorVendas,
   ItemApuracaoUnidadeSupervisor,
   ResultadoApuracaoSupervisorVendas,
+  sanitizarRegraComissaoEspeciaisParaMes,
+  sanitizarMapaRegrasComissaoParaMes,
 } from '../../services/comissoesService';
 import {
   listarFaturamentosPrefeituras,
@@ -416,7 +418,13 @@ export default function FinanceiroFaturamentoUnidades() {
       if (typeof window !== 'undefined') {
         const mesStr = String(agora.getMonth() + 1).padStart(2, '0');
         const salvo = localStorage.getItem(`financeiro_comissoes_unidades_${agora.getFullYear()}_${mesStr}`);
-        if (salvo) return JSON.parse(salvo);
+        if (salvo) {
+          return sanitizarMapaRegrasComissaoParaMes(
+            JSON.parse(salvo),
+            agora.getFullYear(),
+            agora.getMonth() + 1
+          );
+        }
       }
     } catch {
       return {};
@@ -427,6 +435,13 @@ export default function FinanceiroFaturamentoUnidades() {
   useEffect(() => {
     regrasComissaoRef.current = regrasComissao;
   }, [regrasComissao]);
+  const anoSelecionadoRef = useRef(anoSelecionado);
+  const mesSelecionadoRef = useRef(mesSelecionado);
+  useEffect(() => {
+    anoSelecionadoRef.current = anoSelecionado;
+    mesSelecionadoRef.current = mesSelecionado;
+  }, [anoSelecionado, mesSelecionado]);
+  const periodoRegrasCarregadoRef = useRef(`${agora.getFullYear()}_${agora.getMonth() + 1}`);
   const [configColaboradores, setConfigColaboradores] = useState<MapaConfiguracaoColaboradoresComissao>(() => {
     try {
       const salvo = typeof window !== 'undefined' ? localStorage.getItem('financeiro_comissoes_config_colaboradores') : null;
@@ -797,6 +812,28 @@ export default function FinanceiroFaturamentoUnidades() {
     const idReq = ++requisicaoAtualRef.current;
     const anoCarregar = anoSelecionado;
     const mesCarregar = mesSelecionado;
+    const chavePeriodoCarregar = `${anoCarregar}_${mesCarregar}`;
+    if (periodoRegrasCarregadoRef.current !== chavePeriodoCarregar && !copiandoRegrasMesAnteriorRef.current) {
+      periodoRegrasCarregadoRef.current = chavePeriodoCarregar;
+      let cacheMesAlvo: MapaRegrasComissao = {};
+      try {
+        if (typeof window !== 'undefined') {
+          const mesStr = String(mesCarregar).padStart(2, '0');
+          const salvoLocal = localStorage.getItem(`financeiro_comissoes_unidades_${anoCarregar}_${mesStr}`);
+          if (salvoLocal) {
+            cacheMesAlvo = sanitizarMapaRegrasComissaoParaMes(
+              JSON.parse(salvoLocal),
+              anoCarregar,
+              mesCarregar
+            );
+          }
+        }
+      } catch {
+        cacheMesAlvo = {};
+      }
+      regrasComissaoRef.current = cacheMesAlvo;
+      setRegrasComissao(cacheMesAlvo);
+    }
     if (!silencioso) {
       setCarregando(true);
     }
@@ -3121,7 +3158,9 @@ export default function FinanceiroFaturamentoUnidades() {
         );
 
         const aplicarPrefeiturasNaRegra = (regraOriginal: RegraComissaoUnidade): RegraComissaoUnidade => {
-          const r: RegraComissaoUnidade = { ...regraOriginal };
+          const r: RegraComissaoUnidade = {
+            ...sanitizarRegraComissaoEspeciaisParaMes(regraOriginal, anoSelecionado, mesSelecionado),
+          };
           const temVinculo =
             Array.isArray(resumoPrefeituras?.prefeiturasVinculadas) &&
             resumoPrefeituras.prefeiturasVinculadas.length > 0;
@@ -3385,11 +3424,16 @@ export default function FinanceiroFaturamentoUnidades() {
   }, [dadosComissoes.lista, termoBuscaComissao, filtroComissao, mostrarOcultasNaTabela]);
 
   const handleAbrirModalComissao = (item: (typeof dadosComissoes.lista)[0]) => {
+    const regraLimpaMes = sanitizarRegraComissaoEspeciaisParaMes(
+      item.regra,
+      anoSelecionado,
+      mesSelecionado
+    );
     const bateu = item.temMeta && item.meta > 0 ? item.faturamentoAtual >= (item.meta - 0.009) : Boolean(item.metaBatida);
-    const valorGarantia = item.regra.salarioBase ?? item.regra.portoSeguroValor ?? item.regra.portoSeguro ?? 0;
+    const valorGarantia = regraLimpaMes.salarioBase ?? regraLimpaMes.portoSeguroValor ?? regraLimpaMes.portoSeguro ?? 0;
     const isDesativado = Boolean(
-      item.regra.desativarPortoSeguro ||
-      (item.regra.salarioBase === 0 && item.regra.portoSeguroValor === 0 && item.regra.portoSeguro === 0)
+      regraLimpaMes.desativarPortoSeguro ||
+      (regraLimpaMes.salarioBase === 0 && regraLimpaMes.portoSeguroValor === 0 && regraLimpaMes.portoSeguro === 0)
     );
 
     setModalComissaoAberta({
@@ -3397,8 +3441,8 @@ export default function FinanceiroFaturamentoUnidades() {
       divisaoId: item.divisaoId,
       divisaoNome: item.divisaoNome,
       colaboradorId: item.colaboradorId,
-      nomeColaborador: item.nomeColaborador || item.regra.nomeColaborador,
-      cargoColaborador: item.cargoColaborador || item.regra.cargoColaborador,
+      nomeColaborador: item.nomeColaborador || regraLimpaMes.nomeColaborador,
+      cargoColaborador: item.cargoColaborador || regraLimpaMes.cargoColaborador,
       salarioBase: String(valorGarantia),
       meta: item.meta,
       faturamentoAtual: item.faturamentoAtual,
@@ -3408,19 +3452,19 @@ export default function FinanceiroFaturamentoUnidades() {
       faturamentoMes3: item.faturamentoMes3,
       desativarPortoSeguro: isDesativado,
       portoSeguro: String(valorGarantia),
-      ajudaCusto: String(item.regra.ajudaCustoValor ?? item.regra.ajudaCusto ?? 0),
-      bonusMetaPercentual: String(item.regra.bonusMetaPercentual ?? 1),
-      bonusMetaPercentualNaoBateuMeta: String(item.regra.bonusMetaPercentualNaoBateuMeta ?? 0),
-      bonusMetaBaseCalculo: item.regra.bonusMetaBaseCalculo || 'meta',
-      bonusMetaBaseCalculoNaoBateu: item.regra.bonusMetaBaseCalculoNaoBateu || 'meta',
-      bonusMetaFaixas: Array.isArray(item.regra.bonusMetaFaixas) ? [...item.regra.bonusMetaFaixas] : [],
-      bonusMetaFormula: item.regra.bonusMetaFormula || item.calc.bonusMetaFormula || '',
-      bonusFaturamentoValor: String(item.regra.bonusFaturamentoValor ?? 0),
-      bonusFaturamentoThreshold: String(item.regra.bonusFaturamentoThreshold ?? 0),
+      ajudaCusto: String(regraLimpaMes.ajudaCustoValor ?? regraLimpaMes.ajudaCusto ?? 0),
+      bonusMetaPercentual: String(regraLimpaMes.bonusMetaPercentual ?? 1),
+      bonusMetaPercentualNaoBateuMeta: String(regraLimpaMes.bonusMetaPercentualNaoBateuMeta ?? 0),
+      bonusMetaBaseCalculo: regraLimpaMes.bonusMetaBaseCalculo || 'meta',
+      bonusMetaBaseCalculoNaoBateu: regraLimpaMes.bonusMetaBaseCalculoNaoBateu || 'meta',
+      bonusMetaFaixas: Array.isArray(regraLimpaMes.bonusMetaFaixas) ? [...regraLimpaMes.bonusMetaFaixas] : [],
+      bonusMetaFormula: regraLimpaMes.bonusMetaFormula || item.calc.bonusMetaFormula || '',
+      bonusFaturamentoValor: String(regraLimpaMes.bonusFaturamentoValor ?? 0),
+      bonusFaturamentoThreshold: String(regraLimpaMes.bonusFaturamentoThreshold ?? 0),
       usarFaixasBonusFaturamento: false,
-      comissaoHojePercentual: String(item.regra.comissaoHojePercentual ?? 0),
-      comissaoHojeFormula: item.regra.comissaoHojeFormula || item.calc.comissaoHojeFormula || '',
-      comissaoHojeFaixas: Array.isArray(item.regra.comissaoHojeFaixas) ? [...item.regra.comissaoHojeFaixas] : [],
+      comissaoHojePercentual: String(regraLimpaMes.comissaoHojePercentual ?? 0),
+      comissaoHojeFormula: regraLimpaMes.comissaoHojeFormula || item.calc.comissaoHojeFormula || '',
+      comissaoHojeFaixas: Array.isArray(regraLimpaMes.comissaoHojeFaixas) ? [...regraLimpaMes.comissaoHojeFaixas] : [],
       comissoesEspeciais: (() => {
         const resumoPrefModal = calcularPagamentosPrefeiturasPorUnidadeMes(
           item.unidade,
@@ -3433,8 +3477,8 @@ export default function FinanceiroFaturamentoUnidades() {
           Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
           resumoPrefModal.prefeiturasVinculadas.length > 0;
 
-        if (Array.isArray(item.regra.comissoesEspeciais) && item.regra.comissoesEspeciais.length > 0) {
-          const listaEsp = item.regra.comissoesEspeciais.map((esp) => {
+        if (Array.isArray(regraLimpaMes.comissoesEspeciais) && regraLimpaMes.comissoesEspeciais.length > 0) {
+          const listaEsp = regraLimpaMes.comissoesEspeciais.map((esp) => {
             let baseNum = normalizarBaseEspecial(esp.base, item.faturamentoAtual);
             const isPref =
               esp.categoria === 'prefeitura' ||
@@ -3472,16 +3516,16 @@ export default function FinanceiroFaturamentoUnidades() {
                 resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
                 resumoPrefModal.prefeiturasVinculadas.join(', ') ||
                 'Prefeitura',
-              percentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
+              percentual: String(regraLimpaMes.comissaoPrefeituraPercentual ?? 5),
               base: garantirMascaraMoeda(resumoPrefModal.totalPago),
             });
           }
           return listaEsp;
         }
 
-        const pascBaseNum = normalizarBaseEspecial(item.regra.comissaoPascBase, item.faturamentoAtual);
-        const medBaseNum = normalizarBaseEspecial(item.regra.comissaoMedicoBase, item.faturamentoAtual);
-        let prefBaseNum = normalizarBaseEspecial(item.regra.comissaoPrefeituraBase, item.faturamentoAtual);
+        const pascBaseNum = normalizarBaseEspecial(regraLimpaMes.comissaoPascBase, item.faturamentoAtual);
+        const medBaseNum = normalizarBaseEspecial(regraLimpaMes.comissaoMedicoBase, item.faturamentoAtual);
+        let prefBaseNum = normalizarBaseEspecial(regraLimpaMes.comissaoPrefeituraBase, item.faturamentoAtual);
         if (temVinculoModal || resumoPrefModal.totalPago > 0) {
           prefBaseNum = resumoPrefModal.totalPago;
         }
@@ -3490,14 +3534,14 @@ export default function FinanceiroFaturamentoUnidades() {
             id: 'esp_pasc',
             categoria: 'plano_saude' as const,
             nome: 'PASC',
-            percentual: String(item.regra.comissaoPascPercentual ?? 5),
+            percentual: String(regraLimpaMes.comissaoPascPercentual ?? 5),
             base: garantirMascaraMoeda(pascBaseNum),
           },
           {
             id: 'esp_medico',
             categoria: 'medico' as const,
             nome: 'Médico Parceiro',
-            percentual: String(item.regra.comissaoMedicoPercentual ?? 5),
+            percentual: String(regraLimpaMes.comissaoMedicoPercentual ?? 5),
             base: garantirMascaraMoeda(medBaseNum),
           },
           {
@@ -3507,20 +3551,20 @@ export default function FinanceiroFaturamentoUnidades() {
               resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
               resumoPrefModal.prefeiturasVinculadas.join(', ') ||
               'Prefeitura',
-            percentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
+            percentual: String(regraLimpaMes.comissaoPrefeituraPercentual ?? 5),
             base: garantirMascaraMoeda(prefBaseNum),
           },
         ];
       })(),
-      comissaoPascPercentual: String(item.regra.comissaoPascPercentual ?? 5),
+      comissaoPascPercentual: String(regraLimpaMes.comissaoPascPercentual ?? 5),
       comissaoPascBase: garantirMascaraMoeda(
-        normalizarBaseEspecial(item.regra.comissaoPascBase, item.faturamentoAtual)
+        normalizarBaseEspecial(regraLimpaMes.comissaoPascBase, item.faturamentoAtual)
       ),
-      comissaoMedicoPercentual: String(item.regra.comissaoMedicoPercentual ?? 5),
+      comissaoMedicoPercentual: String(regraLimpaMes.comissaoMedicoPercentual ?? 5),
       comissaoMedicoBase: garantirMascaraMoeda(
-        normalizarBaseEspecial(item.regra.comissaoMedicoBase, item.faturamentoAtual)
+        normalizarBaseEspecial(regraLimpaMes.comissaoMedicoBase, item.faturamentoAtual)
       ),
-      comissaoPrefeituraPercentual: String(item.regra.comissaoPrefeituraPercentual ?? 5),
+      comissaoPrefeituraPercentual: String(regraLimpaMes.comissaoPrefeituraPercentual ?? 5),
       comissaoPrefeituraBase: (() => {
         const resumoPrefModal = calcularPagamentosPrefeiturasPorUnidadeMes(
           item.unidade,
@@ -3535,18 +3579,18 @@ export default function FinanceiroFaturamentoUnidades() {
         if (temVinculoModal || resumoPrefModal.totalPago > 0) {
           return garantirMascaraMoeda(resumoPrefModal.totalPago);
         }
-        const b = normalizarBaseEspecial(item.regra.comissaoPrefeituraBase, item.faturamentoAtual);
+        const b = normalizarBaseEspecial(regraLimpaMes.comissaoPrefeituraBase, item.faturamentoAtual);
         if (b > 0) return garantirMascaraMoeda(b);
         return '0,00';
       })(),
-      descontoToxicologicoAtivo: Boolean(item.regra.descontoToxicologicoAtivo),
-      toxicologicoPrecoUnitario: item.regra.toxicologicoPrecoUnitario !== undefined
-        ? garantirMascaraMoeda(item.regra.toxicologicoPrecoUnitario)
+      descontoToxicologicoAtivo: Boolean(regraLimpaMes.descontoToxicologicoAtivo),
+      toxicologicoPrecoUnitario: regraLimpaMes.toxicologicoPrecoUnitario !== undefined
+        ? garantirMascaraMoeda(regraLimpaMes.toxicologicoPrecoUnitario)
         : '0,00',
-      toxicologicoQuantidade: String(item.regra.toxicologicoQuantidade ?? 0),
-      supervisorVendasAtivo: Boolean(item.regra.supervisorVendasAtivo),
-      supervisorPercentualBateuMeta: String(item.regra.supervisorPercentualBateuMeta ?? 1),
-      supervisorPercentualNaoBateuMeta: String(item.regra.supervisorPercentualNaoBateuMeta ?? 0.5),
+      toxicologicoQuantidade: String(regraLimpaMes.toxicologicoQuantidade ?? 0),
+      supervisorVendasAtivo: Boolean(regraLimpaMes.supervisorVendasAtivo),
+      supervisorPercentualBateuMeta: String(regraLimpaMes.supervisorPercentualBateuMeta ?? 1),
+      supervisorPercentualNaoBateuMeta: String(regraLimpaMes.supervisorPercentualNaoBateuMeta ?? 0.5),
       abaAtiva: 'portoSeguro',
     });
   };
@@ -3555,6 +3599,9 @@ export default function FinanceiroFaturamentoUnidades() {
     if (!modalComissaoAberta) return;
     setSalvandoComissao(true);
     try {
+      const anoSalvar = anoSelecionado;
+      const mesSalvar = mesSelecionado;
+      const competenciaSalvar = `${anoSalvar}-${String(mesSalvar).padStart(2, '0')}`;
       const uNome = modalComissaoAberta.unidadeNome;
       const uCanonico = obterNomeCanonicoUnidade(uNome);
       const normCanonico = normalizarTexto(uCanonico);
@@ -3600,6 +3647,7 @@ export default function FinanceiroFaturamentoUnidades() {
         nome: esp.nome.trim() || 'Contrato Especial',
         percentual: converterStringParaNumero(esp.percentual),
         base: normalizarBaseEspecial(esp.base, modalComissaoAberta.faturamentoAtual),
+        competenciaBase: competenciaSalvar,
       }));
 
       const pascItem = comissoesEspeciaisSalvar.find(
@@ -3640,6 +3688,7 @@ export default function FinanceiroFaturamentoUnidades() {
         comissaoHojeFormula: modalComissaoAberta.comissaoHojeFormula.trim() || undefined,
         comissaoHojeFaixas: modalComissaoAberta.comissaoHojeFaixas.length > 0 ? modalComissaoAberta.comissaoHojeFaixas : undefined,
         comissoesEspeciais: comissoesEspeciaisSalvar,
+        competenciaBaseEspeciais: competenciaSalvar,
         comissaoPascPercentual: pascItem ? pascItem.percentual : converterStringParaNumero(modalComissaoAberta.comissaoPascPercentual),
         comissaoPascBase: pascItem ? pascItem.base : normalizarBaseEspecial(
           modalComissaoAberta.comissaoPascBase,
@@ -3679,14 +3728,22 @@ export default function FinanceiroFaturamentoUnidades() {
       };
 
       // Atualização imediata do estado: a tabela reflete instantaneamente os novos valores
+      regrasComissaoRef.current = novasRegras;
       setRegrasComissao(novasRegras);
       setModalComissaoAberta(null);
 
-      // Persistência assíncrona
-      const salvo = await salvarRegrasComissaoMes(anoSelecionado, mesSelecionado, novasRegras);
-      notificarSincronizacaoFaturamento();
-      if (salvo && Object.keys(salvo).length > 0) {
-        setRegrasComissao((prev) => ({ ...prev, ...salvo, [chavePrincipal]: novaRegra }));
+      // Persistência assíncrona no mês onde a regra foi salva
+      const salvo = await salvarRegrasComissaoMes(anoSalvar, mesSalvar, novasRegras);
+      notificarSincronizacaoFaturamento(true);
+      if (
+        salvo &&
+        Object.keys(salvo).length > 0 &&
+        anoSelecionadoRef.current === anoSalvar &&
+        mesSelecionadoRef.current === mesSalvar
+      ) {
+        const consolidadoMes = { ...salvo, [chavePrincipal]: novaRegra };
+        regrasComissaoRef.current = consolidadoMes;
+        setRegrasComissao((prev) => ({ ...prev, ...consolidadoMes }));
       }
 
       setFeedbackMensagem({
