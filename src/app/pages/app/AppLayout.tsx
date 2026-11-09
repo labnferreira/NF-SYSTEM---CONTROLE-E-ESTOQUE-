@@ -111,16 +111,24 @@ export default function AppLayout() {
       const unidadeItems = [
         {
           ...UNIDADE_MENU.inicio,
-          path: session?.unidadeSlug ? `/dashboard-unidade/${session.unidadeSlug}` : '/app',
+          path: '/app',
         },
-        {
-          ...UNIDADE_MENU.compras,
-          path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/app',
-        },
-        {
-          ...UNIDADE_MENU.estoque,
-          path: session?.unidadeSlug ? `/estoque-unidade/${session.unidadeSlug}` : '/app',
-        },
+        ...(hasModuleAccess(session, 'solicitacoes', 'read')
+          ? [
+              {
+                ...UNIDADE_MENU.compras,
+                path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/solicitacoes',
+              },
+            ]
+          : []),
+        ...(hasModuleAccess(session, 'estoque', 'read')
+          ? [
+              {
+                ...UNIDADE_MENU.estoque,
+                path: session?.unidadeSlug ? `/estoque-unidade/${session.unidadeSlug}` : '/app/estoque',
+              },
+            ]
+          : []),
       ];
 
       // Inclui os módulos do LAB_MENU para os quais o colaborador tem permissão explícita

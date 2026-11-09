@@ -192,22 +192,36 @@ export default function AppHome() {
   const atalhosBase = useMemo(() => {
     if (role === 'unidade') {
       const unidadeItems = [
-        session?.unidadeSlug
+        session?.unidadeSlug && hasModuleAccess(session, 'solicitacoes', 'read')
           ? {
               key: 'compras',
               label: 'Solicitações',
               path: `/nova-solicitacao/${session.unidadeSlug}`,
               iconPath: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
             }
-          : null,
-        session?.unidadeSlug
+          : !session?.unidadeSlug && hasModuleAccess(session, 'solicitacoes', 'read')
+            ? {
+                key: 'solicitacoes',
+                label: 'Solicitações',
+                path: '/solicitacoes',
+                iconPath: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+              }
+            : null,
+        session?.unidadeSlug && hasModuleAccess(session, 'estoque', 'read')
           ? {
               key: 'estoque-unidade',
               label: 'Estoque da Unidade',
               path: `/estoque-unidade/${session.unidadeSlug}`,
               iconPath: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
             }
-          : null,
+          : !session?.unidadeSlug && hasModuleAccess(session, 'estoque', 'read')
+            ? {
+                key: 'estoque',
+                label: 'Estoque',
+                path: '/app/estoque',
+                iconPath: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
+              }
+            : null,
       ].filter(Boolean) as Pick<LabMenuItem, 'key' | 'label' | 'path' | 'iconPath'>[];
 
       const extraItems = LAB_MENU.filter((item) => {

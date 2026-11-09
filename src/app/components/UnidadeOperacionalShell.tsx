@@ -1,6 +1,7 @@
 import { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { setSession } from '../utils/session';
+import { getSession, setSession } from '../utils/session';
+import { hasModuleAccess } from '../utils/accessControl';
 
 type UnidadeTabKey = 'dashboard' | 'nova-solicitacao' | 'estoque' | 'receber' | 'historico' | 'amostras';
 
@@ -70,8 +71,24 @@ export default function UnidadeOperacionalShell({
   headerActions,
 }: Props) {
   const navigate = useNavigate();
+  const session = getSession();
   const slugAtual = slug ?? '';
   const nome = unidadeNome || slugAtual || 'Unidade';
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!session) return true;
+    if (item.key === 'dashboard') return true;
+    if (item.key === 'nova-solicitacao' || item.key === 'receber' || item.key === 'historico') {
+      return hasModuleAccess(session, 'solicitacoes', 'read');
+    }
+    if (item.key === 'estoque') {
+      return hasModuleAccess(session, 'estoque', 'read');
+    }
+    if (item.key === 'amostras') {
+      return hasModuleAccess(session, 'amostras', 'read');
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-[#F5F7FB]">
@@ -112,7 +129,7 @@ export default function UnidadeOperacionalShell({
       <div className="flex flex-col md:flex-row">
         <aside className="w-full md:w-60 bg-white border-b md:border-b-0 md:border-r border-[#E5E8F0] md:min-h-[calc(100vh-57px)]">
           <nav className="p-3 flex gap-1 md:gap-0.5 md:flex-col overflow-x-auto md:overflow-visible">
-            {NAV_ITEMS.map((item) => (
+            {visibleNavItems.map((item) => (
               <button
                 key={item.key}
                 onClick={() => slugAtual && navigate(getPathByKey(item.key, slugAtual))}

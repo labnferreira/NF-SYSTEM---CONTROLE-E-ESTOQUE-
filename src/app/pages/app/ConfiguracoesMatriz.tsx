@@ -18,6 +18,7 @@ import {
   getOrganizationalLevelPermissions,
   saveOrganizationalLevelPermissions,
   removeOrganizationalLevelPermissions,
+  saveUserPermissionsOverride,
 } from '../../utils/organizationalLevels';
 
 const inputClassName =
@@ -122,7 +123,11 @@ export default function ConfiguracoesMatriz() {
     const salvos = getOrganizationalLevelPermissions(nivel);
     const initialPerms: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
     MODULOS_DISPONIVEIS.forEach((m) => {
-      initialPerms[m.key] = salvos?.[m.key] ? { ...salvos[m.key] } : { read: true, write: false, delete: false };
+      initialPerms[m.key] = salvos
+        ? salvos[m.key]
+          ? { ...salvos[m.key] }
+          : { read: false, write: false, delete: false }
+        : { read: true, write: false, delete: false };
     });
     setPermissoesNivelModal(initialPerms);
     setModalNivelAberto(true);
@@ -133,6 +138,27 @@ export default function ConfiguracoesMatriz() {
     if (!nomeLimpo) return;
 
     saveOrganizationalLevelPermissions(nomeLimpo, permissoesNivelModal);
+
+    try {
+      const rawUsers = localStorage.getItem('labstock.equipe.usuarios.cache');
+      if (rawUsers) {
+        const parsedUsers = JSON.parse(rawUsers);
+        if (Array.isArray(parsedUsers)) {
+          const targetLevels = new Set([
+            nomeLimpo.toLowerCase(),
+            ...(nomeNivelOriginalModal ? [nomeNivelOriginalModal.trim().toLowerCase()] : []),
+          ]);
+          for (const u of parsedUsers) {
+            const uLevel = String(u?.organizationalLevel || '').trim().toLowerCase();
+            if (u?.email && targetLevels.has(uLevel)) {
+              saveUserPermissionsOverride(u.email, permissoesNivelModal);
+            }
+          }
+        }
+      }
+    } catch {
+      // silencioso
+    }
 
     const current = normalizeOrganizationalLevels(form.organizationalLevels);
     let next: string[];

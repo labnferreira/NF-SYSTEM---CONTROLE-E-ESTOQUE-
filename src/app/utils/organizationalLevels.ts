@@ -1,3 +1,5 @@
+import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+
 export const DEFAULT_ORGANIZATIONAL_LEVELS = [
   'Direção / Sócios-Diretores',
   'Gerente Geral',
@@ -15,6 +17,50 @@ export const DEFAULT_ORGANIZATIONAL_LEVELS = [
   'Recepcionista',
   'Aux. de Serviços Gerais',
 ] as const;
+
+export const ALL_PERMISSION_MODULE_KEYS = [
+  'pacientes',
+  'agenda',
+  'exames',
+  'laudos',
+  'amostras',
+  'coleta',
+  'equipamentos',
+  'cotacao',
+  'estoque',
+  'solicitacoes',
+  'relatorios',
+  'financeiro',
+  'configuracoes',
+] as const;
+
+export type CrudPermissionFlag = { read: boolean; write: boolean; delete: boolean };
+
+export const normalizeFullPermissionsMap = (
+  raw: Record<string, Partial<CrudPermissionFlag> | undefined> | null | undefined,
+): Record<string, CrudPermissionFlag> => {
+  const result: Record<string, CrudPermissionFlag> = {};
+  for (const key of ALL_PERMISSION_MODULE_KEYS) {
+    const item = raw?.[key];
+    result[key] = {
+      read: Boolean(item?.read),
+      write: Boolean(item?.write),
+      delete: Boolean(item?.delete),
+    };
+  }
+  if (raw && typeof raw === 'object') {
+    for (const [key, item] of Object.entries(raw)) {
+      const normalizedKey = String(key || '').trim();
+      if (!normalizedKey || result[normalizedKey]) continue;
+      result[normalizedKey] = {
+        read: Boolean(item?.read),
+        write: Boolean(item?.write),
+        delete: Boolean(item?.delete),
+      };
+    }
+  }
+  return result;
+};
 
 export const normalizeOrganizationalLevels = (value: unknown): string[] => {
   const raw = Array.isArray(value) ? value : [];
@@ -34,6 +80,45 @@ export const normalizeOrganizationalLevels = (value: unknown): string[] => {
 export type LevelPermissionMap = Record<string, Record<string, { read: boolean; write: boolean; delete: boolean }>>;
 
 const LOCAL_STORAGE_PERMISSIONS_KEY = 'labstock.organizational_level_permissions';
+const LOCAL_STORAGE_USER_PERMISSIONS_KEY = 'labstock.user_permissions_override';
+const KV_LEVEL_PERMISSIONS_KEY = 'global:config:organizational_level_permissions';
+const KV_USER_PERMISSIONS_KEY = 'global:config:user_permissions_override';
+
+const isTestEnv = (): boolean => {
+  try {
+    return Boolean((import.meta as any)?.env?.VITEST || (globalThis as any)?.process?.env?.VITEST);
+  } catch {
+    return false;
+  }
+};
+
+const emitPermissionsUpdated = () => {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('permissions_updated'));
+    }
+  } catch {
+    // silencioso
+  }
+};
+
+const pushKvValue = async (kvKey: string, value: unknown) => {
+  if (isTestEnv()) return;
+  try {
+    await fetch(`https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?on_conflict=key`, {
+      method: 'POST',
+      headers: {
+        apikey: publicAnonKey,
+        Authorization: `Bearer ${publicAnonKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify({ key: kvKey, value }),
+    });
+  } catch {
+    // silencioso
+  }
+};
 
 export const getOrganizationalLevelPermissionsMap = (): LevelPermissionMap => {
   try {
@@ -54,8 +139,10 @@ export const saveOrganizationalLevelPermissions = (
     const key = String(levelName || '').trim().toLowerCase();
     if (!key) return;
     const map = getOrganizationalLevelPermissionsMap();
-    map[key] = permissions;
+    map[key] = normalizeFullPermissionsMap(permissions);
     localStorage.setItem(LOCAL_STORAGE_PERMISSIONS_KEY, JSON.stringify(map));
+    void pushKvValue(KV_LEVEL_PERMISSIONS_KEY, map);
+    emitPermissionsUpdated();
   } catch {
     // ignorar indisponibilidade de localStorage
   }
@@ -67,7 +154,7 @@ export const getOrganizationalLevelPermissions = (
   const key = String(levelName || '').trim().toLowerCase();
   if (!key) return null;
   const map = getOrganizationalLevelPermissionsMap();
-  return map[key] || null;
+  return map[key] ? normalizeFullPermissionsMap(map[key]) : null;
 };
 
 export const removeOrganizationalLevelPermissions = (levelName: string) => {
@@ -77,7 +164,102 @@ export const removeOrganizationalLevelPermissions = (levelName: string) => {
     const map = getOrganizationalLevelPermissionsMap();
     delete map[key];
     localStorage.setItem(LOCAL_STORAGE_PERMISSIONS_KEY, JSON.stringify(map));
+    void pushKvValue(KV_LEVEL_PERMISSIONS_KEY, map);
+    emitPermissionsUpdated();
   } catch {
     // ignorar indisponibilidade de localStorage
+  }
+};
+
+export const getUserPermissionsOverrideMap = (): LevelPermissionMap => {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_USER_PERMISSIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+export const saveUserPermissionsOverride = (
+  email: string,
+  permissions: Record<string, Partial<CrudPermissionFlag> | undefined>,
+) => {
+  try {
+    const key = String(email || '').trim().toLowerCase();
+    if (!key) return;
+    const map = getUserPermissionsOverrideMap();
+    map[key] = normalizeFullPermissionsMap(permissions);
+    localStorage.setItem(LOCAL_STORAGE_USER_PERMISSIONS_KEY, JSON.stringify(map));
+    void pushKvValue(KV_USER_PERMISSIONS_KEY, map);
+    emitPermissionsUpdated();
+  } catch {
+    // silencioso
+  }
+};
+
+export const getUserPermissionsOverride = (
+  email: string | undefined | null,
+): Record<string, CrudPermissionFlag> | null => {
+  const key = String(email || '').trim().toLowerCase();
+  if (!key) return null;
+  const map = getUserPermissionsOverrideMap();
+  return map[key] ? normalizeFullPermissionsMap(map[key]) : null;
+};
+
+export const removeUserPermissionsOverride = (email: string | undefined | null) => {
+  try {
+    const key = String(email || '').trim().toLowerCase();
+    if (!key) return;
+    const map = getUserPermissionsOverrideMap();
+    if (!(key in map)) return;
+    delete map[key];
+    localStorage.setItem(LOCAL_STORAGE_USER_PERMISSIONS_KEY, JSON.stringify(map));
+    void pushKvValue(KV_USER_PERMISSIONS_KEY, map);
+    emitPermissionsUpdated();
+  } catch {
+    // silencioso
+  }
+};
+
+export const syncPermissionsConfigFromCloud = async (): Promise<boolean> => {
+  if (isTestEnv()) return false;
+  try {
+    const url = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b?key=in.(${encodeURIComponent(
+      `"${KV_LEVEL_PERMISSIONS_KEY}","${KV_USER_PERMISSIONS_KEY}"`,
+    )})&select=key,value`;
+    const res = await fetch(url, {
+      headers: {
+        apikey: publicAnonKey,
+        Authorization: `Bearer ${publicAnonKey}`,
+      },
+    });
+    if (!res.ok) return false;
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return false;
+    let changed = false;
+    for (const row of rows) {
+      if (row?.key === KV_LEVEL_PERMISSIONS_KEY && row?.value && typeof row.value === 'object') {
+        const merged = { ...row.value, ...getOrganizationalLevelPermissionsMap() };
+        const serialized = JSON.stringify(merged);
+        if (localStorage.getItem(LOCAL_STORAGE_PERMISSIONS_KEY) !== serialized) {
+          localStorage.setItem(LOCAL_STORAGE_PERMISSIONS_KEY, serialized);
+          changed = true;
+        }
+      }
+      if (row?.key === KV_USER_PERMISSIONS_KEY && row?.value && typeof row.value === 'object') {
+        const merged = { ...row.value, ...getUserPermissionsOverrideMap() };
+        const serialized = JSON.stringify(merged);
+        if (localStorage.getItem(LOCAL_STORAGE_USER_PERMISSIONS_KEY) !== serialized) {
+          localStorage.setItem(LOCAL_STORAGE_USER_PERMISSIONS_KEY, serialized);
+          changed = true;
+        }
+      }
+    }
+    if (changed) emitPermissionsUpdated();
+    return changed;
+  } catch {
+    return false;
   }
 };

@@ -78,4 +78,29 @@ describe('accessControl', () => {
     expect(hasModuleAccess(session, 'amostras', 'read')).toBe(true);
     expect(hasModuleAccess(session, 'relatorios', 'read')).toBe(false);
   });
+
+  it('quando usuário possui apenas 1 permissão (ex: coleta), libera apenas início e coleta e bloqueia todos os demais módulos', () => {
+    const session = makeSession({
+      role: 'unidade',
+      permissions: {
+        rights: {
+          coleta: { read: true, write: true, delete: false },
+          pacientes: { read: false, write: false, delete: false },
+          agenda: { read: false, write: false, delete: false },
+          solicitacoes: { read: false, write: false, delete: false },
+          estoque: { read: false, write: false, delete: false },
+          configuracoes: { read: false, write: false, delete: false },
+        },
+      },
+    });
+
+    expect(hasModuleAccess(session, 'inicio', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'coleta', 'read')).toBe(true);
+    expect(hasModuleAccess(session, 'solicitacoes', 'read')).toBe(false);
+    expect(hasModuleAccess(session, 'estoque', 'read')).toBe(false);
+    expect(hasModuleAccess(session, 'pacientes', 'read')).toBe(false);
+    expect(hasModuleAccess(session, 'agenda', 'read')).toBe(false);
+    expect(hasModuleAccess(session, 'configuracoes', 'read')).toBe(false);
+    expect(hasModuleAccess(session, 'amostras', 'read')).toBe(false);
+  });
 });

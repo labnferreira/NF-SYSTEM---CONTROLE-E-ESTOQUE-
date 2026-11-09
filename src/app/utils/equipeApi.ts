@@ -1,5 +1,11 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
+import {
+  normalizeFullPermissionsMap,
+  removeUserPermissionsOverride,
+  saveUserPermissionsOverride,
+} from './organizationalLevels';
+import { getSession, setSession } from './session';
 
 export type CriarUsuarioUnidadePayload = {
   unidadeSlug: string;
@@ -207,21 +213,51 @@ export const atualizarPermissoesUsuario = async (
     organizationalLevel?: string;
     rights?: Record<string, { read?: boolean; write?: boolean; delete?: boolean }>;
     manageStock?: boolean;
+    canSendSameDayBox?: boolean;
   },
 ) => {
+  const normalizedRights = payload.rights ? normalizeFullPermissionsMap(payload.rights) : undefined;
+  if (normalizedRights) {
+    saveUserPermissionsOverride(email, normalizedRights);
+  }
+
+  const bodyPayload = {
+    ...payload,
+    ...(normalizedRights ? { rights: normalizedRights } : {}),
+  };
+
   const res = await fetch(`${API_BASE}/equipe/usuarios/${encodeURIComponent(email)}/permissoes`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(),
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(bodyPayload),
   });
   const { json, text } = await parseBody(res);
   if (!res.ok) {
     throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível atualizar as permissões.'));
   }
-  return ((json as any)?.usuario || null) as EquipeUsuarioResumo | null;
+  const usuario = ((json as any)?.usuario || null) as EquipeUsuarioResumo | null;
+
+  const currentSession = getSession();
+  if (
+    currentSession?.email &&
+    currentSession.email.trim().toLowerCase() === String(email || '').trim().toLowerCase()
+  ) {
+    setSession({
+      ...currentSession,
+      organizationalLevel: payload.organizationalLevel ?? currentSession.organizationalLevel,
+      permissions: {
+        ...currentSession.permissions,
+        ...(payload.manageStock !== undefined ? { manageStock: payload.manageStock } : {}),
+        ...(payload.canSendSameDayBox !== undefined ? { canSendSameDayBox: payload.canSendSameDayBox } : {}),
+        ...(normalizedRights ? { rights: normalizedRights } : {}),
+      },
+    });
+  }
+
+  return usuario;
 };
 
 const isRotaNaoEncontradaGenerica = (status: number, json: unknown, text: string) => {
@@ -264,6 +300,7 @@ export const excluirUsuarioEquipe = async (
   if (!res.ok) {
     throw new Error(montarMensagemErro(parsed.json, parsed.text, res.status, 'Não foi possível excluir o usuário.'));
   }
+  removeUserPermissionsOverride(emailNormalizado);
   return {
     ok: Boolean((parsed.json as any)?.ok) || res.status === 204 || res.ok,
     email: String((parsed.json as any)?.email || email),

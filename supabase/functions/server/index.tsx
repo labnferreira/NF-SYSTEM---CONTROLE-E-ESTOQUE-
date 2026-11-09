@@ -215,6 +215,7 @@ const RIGHTS_KEYS = [
   "equipamentos",
   "relatorios",
   "amostras",
+  "coleta",
   "financeiro",
   "cotacao",
   "estoque",
@@ -239,21 +240,21 @@ const buildRightsFromOrganizationalLevel = (level: string) => {
   }
 
   if (value.includes("gestor de qualidade") || value.includes("supervisor de qualidade")) {
-    apply(["exames", "laudos", "amostras", "relatorios"], crudPermission(true, true, true));
+    apply(["exames", "laudos", "amostras", "coleta", "relatorios"], crudPermission(true, true, true));
     apply(["estoque", "configuracoes"], crudPermission(true, true, false));
     apply(["cotacao", "financeiro", "equipamentos"], crudPermission(true, false, false));
     return rights;
   }
 
   if (value.includes("coordenador do setor técnico") || value.includes("analista de nível superior") || value.includes("analista de nivel superior")) {
-    apply(["exames", "laudos", "amostras"], crudPermission(true, true, false));
+    apply(["exames", "laudos", "amostras", "coleta"], crudPermission(true, true, false));
     apply(["estoque", "equipamentos"], crudPermission(true, true, false));
     apply(["relatorios", "cotacao", "solicitacoes"], crudPermission(true, false, false));
     return rights;
   }
 
   if (value.includes("técnico de análises clínicas") || value.includes("tecnico de analises clinicas") || value.includes("aux. de laboratório") || value.includes("aux. de laboratorio") || value.includes("técnico de unidade") || value.includes("tecnico de unidade")) {
-    apply(["exames", "laudos", "amostras"], crudPermission(true, true, false));
+    apply(["exames", "laudos", "amostras", "coleta"], crudPermission(true, true, false));
     apply(["estoque", "equipamentos", "solicitacoes"], crudPermission(true, false, false));
     return rights;
   }
@@ -294,7 +295,6 @@ const buildRightsFromOrganizationalLevel = (level: string) => {
     return rights;
   }
 
-  apply(["pacientes", "agenda"], crudPermission(true, false, false));
   return rights;
 };
 const buildPermissionsFromOrganizationalLevel = (level: string) => {

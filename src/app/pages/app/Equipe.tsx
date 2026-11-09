@@ -16,7 +16,14 @@ import { buscarMinhaMatrizConfiguracao } from '../../utils/matrizConfiguracoesAp
 import { getSession } from '../../utils/session';
 import { hasModuleAccess } from '../../utils/accessControl';
 import ConfiguracoesAcessoRestrito from '../../components/ConfiguracoesAcessoRestrito';
-import { DEFAULT_ORGANIZATIONAL_LEVELS, normalizeOrganizationalLevels, getOrganizationalLevelPermissions } from '../../utils/organizationalLevels';
+import {
+  DEFAULT_ORGANIZATIONAL_LEVELS,
+  normalizeOrganizationalLevels,
+  getOrganizationalLevelPermissions,
+  getUserPermissionsOverride,
+  normalizeFullPermissionsMap,
+  saveUserPermissionsOverride,
+} from '../../utils/organizationalLevels';
 import { normalizarEmail, validarEmail } from '../../utils/usuarioCadastro';
 
 const roleLabel = (role: string) => {
@@ -207,11 +214,10 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
 
   if (value.includes('aux. de serviços gerais')) {
     aplicar(['estoque', 'equipamentos'], CRUD_LEITURA);
-    return direitos;
+    return normalizeFullPermissionsMap(direitos);
   }
 
-  aplicar(['pacientes', 'agenda'], CRUD_LEITURA);
-  return direitos;
+  return normalizeFullPermissionsMap(direitos);
 };
 
 export default function Equipe() {
@@ -375,15 +381,22 @@ export default function Equipe() {
     !usuario?.unidadeSlug || usuario.unidadeSlug === MATRIZ_UNIDADE_VALUE ? 'Matriz' : usuario.unidadeSlug;
 
   const abrirConfiguracao = (usuario: EquipeUsuarioResumo) => {
+    const nivelTrim = String(usuario.organizationalLevel || '').trim();
+    const userOverride = getUserPermissionsOverride(usuario.email);
+    const levelPerms = nivelTrim ? getOrganizationalLevelPermissions(nivelTrim) : null;
     const direitosExistentes = normalizarDireitos(usuario.permissions?.rights);
     setConfigUsuario(usuario);
-    setConfigNivel(String(usuario.organizationalLevel || '').trim());
+    setConfigNivel(nivelTrim);
     setConfigCanSendSameDayBox(Boolean(usuario.permissions?.canSendSameDayBox));
-    setConfigDireitos(
-      Object.keys(direitosExistentes).length
-        ? direitosExistentes
-        : montarDireitosAutomaticosPorNivel(String(usuario.organizationalLevel || '').trim()),
-    );
+    if (userOverride && Object.keys(userOverride).length > 0) {
+      setConfigDireitos(userOverride);
+    } else if (levelPerms && Object.keys(levelPerms).length > 0) {
+      setConfigDireitos(levelPerms);
+    } else if (Object.keys(direitosExistentes).length > 0) {
+      setConfigDireitos(normalizeFullPermissionsMap(direitosExistentes));
+    } else {
+      setConfigDireitos(montarDireitosAutomaticosPorNivel(nivelTrim));
+    }
     setConfigErro(null);
     setConfigTab('cadastros');
     setPermissoesModalAberto(false);
@@ -425,10 +438,11 @@ export default function Equipe() {
     try {
       setConfigSalvando(true);
       setConfigErro(null);
+      const direitosNormalizados = normalizeFullPermissionsMap(configDireitos);
       const atualizado = await atualizarPermissoesUsuario(configUsuario.email, {
         organizationalLevel: configNivel || undefined,
-        rights: configDireitos,
-        manageStock: Boolean(configDireitos?.estoque?.write),
+        rights: direitosNormalizados,
+        manageStock: Boolean(direitosNormalizados?.estoque?.write),
         canSendSameDayBox: configCanSendSameDayBox,
       });
       if (atualizado) {
@@ -497,6 +511,13 @@ export default function Equipe() {
         role: rolePorNivel(manualForm.nivel),
         organizationalLevel: manualForm.nivel,
       });
+      const direitosIniciais = montarDireitosAutomaticosPorNivel(manualForm.nivel);
+      saveUserPermissionsOverride(emailNormalizado, direitosIniciais);
+      void atualizarPermissoesUsuario(emailNormalizado, {
+        organizationalLevel: manualForm.nivel,
+        rights: direitosIniciais,
+        manageStock: Boolean(direitosIniciais?.estoque?.write),
+      }).catch(() => null);
       if (user?.login && user?.usuario) setManualCreated({ login: user.login, usuario: user.usuario });
       setManualFeedback('Usuário criado com sucesso.');
       setManualForm((prev) => ({ ...prev, nome: '', email: '', senha: '', confirmarSenha: '' }));

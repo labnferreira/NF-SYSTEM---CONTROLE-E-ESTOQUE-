@@ -690,7 +690,6 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Sincronizado na Nuvem \(Todos os Perfis\)/i)).toBeInTheDocument();
     expect(screen.getByText('(0/6 etiquetas)')).toBeInTheDocument();
 
     // Exibe as 4 primeiras etiquetas e o botão "+2 etiqueta(s)" para não poluir a tabela

@@ -506,32 +506,18 @@ export default function Coleta() {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Cabeçalho da Página */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Rastreabilidade de Coleta</h1>
-            <span className="bg-blue-100 text-blue-800 text-xs font-semibold px-2.5 py-0.5 rounded-full">
-              Dupla Bipagem
-            </span>
-            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-              <Cloud className="w-3 h-3 text-emerald-600" />
-              Sincronizado na Nuvem (Todos os Perfis)
-              {ultimaSincronizacao ? ` • ${ultimaSincronizacao}` : ''}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Acompanhamento compartilhado em tempo real das comandas registradas no Novo Atendimento / Coleta e conferência física de recebimento (2º bip).
-          </p>
-        </div>
+    <div className="p-4 md:p-5 space-y-4 max-w-7xl mx-auto">
+      {/* Cabeçalho Enxuto */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Rastreabilidade de Coleta</h1>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void handleSincronizarManual()}
             disabled={sincronizando}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs"
+            title="Atualizar lista"
+            className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${sincronizando ? 'animate-spin text-blue-600' : ''}`} />
             Atualizar
@@ -540,7 +526,7 @@ export default function Coleta() {
             to="/coleta"
             target="_blank"
             rel="noopener noreferrer"
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+            className="px-3.5 py-1.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             Cadastrar Nova Coleta
@@ -548,65 +534,91 @@ export default function Coleta() {
         </div>
       </div>
 
-      {/* Cartões KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+      {/* Cartões KPIs Compactos (Clicáveis para filtrar) */}
+      <div className="grid grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() => setFiltroRapidoStatus('todos')}
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
+            filtroRapidoStatus === 'todos'
+              ? 'bg-[#4169E1] text-white border-[#4169E1] shadow-xs'
+              : 'bg-white text-slate-800 border-[#E5E8F0] hover:bg-[#F8FAFC]'
+          }`}
+        >
+          <span
+            className={`text-[11px] font-semibold uppercase tracking-wider ${
+              filtroRapidoStatus === 'todos' ? 'text-blue-100' : 'text-slate-500'
+            }`}
+          >
             Total Comandas
           </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold text-slate-900">{kpis.total}</span>
-            <span className="text-xs text-slate-400 font-medium">Cadastradas</span>
-          </div>
-        </div>
+          <span className="text-xl font-bold">{kpis.total}</span>
+        </button>
 
-        <div className="bg-white p-3.5 rounded-xl border border-emerald-200 shadow-2xs">
-          <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider block flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+        <button
+          type="button"
+          onClick={() =>
+            setFiltroRapidoStatus((prev) => (prev === 'confirmados' ? 'todos' : 'confirmados'))
+          }
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
+            filtroRapidoStatus === 'confirmados'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+              : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50/50'
+          }`}
+        >
+          <span
+            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
+              filtroRapidoStatus === 'confirmados' ? 'text-emerald-100' : 'text-emerald-700'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
             Confirmadas
           </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold text-emerald-800">{kpis.confirmadas}</span>
-            <span className="text-xs text-emerald-600 font-medium">100% Etiquetas OK</span>
-          </div>
-        </div>
+          <span className="text-xl font-bold">{kpis.confirmadas}</span>
+        </button>
 
-        <div className="bg-white p-3.5 rounded-xl border border-amber-200 shadow-2xs">
-          <span className="text-[11px] font-semibold text-amber-700 uppercase tracking-wider block flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-amber-600" />
+        <button
+          type="button"
+          onClick={() =>
+            setFiltroRapidoStatus((prev) => (prev === 'pendentes' ? 'todos' : 'pendentes'))
+          }
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
+            filtroRapidoStatus === 'pendentes'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+              : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50/50'
+          }`}
+        >
+          <span
+            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
+              filtroRapidoStatus === 'pendentes' ? 'text-amber-100' : 'text-amber-700'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
             Pendentes
           </span>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-bold text-amber-700">{kpis.pendentes}</span>
-            <span className="text-xs text-amber-600 font-medium">Aguardando 2º Bip</span>
-          </div>
-        </div>
+          <span className="text-xl font-bold">{kpis.pendentes}</span>
+        </button>
       </div>
 
-      {/* Leitor Rápido Global (Barra de Bipagem Rápida em Lote) */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-xl p-4 shadow-md">
+      {/* Triagem de amostras */}
+      <div className="bg-white border border-[#E5E8F0] rounded-xl px-4 py-3 shadow-xs">
         <form
           onSubmit={handleBipRapidoSubmit}
-          className="flex flex-col lg:flex-row lg:items-start justify-between gap-4"
+          className="flex flex-col md:flex-row md:items-center justify-between gap-3"
         >
-          <div className="flex items-start gap-2.5">
-            <div className="p-2 bg-emerald-500/20 text-emerald-400 rounded-lg shrink-0 mt-0.5">
-              <Scan className="w-5 h-5 animate-pulse" />
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="p-1.5 bg-[#EEF2FF] text-[#4169E1] rounded-lg">
+              <Scan className="w-4 h-4" />
             </div>
-            <div>
-              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block">
-                Leitor Rápido - 2ª Bipagem (Recebimento / Conferência)
-              </span>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                Bipe várias etiquetas seguidas (uma por linha, espaço ou vírgula) e clique em <strong>Bipar</strong> para confirmar todas de uma vez.
-              </p>
-            </div>
+            <span className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+              Triagem de amostras
+            </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-2 w-full lg:w-[500px]">
+          <div className="flex items-start gap-2 w-full md:max-w-xl">
             <div className="flex-1 space-y-1">
               <textarea
-                rows={2}
+                rows={1}
                 value={bipRapidoTexto}
                 onChange={(e) => setBipRapidoTexto(e.target.value)}
                 onKeyDown={(e) => {
@@ -616,22 +628,21 @@ export default function Coleta() {
                   }
                 }}
                 placeholder="Bipe a etiqueta física..."
-                className="w-full px-3 py-2 text-xs font-mono bg-slate-950 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none resize-y"
+                className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#D7DCEC] rounded-lg text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] focus:outline-none resize-y"
               />
               {codigosBipRapidoFila.length > 0 && (
-                <div className="flex items-center justify-between text-[11px] text-emerald-300 px-0.5">
+                <div className="flex items-center justify-between text-[11px] text-[#4169E1] px-0.5">
                   <span className="font-semibold">
                     {codigosBipRapidoFila.length} etiqueta(s) na fila para confirmar
                   </span>
-                  <span className="text-slate-400 text-[10px]">Ctrl+Enter para confirmar</span>
                 </div>
               )}
             </div>
 
-            <div className="flex sm:flex-col gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="submit"
-                className="flex-1 sm:flex-none px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition shrink-0"
+                className="px-4 py-1.5 bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-bold rounded-lg transition shrink-0 shadow-xs"
               >
                 Bipar
               </button>
@@ -639,9 +650,8 @@ export default function Coleta() {
                 <button
                   type="button"
                   onClick={() => setBipRapidoTexto('')}
-                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 text-[11px] font-semibold rounded-lg transition flex items-center justify-center gap-1"
+                  className="px-2.5 py-1.5 bg-white hover:bg-gray-50 text-gray-600 border border-[#D7DCEC] text-[11px] font-semibold rounded-lg transition"
                 >
-                  <RotateCcw className="w-3 h-3" />
                   Limpar
                 </button>
               )}
@@ -651,208 +661,120 @@ export default function Coleta() {
 
         {bipRapidoFeedback && (
           <div
-            className={`mt-2.5 p-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
+            className={`mt-2 p-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
               bipRapidoFeedback.tipo === 'sucesso'
-                ? 'bg-emerald-950/80 text-emerald-200 border border-emerald-800'
-                : 'bg-red-950/80 text-red-200 border border-red-800'
+                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                : 'bg-red-50 text-red-800 border border-red-200'
             }`}
           >
             {bipRapidoFeedback.tipo === 'sucesso' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
             )}
             <span>{bipRapidoFeedback.mensagem}</span>
           </div>
         )}
       </div>
 
-      {/* Tabela de Coletas Otimizada para Alto Volume Diário */}
+      {/* Tabela de Coletas */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
-        {/* Barra Superior de Filtros Rápidos, Busca Global e Paginação */}
-        <div className="p-3.5 border-b border-slate-200 bg-slate-50/90 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            {/* Abas Rápidas de Status */}
-            <div className="flex flex-wrap items-center gap-1.5">
+        {/* Barra Única: Data + Busca Rápida */}
+        <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="inline-flex items-center bg-white border border-slate-200 rounded-md overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
-                  setFiltroRapidoStatus('todos');
+                  setFiltros((prev) => ({
+                    ...prev,
+                    data: deslocarDataBr(prev.data || dataHojeFormatada, -1),
+                  }));
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
-                  filtroRapidoStatus === 'todos'
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
+                title="Dia anterior"
+                aria-label="Dia anterior"
+                className="px-1.5 py-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition border-r border-slate-200"
               >
-                Todas as comandas ({kpis.total})
+                <ChevronLeft className="w-3.5 h-3.5" />
               </button>
+              <input
+                type="date"
+                aria-label="Buscar data específica"
+                value={brParaIsoDate(filtros.data)}
+                onChange={(e) => {
+                  const br = isoParaBrDate(e.target.value);
+                  setFiltros((prev) => ({
+                    ...prev,
+                    data: br || dataHojeFormatada,
+                  }));
+                }}
+                className="px-2 py-0.5 text-[11px] font-semibold bg-transparent text-slate-700 focus:outline-none"
+                title="Escolher uma data específica no calendário"
+              />
               <button
                 type="button"
                 onClick={() => {
-                  setFiltroRapidoStatus('pendentes');
+                  setFiltros((prev) => ({
+                    ...prev,
+                    data: deslocarDataBr(prev.data || dataHojeFormatada, 1),
+                  }));
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition border flex items-center gap-1.5 ${
-                  filtroRapidoStatus === 'pendentes'
-                    ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
-                    : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
-                }`}
+                title="Próximo dia"
+                aria-label="Próximo dia"
+                className="px-1.5 py-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition border-l border-slate-200"
               >
-                <Clock className="w-3.5 h-3.5" />
-                Aguardando 2º Bip ({kpis.pendentes})
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFiltroRapidoStatus('confirmados');
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition border flex items-center gap-1.5 ${
-                  filtroRapidoStatus === 'confirmados'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                    : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50'
-                }`}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Já Confirmadas ({kpis.confirmadas})
-              </button>
-              {kpis.comNaoColetado > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFiltroRapidoStatus('nao_coletados');
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition border flex items-center gap-1.5 ${
-                    filtroRapidoStatus === 'nao_coletados'
-                      ? 'bg-red-600 text-white border-red-600 shadow-2xs'
-                      : 'bg-white text-red-700 border-red-200 hover:bg-red-50'
-                  }`}
-                >
-                  <FlaskConical className="w-3.5 h-3.5" />
-                  Com Não Coletado / Decisão ({kpis.comNaoColetado})
-                </button>
-              )}
             </div>
 
-            {/* Busca Global */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                <input
-                  type="text"
-                  value={buscaGlobal}
-                  onChange={(e) => {
-                    setBuscaGlobal(e.target.value);
-                  }}
-                  placeholder="Busca rápida (comanda, tubo, nome)..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-                {buscaGlobal && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBuscaGlobal('');
-                    }}
-                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setFiltros((prev) => ({ ...prev, data: '' }));
+              }}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition border ${
+                filtros.data === ''
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              Todos os dias
+            </button>
+
+            {temFiltroAtivo && (
+              <button
+                type="button"
+                onClick={handleLimparFiltros}
+                className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-semibold hover:underline ml-1"
+              >
+                <FilterX className="w-3.5 h-3.5" />
+                Limpar filtros
+              </button>
+            )}
           </div>
 
-          {/* Linha de Filtro Rápido por Dia + Resumo de Contagem */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1 mr-1">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                Período:
-              </span>
-
-              <div className="inline-flex items-center bg-white border border-slate-200 rounded-md overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFiltros((prev) => ({
-                      ...prev,
-                      data: deslocarDataBr(prev.data || dataHojeFormatada, -1),
-                    }));
-                  }}
-                  title="Dia anterior"
-                  aria-label="Dia anterior"
-                  className="px-1.5 py-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition border-r border-slate-200"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="date"
-                  aria-label="Buscar data específica"
-                  value={brParaIsoDate(filtros.data)}
-                  onChange={(e) => {
-                    const br = isoParaBrDate(e.target.value);
-                    setFiltros((prev) => ({
-                      ...prev,
-                      data: br || dataHojeFormatada,
-                    }));
-                  }}
-                  className="px-2 py-0.5 text-[11px] font-semibold bg-transparent text-slate-700 focus:outline-none"
-                  title="Escolher uma data específica no calendário"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFiltros((prev) => ({
-                      ...prev,
-                      data: deslocarDataBr(prev.data || dataHojeFormatada, 1),
-                    }));
-                  }}
-                  title="Próximo dia"
-                  aria-label="Próximo dia"
-                  className="px-1.5 py-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition border-l border-slate-200"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+            <input
+              type="text"
+              value={buscaGlobal}
+              onChange={(e) => {
+                setBuscaGlobal(e.target.value);
+              }}
+              placeholder="Busca rápida (comanda, tubo, nome)..."
+              className="w-full pl-8 pr-7 py-1 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+            />
+            {buscaGlobal && (
               <button
                 type="button"
                 onClick={() => {
-                  setFiltros((prev) => ({ ...prev, data: '' }));
+                  setBuscaGlobal('');
                 }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition border ${
-                  filtros.data === ''
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
+                className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600"
               >
-                Todos os dias
+                <X className="w-3.5 h-3.5" />
               </button>
-            </div>
-
-            <div className="flex items-center gap-3 text-xs text-slate-600 font-medium">
-              <div className="flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                <span>
-                  Exibindo <strong>{coletasFiltradasEOrdenadas.length}</strong> de{' '}
-                  <strong>{coletas.length}</strong> comanda(s)
-                </span>
-                <span className="text-slate-400">•</span>
-                <span className="text-slate-500">
-                  <strong>{kpis.totalAmostrasFiltradas}</strong> amostra(s)/tubo(s)
-                </span>
-              </div>
-
-              {temFiltroAtivo && (
-                <button
-                  type="button"
-                  onClick={handleLimparFiltros}
-                  className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 font-semibold hover:underline"
-                >
-                  <FilterX className="w-3.5 h-3.5" />
-                  Limpar filtros
-                </button>
-              )}
-            </div>
+            )}
           </div>
         </div>
 
@@ -1079,21 +1001,13 @@ export default function Coleta() {
                         </div>
                       </td>
 
-                      {/* Etiquetas (Compacto com barra de progresso e expansão sob demanda) */}
+                      {/* Etiquetas */}
                       <td className="px-3.5 py-2.5">
-                        <div className="space-y-1.5">
+                        <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-slate-800">
                               ({item.amostrasConfirmadas}/{item.totalAmostras} etiquetas)
                             </span>
-                            <div className="w-16 h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  item.status === 'confirmado' ? 'bg-emerald-500' : 'bg-amber-500'
-                                }`}
-                                style={{ width: `${pctConcluido}%` }}
-                              />
-                            </div>
                             {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
                               <button
                                 type="button"
@@ -1273,16 +1187,16 @@ export default function Coleta() {
         >
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
             {/* Header */}
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+            <div className="px-6 py-4 bg-white border-b border-[#E5E8F0] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-amber-500/20 text-amber-400 rounded-lg border border-amber-400/30">
+                <div className="p-2 bg-amber-50 text-amber-600 rounded-lg border border-amber-200">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">
                     Atenção na 2ª Bipagem
                   </span>
-                  <h2 className="text-base font-bold leading-tight">
+                  <h2 className="text-base font-bold text-gray-900 leading-tight">
                     Amostra(s) Registrada(s) como Não Coletado
                   </h2>
                 </div>
@@ -1295,7 +1209,7 @@ export default function Coleta() {
                   setErroModalNaoColetados(null);
                 }}
                 aria-label="Fechar modal de decisão"
-                className="text-slate-400 hover:text-white p-1 rounded-lg transition"
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg transition"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1425,9 +1339,9 @@ export default function Coleta() {
               <button
                 type="button"
                 onClick={handleConfirmarDecisoesNaoColetados}
-                className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition shadow-sm flex items-center gap-1.5"
+                className="px-6 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-xs font-bold transition shadow-sm flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <CheckCircle2 className="w-4 h-4 text-white" />
                 Confirmar Decisão
               </button>
             </div>
