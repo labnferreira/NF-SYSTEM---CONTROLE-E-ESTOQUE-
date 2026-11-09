@@ -22,6 +22,7 @@ import Equipamentos from './pages/app/Equipamentos';
 import Equipe from './pages/app/Equipe';
 import Relatorios from './pages/app/Relatorios';
 import Coleta from './pages/app/Coleta';
+import ColetaPublica from './pages/ColetaPublica';
 import Amostras from './pages/app/Amostras';
 import AmostrasHistorico from './pages/app/AmostrasHistorico';
 import FinanceiroHome from './pages/app/FinanceiroHome';
@@ -56,6 +57,14 @@ export const router = createBrowserRouter([
   {
     path: '/',
     element: <Login />,
+  },
+  {
+    path: '/coleta',
+    element: <ColetaPublica />,
+  },
+  {
+    path: '/nova-coleta',
+    element: <ColetaPublica />,
   },
   {
     path: '/cadastro',

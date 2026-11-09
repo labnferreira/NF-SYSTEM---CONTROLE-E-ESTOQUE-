@@ -1,5 +1,6 @@
-import { X, CheckCircle2, AlertTriangle, Clock, Printer } from 'lucide-react';
+import { X, CheckCircle2, Clock, Printer } from 'lucide-react';
 import { ColetaAtendimento } from '../types/coleta';
+import { obterInfoEtiquetaAmostra } from '../services/coletaService';
 
 type Props = {
   aberto: boolean;
@@ -58,12 +59,10 @@ export default function ModalDetalheColeta({
                 className={`inline-block px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
                   coleta.status === 'confirmado'
                     ? 'bg-emerald-100 text-emerald-800'
-                    : coleta.status === 'faltante'
-                    ? 'bg-red-100 text-red-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {coleta.status}
+                {coleta.status === 'confirmado' ? 'confirmado' : 'pendente'}
               </span>
             </div>
           </div>
@@ -98,41 +97,81 @@ export default function ModalDetalheColeta({
               Etiquetas Vinculadas ({coleta.amostrasConfirmadas}/{coleta.totalAmostras} recebidas)
             </h3>
             <div className="space-y-1.5">
-              {coleta.amostras.map((am, idx) => (
+              {coleta.amostras.map((am, idx) => {
+                const info = obterInfoEtiquetaAmostra(am);
+                const naoColetadoOrigem =
+                  am.situacaoColeta === 'nao_coletado' || am.statusItem === 'nao_coletado';
+                const isAlicotar = am.decisaoNaoColetado === 'alicotar';
+                const isDescarte = am.decisaoNaoColetado === 'descarte';
+                return (
                 <div
                   key={am.id}
                   className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 ${
-                    am.bipadoConfirmacao
+                    isAlicotar || am.bipadoConfirmacao
                       ? 'bg-emerald-50/50 border-emerald-200'
-                      : am.statusItem === 'faltante'
+                      : naoColetadoOrigem || isDescarte
                       ? 'bg-red-50/70 border-red-300'
                       : 'bg-slate-50 border-slate-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-400 text-[10px]">#{idx + 1}</span>
                     <span
                       className={`font-mono text-xs font-semibold ${
-                        am.statusItem === 'faltante' ? 'text-red-700 font-bold' : 'text-slate-800'
+                        !isAlicotar && (naoColetadoOrigem || isDescarte)
+                          ? 'text-red-700 font-bold'
+                          : 'text-slate-800'
                       }`}
                     >
                       {am.codigoBarrasEtiqueta}
                     </span>
-                    {am.statusItem === 'faltante' && am.motivoFalta && (
-                      <span className="text-red-700 font-bold text-[10px]">({am.motivoFalta})</span>
+                    {info.tipoOrigem === 'local' && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700">
+                        Local • Exame {info.codigoTipoExame}
+                      </span>
+                    )}
+                    {info.tipoOrigem === 'terceirizado' && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700">
+                        Terceirizado
+                      </span>
+                    )}
+                    {isAlicotar ? (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                        Alicotar
+                      </span>
+                    ) : isDescarte ? (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-700 text-white">
+                        Descarte
+                      </span>
+                    ) : naoColetadoOrigem ? (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white">
+                        Não coletado
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                        Coletado
+                      </span>
                     )}
                   </div>
 
                   <div>
-                    {am.bipadoConfirmacao ? (
+                    {isAlicotar ? (
+                      <span className="text-emerald-800 bg-emerald-100 font-bold px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        Alicotar
+                      </span>
+                    ) : isDescarte ? (
+                      <span className="text-red-800 bg-red-100 font-bold px-2 py-0.5 rounded text-[10px]">
+                        Descarte
+                      </span>
+                    ) : am.bipadoConfirmacao ? (
                       <span className="text-emerald-700 bg-emerald-100 font-bold px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                         Confirmada
                       </span>
-                    ) : am.statusItem === 'faltante' ? (
-                      <span className="text-red-700 bg-red-100 font-bold px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3 text-red-600" />
-                        Faltante
+                    ) : naoColetadoOrigem ? (
+                      <span className="text-red-700 bg-red-100 font-bold px-2 py-0.5 rounded text-[10px]">
+                        Não coletado
                       </span>
                     ) : (
                       <span className="text-amber-800 bg-amber-100 font-bold px-2 py-0.5 rounded text-[10px]">
@@ -141,7 +180,8 @@ export default function ModalDetalheColeta({
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

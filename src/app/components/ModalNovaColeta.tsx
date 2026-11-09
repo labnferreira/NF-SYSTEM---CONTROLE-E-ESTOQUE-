@@ -3,10 +3,11 @@ import { X, CheckCircle2, Scan, AlertCircle } from 'lucide-react';
 import { NovoAtendimentoColetaInput } from '../types/coleta';
 import {
   salvarNovoAtendimento,
+  carregarUsuariosResponsaveisColeta,
   filtrarUsuariosResponsaveisColeta,
+  analisarLoteEtiquetasColeta,
   UsuarioResponsavelColeta,
 } from '../services/coletaService';
-import { listarUsuariosEquipe } from '../utils/equipeApi';
 
 type Props = {
   aberto: boolean;
@@ -61,10 +62,9 @@ export default function ModalNovaColeta({
 
     let ativo = true;
     setCarregandoResponsaveis(true);
-    listarUsuariosEquipe()
-      .then((todos) => {
+    carregarUsuariosResponsaveisColeta()
+      .then((filtrados) => {
         if (!ativo) return;
-        const filtrados = filtrarUsuariosResponsaveisColeta(todos);
         setOpcoesResponsaveis(filtrados);
         const matchLogado = filtrados.find(
           (u) => u.nome.trim().toLowerCase() === usuarioLogadoNome.trim().toLowerCase()
@@ -91,25 +91,44 @@ export default function ModalNovaColeta({
       .filter(Boolean);
   }, [barcodesText]);
 
+  const analiseLote = useMemo(
+    () => analisarLoteEtiquetasColeta(parsedBarcodes),
+    [parsedBarcodes]
+  );
+
+  const comandaEfetiva = analiseLote.comandaAutomatica ?? codigoComanda;
+  const comandaPreenchidaAutomaticamente = Boolean(analiseLote.comandaAutomatica);
+
   if (!aberto) return null;
 
   const handleSalvar = (e: React.FormEvent) => {
     e.preventDefault();
     setErro(null);
 
-    const comanda = codigoComanda.trim();
+    if (parsedBarcodes.length === 0) {
+      setErro('Bipe pelo menos uma etiqueta de amostra (tubo ou frasco).');
+      return;
+    }
+
+    if (analiseLote.conflitoComandasLocais) {
+      setErro(
+        `Foram bipadas etiquetas locais (8 dígitos) de comandas diferentes na mesma coleta: ${analiseLote.comandasLocaisDetectadas.join(', ')}.`
+      );
+      return;
+    }
+
+    const comanda = comandaEfetiva.trim();
     if (!comanda) {
-      setErro('Informe o número da comanda.');
+      setErro(
+        analiseLote.somenteTerceirizados
+          ? 'Como há somente etiquetas de 12 dígitos (exames terceirizados), informe o número da comanda manualmente.'
+          : 'Informe o número da comanda.'
+      );
       return;
     }
 
     if (!responsavelColeta.trim()) {
       setErro('Selecione o responsável pela coleta.');
-      return;
-    }
-
-    if (parsedBarcodes.length === 0) {
-      setErro('Bipe pelo menos uma etiqueta de amostra (tubo ou frasco).');
       return;
     }
 
@@ -122,8 +141,8 @@ export default function ModalNovaColeta({
     };
 
     try {
-      salvarNovoAtendimento(input);
-      aoSucesso(comanda);
+      const salvo = salvarNovoAtendimento(input);
+      aoSucesso(salvo.codigo);
       aoFechar();
     } catch (err: any) {
       setErro(err?.message || 'Falha ao registrar a coleta.');
@@ -156,7 +175,7 @@ export default function ModalNovaColeta({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSalvar} className="p-5 space-y-4">
+        <form onSubmit={handleSalvar} noValidate className="p-5 space-y-4">
           {erro && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2 text-xs text-red-700">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
@@ -172,11 +191,19 @@ export default function ModalNovaColeta({
             <input
               id={`${baseId}-comanda`}
               type="text"
-              value={codigoComanda}
-              onChange={(e) => setCodigoComanda(e.target.value)}
-              placeholder="Ex: 0138940"
-              required
-              autoFocus
+              value={comandaEfetiva}
+              onChange={(e) => {
+                if (!comandaPreenchidaAutomaticamente) {
+                  setCodigoComanda(e.target.value);
+                }
+              }}
+              readOnly={comandaPreenchidaAutomaticamente}
+              placeholder={
+                analiseLote.somenteTerceirizados
+                  ? 'Digite o número da comanda manualmente (ex: 139012)'
+                  : 'Automático p/ 8 dígitos (local) ou manual p/ 12 dígitos'
+              }
+              required={!comandaPreenchidaAutomaticamente}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
             />
           </div>

@@ -1,11 +1,22 @@
 export type StatusColeta = 'confirmado' | 'pendente' | 'faltante';
 
-export type StatusAmostraItem = 'pendente' | 'coletado' | 'faltante';
+export type StatusAmostraItem = 'pendente' | 'coletado' | 'faltante' | 'nao_coletado';
+
+export type TipoOrigemEtiquetaColeta = 'local' | 'terceirizado' | 'outro';
+
+export type SituacaoColetaOrigem = 'coletado' | 'nao_coletado';
+
+export type DecisaoNaoColetadoRecebimento = 'alicotar' | 'descarte';
 
 export interface ColetaAmostraItem {
   id: string;
   coletaId: string;
   codigoBarrasEtiqueta: string;
+  tipoOrigem?: TipoOrigemEtiquetaColeta;
+  codigoTipoExame?: string; // 2 últimos dígitos quando etiqueta local de 8 dígitos (ex: '01' em '13901201')
+  situacaoColeta?: SituacaoColetaOrigem; // Definido na confirmação de /coleta: 'coletado' | 'nao_coletado'
+  decisaoNaoColetado?: DecisaoNaoColetadoRecebimento; // Definido na 2ª bipagem caso um item 'nao_coletado' seja bipado: 'alicotar' | 'descarte'
+  dataHoraDecisaoNaoColetado?: string;
   bipadoRegistro: boolean;
   dataHoraRegistro?: string;
   bipadoConfirmacao: boolean;
@@ -46,6 +57,7 @@ export interface NovoAtendimentoColetaInput {
   coletadora: string; // Responsável pela coleta
   unidade?: string;
   codigosBarras: string[]; // Lista das etiquetas bipadas na coleta
+  statusColetaPorCodigo?: Record<string, SituacaoColetaOrigem>; // Status individual confirmado em /coleta ('coletado' | 'nao_coletado')
 }
 
 export interface ConfirmacaoAmostraInput {

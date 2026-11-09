@@ -164,6 +164,8 @@ export const concluirConviteTerceirizado = async (
   return ((json as any)?.user || null) as ConcluirConviteTerceirizadoResult | null;
 };
 
+export const EQUIPE_USUARIOS_CACHE_KEY = 'labstock.equipe.usuarios.cache';
+
 export const listarUsuariosEquipe = async () => {
   const res = await fetch(`${API_BASE}/equipe/usuarios`, {
     headers: authHeaders(),
@@ -172,7 +174,15 @@ export const listarUsuariosEquipe = async () => {
   if (!res.ok) {
     throw new Error(montarMensagemErro(json, text, res.status, 'Não foi possível carregar os usuários.'));
   }
-  return Array.isArray((json as any)?.usuarios) ? ((json as any).usuarios as EquipeUsuarioResumo[]) : [];
+  const lista = Array.isArray((json as any)?.usuarios) ? ((json as any).usuarios as EquipeUsuarioResumo[]) : [];
+  if (typeof window !== 'undefined' && lista.length > 0) {
+    try {
+      localStorage.setItem(EQUIPE_USUARIOS_CACHE_KEY, JSON.stringify(lista));
+    } catch {
+      // ignora erro de quota
+    }
+  }
+  return lista;
 };
 
 export const atualizarPermissaoEstoqueUsuario = async (email: string, manageStock: boolean) => {

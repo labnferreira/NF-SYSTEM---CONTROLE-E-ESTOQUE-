@@ -1,12 +1,149 @@
 import {
   ColetaAtendimento,
   ColetaAmostraItem,
+  DecisaoNaoColetadoRecebimento,
   FiltrosColeta,
   NovoAtendimentoColetaInput,
+  SituacaoColetaOrigem,
   StatusColeta,
+  TipoOrigemEtiquetaColeta,
 } from '../types/coleta';
+import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { listarUsuariosEquipe } from '../utils/equipeApi';
+
+export interface AnaliseEtiquetaColeta {
+  codigoBarras: string;
+  tipoOrigem: TipoOrigemEtiquetaColeta;
+  comandaExtraida?: string;
+  codigoTipoExame?: string;
+}
+
+export interface AnaliseLoteEtiquetasColeta {
+  itensAnalisados: AnaliseEtiquetaColeta[];
+  qtdLocais: number;
+  qtdTerceirizados: number;
+  qtdOutros: number;
+  comandasLocaisDetectadas: string[];
+  comandaAutomatica?: string;
+  conflitoComandasLocais: boolean;
+  somenteTerceirizados: boolean;
+  exigeComandaManual: boolean;
+}
+
+/**
+ * Padrão de etiquetas em /coleta:
+ * - 8 dígitos numéricos (ex: 13901201): Exame Local -> 6 primeiros = nº da comanda (139012), 2 últimos = tipo de exame (01)
+ * - 12 dígitos numéricos: Exame Terceirizado
+ */
+export const analisarEtiquetaColeta = (codigoBarras: string): AnaliseEtiquetaColeta => {
+  const limpo = String(codigoBarras || '').trim();
+  if (/^\d{8}$/.test(limpo)) {
+    return {
+      codigoBarras: limpo,
+      tipoOrigem: 'local',
+      comandaExtraida: limpo.slice(0, 6),
+      codigoTipoExame: limpo.slice(6, 8),
+    };
+  }
+  if (/^\d{12}$/.test(limpo)) {
+    return {
+      codigoBarras: limpo,
+      tipoOrigem: 'terceirizado',
+    };
+  }
+  return {
+    codigoBarras: limpo,
+    tipoOrigem: 'outro',
+  };
+};
+
+export const obterInfoEtiquetaAmostra = (
+  amostra: Pick<ColetaAmostraItem, 'codigoBarrasEtiqueta' | 'tipoOrigem' | 'codigoTipoExame'>
+): AnaliseEtiquetaColeta => {
+  const analise = analisarEtiquetaColeta(amostra.codigoBarrasEtiqueta);
+  return {
+    codigoBarras: analise.codigoBarras,
+    tipoOrigem: amostra.tipoOrigem || analise.tipoOrigem,
+    comandaExtraida: analise.comandaExtraida,
+    codigoTipoExame: amostra.codigoTipoExame || analise.codigoTipoExame,
+  };
+};
+
+export const analisarLoteEtiquetasColeta = (
+  codigosBarras: string[]
+): AnaliseLoteEtiquetasColeta => {
+  const unicos = Array.from(
+    new Set((codigosBarras || []).map((c) => String(c || '').trim()).filter(Boolean))
+  );
+  const itensAnalisados = unicos.map(analisarEtiquetaColeta);
+  const qtdLocais = itensAnalisados.filter((i) => i.tipoOrigem === 'local').length;
+  const qtdTerceirizados = itensAnalisados.filter((i) => i.tipoOrigem === 'terceirizado').length;
+  const qtdOutros = itensAnalisados.filter((i) => i.tipoOrigem === 'outro').length;
+
+  const comandasLocaisDetectadas = Array.from(
+    new Set(
+      itensAnalisados
+        .filter((i) => i.tipoOrigem === 'local' && i.comandaExtraida)
+        .map((i) => i.comandaExtraida as string)
+    )
+  );
+
+  const conflitoComandasLocais = comandasLocaisDetectadas.length > 1;
+  const comandaAutomatica =
+    comandasLocaisDetectadas.length === 1 ? comandasLocaisDetectadas[0] : undefined;
+  const somenteTerceirizados = qtdTerceirizados > 0 && qtdLocais === 0 && qtdOutros === 0;
+  const exigeComandaManual = qtdLocais === 0;
+
+  return {
+    itensAnalisados,
+    qtdLocais,
+    qtdTerceirizados,
+    qtdOutros,
+    comandasLocaisDetectadas,
+    comandaAutomatica,
+    conflitoComandasLocais,
+    somenteTerceirizados,
+    exigeComandaManual,
+  };
+};
 
 const STORAGE_KEY = 'labstock.coletas.v2';
+const EQUIPE_CACHE_KEY = 'labstock.equipe.usuarios.cache';
+const SUPABASE_KV_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
+const SUPABASE_COLETAS_KEY = 'global:rastreabilidade:coletas_v2';
+const SUPABASE_COLETA_ITEM_PREFIX = 'coleta:item:';
+
+const isTestEnv = () => {
+  try {
+    return Boolean((import.meta as any)?.env?.VITEST || (globalThis as any)?.process?.env?.VITEST);
+  } catch {
+    return false;
+  }
+};
+
+export const isAmostraMarcadaNaoColetada = (
+  amostra: Pick<ColetaAmostraItem, 'situacaoColeta' | 'statusItem'>
+): boolean => {
+  return amostra.situacaoColeta === 'nao_coletado' || amostra.statusItem === 'nao_coletado';
+};
+
+export const extrairCodigosBarrasTexto = (entrada: string | string[]): string[] => {
+  const brutos = Array.isArray(entrada)
+    ? entrada
+    : String(entrada || '').split(/[\r\n,;\s]+/g);
+  const vistos = new Set<string>();
+  const resultado: string[] = [];
+  for (const item of brutos) {
+    const limpo = String(item || '').trim();
+    if (!limpo) continue;
+    const chave = limpo.toLowerCase();
+    if (!vistos.has(chave)) {
+      vistos.add(chave);
+      resultado.push(limpo);
+    }
+  }
+  return resultado;
+};
 
 export const recalcularStatusColeta = (amostras: ColetaAmostraItem[]): {
   status: StatusColeta;
@@ -15,11 +152,22 @@ export const recalcularStatusColeta = (amostras: ColetaAmostraItem[]): {
 } => {
   const total = amostras.length;
   const confirmadas = amostras.filter((a) => a.bipadoConfirmacao).length;
-  const temFaltante = amostras.some((a) => a.statusItem === 'faltante');
+  const amostrasExigemConfirmacao = amostras.filter(
+    (a) => !isAmostraMarcadaNaoColetada(a) || a.decisaoNaoColetado === 'alicotar'
+  );
+  const confirmadasDaOrigem = amostrasExigemConfirmacao.filter((a) => a.bipadoConfirmacao).length;
+  const todasNaoColetadasDecididas =
+    total > 0 &&
+    amostrasExigemConfirmacao.length === 0 &&
+    amostras.every((a) => isAmostraMarcadaNaoColetada(a) && Boolean(a.decisaoNaoColetado));
 
-  if (temFaltante) {
+  if (
+    (amostrasExigemConfirmacao.length > 0 &&
+      confirmadasDaOrigem === amostrasExigemConfirmacao.length) ||
+    todasNaoColetadasDecididas
+  ) {
     return {
-      status: 'faltante',
+      status: 'confirmado',
       totalAmostras: total,
       amostrasConfirmadas: confirmadas,
     };
@@ -40,30 +188,452 @@ export const recalcularStatusColeta = (amostras: ColetaAmostraItem[]): {
   };
 };
 
-export const obterColetas = (): ColetaAtendimento[] => {
-  if (typeof window === 'undefined') return [];
+let memoriaColetas: ColetaAtendimento[] | null = null;
+let usandoFallbackMemoriaQuota = false;
+
+export const normalizarColetaAtendimento = (item: ColetaAtendimento): ColetaAtendimento => {
+  if (!item || !Array.isArray(item.amostras)) return item;
+  const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(item.amostras);
+  if (
+    item.status === status &&
+    item.totalAmostras === totalAmostras &&
+    item.amostrasConfirmadas === amostrasConfirmadas
+  ) {
+    return item;
+  }
+  return {
+    ...item,
+    status,
+    totalAmostras,
+    amostrasConfirmadas,
+  };
+};
+
+export const mesclarListasColetas = (
+  remota: ColetaAtendimento[],
+  local: ColetaAtendimento[]
+): ColetaAtendimento[] => {
+  const mapa = new Map<string, ColetaAtendimento>();
+  for (const item of remota) {
+    if (item?.id) mapa.set(item.id, normalizarColetaAtendimento(item));
+  }
+  for (const item of local) {
+    if (!item?.id) continue;
+    const norm = normalizarColetaAtendimento(item);
+    const existente = mapa.get(norm.id);
+    if (!existente || String(norm.atualizadoEm || '') >= String(existente.atualizadoEm || '')) {
+      mapa.set(norm.id, norm);
+    }
+  }
+  return Array.from(mapa.values()).sort((a, b) =>
+    String(b.criadoEm || '').localeCompare(String(a.criadoEm || ''))
+  );
+};
+
+const lerListaJsonSegura = (raw: string | null): ColetaAtendimento[] => {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map(normalizarColetaAtendimento) : [];
   } catch {
     return [];
   }
 };
 
-export const salvarColetas = (lista: ColetaAtendimento[]): void => {
+const salvarNoStorageLocalSeguro = (lista: ColetaAtendimento[]): void => {
+  memoriaColetas = lista;
   if (typeof window === 'undefined') return;
+  const serializado = JSON.stringify(lista);
+
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(lista));
-    window.dispatchEvent(new CustomEvent('labstock:coletas-atualizadas', { detail: lista }));
+    sessionStorage.setItem(STORAGE_KEY, serializado);
+  } catch {
+    // ignora limite de sessionStorage
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY, serializado);
+    usandoFallbackMemoriaQuota = false;
+    return;
   } catch (err) {
-    console.error('Erro ao salvar coletas no localStorage:', err);
+    // Se o localStorage estiver cheio (QuotaExceededError por outros módulos),
+    // limpa apenas o cache temporário de equipe e tenta novamente sem interromper o envio ao Supabase.
+    try {
+      localStorage.removeItem(EQUIPE_CACHE_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.setItem(STORAGE_KEY, serializado);
+      usandoFallbackMemoriaQuota = false;
+    } catch {
+      usandoFallbackMemoriaQuota = true;
+      console.warn(
+        'localStorage sem espaço disponível (QuotaExceededError); mantendo coletas em memória/sessionStorage e sincronizando via Supabase.',
+        err
+      );
+    }
+  }
+};
+
+export const obterColetas = (): ColetaAtendimento[] => {
+  if (typeof window === 'undefined') return memoriaColetas || [];
+  let doLocal: ColetaAtendimento[] = [];
+  try {
+    doLocal = lerListaJsonSegura(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    doLocal = [];
+  }
+
+  if (!usandoFallbackMemoriaQuota) {
+    return doLocal;
+  }
+
+  let daSessao: ColetaAtendimento[] = [];
+  try {
+    daSessao = lerListaJsonSegura(sessionStorage.getItem(STORAGE_KEY));
+  } catch {
+    daSessao = [];
+  }
+
+  return mesclarListasColetas(
+    doLocal,
+    mesclarListasColetas(daSessao, memoriaColetas || [])
+  );
+};
+
+export const registrarColetasRecebidas = (recebidas: ColetaAtendimento[]): ColetaAtendimento[] => {
+  if (!Array.isArray(recebidas)) return obterColetas();
+  const atual = obterColetas();
+  const consolidada = mesclarListasColetas(atual, recebidas);
+  salvarNoStorageLocalSeguro(consolidada);
+  return consolidada;
+};
+
+interface ResultadoBuscaRemotaColetas {
+  ok: boolean;
+  itens: ColetaAtendimento[];
+}
+
+export const salvarItensIndividuaisSupabase = async (
+  itens: ColetaAtendimento[]
+): Promise<boolean> => {
+  if (isTestEnv() || typeof fetch !== 'function' || !Array.isArray(itens) || itens.length === 0) {
+    return true;
+  }
+  const rows = itens
+    .filter((i) => Boolean(i?.id))
+    .map((item) => ({
+      key: `${SUPABASE_COLETA_ITEM_PREFIX}${item.id}`,
+      value: normalizarColetaAtendimento(item),
+    }));
+  if (rows.length === 0) return true;
+
+  try {
+    const res = await fetch(`${SUPABASE_KV_URL}?on_conflict=key`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify(rows),
+    });
+    if (res.ok) return true;
+  } catch (err) {
+    console.warn('Falha ao salvar itens individuais de coleta no Supabase (on_conflict):', err);
+  }
+
+  try {
+    const resBase = await fetch(SUPABASE_KV_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify(rows),
+    });
+    if (resBase.ok) return true;
+  } catch (err) {
+    console.warn('Falha ao salvar itens individuais de coleta no Supabase (base):', err);
+  }
+
+  return false;
+};
+
+const buscarColetasRemotasPuras = async (): Promise<ResultadoBuscaRemotaColetas> => {
+  if (isTestEnv() || typeof fetch !== 'function') return { ok: true, itens: [] };
+  try {
+    const urlGlobal = `${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(SUPABASE_COLETAS_KEY)}&select=value`;
+    const urlIndividuais = `${SUPABASE_KV_URL}?key=like.${encodeURIComponent(SUPABASE_COLETA_ITEM_PREFIX)}%25&select=value`;
+
+    const [resGlobal, resInd] = await Promise.all([
+      fetch(urlGlobal, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      }).catch(() => null),
+      fetch(urlIndividuais, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      }).catch(() => null),
+    ]);
+
+    const globalOk = Boolean(resGlobal?.ok);
+    const indOk = Boolean(resInd?.ok);
+    if (!globalOk && !indOk) return { ok: false, itens: [] };
+
+    let itensGlobal: ColetaAtendimento[] = [];
+    if (resGlobal && resGlobal.ok) {
+      const data = await resGlobal.json().catch(() => []);
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const rawVal =
+          typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        itensGlobal = Array.isArray(rawVal?.itens)
+          ? rawVal.itens
+          : Array.isArray(rawVal)
+          ? rawVal
+          : [];
+      }
+    }
+
+    let itensIndividuais: ColetaAtendimento[] = [];
+    if (resInd && resInd.ok) {
+      const rows = await resInd.json().catch(() => []);
+      if (Array.isArray(rows)) {
+        itensIndividuais = rows
+          .map((r: any) => {
+            try {
+              return typeof r?.value === 'string' ? JSON.parse(r.value) : r?.value;
+            } catch {
+              return null;
+            }
+          })
+          .filter((item: any): item is ColetaAtendimento => Boolean(item?.id && Array.isArray(item?.amostras)));
+      }
+    }
+
+    const mesclados = mesclarListasColetas(itensGlobal, itensIndividuais);
+    return { ok: true, itens: mesclados };
+  } catch {
+    return { ok: false, itens: [] };
+  }
+};
+
+const precisaSubirParaRemoto = (
+  remota: ColetaAtendimento[],
+  consolidada: ColetaAtendimento[]
+): boolean => {
+  if (consolidada.length !== remota.length) return true;
+  const mapaRemoto = new Map<string, string>();
+  for (const item of remota) {
+    if (item?.id) mapaRemoto.set(item.id, String(item.atualizadoEm || ''));
+  }
+  for (const item of consolidada) {
+    if (!item?.id) continue;
+    const atualizadoRemoto = mapaRemoto.get(item.id);
+    if (atualizadoRemoto === undefined || String(item.atualizadoEm || '') > atualizadoRemoto) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const notificarAbasColetas = (lista: ColetaAtendimento[]): void => {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('labstock:coletas-atualizadas', { detail: lista }));
+  if ('BroadcastChannel' in window) {
+    try {
+      const bc = new BroadcastChannel('labstock_coletas_sync');
+      bc.postMessage({
+        type: 'coletas-atualizadas',
+        itens: lista,
+        timestamp: Date.now(),
+      });
+      bc.close();
+    } catch {
+      // ignora falha de BroadcastChannel
+    }
+  }
+};
+
+const enviarListaParaSupabase = async (consolidada: ColetaAtendimento[]): Promise<boolean> => {
+  if (isTestEnv() || typeof fetch !== 'function') return true;
+  const envelope = {
+    _atualizadoEm: Date.now(),
+    itens: consolidada,
+  };
+  const bodyPost = JSON.stringify({
+    key: SUPABASE_COLETAS_KEY,
+    value: envelope,
+  });
+
+  // Tentativa 1: POST upsert com on_conflict=key
+  try {
+    const resPost = await fetch(`${SUPABASE_KV_URL}?on_conflict=key`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: bodyPost,
+    });
+    if (resPost.ok) return true;
+  } catch (err) {
+    console.warn('Falha na tentativa 1 (POST on_conflict) ao salvar coletas no Supabase:', err);
+  }
+
+  // Tentativa 2: POST upsert na URL base
+  try {
+    const resPostBase = await fetch(SUPABASE_KV_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: bodyPost,
+    });
+    if (resPostBase.ok) return true;
+  } catch (err) {
+    console.warn('Falha na tentativa 2 (POST base) ao salvar coletas no Supabase:', err);
+  }
+
+  // Tentativa 3: PATCH direto na chave existente
+  try {
+    const bodyPatch = JSON.stringify({ value: envelope });
+    const resPatch = await fetch(
+      `${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(SUPABASE_COLETAS_KEY)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: bodyPatch,
+      }
+    );
+    if (resPatch.ok) return true;
+  } catch (err) {
+    console.warn('Falha na tentativa 3 (PATCH) ao salvar coletas no Supabase:', err);
+  }
+
+  return false;
+};
+
+let filaEscritaRemota: Promise<ColetaAtendimento[]> = Promise.resolve([]);
+
+export const persistirColetasRemotas = (
+  listaBase: ColetaAtendimento[],
+  substituirRemoto = false
+): Promise<ColetaAtendimento[]> => {
+  if (isTestEnv() || typeof fetch !== 'function') {
+    return Promise.resolve(listaBase);
+  }
+
+  const tarefa = filaEscritaRemota
+    .catch(() => [] as ColetaAtendimento[])
+    .then(async () => {
+      try {
+        let consolidada: ColetaAtendimento[];
+        if (substituirRemoto) {
+          consolidada = listaBase;
+        } else {
+          let busca = await buscarColetasRemotasPuras();
+          if (!busca.ok) {
+            await new Promise((r) => setTimeout(r, 350));
+            busca = await buscarColetasRemotasPuras();
+          }
+          const localAgora = obterColetas();
+          const localMesclado = mesclarListasColetas(listaBase, localAgora);
+          if (!busca.ok) {
+            // Não sobrescreve o banco remoto se a leitura falhou; mantém salvo localmente/memória para sincronizar depois
+            salvarNoStorageLocalSeguro(localMesclado);
+            notificarAbasColetas(localMesclado);
+            return localMesclado;
+          }
+          consolidada = mesclarListasColetas(busca.itens, localMesclado);
+        }
+
+        salvarNoStorageLocalSeguro(consolidada);
+        await Promise.all([
+          enviarListaParaSupabase(consolidada),
+          salvarItensIndividuaisSupabase(consolidada.slice(0, 150)),
+        ]);
+        notificarAbasColetas(consolidada);
+        return consolidada;
+      } catch (err) {
+        console.error('Erro ao sincronizar coletas com o Supabase:', err);
+        return obterColetas();
+      }
+    });
+
+  filaEscritaRemota = tarefa;
+  return tarefa;
+};
+
+export const salvarColetas = (
+  lista: ColetaAtendimento[],
+  opcoes?: { pularRemoto?: boolean; substituirRemoto?: boolean }
+): void => {
+  if (typeof window === 'undefined') return;
+  salvarNoStorageLocalSeguro(lista);
+  notificarAbasColetas(lista);
+  if (!opcoes?.pularRemoto && !isTestEnv() && typeof fetch === 'function') {
+    void persistirColetasRemotas(lista, Boolean(opcoes?.substituirRemoto));
+  }
+};
+
+export const sincronizarColetasRemotas = async (): Promise<ColetaAtendimento[]> => {
+  if (isTestEnv() || typeof fetch !== 'function') {
+    return obterColetas();
+  }
+  try {
+    await filaEscritaRemota.catch(() => {});
+    const busca = await buscarColetasRemotasPuras();
+    if (!busca.ok) {
+      return obterColetas();
+    }
+    const itensRemotos = busca.itens;
+    const localAtual = obterColetas();
+    if (itensRemotos.length === 0 && localAtual.length === 0) return [];
+
+    const mesclados = mesclarListasColetas(itensRemotos, localAtual);
+    salvarNoStorageLocalSeguro(mesclados);
+    window.dispatchEvent(new CustomEvent('labstock:coletas-atualizadas', { detail: mesclados }));
+
+    // Se houver itens locais/memória mais novos ou pendentes que ainda não subiram ao banco remoto, envia em background
+    if (precisaSubirParaRemoto(itensRemotos, mesclados)) {
+      void persistirColetasRemotas(mesclados);
+    }
+
+    return mesclados;
+  } catch {
+    return obterColetas();
   }
 };
 
 export const limparTodasColetas = (): ColetaAtendimento[] => {
-  salvarColetas([]);
+  memoriaColetas = [];
+  usandoFallbackMemoriaQuota = false;
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignora
+    }
+  }
+  salvarColetas([], { substituirRemoto: true });
   return [];
 };
 
@@ -98,32 +668,53 @@ export const salvarNovoAtendimento = (input: NovoAtendimentoColetaInput): Coleta
   const agoraIso = new Date().toISOString();
   const novoId = `col-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
-  // Normalizar lista de códigos de barras (eliminar duplicados e vazios)
-  const codigos = Array.from(
-    new Set(
-      input.codigosBarras
-        .map((c) => c.trim())
-        .filter(Boolean)
-    )
-  );
+  // Normalizar e analisar lote de códigos de barras segundo o padrão 8 dígitos (local) e 12 dígitos (terceirizado)
+  const analiseLote = analisarLoteEtiquetasColeta(input.codigosBarras);
 
-  const amostrasItems: ColetaAmostraItem[] = codigos.map((cod, idx) => ({
-    id: `am-${Date.now()}-${idx}`,
-    coletaId: novoId,
-    codigoBarrasEtiqueta: cod,
-    bipadoRegistro: true,
-    dataHoraRegistro: agoraIso,
-    bipadoConfirmacao: false,
-    statusItem: 'pendente',
-  }));
+  if (analiseLote.conflitoComandasLocais) {
+    throw new Error(
+      `Foram bipadas etiquetas locais (8 dígitos) de comandas diferentes na mesma coleta: ${analiseLote.comandasLocaisDetectadas.join(', ')}.`
+    );
+  }
+
+  const codigoFinal = (analiseLote.comandaAutomatica || String(input.codigo || '').trim()).trim();
+  if (!codigoFinal) {
+    throw new Error(
+      analiseLote.somenteTerceirizados
+        ? 'Como há somente etiquetas de 12 dígitos (exames terceirizados), informe o número da comanda manualmente.'
+        : 'Informe o número da comanda.'
+    );
+  }
+
+  const amostrasItems: ColetaAmostraItem[] = analiseLote.itensAnalisados.map((item, idx) => {
+    const situacaoColeta: SituacaoColetaOrigem =
+      input.statusColetaPorCodigo?.[item.codigoBarras] === 'nao_coletado'
+        ? 'nao_coletado'
+        : 'coletado';
+    const foiColetado = situacaoColeta === 'coletado';
+
+    return {
+      id: `am-${Date.now()}-${idx}`,
+      coletaId: novoId,
+      codigoBarrasEtiqueta: item.codigoBarras,
+      tipoOrigem: item.tipoOrigem,
+      codigoTipoExame: item.codigoTipoExame,
+      situacaoColeta,
+      bipadoRegistro: foiColetado,
+      dataHoraRegistro: agoraIso,
+      bipadoConfirmacao: false,
+      statusItem: foiColetado ? 'pendente' : 'nao_coletado',
+      motivoFalta: foiColetado ? undefined : 'Não coletado no atendimento',
+    };
+  });
 
   const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostrasItems);
 
   const novoAtendimento: ColetaAtendimento = {
     id: novoId,
-    codigo: input.codigo.trim(),
+    codigo: codigoFinal,
     data: input.data.trim(),
-    pacienteNome: `Comanda #${input.codigo.trim()}`,
+    pacienteNome: `Comanda #${codigoFinal}`,
     unidade: (input.unidade || 'MTZ').trim().toUpperCase(),
     coletadora: input.coletadora.trim() || 'Não informado',
     conferente: undefined,
@@ -136,80 +727,351 @@ export const salvarNovoAtendimento = (input: NovoAtendimentoColetaInput): Coleta
   };
 
   const novaLista = [novoAtendimento, ...todas];
+  if (!isTestEnv() && typeof fetch === 'function') {
+    void salvarItensIndividuaisSupabase([novoAtendimento]);
+  }
   salvarColetas(novaLista);
   return novoAtendimento;
+};
+
+export const salvarNovoAtendimentoAsync = async (
+  input: NovoAtendimentoColetaInput
+): Promise<ColetaAtendimento> => {
+  const novo = salvarNovoAtendimento(input);
+  if (!isTestEnv() && typeof fetch === 'function') {
+    await Promise.race([
+      Promise.all([
+        salvarItensIndividuaisSupabase([novo]),
+        filaEscritaRemota,
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
+  return novo;
+};
+
+export interface ItemNaoColetadoBipado {
+  coletaId: string;
+  codigoComanda: string;
+  data: string;
+  unidade: string;
+  coletadora: string;
+  amostra: ColetaAmostraItem;
+}
+
+export interface ResultadoBipagemLote {
+  sucesso: boolean;
+  mensagem: string;
+  totalBipados: number;
+  confirmadosAgora: ColetaAmostraItem[];
+  jaConfirmados: ColetaAmostraItem[];
+  naoColetadosBipados: ItemNaoColetadoBipado[];
+  naoEncontrados: string[];
+  coletasAtualizadas: ColetaAtendimento[];
+}
+
+export const confirmarBipagemLote = (
+  entradaCodigos: string | string[],
+  conferenteNome: string
+): ResultadoBipagemLote => {
+  const codigos = extrairCodigosBarrasTexto(entradaCodigos);
+  if (codigos.length === 0) {
+    return {
+      sucesso: false,
+      mensagem: 'Nenhum código de barras informado.',
+      totalBipados: 0,
+      confirmadosAgora: [],
+      jaConfirmados: [],
+      naoColetadosBipados: [],
+      naoEncontrados: [],
+      coletasAtualizadas: [],
+    };
+  }
+
+  const todas = obterColetas().map((c) => ({
+    ...c,
+    amostras: [...c.amostras],
+  }));
+
+  const agoraIso = new Date().toISOString();
+  const nomeConferenteEfetivo = String(conferenteNome || '').trim() || 'Conferente';
+
+  const confirmadosAgora: ColetaAmostraItem[] = [];
+  const jaConfirmados: ColetaAmostraItem[] = [];
+  const naoColetadosBipados: ItemNaoColetadoBipado[] = [];
+  const naoEncontrados: string[] = [];
+  const indicesColetasAlteradas = new Set<number>();
+
+  for (const codigoBruto of codigos) {
+    const barcodeNorm = codigoBruto.toLowerCase();
+    let cIdx = -1;
+    let amIdx = -1;
+
+    for (let i = 0; i < todas.length; i++) {
+      const idx = todas[i].amostras.findIndex(
+        (a) => a.codigoBarrasEtiqueta.trim().toLowerCase() === barcodeNorm
+      );
+      if (idx !== -1) {
+        cIdx = i;
+        amIdx = idx;
+        break;
+      }
+    }
+
+    if (cIdx === -1 || amIdx === -1) {
+      naoEncontrados.push(codigoBruto);
+      continue;
+    }
+
+    const coleta = todas[cIdx];
+    const amostra = coleta.amostras[amIdx];
+
+    // Se a amostra foi marcada como NÃO COLETADO na origem, NÃO marca como coletado:
+    // separa para o modal de decisão (Alicotar / Descarte).
+    if (isAmostraMarcadaNaoColetada(amostra)) {
+      naoColetadosBipados.push({
+        coletaId: coleta.id,
+        codigoComanda: coleta.codigo,
+        data: coleta.data,
+        unidade: coleta.unidade,
+        coletadora: coleta.coletadora,
+        amostra,
+      });
+      continue;
+    }
+
+    const jaEstavaConfirmada = amostra.bipadoConfirmacao;
+    const amostraAtualizada: ColetaAmostraItem = {
+      ...amostra,
+      bipadoConfirmacao: true,
+      dataHoraConfirmacao: agoraIso,
+      conferenteNome: nomeConferenteEfetivo,
+      statusItem: 'coletado',
+    };
+
+    coleta.amostras[amIdx] = amostraAtualizada;
+    indicesColetasAlteradas.add(cIdx);
+
+    if (jaEstavaConfirmada) {
+      jaConfirmados.push(amostraAtualizada);
+    } else {
+      confirmadosAgora.push(amostraAtualizada);
+    }
+  }
+
+  const coletasAtualizadas: ColetaAtendimento[] = [];
+
+  for (const cIdx of indicesColetasAlteradas) {
+    const coleta = todas[cIdx];
+    const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(coleta.amostras);
+    const atualizada: ColetaAtendimento = {
+      ...coleta,
+      conferente: nomeConferenteEfetivo,
+      status,
+      totalAmostras,
+      amostrasConfirmadas,
+      atualizadoEm: agoraIso,
+    };
+    todas[cIdx] = atualizada;
+    coletasAtualizadas.push(atualizada);
+  }
+
+  if (indicesColetasAlteradas.size > 0) {
+    if (!isTestEnv() && typeof fetch === 'function') {
+      void salvarItensIndividuaisSupabase(coletasAtualizadas);
+    }
+    salvarColetas(todas);
+  }
+
+  const partes: string[] = [];
+  if (confirmadosAgora.length === 1 && codigos.length === 1 && coletasAtualizadas[0]) {
+    const c = coletasAtualizadas[0];
+    partes.push(
+      `Etiqueta "${confirmadosAgora[0].codigoBarrasEtiqueta}" da comanda ${c.codigo} confirmada com sucesso! (${c.amostrasConfirmadas}/${c.totalAmostras} amostras recebidas)`
+    );
+  } else if (confirmadosAgora.length > 0) {
+    partes.push(
+      `${confirmadosAgora.length} etiqueta(s) coletada(s) confirmada(s) com sucesso`
+    );
+  }
+
+  if (jaConfirmados.length > 0) {
+    if (codigos.length === 1 && coletasAtualizadas[0]) {
+      const c = coletasAtualizadas[0];
+      partes.push(
+        `Etiqueta "${jaConfirmados[0].codigoBarrasEtiqueta}" já havia sido confirmada anteriormente (${c.amostrasConfirmadas}/${c.totalAmostras}).`
+      );
+    } else {
+      partes.push(`${jaConfirmados.length} já estava(m) confirmada(s)`);
+    }
+  }
+
+  if (naoColetadosBipados.length > 0) {
+    partes.push(
+      `${naoColetadosBipados.length} etiqueta(s) marcada(s) como Não coletado aguarda(m) decisão (Alicotar ou Descarte)`
+    );
+  }
+
+  if (naoEncontrados.length > 0) {
+    if (codigos.length === 1) {
+      partes.push(`Etiqueta "${naoEncontrados[0]}" não encontrada em nenhuma comanda.`);
+    } else {
+      partes.push(`${naoEncontrados.length} não encontrada(s): ${naoEncontrados.join(', ')}`);
+    }
+  }
+
+  const sucesso =
+    confirmadosAgora.length > 0 ||
+    jaConfirmados.length > 0 ||
+    naoColetadosBipados.length > 0;
+
+  return {
+    sucesso,
+    mensagem: partes.join(' • '),
+    totalBipados: codigos.length,
+    confirmadosAgora,
+    jaConfirmados,
+    naoColetadosBipados,
+    naoEncontrados,
+    coletasAtualizadas,
+  };
+};
+
+export const aplicarDecisaoAmostrasNaoColetadas = (
+  decisoes: Array<{
+    coletaId: string;
+    amostraId: string;
+    decisao: DecisaoNaoColetadoRecebimento;
+  }>,
+  conferenteNome: string
+): {
+  sucesso: boolean;
+  mensagem: string;
+  qtdAlicotar: number;
+  qtdDescarte: number;
+  coletasAtualizadas: ColetaAtendimento[];
+} => {
+  if (!Array.isArray(decisoes) || decisoes.length === 0) {
+    return {
+      sucesso: false,
+      mensagem: 'Nenhuma decisão informada.',
+      qtdAlicotar: 0,
+      qtdDescarte: 0,
+      coletasAtualizadas: [],
+    };
+  }
+
+  const todas = obterColetas().map((c) => ({
+    ...c,
+    amostras: [...c.amostras],
+  }));
+  const agoraIso = new Date().toISOString();
+  const nomeConferenteEfetivo = String(conferenteNome || '').trim() || 'Conferente';
+  const indicesAlterados = new Set<number>();
+
+  let qtdAlicotar = 0;
+  let qtdDescarte = 0;
+
+  for (const item of decisoes) {
+    const cIdx = todas.findIndex((c) => c.id === item.coletaId);
+    if (cIdx === -1) continue;
+    const amIdx = todas[cIdx].amostras.findIndex((a) => a.id === item.amostraId);
+    if (amIdx === -1) continue;
+
+    const amostraAtual = todas[cIdx].amostras[amIdx];
+    const isAlicotar = item.decisao === 'alicotar';
+
+    todas[cIdx].amostras[amIdx] = {
+      ...amostraAtual,
+      situacaoColeta: 'nao_coletado',
+      decisaoNaoColetado: item.decisao,
+      dataHoraDecisaoNaoColetado: agoraIso,
+      bipadoConfirmacao: isAlicotar,
+      dataHoraConfirmacao: agoraIso,
+      conferenteNome: nomeConferenteEfetivo,
+      statusItem: isAlicotar ? 'coletado' : 'nao_coletado',
+      motivoFalta: isAlicotar
+        ? 'Marcada como Não coletado na coleta — definida para Alicotar'
+        : 'Marcada como Não coletado na coleta — enviada para Descarte',
+    };
+
+    if (isAlicotar) {
+      qtdAlicotar += 1;
+    } else {
+      qtdDescarte += 1;
+    }
+    indicesAlterados.add(cIdx);
+  }
+
+  const coletasAtualizadas: ColetaAtendimento[] = [];
+  for (const cIdx of indicesAlterados) {
+    const coleta = todas[cIdx];
+    const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(coleta.amostras);
+    const atualizada: ColetaAtendimento = {
+      ...coleta,
+      conferente: nomeConferenteEfetivo,
+      status,
+      totalAmostras,
+      amostrasConfirmadas,
+      atualizadoEm: agoraIso,
+    };
+    todas[cIdx] = atualizada;
+    coletasAtualizadas.push(atualizada);
+  }
+
+  if (indicesAlterados.size > 0) {
+    if (!isTestEnv() && typeof fetch === 'function') {
+      void salvarItensIndividuaisSupabase(coletasAtualizadas);
+    }
+    salvarColetas(todas);
+  }
+
+  const resumos: string[] = [];
+  if (qtdAlicotar > 0) resumos.push(`${qtdAlicotar} para Alicotar`);
+  if (qtdDescarte > 0) resumos.push(`${qtdDescarte} para Descarte`);
+
+  return {
+    sucesso: indicesAlterados.size > 0,
+    mensagem: `Decisão registrada com sucesso (${resumos.join(' e ')})!`,
+    qtdAlicotar,
+    qtdDescarte,
+    coletasAtualizadas,
+  };
 };
 
 export const confirmarBipagemAmostra = (
   codigoBarras: string,
   conferenteNome: string
-): { sucesso: boolean; mensagem: string; coleta?: ColetaAtendimento; amostra?: ColetaAmostraItem } => {
-  const todas = obterColetas();
-  const barcodeNorm = String(codigoBarras || '').trim().toLowerCase();
-  if (!barcodeNorm) {
+): {
+  sucesso: boolean;
+  mensagem: string;
+  coleta?: ColetaAtendimento;
+  amostra?: ColetaAmostraItem;
+  naoColetadoBipado?: ItemNaoColetadoBipado;
+} => {
+  const barcodeLimpo = String(codigoBarras || '').trim();
+  if (!barcodeLimpo) {
     return { sucesso: false, mensagem: 'Código de barras vazio.' };
   }
 
-  let encontradaColetaIdx = -1;
-  let encontradaAmostraIdx = -1;
-
-  for (let i = 0; i < todas.length; i++) {
-    const amIdx = todas[i].amostras.findIndex(
-      (a) => a.codigoBarrasEtiqueta.trim().toLowerCase() === barcodeNorm
-    );
-    if (amIdx !== -1) {
-      encontradaColetaIdx = i;
-      encontradaAmostraIdx = amIdx;
-      break;
-    }
-  }
-
-  if (encontradaColetaIdx === -1 || encontradaAmostraIdx === -1) {
+  const lote = confirmarBipagemLote([barcodeLimpo], conferenteNome);
+  if (lote.naoColetadosBipados.length > 0) {
+    const item = lote.naoColetadosBipados[0];
     return {
       sucesso: false,
-      mensagem: `Etiqueta "${codigoBarras}" não encontrada em nenhuma comanda.`,
+      mensagem: `Etiqueta "${item.amostra.codigoBarrasEtiqueta}" está marcada como Não coletado. Selecione Alicotar ou Descarte.`,
+      naoColetadoBipado: item,
+      amostra: item.amostra,
     };
   }
 
-  const coleta = todas[encontradaColetaIdx];
-  const amostra = coleta.amostras[encontradaAmostraIdx];
-  const agoraIso = new Date().toISOString();
-
-  // Se já estava confirmada
-  const jaConfirmada = amostra.bipadoConfirmacao;
-
-  // Atualizar a amostra conferida
-  const amostrasAtualizadas = [...coleta.amostras];
-  amostrasAtualizadas[encontradaAmostraIdx] = {
-    ...amostra,
-    bipadoConfirmacao: true,
-    dataHoraConfirmacao: agoraIso,
-    conferenteNome: conferenteNome || 'Conferente',
-    statusItem: 'coletado',
-  };
-
-  const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostrasAtualizadas);
-
-  const coletaAtualizada: ColetaAtendimento = {
-    ...coleta,
-    conferente: conferenteNome || coleta.conferente || 'Conferente',
-    amostras: amostrasAtualizadas,
-    status,
-    totalAmostras,
-    amostrasConfirmadas,
-    atualizadoEm: agoraIso,
-  };
-
-  todas[encontradaColetaIdx] = coletaAtualizada;
-  salvarColetas(todas);
-
+  const coleta = lote.coletasAtualizadas[0];
+  const amostra = lote.confirmadosAgora[0] || lote.jaConfirmados[0];
   return {
-    sucesso: true,
-    mensagem: jaConfirmada
-      ? `Etiqueta "${amostra.codigoBarrasEtiqueta}" já havia sido confirmada anteriormente (${amostrasConfirmadas}/${totalAmostras}).`
-      : `Etiqueta "${amostra.codigoBarrasEtiqueta}" da comanda ${coleta.codigo} confirmada com sucesso! (${amostrasConfirmadas}/${totalAmostras} amostras recebidas)`,
-    coleta: coletaAtualizada,
-    amostra: amostrasAtualizadas[encontradaAmostraIdx],
+    sucesso: lote.sucesso,
+    mensagem: lote.mensagem,
+    coleta,
+    amostra,
   };
 };
 
@@ -326,9 +1188,28 @@ export const filtrarColetas = (
     if (fEtiquetas) {
       const resumoContagem = `${item.amostrasConfirmadas}/${item.totalAmostras}`;
       const matchContagem = resumoContagem.includes(fEtiquetas);
-      const matchBarcode = item.amostras.some((a) =>
-        cNorm(a.codigoBarrasEtiqueta).includes(fEtiquetas)
-      );
+      const matchBarcode = item.amostras.some((a) => {
+        const info = obterInfoEtiquetaAmostra(a);
+        const textoOrigem =
+          info.tipoOrigem === 'local'
+            ? `local ex.${info.codigoTipoExame || ''} exame ${info.codigoTipoExame || ''}`
+            : info.tipoOrigem === 'terceirizado'
+            ? 'terceirizado'
+            : '';
+        const textoSituacao =
+          a.decisaoNaoColetado === 'alicotar'
+            ? 'não coletado nao coletado alicotar'
+            : a.decisaoNaoColetado === 'descarte'
+            ? 'não coletado nao coletado descarte'
+            : a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado'
+            ? 'não coletado nao coletado'
+            : 'coletado';
+        return (
+          cNorm(a.codigoBarrasEtiqueta).includes(fEtiquetas) ||
+          cNorm(textoOrigem).includes(fEtiquetas) ||
+          cNorm(textoSituacao).includes(fEtiquetas)
+        );
+      });
       if (!matchContagem && !matchBarcode) return false;
     }
     if (fUnidade && !cNorm(item.unidade).includes(fUnidade)) return false;
@@ -381,5 +1262,76 @@ export const filtrarUsuariosResponsaveisColeta = <T extends UsuarioResponsavelCo
   return usuarios.filter(
     (u) => Boolean(String(u?.nome || '').trim()) && isCargoResponsavelColeta(u.organizationalLevel)
   );
+};
+
+export const carregarUsuariosResponsaveisColeta = async (): Promise<UsuarioResponsavelColeta[]> => {
+  try {
+    const daApi = await listarUsuariosEquipe();
+    if (Array.isArray(daApi) && daApi.length > 0) {
+      return filtrarUsuariosResponsaveisColeta(daApi);
+    }
+  } catch {
+    // Continua para fallback sem login (cache local ou KV store)
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const cacheStr = localStorage.getItem(EQUIPE_CACHE_KEY);
+      if (cacheStr) {
+        const parsed = JSON.parse(cacheStr);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const filtradosCache = filtrarUsuariosResponsaveisColeta(parsed);
+          if (filtradosCache.length > 0) return filtradosCache;
+        }
+      }
+    } catch {
+      // ignora erro de leitura de cache
+    }
+  }
+
+  if (!isTestEnv() && typeof fetch === 'function') {
+    try {
+      const url = `${SUPABASE_KV_URL}?key=like.usuario:%25&select=value`;
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          const listaKv: UsuarioResponsavelColeta[] = rows
+            .map((r: any) => {
+              try {
+                return typeof r?.value === 'string' ? JSON.parse(r.value) : r?.value;
+              } catch {
+                return null;
+              }
+            })
+            .filter(Boolean)
+            .map((u: any) => ({
+              nome: String(u?.nome || '').trim(),
+              email: String(u?.email || '').trim(),
+              organizationalLevel: String(
+                u?.organizationalLevel || u?.nivel || u?.organizational_level || ''
+              ).trim(),
+              unidadeSlug: u?.unidadeSlug ? String(u.unidadeSlug) : undefined,
+            }));
+
+          if (typeof window !== 'undefined' && listaKv.length > 0) {
+            try {
+              localStorage.setItem(EQUIPE_CACHE_KEY, JSON.stringify(listaKv));
+            } catch {}
+          }
+          return filtrarUsuariosResponsaveisColeta(listaKv);
+        }
+      }
+    } catch {
+      // ignora erro de rede
+    }
+  }
+
+  return [];
 };
 

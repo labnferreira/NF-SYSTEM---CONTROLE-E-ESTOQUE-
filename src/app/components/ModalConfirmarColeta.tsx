@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect, useId } from 'react';
-import { X, CheckCircle2, Scan, AlertTriangle, AlertCircle, ArrowRight, UserCheck } from 'lucide-react';
-import { ColetaAtendimento, ColetaAmostraItem } from '../types/coleta';
+import { X, CheckCircle2, Scan, AlertCircle, ArrowRight, UserCheck, FlaskConical, Trash2 } from 'lucide-react';
+import { ColetaAtendimento, ColetaAmostraItem, DecisaoNaoColetadoRecebimento } from '../types/coleta';
 import {
   confirmarBipagemAmostra,
-  marcarAmostraFaltante,
-  reverterParaPendente,
+  confirmarBipagemLote,
+  aplicarDecisaoAmostrasNaoColetadas,
   obterColetaPorId,
+  obterInfoEtiquetaAmostra,
 } from '../services/coletaService';
 
 type Props = {
@@ -28,11 +29,6 @@ export default function ModalConfirmarColeta({
   const [inputCodigoBarras, setInputCodigoBarras] = useState('');
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
-  const [modalMotivoFalta, setModalMotivoFalta] = useState<{
-    amostraId: string;
-    etiqueta: string;
-  } | null>(null);
-  const [motivoTexto, setMotivoTexto] = useState('');
 
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
@@ -56,28 +52,57 @@ export default function ModalConfirmarColeta({
     setMensagemSucesso(null);
     setMensagemErro(null);
 
-    const barcode = inputCodigoBarras.trim();
-    if (!barcode) return;
+    const texto = inputCodigoBarras.trim();
+    if (!texto) return;
 
     if (!conferenteNome.trim()) {
       setMensagemErro('Especifique o nome de quem está confirmando a coleta.');
       return;
     }
 
-    const resultado = confirmarBipagemAmostra(barcode, conferenteNome.trim());
+    const lote = confirmarBipagemLote(texto, conferenteNome.trim());
+    const recarregada = obterColetaPorId(coletaAtiva.id);
+    if (recarregada) {
+      setColetaAtiva(recarregada);
+    }
+    aoAtualizar();
 
-    if (!resultado.sucesso) {
-      setMensagemErro(resultado.mensagem);
+    if (!lote.sucesso) {
+      setMensagemErro(lote.mensagem);
+    } else if (lote.naoColetadosBipados.length > 0) {
+      setMensagemErro(
+        `${lote.mensagem}. Utilize os botões Alicotar (verde) ou Descarte (vermelho) na etiqueta correspondente abaixo.`
+      );
     } else {
-      setMensagemSucesso(resultado.mensagem);
-      if (resultado.coleta) {
-        setColetaAtiva(resultado.coleta);
-      }
-      aoAtualizar();
+      setMensagemSucesso(lote.mensagem);
     }
 
     setInputCodigoBarras('');
     barcodeInputRef.current?.focus();
+  };
+
+  const handleDecisaoNaoColetadoModal = (
+    amostra: ColetaAmostraItem,
+    decisao: DecisaoNaoColetadoRecebimento
+  ) => {
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+    if (!conferenteNome.trim()) {
+      setMensagemErro('Especifique o nome de quem está confirmando a coleta.');
+      return;
+    }
+    const res = aplicarDecisaoAmostrasNaoColetadas(
+      [{ coletaId: coletaAtiva.id, amostraId: amostra.id, decisao }],
+      conferenteNome.trim()
+    );
+    const recarregada = obterColetaPorId(coletaAtiva.id);
+    if (recarregada) {
+      setColetaAtiva(recarregada);
+    }
+    if (res.sucesso) {
+      setMensagemSucesso(res.mensagem);
+      aoAtualizar();
+    }
   };
 
   const handleConfirmarManual = (amostra: ColetaAmostraItem) => {
@@ -96,40 +121,6 @@ export default function ModalConfirmarColeta({
       aoAtualizar();
     } else {
       setMensagemErro(resultado.mensagem);
-    }
-  };
-
-  const handleAbrirModalFalta = (amostra: ColetaAmostraItem) => {
-    setModalMotivoFalta({
-      amostraId: amostra.id,
-      etiqueta: amostra.codigoBarrasEtiqueta,
-    });
-    setMotivoTexto('Amostra não recebida / tubo ou frasco não entregue');
-  };
-
-  const handleSalvarFalta = () => {
-    if (!modalMotivoFalta || !coletaAtiva) return;
-    const res = marcarAmostraFaltante(
-      coletaAtiva.id,
-      modalMotivoFalta.amostraId,
-      motivoTexto.trim(),
-      conferenteNome.trim() || 'Conferente'
-    );
-    if (res.sucesso && res.coleta) {
-      setColetaAtiva(res.coleta);
-      setMensagemSucesso(res.mensagem);
-      aoAtualizar();
-    }
-    setModalMotivoFalta(null);
-  };
-
-  const handleReverterPendente = (amostraId: string) => {
-    if (!coletaAtiva) return;
-    const res = reverterParaPendente(coletaAtiva.id, amostraId);
-    if (res.sucesso && res.coleta) {
-      setColetaAtiva(res.coleta);
-      setMensagemSucesso(res.mensagem);
-      aoAtualizar();
     }
   };
 
@@ -178,12 +169,10 @@ export default function ModalConfirmarColeta({
               className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase ${
                 coletaAtiva.status === 'confirmado'
                   ? 'bg-emerald-100 text-emerald-800'
-                  : coletaAtiva.status === 'faltante'
-                  ? 'bg-red-100 text-red-800'
                   : 'bg-amber-100 text-amber-800'
               }`}
             >
-              {coletaAtiva.status}
+              {coletaAtiva.status === 'confirmado' ? 'confirmado' : 'pendente'}
             </span>
           </div>
         </div>
@@ -268,15 +257,19 @@ export default function ModalConfirmarColeta({
             <div className="space-y-2">
               {coletaAtiva.amostras.map((am, index) => {
                 const isConfirmada = am.bipadoConfirmacao;
-                const isFaltante = am.statusItem === 'faltante';
+                const naoColetadoOrigem =
+                  am.situacaoColeta === 'nao_coletado' || am.statusItem === 'nao_coletado';
+                const isAlicotar = am.decisaoNaoColetado === 'alicotar';
+                const isDescarte = am.decisaoNaoColetado === 'descarte';
+                const info = obterInfoEtiquetaAmostra(am);
 
                 return (
                   <div
                     key={am.id}
                     className={`p-3 rounded-lg border flex items-center justify-between gap-3 transition ${
-                      isConfirmada
+                      isAlicotar || isConfirmada
                         ? 'bg-emerald-50/60 border-emerald-300'
-                        : isFaltante
+                        : naoColetadoOrigem || isDescarte
                         ? 'bg-red-50/70 border-red-300'
                         : 'bg-white border-slate-200'
                     }`}
@@ -286,14 +279,43 @@ export default function ModalConfirmarColeta({
                         {index + 1}
                       </span>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`font-mono text-xs font-bold ${
-                              isFaltante ? 'text-red-700' : 'text-slate-900'
+                              !isAlicotar && (naoColetadoOrigem || isDescarte)
+                                ? 'text-red-700'
+                                : 'text-slate-900'
                             }`}
                           >
                             Etiqueta: {am.codigoBarrasEtiqueta}
                           </span>
+                          {info.tipoOrigem === 'local' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700">
+                              Local • Exame {info.codigoTipoExame}
+                            </span>
+                          )}
+                          {info.tipoOrigem === 'terceirizado' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700">
+                              Terceirizado
+                            </span>
+                          )}
+                          {isAlicotar ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                              Alicotar
+                            </span>
+                          ) : isDescarte ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-700 text-white">
+                              Descarte
+                            </span>
+                          ) : naoColetadoOrigem ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-600 text-white">
+                              Não coletado na coleta
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              Coletado na coleta
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                           {am.conferenteNome && (
@@ -301,50 +323,51 @@ export default function ModalConfirmarColeta({
                               Confirmado por: <strong className="text-slate-700">{am.conferenteNome}</strong>
                             </span>
                           )}
-                          {isFaltante && am.motivoFalta && (
-                            <span className="text-red-700 font-bold">FALTA: {am.motivoFalta}</span>
-                          )}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {isConfirmada ? (
+                      {naoColetadoOrigem ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDecisaoNaoColetadoModal(am, 'alicotar')}
+                            className={`px-2.5 py-1 rounded text-xs border transition flex items-center gap-1 ${
+                              isAlicotar
+                                ? 'bg-emerald-600 text-white border-emerald-700 font-bold ring-2 ring-emerald-200'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300 font-semibold'
+                            }`}
+                          >
+                            <FlaskConical className="w-3 h-3" />
+                            Alicotar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDecisaoNaoColetadoModal(am, 'descarte')}
+                            className={`px-2.5 py-1 rounded text-xs border transition flex items-center gap-1 ${
+                              isDescarte
+                                ? 'bg-red-600 text-white border-red-700 font-bold ring-2 ring-red-200'
+                                : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 font-semibold'
+                            }`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Descarte
+                          </button>
+                        </div>
+                      ) : isConfirmada ? (
                         <span className="flex items-center gap-1 bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded text-xs font-bold">
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                           Confirmado
                         </span>
-                      ) : isFaltante ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="bg-red-100 text-red-800 px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1">
-                            <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
-                            Faltante
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleReverterPendente(am.id)}
-                            className="text-[11px] text-slate-500 hover:text-slate-800 underline ml-1"
-                          >
-                            Reverter
-                          </button>
-                        </div>
                       ) : (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleConfirmarManual(am)}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold transition"
-                          >
-                            Confirmar Bip
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirModalFalta(am)}
-                            className="px-2.5 py-1 bg-red-100 hover:bg-red-200 text-red-800 rounded text-xs font-semibold transition"
-                          >
-                            Marcar Falta
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmarManual(am)}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold transition"
+                        >
+                          Confirmar Bip
+                        </button>
                       )}
                     </div>
                   </div>
@@ -353,44 +376,6 @@ export default function ModalConfirmarColeta({
             </div>
           </div>
         </div>
-
-        {/* Modal de Justificativa de Falta */}
-        {modalMotivoFalta && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 p-4">
-            <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-4 border border-slate-300">
-              <h4 className="text-xs font-bold text-slate-900 mb-2 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-red-600" />
-                Marcar Etiqueta Faltante
-              </h4>
-              <p className="text-xs text-slate-600 mb-2 font-mono">
-                Etiqueta: <strong>{modalMotivoFalta.etiqueta}</strong>
-              </p>
-              <textarea
-                rows={2}
-                value={motivoTexto}
-                onChange={(e) => setMotivoTexto(e.target.value)}
-                placeholder="Motivo da falta..."
-                className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-red-500 focus:outline-none mb-3"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setModalMotivoFalta(null)}
-                  className="px-3 py-1 text-xs text-slate-600 hover:bg-slate-100 rounded"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSalvarFalta}
-                  className="px-3 py-1 text-xs bg-red-600 hover:bg-red-700 text-white font-bold rounded"
-                >
-                  Confirmar Falta
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Footer */}
         <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
