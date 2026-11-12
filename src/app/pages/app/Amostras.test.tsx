@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Amostras from './Amostras';
+import { obterColetas } from '../../services/coletaService';
 
 const navigateMock = vi.fn();
 const setSessionMock = vi.fn();
@@ -167,6 +168,13 @@ describe('Amostras', () => {
       );
     });
 
+    // Valida integração automática: o lote de amostras cadastrado cai automaticamente na Triagem de Coletas (/app/coleta)
+    await waitFor(() => {
+      const coletas = obterColetas();
+      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '111'))).toBe(true);
+      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '222'))).toBe(true);
+    });
+
     // Tela de impressão da etiqueta térmica 50x25mm é exibida após clicar em Confirmar e Registrar Envio
     expect(await screen.findByText('Impressão da Etiqueta do Lote')).toBeInTheDocument();
     expect(screen.getByText('Etiqueta Térmica 50x25mm')).toBeInTheDocument();
@@ -190,7 +198,7 @@ describe('Amostras', () => {
     expect(botaoDia).toBeTruthy();
     fireEvent.click(botaoDia!);
 
-    expect(navigateMock).toHaveBeenCalledWith(`/app/amostras/historico?data=${encodeURIComponent(hoje)}`);
+    expect(navigateMock).toHaveBeenCalledWith(`/app/coleta?data=${encodeURIComponent(hoje)}`);
   });
 
   it('impede que uma unidade envie mais de um lote no mesmo dia', async () => {

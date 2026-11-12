@@ -198,7 +198,7 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
           ? ` (${resumoConfirmacao.coletadas} coletada(s) e ${resumoConfirmacao.naoColetadas} não coletada(s))`
           : ` (${salvo.totalAmostras} etiqueta(s) coletada(s))`;
       setSucessoMensagem(
-        `Comanda #${salvo.codigo}${detalheNaoColetadas} registrada com sucesso e enviada para a Rastreabilidade de Coleta!`
+        `Comanda #${salvo.codigo}${detalheNaoColetadas} registrada com sucesso e enviada para a Triagem de Coleta!`
       );
       setConfirmacaoAberta(false);
       setCodigoComanda('');

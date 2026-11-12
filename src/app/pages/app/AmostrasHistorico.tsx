@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { Boxes, CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Minus, Package, Pencil, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router';
+import { Boxes, CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Minus, Package, Pencil, Plus, RefreshCw, Scan, Trash2, XCircle } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import {
   AlertDialog,
@@ -619,6 +619,12 @@ export default function AmostrasHistorico() {
     setModalCaixaAberto(true);
   };
 
+  useEffect(() => {
+    if (searchParams.get('caixas') === '1' && selectedUnitId && totalCaixasEnviadas > 0) {
+      abrirModalConferenciaCaixas();
+    }
+  }, [searchParams, selectedUnitId, totalCaixasEnviadas]);
+
   const confirmarRecebimentoCaixas = async () => {
     if (!selectedUnitId) return;
     const qtd = Math.max(0, Math.min(totalCaixasEnviadas, quantidadeCaixasRecebidas));
@@ -952,6 +958,15 @@ export default function AmostrasHistorico() {
               {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
               Atualizar
             </button>
+
+            <Link
+              to="/app/coleta"
+              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 shadow-xs gap-2"
+              title="Ir para Triagem de Amostras com leitor de código de barras"
+            >
+              <Scan className="h-4 w-4" />
+              Triagem de Amostras
+            </Link>
           </div>
         </div>
 

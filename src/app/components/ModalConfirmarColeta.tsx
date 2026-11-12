@@ -124,8 +124,45 @@ export default function ModalConfirmarColeta({
     }
   };
 
+  const handleConfirmarLoteCompleto = () => {
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+
+    if (!conferenteNome.trim()) {
+      setMensagemErro('Especifique o nome de quem está confirmando o lote.');
+      return;
+    }
+
+    const codigosPendentes = coletaAtiva.amostras
+      .filter((a) => !a.bipadoConfirmacao && a.situacaoColeta !== 'nao_coletado')
+      .map((a) => a.codigoBarrasEtiqueta);
+
+    if (codigosPendentes.length === 0) {
+      setMensagemErro('Todas as amostras deste lote já foram confirmadas.');
+      return;
+    }
+
+    const lote = confirmarBipagemLote(codigosPendentes, conferenteNome.trim());
+    const recarregada = obterColetaPorId(coletaAtiva.id);
+    if (recarregada) {
+      setColetaAtiva(recarregada);
+    }
+    aoAtualizar();
+
+    if (lote.sucesso) {
+      setMensagemSucesso(`Lote confirmado com sucesso! ${codigosPendentes.length} amostra(s) recebida(s).`);
+    } else {
+      setMensagemErro(lote.mensagem);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="2ª Bipagem - Conferência e Recebimento"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+    >
       <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-slate-200">
         {/* Header */}
         <div className="px-5 py-4 bg-emerald-800 text-white flex items-center justify-between">
@@ -143,6 +180,7 @@ export default function ModalConfirmarColeta({
           <button
             type="button"
             onClick={aoFechar}
+            aria-label="Fechar"
             className="text-emerald-200 hover:text-white p-1 rounded-lg transition"
           >
             <X className="w-5 h-5" />
@@ -165,15 +203,28 @@ export default function ModalConfirmarColeta({
           </div>
           <div>
             <span className="text-slate-500 block uppercase font-bold text-[10px]">Status Geral</span>
-            <span
-              className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase ${
-                coletaAtiva.status === 'confirmado'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
-              }`}
-            >
-              {coletaAtiva.status === 'confirmado' ? 'confirmado' : 'pendente'}
-            </span>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span
+                className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] uppercase ${
+                  coletaAtiva.status === 'confirmado'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {coletaAtiva.status === 'confirmado' ? 'Confirmado' : 'Pendente de confirmação'}
+              </span>
+              {coletaAtiva.status === 'pendente' && (
+                <button
+                  type="button"
+                  onClick={handleConfirmarLoteCompleto}
+                  className="px-2.5 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[11px] transition shadow-2xs flex items-center gap-1 cursor-pointer"
+                  title="Confirmar todas as amostras pendentes do lote"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Confirmar Lote Completo
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -361,13 +412,18 @@ export default function ModalConfirmarColeta({
                           Confirmado
                         </span>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleConfirmarManual(am)}
-                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold transition"
-                        >
-                          Confirmar Bip
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">
+                            Pendente de confirmação
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmarManual(am)}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-semibold transition cursor-pointer"
+                          >
+                            Confirmar Bip
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

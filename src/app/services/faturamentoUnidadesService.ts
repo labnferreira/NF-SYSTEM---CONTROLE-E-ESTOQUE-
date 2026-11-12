@@ -38,6 +38,101 @@ export interface FaturamentoMensalEnvelope {
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 
+/* ==========================================================================
+   CACHE LOCAL SEGURO (proteção contra QuotaExceededError do localStorage)
+   O localStorage é apenas cache: a fonte oficial é o Supabase. Se o navegador
+   estiver sem espaço, liberamos caches antigos re-baixáveis e, em último caso,
+   mantemos o valor em memória — a gravação na nuvem NUNCA é interrompida.
+   ========================================================================== */
+const memoriaCacheLocal = new Map<string, string>();
+
+const PREFIXOS_CACHE_LIBERAVEIS = [
+  'financeiro_faturamento_diario_unidades_',
+  'financeiro_faturamento_unidades_',
+  'labstock.equipe.usuarios.cache',
+];
+
+const isErroQuota = (err: unknown): boolean => {
+  const e = err as { name?: string; code?: number; message?: string } | null;
+  if (!e) return false;
+  return (
+    e.name === 'QuotaExceededError' ||
+    e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    e.code === 22 ||
+    e.code === 1014 ||
+    /quota/i.test(String(e.message || ''))
+  );
+};
+
+const liberarEspacoCacheLocal = (chaveAtual: string): void => {
+  try {
+    const chaves: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k) chaves.push(k);
+    }
+    for (const k of chaves) {
+      if (k === chaveAtual) continue;
+      if (PREFIXOS_CACHE_LIBERAVEIS.some((p) => k.startsWith(p))) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // ignora
+  }
+};
+
+function cacheLocalGet(chave: string): string | null {
+  let doStorage: string | null = null;
+  try {
+    doStorage = localStorage.getItem(chave);
+  } catch {
+    doStorage = null;
+  }
+  if (doStorage !== null) return doStorage;
+  return memoriaCacheLocal.get(chave) ?? null;
+}
+
+function cacheLocalSet(chave: string, valor: string): void {
+  try {
+    localStorage.setItem(chave, valor);
+    memoriaCacheLocal.delete(chave);
+    return;
+  } catch (err) {
+    if (!isErroQuota(err)) {
+      memoriaCacheLocal.set(chave, valor);
+      return;
+    }
+  }
+  // 1ª tentativa: remove o valor antigo desta chave e caches re-baixáveis de outros meses
+  try {
+    localStorage.removeItem(chave);
+  } catch {
+    // ignora
+  }
+  liberarEspacoCacheLocal(chave);
+  try {
+    localStorage.setItem(chave, valor);
+    memoriaCacheLocal.delete(chave);
+    return;
+  } catch {
+    // 2ª: mantém em memória (sessão atual) e segue para o Supabase normalmente
+    memoriaCacheLocal.set(chave, valor);
+    console.warn(
+      `[FaturamentoUnidades] localStorage sem espaço para "${chave}"; mantendo em memória e sincronizando via Supabase.`
+    );
+  }
+}
+
+function cacheLocalRemove(chave: string): void {
+  memoriaCacheLocal.delete(chave);
+  try {
+    localStorage.removeItem(chave);
+  } catch {
+    // ignora
+  }
+}
+
 /**
  * Retorna os escopos conhecidos para sincronização e busca em nuvem multi-dispositivo
  */
@@ -111,7 +206,7 @@ export const obterFaturamentoUnidadesMes = async (
   mes: number
 ): Promise<FaturamentoMensalEnvelope | null> => {
   const storageKey = obterStorageKey(ano, mes);
-  const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null;
+  const cacheLocalStr = typeof window !== 'undefined' ? cacheLocalGet(storageKey) : null;
   const cacheLocal: FaturamentoMensalEnvelope | null = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
 
   if (isTestEnvSemMockFetch()) {
@@ -142,7 +237,7 @@ export const obterFaturamentoUnidadesMes = async (
         const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoMensalEnvelope;
         if (remoto && Array.isArray(remoto.itens)) {
           if (typeof window !== 'undefined') {
-            localStorage.setItem(storageKey, JSON.stringify(remoto));
+            cacheLocalSet(storageKey, JSON.stringify(remoto));
           }
           return remoto;
         }
@@ -180,7 +275,7 @@ export const salvarFaturamentoUnidadesMes = async (
   // Salva no localStorage imediatamente
   const storageKey = obterStorageKey(ano, mes);
   if (typeof window !== 'undefined') {
-    localStorage.setItem(storageKey, JSON.stringify(envelope));
+    cacheLocalSet(storageKey, JSON.stringify(envelope));
   }
 
   if (isTestEnvSemMockFetch()) {
@@ -224,7 +319,7 @@ export const salvarFaturamentoUnidadesMes = async (
 export const removerFaturamentoUnidadesMes = async (ano: number, mes: number): Promise<void> => {
   const storageKey = obterStorageKey(ano, mes);
   if (typeof window !== 'undefined') {
-    localStorage.removeItem(storageKey);
+    cacheLocalRemove(storageKey);
   }
 
   if (isTestEnvSemMockFetch()) {
@@ -303,7 +398,7 @@ const obterSupabaseKeyConfigUnidades = (escopoCustom?: string): string => {
  * Obtém o mapa de configurações de unidades (faturamento, metas e visibilidade) com suporte multiescopo
  */
 export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnidades> => {
-  const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY_CONFIG_UNIDADES) : null;
+  const cacheLocalStr = typeof window !== 'undefined' ? cacheLocalGet(STORAGE_KEY_CONFIG_UNIDADES) : null;
   let cacheLocal: MapaConfiguracaoUnidades = {};
   if (cacheLocalStr) {
     try {
@@ -341,7 +436,7 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
         const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as MapaConfiguracaoUnidades;
         if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
           if (typeof window !== 'undefined') {
-            localStorage.setItem(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(remoto));
+            cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(remoto));
           }
           return remoto;
         }
@@ -361,7 +456,7 @@ export const salvarConfiguracaoUnidades = async (
   mapa: MapaConfiguracaoUnidades
 ): Promise<MapaConfiguracaoUnidades> => {
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(mapa));
+    cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(mapa));
   }
 
   if (isTestEnvSemMockFetch()) {
@@ -417,7 +512,7 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
   let cacheLocal: Record<string, any> = {};
   if (typeof window !== 'undefined') {
     try {
-      const salvo = localStorage.getItem(STORAGE_KEY_METAS_CONFIG);
+      const salvo = cacheLocalGet(STORAGE_KEY_METAS_CONFIG);
       if (salvo) cacheLocal = JSON.parse(salvo);
     } catch {
       cacheLocal = {};
@@ -453,7 +548,7 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
         if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
           const mesclado = { ...cacheLocal, ...remoto };
           if (typeof window !== 'undefined') {
-            localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mesclado));
+            cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mesclado));
           }
           return mesclado;
         }
@@ -562,7 +657,7 @@ export const salvarMetasConfigUnidades = async (
   }
 
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mapaFinal));
+    cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mapaFinal));
   }
 
   if (isTestEnvSemMockFetch()) {
@@ -734,8 +829,13 @@ export const obterFaturamentoDiarioUnidadesMes = async (
   mes: number
 ): Promise<FaturamentoDiarioEnvelope | null> => {
   const storageKey = obterStorageKeyDiario(ano, mes);
-  const cacheLocalStr = typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null;
-  let cacheLocal: FaturamentoDiarioEnvelope | null = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
+  const cacheLocalStr = typeof window !== 'undefined' ? cacheLocalGet(storageKey) : null;
+  let cacheLocal: FaturamentoDiarioEnvelope | null = null;
+  try {
+    cacheLocal = cacheLocalStr ? JSON.parse(cacheLocalStr) : null;
+  } catch {
+    cacheLocal = null;
+  }
   if (cacheLocal && (!cacheLocal.itens || cacheLocal.itens.length === 0)) {
     cacheLocal = null;
   }
@@ -781,7 +881,7 @@ export const obterFaturamentoDiarioUnidadesMes = async (
   // Se foram detectados itens com datas de outros meses misturados indevidamente neste envelope:
   if (itensDeOutroMes.length > 0) {
     if (typeof window !== 'undefined' && envelopeLimpo) {
-      localStorage.setItem(storageKey, JSON.stringify(envelopeLimpo));
+      cacheLocalSet(storageKey, JSON.stringify(envelopeLimpo));
     }
     // Encaminha e salva automaticamente cada item no seu mês correto
     const grupos = new Map<string, { ano: number; mes: number; itens: FaturamentoDiarioUnidadeItem[] }>();
@@ -796,7 +896,7 @@ export const obterFaturamentoDiarioUnidadesMes = async (
       void salvarFaturamentoDiarioUnidadesMes(g.ano, g.mes, g.itens);
     }
   } else if (envelopeRetornado && typeof window !== 'undefined') {
-    localStorage.setItem(storageKey, JSON.stringify(envelopeRetornado));
+    cacheLocalSet(storageKey, JSON.stringify(envelopeRetornado));
   }
 
   return envelopeLimpo;
@@ -907,9 +1007,9 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
   const storageKey = obterStorageKeyDiario(ano, mes);
   if (typeof window !== 'undefined') {
     if (envelope.itens.length === 0) {
-      localStorage.removeItem(storageKey);
+      cacheLocalRemove(storageKey);
     } else {
-      localStorage.setItem(storageKey, JSON.stringify(envelope));
+      cacheLocalSet(storageKey, JSON.stringify(envelope));
     }
   }
 
@@ -992,7 +1092,7 @@ export const removerFaturamentoDiarioDia = async (
 export const limparFaturamentoDiarioMes = async (ano: number, mes: number): Promise<void> => {
   const storageKey = obterStorageKeyDiario(ano, mes);
   if (typeof window !== 'undefined') {
-    localStorage.removeItem(storageKey);
+    cacheLocalRemove(storageKey);
   }
 
   if (isTestEnvSemMockFetch()) {

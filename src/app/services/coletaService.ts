@@ -1335,3 +1335,216 @@ export const carregarUsuariosResponsaveisColeta = async (): Promise<UsuarioRespo
   return [];
 };
 
+export interface InputLoteAmostrasParaColeta {
+  batchId?: string;
+  unidadeNome?: string;
+  unidadeId?: string;
+  usuarioNome?: string;
+  dataEnvio?: string; // YYYY-MM-DD ou DD/MM/AAAA
+  codigosBarras: string[];
+}
+
+/**
+ * Gera o código do lote do envio da unidade para a Triagem (/app/coleta).
+ * Exemplo solicitado pelo usuário: lote de Brejinho do dia 11/11 -> código: "bre1111".
+ * Regra:
+ * - Prefixo da unidade: 3 primeiras letras minúsculas sem acentos (ex: "bre", "pat", "mon", "cac", "ser").
+ *   Para unidades com "PM " (Prefeitura Municipal): "pm" + 1ª letra da palavra seguinte (ex: "PM Brejinho" -> "pmb").
+ * - Sufixo da data: dia e mês em 4 dígitos DDMM (ex: 11/11 -> "1111", 05/08 -> "0508").
+ */
+export const gerarCodigoLoteColeta = (
+  unidadeNome?: string,
+  dataIsoOuDdMmYyyy?: string
+): string => {
+  let ddmm = '';
+  const dStr = String(dataIsoOuDdMmYyyy || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(dStr)) {
+    const parts = dStr.split('-');
+    ddmm = `${parts[2].slice(0, 2)}${parts[1].slice(0, 2)}`;
+  } else if (/^\d{2}\/\d{2}/.test(dStr)) {
+    const parts = dStr.split('/');
+    ddmm = `${parts[0].slice(0, 2)}${parts[1].slice(0, 2)}`;
+  } else {
+    const agora = new Date();
+    const dd = String(agora.getDate()).padStart(2, '0');
+    const mm = String(agora.getMonth() + 1).padStart(2, '0');
+    ddmm = `${dd}${mm}`;
+  }
+
+  const nomeLimpo = String(unidadeNome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  let prefixo = '';
+  if (nomeLimpo.startsWith('pm ')) {
+    const partes = nomeLimpo.split(/\s+/).filter(Boolean);
+    const resto = partes.slice(1).join('');
+    prefixo = `pm${resto.slice(0, 1) || 'b'}`;
+  } else {
+    const letrasApenas = nomeLimpo.replace(/[^a-z0-9]/g, '');
+    prefixo = letrasApenas.slice(0, 3) || 'lot';
+  }
+
+  return `${prefixo}${ddmm}`.toLowerCase();
+};
+
+/**
+ * Integração automática Unidades -> Triagem (/app/amostras -> /app/coleta).
+ * Converte o lote enviado pela unidade em lote de triagem na Matriz sob o código do lote (ex: bre1111).
+ * Como as unidades enviam amostras de múltiplos pacientes por vez, todas as amostras são consolidadas no lote daquele envio.
+ */
+export const registrarLoteAmostrasParaColeta = async (
+  input: InputLoteAmostrasParaColeta
+): Promise<ColetaAtendimento[]> => {
+  const codigosLimpos = Array.from(
+    new Set(
+      (input.codigosBarras || [])
+        .map((c) => String(c || '').trim())
+        .filter((c) => c && c !== '__BOX__')
+    )
+  );
+
+  if (codigosLimpos.length === 0) {
+    return [];
+  }
+
+  // Formatação de data amigável DD/MM/AAAA
+  let dataFormatada = '';
+  const dataRaw = String(input.dataEnvio || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dataRaw)) {
+    const [ano, mes, dia] = dataRaw.split('-');
+    dataFormatada = `${dia}/${mes}/${ano}`;
+  } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(dataRaw)) {
+    dataFormatada = dataRaw;
+  } else {
+    const agora = new Date();
+    const d = String(agora.getDate()).padStart(2, '0');
+    const m = String(agora.getMonth() + 1).padStart(2, '0');
+    const y = agora.getFullYear();
+    dataFormatada = `${d}/${m}/${y}`;
+  }
+
+  const unidadeFormatada = (input.unidadeNome || input.unidadeId || 'MTZ').trim();
+  const coletadoraFormatada = (input.usuarioNome || 'Unidade').trim();
+
+  // Código oficial criado para o lote do envio da unidade em /app/coleta.
+  // Exemplo da regra do usuário: lote de Brejinho do dia 11/11 -> código: "bre1111".
+  const codigoLote = gerarCodigoLoteColeta(unidadeFormatada, input.dataEnvio);
+
+  // Análise dos códigos de barras segundo o padrão do laboratório
+  const analises = codigosLimpos.map(analisarEtiquetaColeta);
+
+  const todas = obterColetas().map((c) => ({
+    ...c,
+    amostras: [...c.amostras],
+  }));
+
+  const agoraIso = new Date().toISOString();
+  const atendimentosProcessados: ColetaAtendimento[] = [];
+
+  const cIdx = todas.findIndex(
+    (c) => c.codigo.toLowerCase() === codigoLote.toLowerCase()
+  );
+
+  if (cIdx !== -1) {
+    // Lote já existe (ex: remessa complementar/append da mesma unidade na mesma data): mesclar novos tubos
+    const coletaExistente = todas[cIdx];
+    const etiquetasExistentes = new Set(
+      coletaExistente.amostras.map((a) => a.codigoBarrasEtiqueta.trim().toLowerCase())
+    );
+
+    const novasAmostras: ColetaAmostraItem[] = [];
+    analises.forEach((item, itemIdx) => {
+      if (!etiquetasExistentes.has(item.codigoBarras.toLowerCase())) {
+        novasAmostras.push({
+          id: `am-${Date.now()}-${itemIdx}`,
+          coletaId: coletaExistente.id,
+          codigoBarrasEtiqueta: item.codigoBarras,
+          tipoOrigem: item.tipoOrigem,
+          codigoTipoExame: item.codigoTipoExame,
+          situacaoColeta: 'coletado',
+          bipadoRegistro: true,
+          dataHoraRegistro: agoraIso,
+          bipadoConfirmacao: false,
+          statusItem: 'pendente',
+        });
+      }
+    });
+
+    if (novasAmostras.length > 0) {
+      const todasAmostras = [...coletaExistente.amostras, ...novasAmostras];
+      const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(todasAmostras);
+      const atualizada: ColetaAtendimento = {
+        ...coletaExistente,
+        unidade: coletaExistente.unidade || unidadeFormatada,
+        coletadora: coletaExistente.coletadora || coletadoraFormatada,
+        amostras: todasAmostras,
+        status,
+        totalAmostras,
+        amostrasConfirmadas,
+        atualizadoEm: agoraIso,
+      };
+      todas[cIdx] = atualizada;
+      atendimentosProcessados.push(atualizada);
+    } else {
+      atendimentosProcessados.push(coletaExistente);
+    }
+  } else {
+    // Novo lote de remessa recebido da unidade
+    const novoId = `col-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const amostrasItems: ColetaAmostraItem[] = analises.map((item, itemIdx) => ({
+      id: `am-${Date.now()}-${itemIdx}`,
+      coletaId: novoId,
+      codigoBarrasEtiqueta: item.codigoBarras,
+      tipoOrigem: item.tipoOrigem,
+      codigoTipoExame: item.codigoTipoExame,
+      situacaoColeta: 'coletado',
+      bipadoRegistro: true,
+      dataHoraRegistro: agoraIso,
+      bipadoConfirmacao: false,
+      statusItem: 'pendente',
+    }));
+
+    const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostrasItems);
+
+    const novoAtendimento: ColetaAtendimento = {
+      id: novoId,
+      codigo: codigoLote,
+      data: dataFormatada,
+      pacienteNome: `Lote ${codigoLote.toUpperCase()} - ${unidadeFormatada}`,
+      unidade: unidadeFormatada,
+      coletadora: coletadoraFormatada,
+      conferente: undefined,
+      status,
+      amostras: amostrasItems,
+      totalAmostras,
+      amostrasConfirmadas,
+      criadoEm: agoraIso,
+      atualizadoEm: agoraIso,
+    };
+
+    todas.unshift(novoAtendimento);
+    atendimentosProcessados.push(novoAtendimento);
+  }
+
+  salvarColetas(todas);
+
+  if (!isTestEnv() && typeof fetch === 'function' && atendimentosProcessados.length > 0) {
+    try {
+      await Promise.race([
+        Promise.all([
+          salvarItensIndividuaisSupabase(atendimentosProcessados),
+          filaEscritaRemota,
+        ]),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    } catch (e) {
+      console.warn('Erro ao sincronizar lote de amostras no Supabase:', e);
+    }
+  }
+
+  return atendimentosProcessados;
+};
+

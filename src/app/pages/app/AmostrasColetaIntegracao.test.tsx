@@ -1,0 +1,255 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import Coleta from './Coleta';
+import {
+  obterColetas,
+  limparTodasColetas,
+  registrarLoteAmostrasParaColeta,
+  confirmarBipagemLote,
+  obterColetaPorCodigo,
+  gerarCodigoLoteColeta,
+} from '../../services/coletaService';
+
+describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na Matriz', () => {
+  beforeEach(() => {
+    limparTodasColetas();
+    localStorage.clear();
+  });
+
+  it('gera o código do lote no padrão unidade + DDMM (ex: Brejinho 11/11 -> bre1111)', () => {
+    expect(gerarCodigoLoteColeta('Brejinho', '2026-11-11')).toBe('bre1111');
+    expect(gerarCodigoLoteColeta('Patos', '11/11/2026')).toBe('pat1111');
+    expect(gerarCodigoLoteColeta('Cacimba de Areia', '2026-08-05')).toBe('cac0508');
+    expect(gerarCodigoLoteColeta('São José do Egito', '2026-11-11')).toBe('sao1111');
+    expect(gerarCodigoLoteColeta('PM Brejinho', '2026-11-11')).toBe('pmb1111');
+  });
+
+  it('converte lote enviado pela unidade em lote pendente com o código do lote', async () => {
+    const lote = {
+      batchId: 'lote_patos_2026-11-11',
+      unidadeNome: 'Patos',
+      unidadeId: 'u-patos',
+      usuarioNome: 'Enfermeira Maria',
+      dataEnvio: '2026-11-11',
+      codigosBarras: ['12452101', '12452102', '12452103'],
+    };
+
+    const criados = await registrarLoteAmostrasParaColeta(lote);
+
+    expect(criados).toHaveLength(1);
+    const atendimento = criados[0];
+    expect(atendimento.codigo).toBe('pat1111');
+    expect(atendimento.pacienteNome).toBe('Lote PAT1111 - Patos');
+    expect(atendimento.unidade).toBe('Patos');
+    expect(atendimento.coletadora).toBe('Enfermeira Maria');
+    expect(atendimento.data).toBe('11/11/2026');
+    expect(atendimento.status).toBe('pendente');
+    expect(atendimento.totalAmostras).toBe(3);
+    expect(atendimento.amostrasConfirmadas).toBe(0);
+
+    // Amostras individuais
+    expect(atendimento.amostras).toHaveLength(3);
+    atendimento.amostras.forEach((amostra) => {
+      expect(amostra.bipadoRegistro).toBe(true);
+      expect(amostra.bipadoConfirmacao).toBe(false);
+      expect(amostra.statusItem).toBe('pendente');
+      expect(amostra.tipoOrigem).toBe('local');
+    });
+
+    // Também deve estar persistido na listagem de coletas da Triagem
+    const todas = obterColetas();
+    expect(todas).toHaveLength(1);
+    expect(todas[0].codigo).toBe('pat1111');
+  });
+
+  it('consolida vários pacientes do mesmo envio em um único lote da unidade', async () => {
+    const loteMultiplo = {
+      batchId: 'lote_serra_negra_2026-11-11',
+      unidadeNome: 'Serra Negra',
+      unidadeId: 'u-serra',
+      usuarioNome: 'João Silva',
+      dataEnvio: '2026-11-11',
+      codigosBarras: [
+        '12452101',
+        '12452102',
+        '13905001',
+        '13905002',
+        '13905003',
+      ],
+    };
+
+    const criados = await registrarLoteAmostrasParaColeta(loteMultiplo);
+
+    expect(criados).toHaveLength(1);
+    expect(criados[0].codigo).toBe('ser1111');
+    expect(criados[0].unidade).toBe('Serra Negra');
+    expect(criados[0].totalAmostras).toBe(5);
+    expect(criados[0].status).toBe('pendente');
+  });
+
+  it('lida com tubos terceirizados (12 dígitos) e códigos avulsos agrupando no lote', async () => {
+    const loteTerceirizado = {
+      batchId: 'lote_matriz_2026-11-11',
+      unidadeNome: 'Matriz',
+      unidadeId: 'u-mtz',
+      usuarioNome: 'Carlos',
+      dataEnvio: '2026-11-11',
+      codigosBarras: ['987654321012', '987654321013'],
+    };
+
+    const criados = await registrarLoteAmostrasParaColeta(loteTerceirizado);
+
+    expect(criados).toHaveLength(1);
+    expect(criados[0].codigo).toBe('mat1111');
+    expect(criados[0].unidade).toBe('Matriz');
+    expect(criados[0].status).toBe('pendente');
+    expect(criados[0].totalAmostras).toBe(2);
+  });
+
+  it('permite que o técnico da matriz bipe os tubos em Triagem de Coletas (/app/coleta) e confirme o lote', async () => {
+    // 1. Unidade envia o lote de 2 tubos
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_patos_01',
+      unidadeNome: 'Patos',
+      usuarioNome: 'Enfermeira Ana',
+      dataEnvio: '11/11/2026',
+      codigosBarras: ['12452101', '12452102'],
+    });
+
+    const antes = obterColetaPorCodigo('pat1111');
+    expect(antes?.status).toBe('pendente');
+    expect(antes?.amostrasConfirmadas).toBe(0);
+
+    // 2. Técnico na Matriz bipa o 1º tubo na barra "TRIAGEM DE AMOSTRAS"
+    const resultadoBip1 = confirmarBipagemLote('12452101', 'Técnico Roberto');
+    expect(resultadoBip1.sucesso).toBe(true);
+    expect(resultadoBip1.confirmadosAgora).toHaveLength(1);
+
+    const apos1 = obterColetaPorCodigo('pat1111');
+    expect(apos1?.status).toBe('pendente'); // Ainda falta 1 tubo
+    expect(apos1?.amostrasConfirmadas).toBe(1);
+
+    // 3. Técnico na Matriz bipa o 2º tubo
+    const resultadoBip2 = confirmarBipagemLote('12452102', 'Técnico Roberto');
+    expect(resultadoBip2.sucesso).toBe(true);
+    expect(resultadoBip2.confirmadosAgora).toHaveLength(1);
+
+    const apos2 = obterColetaPorCodigo('pat1111');
+    // Agora todos os tubos foram bipados fisicamente na Matriz!
+    expect(apos2?.status).toBe('confirmado');
+    expect(apos2?.amostrasConfirmadas).toBe(2);
+    expect(apos2?.totalAmostras).toBe(2);
+  });
+
+  it('permite envio complementar da mesma unidade no mesmo dia sem duplicar tubos no lote', async () => {
+    // 1º envio: 1 tubo
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_1',
+      unidadeNome: 'Patos',
+      codigosBarras: ['12452101'],
+    });
+
+    // 2º envio: mesmo tubo + 1 tubo novo
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_2',
+      unidadeNome: 'Patos',
+      codigosBarras: ['12452101', '12452102'],
+    });
+
+    const comanda = obterColetaPorCodigo(gerarCodigoLoteColeta('Patos'));
+    expect(comanda).toBeDefined();
+    expect(comanda?.totalAmostras).toBe(2);
+    expect(comanda?.amostras.map((a) => a.codigoBarrasEtiqueta)).toEqual(['12452101', '12452102']);
+  });
+
+  it('exibe lote vindo de unidade em Triagem (/app/coleta) com badge "Pendente de confirmação" e permite confirmar lote completo pelo modal', async () => {
+    // Registra lote de unidade
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_catole_01',
+      unidadeNome: 'Catolé do Rocha',
+      usuarioNome: 'Enfermeira Beatriz',
+      dataEnvio: '2026-11-11',
+      codigosBarras: ['987654321001', '987654321002'],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/coleta?data=2026-11-11']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    // Deve exibir o lote na tabela de Triagem de Coleta
+    await waitFor(() => {
+      expect(screen.getByText('Catolé do Rocha')).toBeInTheDocument();
+      expect(screen.getByText('(0/2 etiquetas)')).toBeInTheDocument();
+      expect(screen.getAllByText('Pendente de confirmação').length).toBeGreaterThan(0);
+    });
+
+    // Clica no botão "Conferir" do lote para abrir o modal de conferência
+    const btnConferir = screen.getByRole('button', { name: /Conferir/i });
+    fireEvent.click(btnConferir);
+
+    // Modal de 2ª bipagem / conferência aberto
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /2ª Bipagem - Conferência e Recebimento/i })).toBeInTheDocument();
+      expect(screen.getByText('Confirmar Lote Completo')).toBeInTheDocument();
+    });
+
+    // Clica em "Confirmar Lote Completo"
+    const btnConfirmarLote = screen.getByText('Confirmar Lote Completo');
+    fireEvent.click(btnConfirmarLote);
+
+    // Agora todas as amostras do lote foram confirmadas
+    await waitFor(() => {
+      expect(screen.getByText(/Lote confirmado com sucesso!/i)).toBeInTheDocument();
+    });
+
+    // Fecha o modal
+    const fecharBotoes = screen.getAllByRole('button');
+    const fecharBtn = fecharBotoes.find((b) => b.getAttribute('aria-label') === 'Fechar' || b.textContent === 'Fechar');
+    if (fecharBtn) fireEvent.click(fecharBtn);
+
+    // Na tabela de Triagem agora exibe (2/2 etiquetas) e 100% Confirmado
+    await waitFor(() => {
+      expect(screen.getByText('(2/2 etiquetas)')).toBeInTheDocument();
+      expect(screen.getByText('100% Confirmado')).toBeInTheDocument();
+    });
+  });
+
+  it('permite confirmar amostras individualmente pelo botão Confirmar Bip no modal', async () => {
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_serra_01',
+      unidadeNome: 'Serra Negra',
+      usuarioNome: 'Enfermeiro Carlos',
+      dataEnvio: '2026-11-11',
+      codigosBarras: ['13905001', '13905002'],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/coleta?data=2026-11-11']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Serra Negra')).toBeInTheDocument();
+      expect(screen.getByText('(0/2 etiquetas)')).toBeInTheDocument();
+    });
+
+    // Abre conferência
+    fireEvent.click(screen.getByRole('button', { name: /Conferir/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /Confirmar Bip/i })).toHaveLength(2);
+    });
+
+    // Confirma a 1ª amostra individualmente
+    const botoesBip = screen.getAllByRole('button', { name: /Confirmar Bip/i });
+    fireEvent.click(botoesBip[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Etiqueta "13905001" confirmada manualmente/i)).toBeInTheDocument();
+    });
+  });
+});

@@ -1288,12 +1288,17 @@ describe('FinanceiroReceita', () => {
     expect(calcularTotalFaturadoCaixa({ valorDinheiro: 200, valorSaida: 50 })).toBe(200);
 
     // 2. Renderiza caixas diários e verifica exibição do Total Faturado
+    const agoraFat = new Date();
+    const anoFat = agoraFat.getFullYear();
+    const mesFat = String(agoraFat.getMonth() + 1).padStart(2, '0');
+    const dataFat = `${anoFat}-${mesFat}-05`;
+
     const caixas = [
       {
         id: 'cx-fat-1',
         unidadeNome: 'Matriz',
-        dataCaixa: '2026-08-20',
-        dataRecebimento: '2026-08-20',
+        dataCaixa: dataFat,
+        dataRecebimento: dataFat,
         valorDinheiro: 300,
         valorEnvioCaixa: 300,
         valorPix: 200,
@@ -1585,6 +1590,14 @@ describe('FinanceiroReceita', () => {
   });
 
   it('permite alternar para a aba Caixas Devidos, exibir o contador de pendências e abrir modal com preenchimento para lançar caixa', async () => {
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth() + 1;
+    const mesStr = String(mesAtual).padStart(2, '0');
+    // Dia 05 está com prazo vencido em relação ao dia atual, gerando 1 caixa em atraso
+    const dataMock = `${anoAtual}-${mesStr}-05`;
+    const dataPtBr = `05/${mesStr}/${anoAtual}`;
+
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
       { id: 'u1', name: 'Monteiro' },
     ]);
@@ -1592,7 +1605,7 @@ describe('FinanceiroReceita', () => {
       {
         unidadeId: 'u1',
         unidadeNome: 'Monteiro',
-        data: '2026-10-15',
+        data: dataMock,
         valorTotal: 750,
       },
     ]);
@@ -1629,9 +1642,9 @@ describe('FinanceiroReceita', () => {
     const btnVerificar = screen.getByRole('button', { name: /Ver Detalhes/i });
     fireEvent.click(btnVerificar);
 
-    // Modal de detalhes deve abrir listando o faturamento do dia 15/10/2026
+    // Modal de detalhes deve abrir listando o faturamento do dia
     expect(await screen.findByText('Histórico diário de conciliação de faturamento e envios de caixa')).toBeInTheDocument();
-    expect(screen.getByText('15/10/2026')).toBeInTheDocument();
+    expect(screen.getByText(dataPtBr)).toBeInTheDocument();
 
     // Clica no botão "Lançar este Caixa"
     const btnLancar = screen.getByRole('button', { name: /Lançar este Caixa/i });
@@ -1640,23 +1653,28 @@ describe('FinanceiroReceita', () => {
     // Deve alternar para a aba Caixas Diários e abrir o modal de lançamento já preenchido
     expect(await screen.findByRole('button', { name: /Salvar Caixa Diário/i })).toBeInTheDocument();
     expect(screen.getByDisplayValue('Monteiro')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('2026-10-15')).toBeInTheDocument();
+    expect(screen.getByDisplayValue(dataMock)).toBeInTheDocument();
   });
 
   it('exibe na aba Caixas Não Enviados todas as unidades com faturamento em /app/financeiro/faturamento/unidades, diferenciando as que faltam mandar das que não faltam mandar caixas', async () => {
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth() + 1;
+    const mesStr = String(mesAtual).padStart(2, '0');
+
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
       { id: 'u1', name: 'Petrolina' },
       { id: 'u2', name: 'Arcoverde' },
     ]);
     vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
-      ano: 2026,
-      mes: 10,
+      ano: anoAtual,
+      mes: mesAtual,
       itens: [
         {
           id: 'f1',
-          ano: 2026,
-          mes: 10,
+          ano: anoAtual,
+          mes: mesAtual,
           unidadeNome: 'Petrolina',
           valorTotal: 30000,
           valorDinheiro: 5000,
@@ -1666,8 +1684,8 @@ describe('FinanceiroReceita', () => {
         },
         {
           id: 'f2',
-          ano: 2026,
-          mes: 10,
+          ano: anoAtual,
+          mes: mesAtual,
           unidadeNome: 'Arcoverde',
           valorTotal: 20000,
           valorDinheiro: 2000,
@@ -1683,8 +1701,8 @@ describe('FinanceiroReceita', () => {
         {
           id: 'cx-arc-1',
           unidadeNome: 'Arcoverde',
-          dataCaixa: '2026-10-10',
-          dataRecebimento: '2026-10-11',
+          dataCaixa: `${anoAtual}-${mesStr}-05`,
+          dataRecebimento: `${anoAtual}-${mesStr}-06`,
           valorTotal: 20000,
           valorDinheiro: 2000,
           valorPix: 10000,
@@ -1731,5 +1749,69 @@ describe('FinanceiroReceita', () => {
     fireEvent.click(btnTodas);
     expect(screen.getByText('Petrolina')).toBeInTheDocument();
     expect(screen.getByText('Arcoverde')).toBeInTheDocument();
+  });
+
+  it('exibe como pendente lotes novos enviados mesmo se já existir caixa diário lançado na data referente e não confunde Brejinho com PM Brejinho', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-bj', name: 'Brejinho', code: 'BJ' },
+      { id: 'u-pmbj', name: 'PM Brejinho', code: 'PMBJ' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-11-11', count: 2 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-bj-1',
+        unit_id: 'u-bj',
+        unit_name: 'Brejinho',
+        send_date: '2026-11-11',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-11-10',
+        event_timestamp: '2026-11-11T10:00:00Z',
+      },
+      {
+        id: 'evt-pmbj-1',
+        unit_id: 'u-pmbj',
+        unit_name: 'PM Brejinho',
+        send_date: '2026-11-11',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-11-10',
+        event_timestamp: '2026-11-11T10:05:00Z',
+      },
+    ]);
+
+    // Já existe um caixa lançado manualmente para Brejinho referente a 2026-11-10 sem vínculo de lote
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [
+        {
+          id: 'cx-manual-anterior',
+          unidadeNome: 'Brejinho',
+          dataCaixa: '2026-11-10',
+          dataRecebimento: '2026-11-10',
+          valorTotal: 300,
+          valorDinheiro: 300,
+          valorPix: 0,
+          valorDebito: 0,
+          valorCredito: 0,
+          status: 'conferido',
+          responsavel: 'Operador',
+        },
+      ],
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    fireEvent.click(btnAbaPendentes);
+
+    // Ambos os lotes novos enviados devem aparecer na tabela de caixas pendentes!
+    expect(await screen.findByText('PM Brejinho')).toBeInTheDocument();
+    expect(screen.getByText('Brejinho')).toBeInTheDocument();
+
+    // O botão Atualizar está presente e funcional
+    const btnAtualizar = screen.getByRole('button', { name: /Atualizar/i });
+    expect(btnAtualizar).toBeInTheDocument();
+    fireEvent.click(btnAtualizar);
   });
 });

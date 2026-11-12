@@ -14,7 +14,7 @@ type Props = {
 
 const navItems: { key: 'dashboard' | 'historico'; to: string; label: string; icon: any }[] = [
   { key: 'dashboard', to: '/app/amostras', label: 'Dashboard', icon: LayoutDashboard },
-  { key: 'historico', to: '/app/amostras/historico', label: 'Histórico de envios', icon: History },
+  { key: 'historico', to: '/app/coleta', label: 'Triagem de amostras', icon: History },
 ];
 
 export default function AmostrasShell({ title, user, children }: Props) {
@@ -93,16 +93,18 @@ export default function AmostrasShell({ title, user, children }: Props) {
         </aside>
 
         <main className="space-y-6">
-          <div className="flex items-center gap-3">
-            <Link
-              to={voltarParaDashboard}
-              aria-label={voltarParaDashboardLabel}
-              title={voltarParaDashboardLabel}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </Link>
-            <h1 className="text-2xl font-bold text-zinc-900 tracking-tight">{title}</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Link
+                to={voltarParaDashboard}
+                aria-label={voltarParaDashboardLabel}
+                title={voltarParaDashboardLabel}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition hover:border-zinc-300 hover:text-zinc-900"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </Link>
+              <h1 className="text-2xl font-bold text-zinc-900 tracking-tight">{title}</h1>
+            </div>
           </div>
 
           {children}

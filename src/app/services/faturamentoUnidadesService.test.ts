@@ -14,6 +14,40 @@ describe('faturamentoUnidadesService - Faturamento Diário', () => {
     await limparFaturamentoDiarioMes(2026, 8);
   });
 
+  it('não falha a gravação (Central Worklab) quando o localStorage excede a cota', async () => {
+    const original = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith('financeiro_faturamento_diario_unidades_')) {
+        const err = new Error(`Failed to execute 'setItem' on 'Storage': Setting the value of '${k}' exceeded the quota.`);
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      return original.call(this, k, v);
+    });
+    try {
+      const item: FaturamentoDiarioUnidadeItem = {
+        id: 'fatdia_2026-08-11_matriz',
+        ano: 2026,
+        mes: 8,
+        dia: 11,
+        data: '2026-08-11',
+        unidadeNome: 'Matriz',
+        valorTotal: 2070.79,
+        valorPix: 2070.79,
+        valorDinheiro: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+      };
+      await expect(
+        salvarFaturamentoDiarioUnidadesMes(2026, 8, [item], 'Lote Worklab 8188')
+      ).resolves.toBeTruthy();
+      const lido = await obterFaturamentoDiarioUnidadesMes(2026, 8);
+      expect(lido?.itens.some((i) => i.valorTotal === 2070.79)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('salva e recupera lançamentos diários para um determinado mês', async () => {
     const itensDia1: FaturamentoDiarioUnidadeItem[] = [
       {

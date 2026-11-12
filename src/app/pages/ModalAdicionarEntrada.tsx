@@ -384,7 +384,7 @@ function tratarInputValorUnitario4Decimais(raw: string): { textoFormatado: strin
   return { textoFormatado, valorNumerico };
 }
 
-// Componente memoizado para renderizar cada linha da tabela da Etapa 3
+// Componente memoizado para renderizar cada linha da tabela da Etapa 3 com estado local e debounce para máxima performance e zero lag na digitação
 const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
   idx,
   p,
@@ -440,6 +440,55 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
     : 'text-emerald-600';
   const semVal = Boolean(p.semValidade);
 
+  // Estados locais para inputs para resposta imediata (60fps) e eliminação total de travamentos
+  const [codigoLocal, setCodigoLocal] = useState(p.codigo ?? p.cProd ?? '');
+  const [nomeLocal, setNomeLocal] = useState(p.nome ?? p.xProd ?? '');
+  const [unidadeLocal, setUnidadeLocal] = useState(p.unidade ?? p.uCom ?? '');
+  const [qtdLocal, setQtdLocal] = useState(String(qtd || 1));
+  const [qtdPorLocal, setQtdPorLocal] = useState(Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : '');
+  const [loteLocal, setLoteLocal] = useState(p.lote || p.nLote || '');
+  const [validadeLocal, setValidadeLocal] = useState(semVal ? '' : (validade || ''));
+  const [valorUnitTextoLocal, setValorUnitTextoLocal] = useState(
+    p.valorUnitarioTexto !== undefined ? String(p.valorUnitarioTexto) : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')
+  );
+
+  const focusRef = useRef<Record<string, boolean>>({});
+  const debounceTimerRef = useRef<any>(null);
+
+  // Sincroniza estado local quando props externas mudam e o usuário não estiver com foco no campo
+  useEffect(() => {
+    if (!focusRef.current['codigo']) setCodigoLocal(p.codigo ?? p.cProd ?? '');
+    if (!focusRef.current['nome']) setNomeLocal(p.nome ?? p.xProd ?? '');
+    if (!focusRef.current['unidade']) setUnidadeLocal(p.unidade ?? p.uCom ?? '');
+    if (!focusRef.current['qtd']) setQtdLocal(String(qtd || 1));
+    if (!focusRef.current['qtdPor']) setQtdPorLocal(Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : '');
+    if (!focusRef.current['lote']) setLoteLocal(p.lote || p.nLote || '');
+    if (!focusRef.current['validade']) setValidadeLocal(semVal ? '' : (validade || ''));
+    if (!focusRef.current['valorUnit']) {
+      setValorUnitTextoLocal(
+        p.valorUnitarioTexto !== undefined ? String(p.valorUnitarioTexto) : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')
+      );
+    }
+  }, [p.codigo, p.cProd, p.nome, p.xProd, p.unidade, p.uCom, qtd, p.qtdPorApresentacao, p.lote, p.nLote, validade, semVal, valorUnit, p.valorUnitarioTexto]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
+
+  const agendarAtualizacao = useCallback((fn: (prod: any) => any) => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      onAtualizarProduto(idx, fn);
+    }, 250);
+  }, [idx, onAtualizarProduto]);
+
+  const commitImediato = useCallback((fn: (prod: any) => any) => {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    onAtualizarProduto(idx, fn);
+  }, [idx, onAtualizarProduto]);
+
   const classifErr = isErroGeralAtivo && (!p.grupoId || (p.grupoId && !p.classificacao && Boolean(estadoGrupoLinha?.alerta)));
   const grupoErr = isErroGeralAtivo && !p.grupoId;
   const qtdErr = isErroGeralAtivo && qtd < 1;
@@ -457,10 +506,16 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2">
         <input
           type="text"
-          value={p.codigo ?? p.cProd ?? ''}
+          value={codigoLocal}
+          onFocus={() => { focusRef.current['codigo'] = true; }}
           onChange={(e) => {
             const cod = e.target.value;
-            onAtualizarProduto(idx, { codigo: cod, cProd: cod });
+            setCodigoLocal(cod);
+            agendarAtualizacao((prod: any) => ({ ...prod, codigo: cod, cProd: cod }));
+          }}
+          onBlur={() => {
+            focusRef.current['codigo'] = false;
+            commitImediato((prod: any) => ({ ...prod, codigo: codigoLocal, cProd: codigoLocal }));
           }}
           placeholder="Código / GTIN"
           className="w-28 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs font-mono outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
@@ -471,10 +526,12 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2 min-w-[320px] align-top">
         <input
           type="text"
-          value={p.nome ?? p.xProd ?? ''}
+          value={nomeLocal}
+          onFocus={() => { focusRef.current['nome'] = true; }}
           onChange={(e) => {
             const nome = e.target.value;
-            onAtualizarProduto(idx, (prod: any) => {
+            setNomeLocal(nome);
+            agendarAtualizacao((prod: any) => {
               const extracao = (!prod.validade || !prod.lote) ? extrairValidadeELoteDoTexto(nome) : null;
               const validadeSugerida = (!prod.validade && !prod.semValidade && extracao?.validade) ? extracao.validade : prod.validade;
               const loteSugerido = (!prod.lote && extracao?.lote) ? extracao.lote : prod.lote;
@@ -482,6 +539,21 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
                 ...prod,
                 nome,
                 xProd: nome,
+                ...(validadeSugerida ? { validade: validadeSugerida, dVal: validadeSugerida } : {}),
+                ...(loteSugerido ? { lote: loteSugerido, nLote: loteSugerido } : {}),
+              };
+            });
+          }}
+          onBlur={() => {
+            focusRef.current['nome'] = false;
+            commitImediato((prod: any) => {
+              const extracao = (!prod.validade || !prod.lote) ? extrairValidadeELoteDoTexto(nomeLocal) : null;
+              const validadeSugerida = (!prod.validade && !prod.semValidade && extracao?.validade) ? extracao.validade : prod.validade;
+              const loteSugerido = (!prod.lote && extracao?.lote) ? extracao.lote : prod.lote;
+              return {
+                ...prod,
+                nome: nomeLocal,
+                xProd: nomeLocal,
                 ...(validadeSugerida ? { validade: validadeSugerida, dVal: validadeSugerida } : {}),
                 ...(loteSugerido ? { lote: loteSugerido, nLote: loteSugerido } : {}),
               };
@@ -550,10 +622,16 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2">
         <input
           type="text"
-          value={p.unidade ?? p.uCom ?? ''}
+          value={unidadeLocal}
+          onFocus={() => { focusRef.current['unidade'] = true; }}
           onChange={(e) => {
             const unid = e.target.value;
-            onAtualizarProduto(idx, { unidade: unid, uCom: unid });
+            setUnidadeLocal(unid);
+            agendarAtualizacao((prod: any) => ({ ...prod, unidade: unid, uCom: unid }));
+          }}
+          onBlur={() => {
+            focusRef.current['unidade'] = false;
+            commitImediato((prod: any) => ({ ...prod, unidade: unidadeLocal, uCom: unidadeLocal }));
           }}
           placeholder="UN, CX..."
           className="w-20 border border-[#E5E8F0] bg-white rounded px-2 py-1 text-xs text-center uppercase outline-none focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]"
@@ -564,11 +642,30 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2">
         <input
           type="number" min={1}
-          value={qtd || 1}
+          value={qtdLocal}
+          onFocus={() => { focusRef.current['qtd'] = true; }}
           onChange={(e) => {
-            const val = parseInt(e.target.value);
+            const str = e.target.value;
+            setQtdLocal(str);
+            const val = parseInt(str);
             const novaQtd = Number.isFinite(val) && val > 0 ? val : 1;
-            onAtualizarProduto(idx, (prod: any) => {
+            agendarAtualizacao((prod: any) => {
+              const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+              const novoTot = vu > 0 ? Math.round(novaQtd * vu * 100) / 100 : prod.valorTotal;
+              return {
+                ...prod,
+                quantidade: novaQtd,
+                qCom: novaQtd,
+                ...(vu > 0 ? { valorTotal: novoTot, vProd: novoTot } : {}),
+              };
+            });
+          }}
+          onBlur={() => {
+            focusRef.current['qtd'] = false;
+            const val = parseInt(qtdLocal);
+            const novaQtd = Number.isFinite(val) && val > 0 ? val : 1;
+            setQtdLocal(String(novaQtd));
+            commitImediato((prod: any) => {
               const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
               const novoTot = vu > 0 ? Math.round(novaQtd * vu * 100) / 100 : prod.valorTotal;
               return {
@@ -587,10 +684,22 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2">
         <input
           type="number" min={0} step="any"
-          value={Number.isFinite(p.qtdPorApresentacao as any) ? String(p.qtdPorApresentacao) : ''}
+          value={qtdPorLocal}
+          onFocus={() => { focusRef.current['qtdPor'] = true; }}
           onChange={(e) => {
             const t = e.target.value;
-            onAtualizarProduto(idx, { qtdPorApresentacao: t === '' ? undefined : parseFloat(t) || 0 });
+            setQtdPorLocal(t);
+            agendarAtualizacao((prod: any) => ({
+              ...prod,
+              qtdPorApresentacao: t === '' ? undefined : parseFloat(t) || 0,
+            }));
+          }}
+          onBlur={() => {
+            focusRef.current['qtdPor'] = false;
+            commitImediato((prod: any) => ({
+              ...prod,
+              qtdPorApresentacao: qtdPorLocal === '' ? undefined : parseFloat(qtdPorLocal) || 0,
+            }));
           }}
           className={`w-20 border rounded px-2 py-1 text-xs text-center outline-none ${qtdPorErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
         />
@@ -617,10 +726,16 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
       <td className="px-2.5 py-2">
         <input
           type="text"
-          value={p.lote || p.nLote || ''}
+          value={loteLocal}
+          onFocus={() => { focusRef.current['lote'] = true; }}
           onChange={(e) => {
             const lote = e.target.value;
-            onAtualizarProduto(idx, { lote, nLote: lote });
+            setLoteLocal(lote);
+            agendarAtualizacao((prod: any) => ({ ...prod, lote, nLote: lote }));
+          }}
+          onBlur={() => {
+            focusRef.current['lote'] = false;
+            commitImediato((prod: any) => ({ ...prod, lote: loteLocal, nLote: loteLocal }));
           }}
           placeholder="Lote"
           className={`w-24 border rounded px-2 py-1 text-xs outline-none ${loteErr ? `${clsErrBase}` : 'border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1]'}`}
@@ -632,11 +747,17 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
         <div className="flex items-center gap-1.5">
           <input
             type="text"
-            value={semVal ? '' : (validade || '')}
+            value={semVal ? '' : validadeLocal}
             disabled={semVal}
+            onFocus={() => { focusRef.current['validade'] = true; }}
             onChange={(e) => {
               const val = typeof formatarValidadeInput === 'function' ? formatarValidadeInput(e.target.value) : e.target.value;
-              onAtualizarProduto(idx, { validade: val, dVal: val });
+              setValidadeLocal(val);
+              agendarAtualizacao((prod: any) => ({ ...prod, validade: val, dVal: val }));
+            }}
+            onBlur={() => {
+              focusRef.current['validade'] = false;
+              commitImediato((prod: any) => ({ ...prod, validade: validadeLocal, dVal: validadeLocal }));
             }}
             placeholder="DD·MM·AAAA"
             className={`w-28 border rounded px-2 py-1 text-xs outline-none disabled:bg-[#F5F7FB] disabled:text-gray-400 disabled:border-[#E5E8F0] ${valErr ? `${clsErrBase}` : `border-[#E5E8F0] bg-white focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] ${semVal ? '' : validadeCls}`}`}
@@ -644,7 +765,7 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
           <button
             type="button"
             onClick={() => {
-              onAtualizarProduto(idx, (prod: any) => {
+              commitImediato((prod: any) => {
                 const novoSemVal = !Boolean(prod.semValidade);
                 return {
                   ...prod,
@@ -672,10 +793,12 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
           <input
             type="text"
             inputMode="decimal"
-            value={p.valorUnitarioTexto !== undefined ? p.valorUnitarioTexto : (valorUnit > 0 ? formatarValorUnitario4Decimais(valorUnit) : '')}
+            value={valorUnitTextoLocal}
+            onFocus={() => { focusRef.current['valorUnit'] = true; }}
             onChange={(e) => {
               const { textoFormatado, valorNumerico } = tratarInputValorUnitario4Decimais(e.target.value);
-              onAtualizarProduto(idx, (prod: any) => {
+              setValorUnitTextoLocal(textoFormatado);
+              agendarAtualizacao((prod: any) => {
                 const q = Number(prod.quantidade || prod.qCom || 0) || 1;
                 const novoTot = valorNumerico !== undefined && valorNumerico > 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
                 return {
@@ -689,11 +812,14 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
               });
             }}
             onBlur={() => {
-              onAtualizarProduto(idx, (prod: any) => {
+              focusRef.current['valorUnit'] = false;
+              commitImediato((prod: any) => {
                 const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
+                const formatadoFinal = vu > 0 ? formatarValorUnitario4Decimais(vu) : '';
+                setValorUnitTextoLocal(formatadoFinal);
                 return {
                   ...prod,
-                  valorUnitarioTexto: vu > 0 ? formatarValorUnitario4Decimais(vu) : '',
+                  valorUnitarioTexto: formatadoFinal,
                 };
               });
             }}
@@ -790,13 +916,17 @@ export default function ModalAdicionarEntrada(vars: any) {
   trocarAba,
   type,
   valorUnitario,
-  tabelaRecolhida,
-  setTabelaRecolhida,
+  tabelaRecolhida: tabelaRecolhidaProp,
+  setTabelaRecolhida: setTabelaRecolhidaProp,
   etapa1MensagemErro,
   setEtapa1MensagemErro,
   etapa3MensagemErro,
   setEtapa3MensagemErro,
 } = vars;
+  const [isMaximized, setIsMaximized] = useState<boolean>(true);
+  const [tabelaRecolhidaLocal, setTabelaRecolhidaLocal] = useState<boolean>(false);
+  const tabelaRecolhida = typeof tabelaRecolhidaProp === 'boolean' ? tabelaRecolhidaProp : tabelaRecolhidaLocal;
+  const setTabelaRecolhida = typeof setTabelaRecolhidaProp === 'function' ? setTabelaRecolhidaProp : setTabelaRecolhidaLocal;
   const calcularTotalItemConsolidado = typeof propCalcularTotalItemConsolidado === 'function' ? propCalcularTotalItemConsolidado : calcularTotalItemConsolidadoUtil;
   const normalizarUnidadeConteudo = typeof propNormalizarUnidadeConteudo === 'function' ? propNormalizarUnidadeConteudo : normalizarUnidadeConteudoUtil;
   const produtosLeitura = Array.isArray(produtosLeituraProp) ? produtosLeituraProp : [];
@@ -1109,13 +1239,21 @@ export default function ModalAdicionarEntrada(vars: any) {
     return { permitido: true };
   };
   return (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4">
+        <div className={`fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center transition-all ${isMaximized ? 'p-0' : 'p-2 sm:p-4'}`}>
           <div
-            className="bg-white rounded-2xl w-full max-w-[99vw] shadow-2xl flex flex-col"
-            style={{ maxHeight: '98vh', width: 'min(1800px, 99vw)', height: 'min(98vh, 1200px)' }}
+            className={`bg-white shadow-2xl flex flex-col transition-all duration-150 ${
+              isMaximized
+                ? 'w-screen h-screen max-w-none max-h-none rounded-none'
+                : 'rounded-2xl w-full max-w-[99vw]'
+            }`}
+            style={
+              isMaximized
+                ? { width: '100vw', height: '100vh', maxWidth: '100vw', maxHeight: '100vh' }
+                : { maxHeight: '98vh', width: 'min(1800px, 99vw)', height: 'min(98vh, 1200px)' }
+            }
           >
             
-            <div className="px-5 py-3.5 sm:px-6 sm:py-4 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
+            <div className="px-5 py-3 sm:px-6 sm:py-3.5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0 bg-white">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-center text-[#3558C8] shrink-0">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1123,24 +1261,55 @@ export default function ModalAdicionarEntrada(vars: any) {
                   </svg>
                 </div>
                 <div>
-                  <h2 className="text-gray-900 text-base sm:text-lg font-semibold">Adicionar Entrada</h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-gray-900 text-base sm:text-lg font-semibold">Adicionar Entrada</h2>
+                    {isMaximized && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                        Maximizado
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-gray-400 mt-0.5">
                     Importe uma NF-e ou XML e confira os itens para entrada no estoque.
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => {
-                  setModal(null);
-                  setTimeout(() => setEtapaModalAdicionarProduto(1), 120);
-                }}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#E5E8F0] bg-white px-2.5 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-                <span className="hidden sm:inline">Fechar</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsMaximized((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition"
+                  title={isMaximized ? 'Restaurar tamanho padrão' : 'Maximizar em tela cheia'}
+                >
+                  {isMaximized ? (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                      </svg>
+                      <span className="hidden sm:inline">Restaurar</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m0 0l-5-5" />
+                      </svg>
+                      <span className="hidden sm:inline">Maximizar</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setModal(null);
+                    setTimeout(() => setEtapaModalAdicionarProduto(1), 120);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                  <span className="hidden sm:inline">Fechar</span>
+                </button>
+              </div>
             </div>
 
             
@@ -1215,7 +1384,7 @@ export default function ModalAdicionarEntrada(vars: any) {
               
               <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-6 bg-[#FAFBFF]">
                 {etapaModalAdicionarProduto <= 3 && (
-                  <div className="space-y-4 max-w-[1200px] mx-auto">
+                  <div className={`space-y-4 mx-auto ${isMaximized || etapaModalAdicionarProduto === 2 ? 'w-full max-w-none' : 'max-w-[1200px]'}`}>
                     
                     {etapaModalAdicionarProduto === 1 && (
                         <div className="rounded-2xl border border-[#E5E8F0] bg-white p-4 sm:p-5 space-y-4">
@@ -1855,7 +2024,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                 </div>
                               </div>
                               {!tabelaRecolhida && (
-                                <div className="overflow-auto max-h-[52vh]">
+                                <div className={`overflow-auto transition-all ${isMaximized ? 'max-h-[calc(100vh-280px)] min-h-[420px]' : 'max-h-[52vh]'}`}>
                                   <table className="w-full min-w-[1660px] text-sm">
                                     <thead className="sticky top-0 z-10 bg-[#F5F7FB] shadow-[0_1px_0_0_#E5E8F0]">
                                       <tr>
@@ -1898,7 +2067,7 @@ export default function ModalAdicionarEntrada(vars: any) {
                                     <tbody className="divide-y divide-[#F1F3F9]">
                                       {produtosLeitura.map((p, idx) => (
                                         <LinhaTabelaProdutoEtapa3
-                                          key={idx}
+                                          key={p.cProd || p.codigo ? `${p.cProd || p.codigo}-${idx}` : idx}
                                           idx={idx}
                                           p={p}
                                           gruposDisponiveisParaSelecao={gruposDisponiveisParaSelecao}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   ExternalLink,
   Scan,
@@ -21,6 +21,7 @@ import {
   ChevronDown,
   ChevronUp,
   Cloud,
+  Package,
 } from 'lucide-react';
 import {
   ColetaAtendimento,
@@ -42,6 +43,7 @@ import {
 import { getSession } from '../../utils/session';
 import ModalConfirmarColeta from '../../components/ModalConfirmarColeta';
 import ModalDetalheColeta from '../../components/ModalDetalheColeta';
+import ModalConferenciaRecebimentoCaixas from '../../components/ModalConferenciaRecebimentoCaixas';
 
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
 type DirecaoOrdenacao = 'asc' | 'desc';
@@ -86,12 +88,26 @@ export default function Coleta() {
   const usuarioNome = session?.nome || 'Coletadora';
   const dataHojeFormatada = useMemo(() => obterDataHojeBr(), []);
 
+  const [searchParams] = useSearchParams();
+  const dataParam = searchParams.get('data') || '';
+  const unidadeParam = searchParams.get('unidade') || searchParams.get('fromUnidade') || '';
+  const codigoParam = searchParams.get('codigo') || searchParams.get('lote') || '';
+  const caixasParam = searchParams.get('caixas') || '';
+
+  const dataInicial = useMemo(() => {
+    if (!dataParam) return obterDataHojeBr();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dataParam)) {
+      return isoParaBrDate(dataParam);
+    }
+    return dataParam;
+  }, [dataParam]);
+
   const [coletas, setColetas] = useState<ColetaAtendimento[]>([]);
   const [filtros, setFiltros] = useState<FiltrosColeta>(() => ({
-    codigo: '',
-    data: obterDataHojeBr(),
+    codigo: codigoParam,
+    data: dataInicial,
     etiquetas: '',
-    unidade: '',
+    unidade: unidadeParam,
     status: '',
     coletadora: '',
   }));
@@ -114,6 +130,7 @@ export default function Coleta() {
   const [coletaParaConferir, setColetaParaConferir] = useState<ColetaAtendimento | null>(null);
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false);
   const [coletaParaDetalhe, setColetaParaDetalhe] = useState<ColetaAtendimento | null>(null);
+  const [modalCaixasAberto, setModalCaixasAberto] = useState(() => caixasParam === '1');
 
   // Leitor Rápido Global (Barra superior - Múltiplas etiquetas de uma vez)
   const [bipRapidoTexto, setBipRapidoTexto] = useState('');
@@ -237,6 +254,25 @@ export default function Coleta() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    const d = searchParams.get('data');
+    const u = searchParams.get('unidade') || searchParams.get('fromUnidade');
+    const c = searchParams.get('codigo') || searchParams.get('lote');
+    const cx = searchParams.get('caixas');
+
+    if (d !== null || u !== null || c !== null) {
+      setFiltros((prev) => ({
+        ...prev,
+        data: d ? (/^\d{4}-\d{2}-\d{2}$/.test(d) ? isoParaBrDate(d) : d) : prev.data,
+        unidade: u !== null ? u : prev.unidade,
+        codigo: c !== null ? c : prev.codigo,
+      }));
+    }
+    if (cx === '1') {
+      setModalCaixasAberto(true);
+    }
+  }, [searchParams]);
 
   const handleSincronizarManual = async () => {
     setSincronizando(true);
@@ -509,9 +545,18 @@ export default function Coleta() {
     <div className="p-4 md:p-5 space-y-4 max-w-7xl mx-auto">
       {/* Cabeçalho Enxuto */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Rastreabilidade de Coleta</h1>
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight">Triagem de Coleta</h1>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalCaixasAberto(true)}
+            className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            title="Conferir recebimento físico de caixas térmicas enviadas pelas filiais"
+          >
+            <Package className="w-3.5 h-3.5 text-amber-600" />
+            Confirmação de Recebimento de Caixas
+          </button>
           <button
             type="button"
             onClick={() => void handleSincronizarManual()}
@@ -1008,6 +1053,15 @@ export default function Coleta() {
                             <span className="font-semibold text-slate-800">
                               ({item.amostrasConfirmadas}/{item.totalAmostras} etiquetas)
                             </span>
+                            {item.status === 'pendente' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Pendente de confirmação
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                100% Confirmado
+                              </span>
+                            )}
                             {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
                               <button
                                 type="button"
@@ -1071,6 +1125,10 @@ export default function Coleta() {
                                   ) : naoColetadoOrigem ? (
                                     <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-600 text-white">
                                       Não coletado
+                                    </span>
+                                  ) : item.codigo.startsWith('LOTE-') && !a.bipadoConfirmacao ? (
+                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                      Pendente de confirmação
                                     </span>
                                   ) : (
                                     <span className="font-sans text-[10px] font-bold px-1 rounded bg-emerald-100 text-emerald-800">
@@ -1348,6 +1406,17 @@ export default function Coleta() {
           </div>
         </div>
       )}
+      {/* Modal de Confirmação de Recebimento de Caixas direto na Triagem */}
+      <ModalConferenciaRecebimentoCaixas
+        open={modalCaixasAberto}
+        onOpenChange={setModalCaixasAberto}
+        dataReferenciaIso={brParaIsoDate(filtros.data) || brParaIsoDate(dataHojeFormatada)}
+        usuarioNome={usuarioNome}
+        onConfirmado={(msg) => {
+          setBipRapidoFeedback({ tipo: 'sucesso', mensagem: msg });
+          setTimeout(() => setBipRapidoFeedback(null), 6000);
+        }}
+      />
     </div>
   );
 }

@@ -62,58 +62,62 @@ export function useSugestaoGrupos({
     if (assinaturaProdutos === ultimaChaveProcessada) return;
 
     let cancelado = false;
-    setCarregando(true);
+    // Debounce de 350ms para evitar chamadas contínuas de IA enquanto o usuário digita nos produtos
+    const timer = setTimeout(() => {
+      setCarregando(true);
 
-    const itensParaConsultar = produtos.map((p, idx) => ({
-      idx,
-      cProd: p.cProd || p.codigo,
-      cEAN: p.cEAN,
-      xProd: p.xProd || p.nome || '',
-      NCM: p.NCM,
-      uCom: p.uCom || p.unidade,
-      cnpjEmitente: p.cnpjFornecedor,
-    }));
+      const itensParaConsultar = produtos.map((p, idx) => ({
+        idx,
+        cProd: p.cProd || p.codigo,
+        cEAN: p.cEAN,
+        xProd: p.xProd || p.nome || '',
+        NCM: p.NCM,
+        uCom: p.uCom || p.unidade,
+        cnpjEmitente: p.cnpjFornecedor,
+      }));
 
-    Promise.resolve(sugerirGruposParaItens(itensParaConsultar, grupos))
-      .then((resposta) => {
-        if (cancelado) return;
-        setUltimaChaveProcessada(assinaturaProdutos);
+      Promise.resolve(sugerirGruposParaItens(itensParaConsultar, grupos))
+        .then((resposta) => {
+          if (cancelado) return;
+          setUltimaChaveProcessada(assinaturaProdutos);
 
-        const mapaSugestoes: Record<number, SugestaoGrupoItem> = {};
-        const mapaAutoPreencher: Record<number, string> = {};
+          const mapaSugestoes: Record<number, SugestaoGrupoItem> = {};
+          const mapaAutoPreencher: Record<number, string> = {};
 
-        for (const sug of resposta.itens) {
-          mapaSugestoes[sug.idx] = sug;
+          for (const sug of resposta.itens) {
+            mapaSugestoes[sug.idx] = sug;
 
-          // Se o produto ainda não possui grupo selecionado e a sugestão for verde (auto),
-          // agrupa para auto-atribuição em lote único sem re-renderizar em loop
-          const prodAtual = produtosRef.current[sug.idx];
-          if (!prodAtual?.grupoId && sug.grupoId && sug.faixa === 'auto') {
-            mapaAutoPreencher[sug.idx] = sug.grupoId;
-          }
-        }
-
-        setSugestoes(mapaSugestoes);
-
-        if (Object.keys(mapaAutoPreencher).length > 0) {
-          if (onAtualizarVariosRef.current) {
-            onAtualizarVariosRef.current(mapaAutoPreencher);
-          } else {
-            for (const [idxStr, gId] of Object.entries(mapaAutoPreencher)) {
-              onAtualizarGrupoRef.current(Number(idxStr), gId);
+            // Se o produto ainda não possui grupo selecionado e a sugestão for verde (auto),
+            // agrupa para auto-atribuição em lote único sem re-renderizar em loop
+            const prodAtual = produtosRef.current[sug.idx];
+            if (!prodAtual?.grupoId && sug.grupoId && sug.faixa === 'auto') {
+              mapaAutoPreencher[sug.idx] = sug.grupoId;
             }
           }
-        }
-      })
-      .catch((err) => {
-        console.error('[useSugestaoGrupos] Erro ao carregar sugestões:', err);
-      })
-      .finally(() => {
-        if (!cancelado) setCarregando(false);
-      });
+
+          setSugestoes(mapaSugestoes);
+
+          if (Object.keys(mapaAutoPreencher).length > 0) {
+            if (onAtualizarVariosRef.current) {
+              onAtualizarVariosRef.current(mapaAutoPreencher);
+            } else {
+              for (const [idxStr, gId] of Object.entries(mapaAutoPreencher)) {
+                onAtualizarGrupoRef.current(Number(idxStr), gId);
+              }
+            }
+          }
+        })
+        .catch((err) => {
+          console.error('[useSugestaoGrupos] Erro ao carregar sugestões:', err);
+        })
+        .finally(() => {
+          if (!cancelado) setCarregando(false);
+        });
+    }, 350);
 
     return () => {
       cancelado = true;
+      clearTimeout(timer);
     };
   }, [ativo, assinaturaProdutos, grupos, ultimaChaveProcessada]);
 

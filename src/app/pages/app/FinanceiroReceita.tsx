@@ -23,6 +23,8 @@ import {
   Search,
   Trash2,
   TrendingUp,
+  DollarSign,
+  Truck,
   User,
   UserCheck,
   Wallet,
@@ -273,14 +275,14 @@ export default function FinanceiroReceita() {
     }
     return {};
   });
-const getPrimeiroDiaMesAtual = () => {
-  const agora = new Date();
-  return new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
-};
+  const getPrimeiroDiaMesAtual = () => {
+    const agora = new Date();
+    return new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10);
+  };
 
-const getHojeIso = () => {
-  return new Date().toISOString().slice(0, 10);
-};
+  const getHojeIso = () => {
+    return new Date().toISOString().slice(0, 10);
+  };
 
   const [carregandoCaixas, setCarregandoCaixas] = useState(false);
   const [carregandoPendentes, setCarregandoPendentes] = useState(false);
@@ -593,12 +595,14 @@ const getHojeIso = () => {
       const unitMap = new Map(unidadesAmostras.map((u) => [String(u.id), u.name]));
       const todosEventos = Array.isArray(todosEventosRes) ? [...todosEventosRes] : [];
 
-      // Se houver datas em datasEnvioRes que não vieram na listagem geral de eventos, busca por data
+      // Garante que a data de hoje e datas de remessas recentes sejam sempre checadas para trazer envios em tempo real
+      const hojeIso = new Date().toISOString().slice(0, 10);
       const datasConhecidas = new Set(todosEventos.map((e) => String(e.send_date || '').trim()).filter(Boolean));
       const datasExtras = (datasEnvioRes || [])
         .map((d) => d.send_date)
+        .concat([hojeIso])
         .filter((d) => Boolean(d && !datasConhecidas.has(d)))
-        .slice(0, 15);
+        .slice(0, 20);
 
       if (datasExtras.length > 0) {
         const eventosExtrasPorData = await Promise.all(
@@ -683,9 +687,22 @@ const getHojeIso = () => {
 
         const totalEnviado = Math.max(envioBoxesCount || 1, todasDatas.length || 1);
         let statusEnvio: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido' = 'pendente';
-        let qtdRecebidaMatriz = totalEnviado;
+        let qtdRecebidaMatriz = 0;
 
-        if (eventoRecebimento) {
+        // O evento mais recente com status dita a situação atual do lote/caixa
+        const ultimoEvento = eventosOrdenados[0];
+        const parsedUltimo = parseStatusCaixa(ultimoEvento?.box_status);
+
+        if (parsedUltimo.conferido || parsedUltimo.recebimento === 'conferido' || parsedUltimo.recebimento === 'checked') {
+          statusEnvio = 'conferido';
+          qtdRecebidaMatriz = parsedUltimo.boxesCount ?? totalEnviado;
+        } else if (parsedUltimo.recebimento === 'received') {
+          statusEnvio = 'recebido';
+          qtdRecebidaMatriz = parsedUltimo.boxesCount ?? totalEnviado;
+        } else if (parsedUltimo.recebimento === 'not_received') {
+          statusEnvio = 'nao_recebido';
+          qtdRecebidaMatriz = 0;
+        } else if (eventoRecebimento) {
           const parsedConf = parseStatusCaixa(eventoRecebimento.box_status);
           if (parsedConf.conferido || parsedConf.recebimento === 'conferido' || parsedConf.recebimento === 'checked') {
             statusEnvio = 'conferido';
@@ -696,19 +713,14 @@ const getHojeIso = () => {
           } else if (parsedConf.recebimento === 'not_received') {
             statusEnvio = 'nao_recebido';
             qtdRecebidaMatriz = 0;
-          }
-        } else if (eventoEnvio) {
-          const parsedEnvio = parseStatusCaixa(eventoEnvio.box_status);
-          if (parsedEnvio.recebimento === 'not_received') {
-            statusEnvio = 'nao_recebido';
+          } else {
+            statusEnvio = 'pendente';
             qtdRecebidaMatriz = 0;
-          } else if (parsedEnvio.conferido || parsedEnvio.recebimento === 'checked' || parsedEnvio.recebimento === 'conferido') {
-            statusEnvio = 'conferido';
-            qtdRecebidaMatriz = parsedEnvio.boxesCount ?? totalEnviado;
-          } else if (parsedEnvio.recebimento === 'received') {
-            statusEnvio = 'recebido';
-            qtdRecebidaMatriz = parsedEnvio.boxesCount ?? totalEnviado;
           }
+        } else {
+          // Lote enviado pela unidade que ainda não foi recebido nem conferido -> chega estritamente como PENDENTE
+          statusEnvio = 'pendente';
+          qtdRecebidaMatriz = 0;
         }
 
         pendentes.push({
@@ -829,7 +841,7 @@ const getHojeIso = () => {
     const promises: Promise<any>[] = [
       listarUnidades().catch(() => [] as UnidadeResumo[]),
       listarUsuariosEquipe().catch(() => [] as EquipeUsuarioResumo[]),
-      carregarCaixasPendentes().catch(() => {}),
+      carregarCaixasPendentes().catch(() => { }),
     ];
 
     const salvoCarregado = sessionStorage.getItem(SESSION_RECEITA_DADOS_CARREGADOS) === 'true';
@@ -837,9 +849,9 @@ const getHojeIso = () => {
     const dFimSalva = sessionStorage.getItem(SESSION_RECEITA_DATA_FIM);
 
     if (salvoCarregado && dIniSalva && dFimSalva) {
-      promises.push(carregarCaixasDiariosDb(dIniSalva, dFimSalva).catch(() => {}));
+      promises.push(carregarCaixasDiariosDb(dIniSalva, dFimSalva).catch(() => { }));
     } else if (salvoCarregado) {
-      promises.push(carregarCaixasDiariosDb().catch(() => {}));
+      promises.push(carregarCaixasDiariosDb().catch(() => { }));
     }
 
     Promise.all(promises)
@@ -856,6 +868,21 @@ const getHojeIso = () => {
       });
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Sincronização em tempo real para quando as unidades enviarem novos lotes em /app/amostras ou retorno de foco
+  useEffect(() => {
+    const handleRecarregarPendentes = () => {
+      void carregarCaixasPendentes();
+    };
+    window.addEventListener('amostras_lote_enviado', handleRecarregarPendentes);
+    window.addEventListener('caixas_pendentes_atualizados', handleRecarregarPendentes);
+    window.addEventListener('focus', handleRecarregarPendentes);
+    return () => {
+      window.removeEventListener('amostras_lote_enviado', handleRecarregarPendentes);
+      window.removeEventListener('caixas_pendentes_atualizados', handleRecarregarPendentes);
+      window.removeEventListener('focus', handleRecarregarPendentes);
     };
   }, []);
 
@@ -1064,8 +1091,8 @@ const getHojeIso = () => {
       const msg = caixaEditandoId
         ? `Informações do caixa de ${form.unidadeNome} atualizadas com sucesso!`
         : fluxoMultiplo
-        ? `Todos os ${fluxoMultiplo.totalCaixas} caixas da unidade ${fluxoMultiplo.unidadeNome} foram lançados com sucesso!`
-        : 'Caixa diário registrado com sucesso!';
+          ? `Todos os ${fluxoMultiplo.totalCaixas} caixas da unidade ${fluxoMultiplo.unidadeNome} foram lançados com sucesso!`
+          : 'Caixa diário registrado com sucesso!';
 
       setCaixaEditandoId(null);
       setFluxoMultiplo(null);
@@ -1173,8 +1200,8 @@ const getHojeIso = () => {
         (c) =>
           (c.origemPendenteId && c.origemPendenteId === pendente.id) ||
           ((c.unidadeNome.trim().toLowerCase() === pendente.unidadeNome.trim().toLowerCase() ||
-           (c.unidadeSlug && pendente.unitId && c.unidadeSlug === pendente.unitId)) &&
-          c.dataCaixa === dt)
+            (c.unidadeSlug && pendente.unitId && c.unidadeSlug === pendente.unitId)) &&
+            c.dataCaixa === dt)
       );
       return !jaLancado;
     });
@@ -1529,7 +1556,7 @@ const getHojeIso = () => {
       const matchUnidade = (c: CaixaDiarioItem | CaixaExcluidoItem) => {
         const cNome = String(c.unidadeNome || '').trim().toLowerCase();
         const pNome = String(p.unidadeNome || '').trim().toLowerCase();
-        if (cNome && pNome && (cNome === pNome || cNome.includes(pNome) || pNome.includes(cNome))) return true;
+        if (cNome && pNome && cNome === pNome) return true;
         if (
           'unidadeSlug' in c &&
           c.unidadeSlug &&
@@ -1551,32 +1578,27 @@ const getHojeIso = () => {
             e.id === `${p.id}-${dt}` ||
             (p.loteId && e.id === `${p.loteId}-${dt}`) ||
             (e.id.startsWith(p.id) || p.id.startsWith(e.id)) ||
-            (matchUnidade(e) && String(e.dataCaixa || '').trim() === String(dt || '').trim())
+            (matchUnidade(e) &&
+              String(e.dataCaixa || '').trim() === String(dt || '').trim() &&
+              (!e.deletedAt || e.deletedAt.slice(0, 10) >= String(p.dataEnvio || '').trim()))
         );
       };
 
       const isItemLancado = (itemId: string, dt: string, idx: number) => {
         // Verifica contra todos os caixas lançados no sistema (todosCaixasLancadosDb),
         // e também contra os caixas do estado atual para reatividade imediata.
+        const matchLoteVinculado = (c: CaixaDiarioItem) =>
+          c.origemPendenteId === itemId ||
+          c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
+          c.origemPendenteId === p.id ||
+          (p.loteId && c.origemPendenteId === p.loteId) ||
+          (totalEsperado === 1 &&
+            matchUnidade(c) &&
+            String(c.dataCaixa || '').trim() === String(dt || '').trim() &&
+            String(c.dataRecebimento || c.dataCaixa || '').trim() >= String(p.dataEnvio || '').trim());
+
         const listaParaChecar = todosCaixasLancadosDb.length > 0 ? todosCaixasLancadosDb : caixas;
-        return (
-          listaParaChecar.some(
-            (c) =>
-              c.origemPendenteId === itemId ||
-              c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
-              c.origemPendenteId === p.id ||
-              (p.loteId && c.origemPendenteId === p.loteId) ||
-              (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
-          ) ||
-          caixas.some(
-            (c) =>
-              c.origemPendenteId === itemId ||
-              c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
-              c.origemPendenteId === p.id ||
-              (p.loteId && c.origemPendenteId === p.loteId) ||
-              (totalEsperado === 1 && matchUnidade(c) && String(c.dataCaixa || '').trim() === String(dt || '').trim())
-          )
-        );
+        return listaParaChecar.some(matchLoteVinculado) || caixas.some(matchLoteVinculado);
       };
 
       let todasDatas = p.refDates && p.refDates.length > 0 ? [...p.refDates] : [];
@@ -1697,6 +1719,41 @@ const getHojeIso = () => {
     });
   }, [caixasResolverVisiveis]);
 
+  const contadoresEsquematica = useMemo(() => {
+    let pendentesRecebimento = 0;
+    let recebidosAguardandoConferencia = 0;
+    let conferidosProntos = 0;
+
+    for (const item of pendentesFiltrados) {
+      if (item.statusEnvio === 'pendente') pendentesRecebimento++;
+      else if (item.statusEnvio === 'recebido') recebidosAguardandoConferencia++;
+      else if (item.statusEnvio === 'conferido') conferidosProntos++;
+    }
+
+    return {
+      pendentesRecebimento,
+      recebidosAguardandoConferencia,
+      conferidosProntos,
+      total: pendentesFiltrados.length,
+    };
+  }, [pendentesFiltrados]);
+
+  const handleReceberTodosPendentes = async () => {
+    const pendentes = pendentesFiltrados.filter((i) => i.statusEnvio === 'pendente');
+    if (pendentes.length === 0) return;
+    for (const p of pendentes) {
+      await handleAlterarStatusPendente(p, 'recebido');
+    }
+  };
+
+  const handleConferirTodosRecebidos = async () => {
+    const recebidos = pendentesFiltrados.filter((i) => i.statusEnvio === 'recebido');
+    if (recebidos.length === 0) return;
+    for (const p of recebidos) {
+      await handleAlterarStatusPendente(p, 'conferido');
+    }
+  };
+
   const totais = useMemo(() => {
     let totalRecebido = 0;
     let totalPendente = 0;
@@ -1812,11 +1869,10 @@ const getHojeIso = () => {
           <button
             type="button"
             onClick={() => setAbaAtiva('dashboard')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
-              abaAtiva === 'dashboard'
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'dashboard'
                 ? 'bg-[#2952F3] text-white shadow-sm'
                 : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-            }`}
+              }`}
           >
             <BarChart3 className="w-4 h-4" />
             <span>Dashboard</span>
@@ -1825,30 +1881,30 @@ const getHojeIso = () => {
           <button
             type="button"
             onClick={() => setAbaAtiva('caixas_diarios')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${
-              abaAtiva === 'caixas_diarios'
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${abaAtiva === 'caixas_diarios'
                 ? 'bg-[#2952F3] text-white shadow-sm'
                 : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-            }`}
+              }`}
           >
             Caixas Diários
           </button>
 
           <button
             type="button"
-            onClick={() => setAbaAtiva('caixas_pendentes')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
-              abaAtiva === 'caixas_pendentes'
+            onClick={() => {
+              setAbaAtiva('caixas_pendentes');
+              void carregarCaixasPendentes();
+            }}
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_pendentes'
                 ? 'bg-[#2952F3] text-white shadow-sm'
                 : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-            }`}
+              }`}
           >
             <span>Caixas Pendentes</span>
             {caixasPendentesVisiveis.length > 0 ? (
               <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                  abaAtiva === 'caixas_pendentes' ? 'bg-white text-[#2952F3]' : 'bg-amber-100 text-amber-800'
-                }`}
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'caixas_pendentes' ? 'bg-white text-[#2952F3]' : 'bg-amber-100 text-amber-800'
+                  }`}
               >
                 {caixasPendentesVisiveis.length}
               </span>
@@ -1858,18 +1914,16 @@ const getHojeIso = () => {
           <button
             type="button"
             onClick={() => setAbaAtiva('caixas_resolver')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
-              abaAtiva === 'caixas_resolver'
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_resolver'
                 ? 'bg-[#2952F3] text-white shadow-sm'
                 : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-            }`}
+              }`}
           >
             <span>Caixas a serem resolvidos</span>
             {caixasResolverVisiveis.length > 0 ? (
               <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                  abaAtiva === 'caixas_resolver' ? 'bg-white text-[#2952F3]' : 'bg-rose-100 text-rose-800'
-                }`}
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'caixas_resolver' ? 'bg-white text-[#2952F3]' : 'bg-rose-100 text-rose-800'
+                  }`}
               >
                 {caixasResolverVisiveis.length}
               </span>
@@ -1879,19 +1933,17 @@ const getHojeIso = () => {
           <button
             type="button"
             onClick={() => setAbaAtiva('caixas_devidos')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${
-              abaAtiva === 'caixas_devidos'
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_devidos'
                 ? 'bg-[#2952F3] text-white shadow-sm'
                 : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-            }`}
+              }`}
           >
             <Clock className="w-4 h-4" />
             <span>Caixas Não Enviados</span>
             {relatorioDevidos.totalGeralCaixasDevendo > 0 ? (
               <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                  abaAtiva === 'caixas_devidos' ? 'bg-white text-rose-700' : 'bg-rose-100 text-rose-800 animate-pulse'
-                }`}
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'caixas_devidos' ? 'bg-white text-rose-700' : 'bg-rose-100 text-rose-800 animate-pulse'
+                  }`}
               >
                 {relatorioDevidos.totalGeralCaixasDevendo}
               </span>
@@ -2387,19 +2439,18 @@ const getHojeIso = () => {
                       </td>
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${
-                            item.status === 'conferido'
+                          className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${item.status === 'conferido'
                               ? 'bg-emerald-100 text-emerald-800'
                               : item.status === 'pendente'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-red-100 text-red-800'
+                            }`}
                         >
                           {item.status === 'conferido'
                             ? 'Conferido / Recebido'
                             : item.status === 'pendente'
-                            ? 'Pendente'
-                            : 'Divergente'}
+                              ? 'Pendente'
+                              : 'Divergente'}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-gray-700 text-xs whitespace-nowrap">
@@ -2455,8 +2506,123 @@ const getHojeIso = () => {
                 Lotes Enviados pelas Unidades
               </h2>
               <p className="text-xs text-gray-500 mt-0.5">
-                Exibe as caixas e lotes que as unidades marcaram como enviadas em Amostras e aguardam conferência
+                Caixas chegam como Pendente até serem recebidos e conferidos por algum usuário para liberação do lançamento
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void carregarCaixasPendentes()}
+                disabled={carregandoPendentes}
+                className="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Atualizar lista de caixas e lotes pendentes"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#2952F3] ${carregandoPendentes ? 'animate-spin' : ''}`} />
+                <span>Atualizar</span>
+              </button>
+
+              {contadoresEsquematica.pendentesRecebimento > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleReceberTodosPendentes()}
+                  className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2952F3] border border-blue-200 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                  title="Marcar todos os caixas pendentes como recebidos na Matriz"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  Receber Todos ({contadoresEsquematica.pendentesRecebimento})
+                </button>
+              )}
+              {contadoresEsquematica.recebidosAguardandoConferencia > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleConferirTodosRecebidos()}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                  title="Conferir todos os caixas já recebidos"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  Conferir Todos ({contadoresEsquematica.recebidosAguardandoConferencia})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Esteira Esquemática de Recebimento e Conferência */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <Boxes className="w-4 h-4 text-[#2952F3]" />
+                Esquemática do Fluxo de Caixas Pendentes
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500">
+                {pendentesFiltrados.length} caixa(s) sob controle
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              {/* Etapa 1 */}
+              <div className="p-3 rounded-xl bg-white border border-amber-200 shadow-2xs space-y-1">
+                <div className="flex items-center justify-between text-amber-900 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Package className="w-4 h-4 text-amber-600" />
+                    1. Envio da Unidade
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                    {contadoresEsquematica.pendentesRecebimento} pendente(s)
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-tight">
+                  Chega como <strong>Pendente</strong> no sistema aguardando transporte e recebimento físico.
+                </p>
+              </div>
+
+              {/* Etapa 2 */}
+              <div className="p-3 rounded-xl bg-white border border-blue-200 shadow-2xs space-y-1">
+                <div className="flex items-center justify-between text-blue-900 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 text-blue-600" />
+                    2. Recebido (Matriz)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 text-[10px] font-extrabold">
+                    {contadoresEsquematica.recebidosAguardandoConferencia} recebido(s)
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-tight">
+                  Caixa recebido fisicamente pela equipe. Aguarda conferência de algum usuário.
+                </p>
+              </div>
+
+              {/* Etapa 3 */}
+              <div className="p-3 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-1">
+                <div className="flex items-center justify-between text-emerald-900 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    3. Conferido
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
+                    {contadoresEsquematica.conferidosProntos} conferido(s)
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-tight">
+                  Conferência física concluída por algum usuário. Caixa apto para lançamento financeiro.
+                </p>
+              </div>
+
+              {/* Etapa 4 */}
+              <div className="p-3 rounded-xl bg-white border border-indigo-200 shadow-2xs space-y-1">
+                <div className="flex items-center justify-between text-indigo-900 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <DollarSign className="w-4 h-4 text-indigo-600" />
+                    4. Lançar Caixa
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
+                    Liberado
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-tight">
+                  Lançamento liberado para registro dos valores nos Caixas Diários de Receita.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -2567,15 +2733,14 @@ const getHojeIso = () => {
                               e.target.value as 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
                             )
                           }
-                          className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${
-                            item.statusEnvio === 'conferido'
+                          className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${item.statusEnvio === 'conferido'
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
                               : item.statusEnvio === 'recebido'
-                              ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
-                              : item.statusEnvio === 'nao_recebido'
-                              ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
-                              : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
-                          }`}
+                                ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
+                                : item.statusEnvio === 'nao_recebido'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
+                                  : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
+                            }`}
                         >
                           <option value="pendente">Pendente</option>
                           <option value="nao_recebido">Não recebido</option>
@@ -2805,11 +2970,10 @@ const getHojeIso = () => {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
                 <div
-                  className={`p-2.5 rounded-2xl ${
-                    caixaEditandoId
+                  className={`p-2.5 rounded-2xl ${caixaEditandoId
                       ? 'bg-amber-50 text-amber-700'
                       : 'bg-[#EEF2FF] text-[#2952F3]'
-                  }`}
+                    }`}
                 >
                   {caixaEditandoId ? <Pencil className="w-6 h-6" /> : <Wallet className="w-6 h-6" />}
                 </div>
@@ -2818,15 +2982,15 @@ const getHojeIso = () => {
                     {caixaEditandoId
                       ? 'Editar Informações do Caixa'
                       : fluxoMultiplo
-                      ? `Lançamento de Caixas — Entrada ${fluxoMultiplo.caixaAtualIndex + 1} de ${fluxoMultiplo.totalCaixas}`
-                      : 'Registrar Caixa Diário'}
+                        ? `Lançamento de Caixas — Entrada ${fluxoMultiplo.caixaAtualIndex + 1} de ${fluxoMultiplo.totalCaixas}`
+                        : 'Registrar Caixa Diário'}
                   </h3>
                   <p className="text-xs text-gray-500">
                     {caixaEditandoId
                       ? `Edição das informações e valores do caixa referente a ${formatDate(form.dataCaixa)} da unidade ${form.unidadeNome}`
                       : fluxoMultiplo
-                      ? `Entrada individual referente ao dia ${formatDate(form.dataCaixa)} da unidade ${fluxoMultiplo.unidadeNome}`
-                      : 'Lançamento do movimento de caixa recebido da Matriz ou Unidade'}
+                        ? `Entrada individual referente ao dia ${formatDate(form.dataCaixa)} da unidade ${fluxoMultiplo.unidadeNome}`
+                        : 'Lançamento do movimento de caixa recebido da Matriz ou Unidade'}
                   </p>
                 </div>
               </div>
@@ -2867,13 +3031,12 @@ const getHojeIso = () => {
                     return (
                       <div
                         key={`${dt}-${idx}`}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                          salvo
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${salvo
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                             : ativo
-                            ? 'bg-[#2952F3] text-white shadow-xs scale-102 ring-2 ring-[#2952F3]/30'
-                            : 'bg-white/80 text-gray-400 border border-gray-200'
-                        }`}
+                              ? 'bg-[#2952F3] text-white shadow-xs scale-102 ring-2 ring-[#2952F3]/30'
+                              : 'bg-white/80 text-gray-400 border border-gray-200'
+                          }`}
                       >
                         {salvo ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : null}
                         {ativo ? <Clock className="w-3.5 h-3.5 text-white animate-pulse" /> : null}
@@ -2981,11 +3144,10 @@ const getHojeIso = () => {
                               setForm({ ...form, responsavel: usr.nome });
                               setDropdownResponsavelAberto(false);
                             }}
-                            className={`w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition cursor-pointer ${
-                              form.responsavel === usr.nome
+                            className={`w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition cursor-pointer ${form.responsavel === usr.nome
                                 ? 'bg-[#EEF2FF] text-[#2952F3]'
                                 : 'hover:bg-[#F8FAFC] text-gray-800'
-                            }`}
+                              }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <div className="w-7 h-7 rounded-full bg-[#E0E7FF] text-[#2952F3] flex items-center justify-center text-xs font-bold shrink-0">
@@ -3267,10 +3429,10 @@ const getHojeIso = () => {
                     {caixaEditandoId
                       ? 'Salvar Alterações'
                       : fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas
-                      ? `Salvar Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} e Avançar →`
-                      : fluxoMultiplo
-                      ? `Concluir Entrada Final (${fluxoMultiplo.totalCaixas}/${fluxoMultiplo.totalCaixas})`
-                      : 'Salvar Caixa Diário'}
+                        ? `Salvar Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} e Avançar →`
+                        : fluxoMultiplo
+                          ? `Concluir Entrada Final (${fluxoMultiplo.totalCaixas}/${fluxoMultiplo.totalCaixas})`
+                          : 'Salvar Caixa Diário'}
                   </button>
                 </div>
               </div>

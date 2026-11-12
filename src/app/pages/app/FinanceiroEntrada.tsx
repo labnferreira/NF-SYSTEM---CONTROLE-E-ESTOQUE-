@@ -344,6 +344,7 @@ export default function FinanceiroEntrada() {
   const currentQueueIdRef = useRef<string | null>(currentQueueId);
   const catalogosRef = useRef<FinanceiroCatalogos>(catalogos);
   const unidadesOptionsRef = useRef<string[]>(unidadesOptions);
+  const regrasImportacaoRef = useRef<FinanceiroRegraImportacao[]>(regrasImportacao);
   const queueScrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll da esteira/carrinho para sempre acompanhar o item ativo em edição
@@ -387,6 +388,10 @@ export default function FinanceiroEntrada() {
   }, [unidadesOptions]);
 
   useEffect(() => {
+    regrasImportacaoRef.current = regrasImportacao;
+  }, [regrasImportacao]);
+
+  useEffect(() => {
     fileQueueRef.current = fileQueue;
   }, [fileQueue]);
 
@@ -409,7 +414,11 @@ export default function FinanceiroEntrada() {
 
   useEffect(() => {
     if (!success) return;
-    const timeoutId = window.setTimeout(() => setSuccess(null), 3000);
+    const timeoutId = window.setTimeout(() => {
+      if (typeof window !== 'undefined') {
+        setSuccess(null);
+      }
+    }, 3000);
     return () => window.clearTimeout(timeoutId);
   }, [success]);
 
@@ -482,7 +491,7 @@ export default function FinanceiroEntrada() {
             initialForm,
             rawData,
             nextPending.file.name,
-            regrasImportacao,
+            regrasImportacaoRef.current,
             catalogosRef.current,
             unidadesOptionsRef.current,
           );
@@ -708,6 +717,152 @@ export default function FinanceiroEntrada() {
     setModalConfirmacao(null);
   };
 
+  const aplicarRegraNasDemaisDespesasDaFila = (
+    regra: FinanceiroRegraImportacao,
+    filaAtual: FileQueueItem[],
+    ignorarQueueId?: string,
+  ): { filaAtualizada: FileQueueItem[]; itensAfetados: number } => {
+    let afetados = 0;
+    const filaAtualizada = filaAtual.map((it) => {
+      if (it.id === ignorarQueueId) return it;
+
+      const textoDescricao = String(
+        it.formState?.descricao ||
+        it.savedPayload?.descricao ||
+        it.file?.name?.replace(/\.[^.]+$/, '') ||
+        ''
+      ).trim();
+
+      const match = encontrarRegraAplicavel(
+        {
+          descricao: textoDescricao,
+          ...(it.formState || {}),
+        },
+        it.file?.name,
+        [regra],
+      );
+
+      if (match) {
+        afetados++;
+        const baseForm = it.formState || initialForm;
+        const nextForm: FinanceiroDespesaPayload = {
+          ...baseForm,
+          descricao: baseForm.descricao || textoDescricao,
+        };
+        if (regra.custo) nextForm.custo = regra.custo;
+        if (regra.fonte_financeira) nextForm.fonte_financeira = regra.fonte_financeira;
+        if (regra.unidade) nextForm.unidade = regra.unidade;
+        if (regra.tipo) nextForm.tipo = regra.tipo;
+        if (regra.forma_pagamento) nextForm.forma_pagamento = regra.forma_pagamento;
+
+        const nextSaved = it.savedPayload
+          ? {
+              ...it.savedPayload,
+              descricao: it.savedPayload.descricao || textoDescricao,
+              ...(regra.custo ? { custo: regra.custo } : {}),
+              ...(regra.fonte_financeira ? { fonte_financeira: regra.fonte_financeira } : {}),
+              ...(regra.unidade ? { unidade: regra.unidade } : {}),
+              ...(regra.tipo ? { tipo: regra.tipo } : {}),
+              ...(regra.forma_pagamento ? { forma_pagamento: regra.forma_pagamento } : {}),
+            }
+          : undefined;
+
+        return {
+          ...it,
+          formState: nextForm,
+          ...(nextSaved ? { savedPayload: nextSaved } : {}),
+          regraAplicada: regra.palavra_chave,
+          regraPendenteCriacao: null, // Regra já criada e aplicada, não deve pedir novamente!
+        };
+      }
+
+      return it;
+    });
+
+    return { filaAtualizada, itensAfetados: afetados };
+  };
+
+  const onCriarEAplicarRegraNoLote = async () => {
+    if (!regraPendenteCriacao?.palavra_chave?.trim()) return;
+    setCriandoRegra(true);
+    setError(null);
+    try {
+      const regraPayload: FinanceiroRegraImportacaoPayload = {
+        palavra_chave: regraPendenteCriacao.palavra_chave.trim(),
+        custo: form.custo || regraPendenteCriacao.custo || null,
+        fonte_financeira: form.fonte_financeira || regraPendenteCriacao.fonte_financeira || null,
+        unidade: form.unidade || regraPendenteCriacao.unidade || null,
+        tipo: form.tipo || regraPendenteCriacao.tipo || null,
+        forma_pagamento: form.forma_pagamento || regraPendenteCriacao.forma_pagamento || null,
+      };
+
+      let criada: FinanceiroRegraImportacao | null = null;
+      try {
+        criada = await financeiroCriarRegraImportacao(regraPayload);
+      } catch (e) {
+        console.warn('Aviso: criando regra localmente para este lote:', e);
+      }
+
+      const regraFinal: FinanceiroRegraImportacao = criada || {
+        id: `regra-${Date.now()}`,
+        ...regraPayload,
+        ativo: true,
+      };
+
+      const novaLista = [
+        ...regrasImportacaoRef.current.filter(
+          (r) => (r.palavra_chave || '').toLowerCase() !== (regraFinal.palavra_chave || '').toLowerCase()
+        ),
+        regraFinal,
+      ].sort((a, b) => (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'));
+
+      regrasImportacaoRef.current = novaLista;
+      setRegrasImportacao(novaLista);
+
+      // Aplica imediatamente na despesa atual
+      setRegraAplicada(regraFinal.palavra_chave);
+      setRegraPendenteCriacao(null);
+      setForm((prev) => ({
+        ...prev,
+        ...(regraFinal.custo ? { custo: regraFinal.custo } : {}),
+        ...(regraFinal.fonte_financeira ? { fonte_financeira: regraFinal.fonte_financeira } : {}),
+        ...(regraFinal.unidade ? { unidade: regraFinal.unidade } : {}),
+        ...(regraFinal.tipo ? { tipo: regraFinal.tipo } : {}),
+        ...(regraFinal.forma_pagamento ? { forma_pagamento: regraFinal.forma_pagamento } : {}),
+      }));
+
+      // Aplica nas demais despesas da fila
+      const { filaAtualizada, itensAfetados } = aplicarRegraNasDemaisDespesasDaFila(
+        regraFinal,
+        fileQueueRef.current,
+        currentQueueId || undefined,
+      );
+
+      const filaFinal = filaAtualizada.map((it) =>
+        it.id === currentQueueId
+          ? {
+              ...it,
+              regraAplicada: regraFinal.palavra_chave,
+              regraPendenteCriacao: null,
+              formState: { ...form, ...regraFinal },
+            }
+          : it,
+      );
+
+      fileQueueRef.current = filaFinal;
+      setFileQueue(filaFinal);
+
+      const msg = itensAfetados > 0
+        ? `Regra "${regraFinal.palavra_chave}" criada e aplicada nesta e em mais ${itensAfetados} despesa(s) deste lote!`
+        : `Regra "${regraFinal.palavra_chave}" criada com sucesso para este lote!`;
+      setSuccess(msg);
+    } catch (err) {
+      setError(formatarErro(err));
+    } finally {
+      setCriandoRegra(false);
+    }
+  };
+
   const onDescartarRegraPendente = () => {
     setRegraPendenteCriacao(null);
     if (currentQueueId) {
@@ -738,6 +893,50 @@ export default function FinanceiroEntrada() {
     setSuccess(null);
 
     const regraParaSalvar = criarRegra ? regraPendenteCriacao : null;
+    let regraCriadaObj: FinanceiroRegraImportacao | null = null;
+
+    if (criarRegra && regraParaSalvar && regraParaSalvar.palavra_chave?.trim()) {
+      setCriandoRegra(true);
+      const regraPayload: FinanceiroRegraImportacaoPayload = {
+        palavra_chave: regraParaSalvar.palavra_chave.trim(),
+        custo: form.custo || regraParaSalvar.custo || null,
+        fonte_financeira: form.fonte_financeira || regraParaSalvar.fonte_financeira || null,
+        unidade: form.unidade || regraParaSalvar.unidade || null,
+        tipo: form.tipo || regraParaSalvar.tipo || null,
+        forma_pagamento: form.forma_pagamento || regraParaSalvar.forma_pagamento || null,
+      };
+
+      try {
+        const criada = await financeiroCriarRegraImportacao(regraPayload);
+        regraCriadaObj = criada || {
+          id: `regra-${Date.now()}`,
+          ...regraPayload,
+          ativo: true,
+        };
+      } catch (err) {
+        console.warn('Falha ao persistir regra via API, aplicando em memória para o lote:', err);
+        regraCriadaObj = {
+          id: `regra-${Date.now()}`,
+          ...regraPayload,
+          ativo: true,
+        };
+      } finally {
+        setCriandoRegra(false);
+      }
+
+      if (regraCriadaObj) {
+        const novaLista = [
+          ...regrasImportacaoRef.current.filter(
+            (r) => (r.palavra_chave || '').toLowerCase() !== (regraCriadaObj!.palavra_chave || '').toLowerCase()
+          ),
+          regraCriadaObj,
+        ].sort((a, b) => (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'));
+
+        regrasImportacaoRef.current = novaLista;
+        setRegrasImportacao(novaLista);
+      }
+    }
+
     if (!criarRegra) {
       setRegraPendenteCriacao(null);
     }
@@ -757,25 +956,39 @@ export default function FinanceiroEntrada() {
       competencia: toCompetenciaApi(form.competencia || competenciaSugerida) || null,
     };
 
-    const regraMsg = regraAplicada || (regraParaSalvar ? `Regra: ${regraParaSalvar.palavra_chave}` : null);
+    const regraMsg = regraCriadaObj?.palavra_chave || regraAplicada || (regraParaSalvar ? `Regra: ${regraParaSalvar.palavra_chave}` : null);
 
     if (currentQueueId) {
       const prevQueue = fileQueueRef.current;
       const currentIndex = prevQueue.findIndex((it) => it.id === currentQueueId);
 
       // Marca o item atual como conferido na fila com seu payload
-      const updatedQueue = prevQueue.map((it) =>
+      let updatedQueue = prevQueue.map((it) =>
         it.id === currentQueueId
           ? {
               ...it,
               status: 'saved' as const,
               savedPayload: payloadAtual,
               formState: payloadAtual,
-              regraPendenteCriacao: regraParaSalvar,
-              regraAplicada: regraAplicada,
+              regraPendenteCriacao: regraCriadaObj ? null : regraParaSalvar,
+              regraAplicada: regraCriadaObj?.palavra_chave || regraAplicada,
             }
           : it,
       );
+
+      // Se uma nova regra foi criada, passa ela nas demais despesas da fila!
+      if (regraCriadaObj) {
+        const { filaAtualizada, itensAfetados } = aplicarRegraNasDemaisDespesasDaFila(
+          regraCriadaObj,
+          updatedQueue,
+          currentQueueId,
+        );
+        updatedQueue = filaAtualizada;
+        if (itensAfetados > 0) {
+          setSuccess(`Regra "${regraCriadaObj.palavra_chave}" criada e aplicada em ${itensAfetados} outra(s) despesa(s) deste lote!`);
+        }
+      }
+
       fileQueueRef.current = updatedQueue;
       setFileQueue(updatedQueue);
 
@@ -798,7 +1011,6 @@ export default function FinanceiroEntrada() {
           setRegraAplicada(null);
           setRegraPendenteCriacao(null);
         }
-        setSuccess(null);
         setModalConfirmacao(null);
         return;
       }
@@ -815,8 +1027,8 @@ export default function FinanceiroEntrada() {
       if (despesasParaSalvar.length === 0) {
         despesasParaSalvar.push({
           payload: payloadAtual,
-          regraPendenteCriacao: regraParaSalvar,
-          regraAplicada,
+          regraPendenteCriacao: regraCriadaObj ? null : regraParaSalvar,
+          regraAplicada: regraCriadaObj?.palavra_chave || regraAplicada,
           fileQueueId: currentQueueId,
         });
       }
@@ -870,8 +1082,8 @@ export default function FinanceiroEntrada() {
         despesasParaSalvar: [
           {
             payload: payloadAtual,
-            regraPendenteCriacao: regraParaSalvar,
-            regraAplicada,
+            regraPendenteCriacao: regraCriadaObj ? null : regraParaSalvar,
+            regraAplicada: regraCriadaObj?.palavra_chave || regraAplicada,
           },
         ],
         regraAplicada: regraMsg,
@@ -885,28 +1097,33 @@ export default function FinanceiroEntrada() {
     setError(null);
     try {
       const { despesasParaSalvar, totalDespesas } = modalConfirmacao;
+      const regrasCriadasSet = new Set<string>();
 
       for (const item of despesasParaSalvar) {
         if (item.regraPendenteCriacao?.palavra_chave?.trim()) {
-          try {
-            const regraPayload: FinanceiroRegraImportacaoPayload = {
-              palavra_chave: item.regraPendenteCriacao.palavra_chave.trim(),
-              custo: item.payload.custo || item.regraPendenteCriacao.custo || null,
-              fonte_financeira: item.payload.fonte_financeira || item.regraPendenteCriacao.fonte_financeira || null,
-              unidade: item.payload.unidade || item.regraPendenteCriacao.unidade || null,
-              tipo: item.payload.tipo || item.regraPendenteCriacao.tipo || null,
-              forma_pagamento: item.payload.forma_pagamento || item.regraPendenteCriacao.forma_pagamento || null,
-            };
-            const createdRule = await financeiroCriarRegraImportacao(regraPayload);
-            if (createdRule) {
-              setRegrasImportacao((current) =>
-                [...current, createdRule].sort((a, b) =>
-                  (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'),
-                ),
-              );
+          const chaveNormalizada = item.regraPendenteCriacao.palavra_chave.trim().toLowerCase();
+          if (!regrasCriadasSet.has(chaveNormalizada)) {
+            regrasCriadasSet.add(chaveNormalizada);
+            try {
+              const regraPayload: FinanceiroRegraImportacaoPayload = {
+                palavra_chave: item.regraPendenteCriacao.palavra_chave.trim(),
+                custo: item.payload.custo || item.regraPendenteCriacao.custo || null,
+                fonte_financeira: item.payload.fonte_financeira || item.regraPendenteCriacao.fonte_financeira || null,
+                unidade: item.payload.unidade || item.regraPendenteCriacao.unidade || null,
+                tipo: item.payload.tipo || item.regraPendenteCriacao.tipo || null,
+                forma_pagamento: item.payload.forma_pagamento || item.regraPendenteCriacao.forma_pagamento || null,
+              };
+              const createdRule = await financeiroCriarRegraImportacao(regraPayload);
+              if (createdRule) {
+                setRegrasImportacao((current) =>
+                  [...current, createdRule].sort((a, b) =>
+                    (a?.palavra_chave || '').localeCompare(b?.palavra_chave || '', 'pt-BR'),
+                  ),
+                );
+              }
+            } catch (ruleError) {
+              console.error('Erro ao cadastrar regra:', ruleError);
             }
-          } catch (ruleError) {
-            console.error('Erro ao cadastrar regra:', ruleError);
           }
         }
 
@@ -1047,15 +1264,27 @@ export default function FinanceiroEntrada() {
                 Classificação Automática
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onDescartarRegraPendente}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 hover:text-amber-950 transition cursor-pointer shadow-2xs"
-              title="Ignorar esta sugestão e não cadastrar a regra no sistema"
-            >
-              <X className="w-3.5 h-3.5 text-amber-700" />
-              <span>Dispensar regra</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={criandoRegra}
+                onClick={onCriarEAplicarRegraNoLote}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 transition cursor-pointer shadow-xs disabled:opacity-50"
+                title="Cadastra esta regra agora e já preenche automaticamente as outras despesas deste lote"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-100" />
+                <span>{criandoRegra ? 'Aplicando...' : 'Aplicar regra a este lote'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDescartarRegraPendente}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 hover:text-amber-950 transition cursor-pointer shadow-2xs"
+                title="Ignorar esta sugestão e não cadastrar a regra no sistema"
+              >
+                <X className="w-3.5 h-3.5 text-amber-700" />
+                <span>Dispensar regra</span>
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs pt-1">
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 col-span-full">

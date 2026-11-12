@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { getSession, setSession } from '../utils/session';
 import { hasModuleAccess } from '../utils/accessControl';
 
-type UnidadeTabKey = 'dashboard' | 'nova-solicitacao' | 'estoque' | 'receber' | 'historico' | 'amostras';
+type UnidadeTabKey = 'dashboard' | 'nova-solicitacao' | 'estoque' | 'receber' | 'historico' | 'amostras' | 'triagem';
 
 type Props = {
   slug?: string;
@@ -50,6 +50,11 @@ const NAV_ITEMS: Array<{
     label: 'Amostras',
     icon: 'M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z',
   },
+  {
+    key: 'triagem',
+    label: 'Triagem das Coletas',
+    icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+  },
 ];
 
 const getPathByKey = (key: UnidadeTabKey, slug: string) => {
@@ -58,6 +63,7 @@ const getPathByKey = (key: UnidadeTabKey, slug: string) => {
   if (key === 'estoque') return `/estoque-unidade/${slug}`;
   if (key === 'receber') return `/receber-materiais/${slug}`;
   if (key === 'amostras') return `/app/amostras?fromUnidade=${encodeURIComponent(slug)}`;
+  if (key === 'triagem') return `/app/coleta?fromUnidade=${encodeURIComponent(slug)}`;
   return `/historico-unidade/${slug}`;
 };
 
@@ -86,6 +92,9 @@ export default function UnidadeOperacionalShell({
     }
     if (item.key === 'amostras') {
       return hasModuleAccess(session, 'amostras', 'read');
+    }
+    if (item.key === 'triagem') {
+      return hasModuleAccess(session, 'coleta', 'read') || hasModuleAccess(session, 'amostras', 'read');
     }
     return true;
   });

@@ -35,7 +35,9 @@ const LEGACY_MODULE_CANDIDATES: Record<string, string[]> = {
   exames: ['exames', 'clinica'],
   laudos: ['laudos', 'clinica'],
   amostras: ['amostras', 'rastreabilidade'],
-  coleta: ['coleta'],
+  coleta: ['coleta', 'amostras', 'rastreabilidade', 'triagem', 'triagem-coletas'],
+  'triagem-coletas': ['coleta', 'amostras', 'rastreabilidade', 'triagem', 'triagem-coletas'],
+  triagem: ['coleta', 'amostras', 'rastreabilidade', 'triagem', 'triagem-coletas'],
   equipamentos: ['equipamentos', 'integracoes'],
   relatorios: ['relatorios'],
   financeiro: ['financeiro'],
@@ -97,7 +99,10 @@ export const getModulePermission = (session: Session | null, moduleKey: string):
 
   if (hasExplicitRights) {
     const candidates = getCandidatesForModule(moduleKey);
-    return mergePermissions(candidates.map((candidate) => rights[candidate]));
+    const hasAnyCandidateConfigured = candidates.some((candidate) => rights[candidate] !== undefined);
+    if (hasAnyCandidateConfigured) {
+      return mergePermissions(candidates.map((candidate) => rights[candidate]));
+    }
   }
 
   const fallbackAllowed = ROLE_FALLBACK_READ_ACCESS[session.role]?.includes(normalizedKey);

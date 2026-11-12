@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CotacaoConfiguracoes from './CotacaoConfiguracoes';
 import type { CotacaoPdfBibliotecaItem } from '../../types/cotacao';
 import { atualizarCotacaoPdfBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
+import * as estoqueGruposModule from '../../utils/estoqueGrupos';
 
 const navigateMock = vi.fn();
 vi.mock('react-router', async () => {
@@ -284,6 +285,172 @@ describe('CotacaoConfiguracoes (Ajustes da cotação e modificação de itens)',
     fireEvent.click(botaoVoltar);
 
     expect(navigateMock).toHaveBeenCalledWith('/cotacao/pdfs');
+  });
+
+  it('permite modificar quantidades e adicionar novos itens do estoque no mesmo módulo unificado sem fechar o modal', async () => {
+    vi.spyOn(estoqueGruposModule, 'calcularResumoGrupos').mockReturnValue([
+      {
+        id: 'grp-1',
+        nome: 'Luva de Procedimento Cirúrgico',
+        estoqueMinimo: 10,
+        totalAtual: 2,
+        unidade: 'CX',
+        quantidadeSolicitada: 5,
+      },
+      {
+        id: 'grp-2',
+        nome: 'Seringa Descartável 10ml',
+        estoqueMinimo: 20,
+        totalAtual: 5,
+        unidade: 'UN',
+        quantidadeSolicitada: 15,
+      },
+      {
+        id: 'grp-3',
+        nome: 'Agulha Descartável 25x7',
+        estoqueMinimo: 30,
+        totalAtual: 5,
+        unidade: 'CX',
+        quantidadeSolicitada: 25,
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/cotacao/pdfs/pdf-teste-1']}>
+        <Routes>
+          <Route path="/cotacao/pdfs/:pdfId" element={<CotacaoConfiguracoes />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Prévia do PDF')).toBeInTheDocument();
+
+    // Clica no botão unificado para abrir o módulo
+    const botaoUnificado = screen.getByRole('button', { name: /Modificar e adicionar itens à cotação/i });
+    expect(botaoUnificado).toBeInTheDocument();
+    fireEvent.click(botaoUnificado);
+
+    // Modal unificado aberto
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+
+    // 1. Modifica a quantidade da Luva de 5 para 7 dentro da aba de itens
+    const botaoAumentarLuva = within(dialog).getByRole('button', {
+      name: /Aumentar quantidade de Luva de Procedimento Cirúrgico/i,
+    });
+    fireEvent.click(botaoAumentarLuva);
+    fireEvent.click(botaoAumentarLuva);
+
+    // 2. Sem fechar o modal, clica na aba "+ Adicionar do estoque"
+    const abaAdicionar = within(dialog).getByRole('button', { name: /\+ Adicionar do estoque/i });
+    fireEvent.click(abaAdicionar);
+
+    // Encontra o item disponível "Agulha Descartável 25x7"
+    expect(await within(dialog).findByText('Agulha Descartável 25x7')).toBeInTheDocument();
+
+    // Clica em "+ Adicionar" da Agulha
+    const botaoAdicionarAgulha = within(dialog).getByRole('button', { name: /\+ Adicionar$/i });
+    fireEvent.click(botaoAdicionarAgulha);
+
+    // O sistema adiciona e volta automaticamente para a lista de itens na cotação
+    expect(await within(dialog).findByText(/3 item\(ns\) na cotação/i)).toBeInTheDocument();
+    expect(within(dialog).getByText('Agulha Descartável 25x7')).toBeInTheDocument();
+
+    // 3. Ajusta a quantidade da nova agulha adicionada para 30 sem sair do modal
+    const inputQtdAgulha = within(dialog).getByRole('spinbutton', {
+      name: /Quantidade de Agulha Descartável 25x7/i,
+    });
+    fireEvent.change(inputQtdAgulha, { target: { value: '30' } });
+
+    // 4. Salva tudo em uma única ação
+    const botaoSalvar = within(dialog).getByRole('button', { name: /Salvar alterações/i });
+    fireEvent.click(botaoSalvar);
+
+    await waitFor(() => {
+      expect(atualizarCotacaoPdfBiblioteca).toHaveBeenCalledWith('pdf-teste-1', expect.any(Function));
+    });
+
+    // 5. Na prévia do PDF, ambos os itens (o modificado e o adicionado) estão presentes
+    await waitFor(() => {
+      expect(screen.getByText(/7 CX - Luva de Procedimento Cirúrgico/i)).toBeInTheDocument();
+      expect(screen.getByText(/30 CX - Agulha Descartável 25x7/i)).toBeInTheDocument();
+    });
+  });
+
+  it('permite identificar itens que estão na cotação através do filtro de pesquisa da prévia do PDF', async () => {
+    render(
+      <MemoryRouter initialEntries={['/cotacao/pdfs/pdf-teste-1']}>
+        <Routes>
+          <Route path="/cotacao/pdfs/:pdfId" element={<CotacaoConfiguracoes />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Aguarda carregar a prévia com os itens iniciais
+    expect(await screen.findByText(/5 CX - Luva de Procedimento Cirúrgico/i)).toBeInTheDocument();
+    expect(screen.getByText(/15 UN - Seringa Descartável 10ml/i)).toBeInTheDocument();
+
+    const campoPesquisaPrevia = screen.getByPlaceholderText(/Pesquisar itens nesta cotação/i);
+    expect(campoPesquisaPrevia).toBeInTheDocument();
+
+    // 1. Pesquisa por item que ESTÁ na cotação: "Luva"
+    fireEvent.change(campoPesquisaPrevia, { target: { value: 'Luva' } });
+
+    // Deve exibir o contador de 1 item encontrado
+    expect(screen.getByText(/1 item\(ns\) encontrado\(s\) na cotação/i)).toBeInTheDocument();
+    // Deve exibir o badge "Na cotação"
+    expect(screen.getByText('Na cotação')).toBeInTheDocument();
+
+    // 2. Pesquisa por item que NÃO ESTÁ na cotação: "Cateter"
+    fireEvent.change(campoPesquisaPrevia, { target: { value: 'Cateter' } });
+
+    // Deve indicar que não está na cotação e oferecer botão de adicionar
+    expect(screen.getByText(/Não está na cotação/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\+ Adicionar$/i })).toBeInTheDocument();
+  });
+
+  it('permite filtrar os itens na cotação dentro do modal de modificação de itens', async () => {
+    render(
+      <MemoryRouter initialEntries={['/cotacao/pdfs/pdf-teste-1']}>
+        <Routes>
+          <Route path="/cotacao/pdfs/:pdfId" element={<CotacaoConfiguracoes />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const botaoModificar = await screen.findByRole('button', {
+      name: /Modificar e adicionar itens à cotação/i,
+    });
+    fireEvent.click(botaoModificar);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+
+    // Deve conter ambos os itens inicialmente
+    expect(within(dialog).getByText('Luva de Procedimento Cirúrgico')).toBeInTheDocument();
+    expect(within(dialog).getByText('Seringa Descartável 10ml')).toBeInTheDocument();
+
+    // Campo de filtro dentro do modal
+    const campoFiltroModal = within(dialog).getByPlaceholderText(
+      /Pesquisar nos itens que estão na cotação/i,
+    );
+    expect(campoFiltroModal).toBeInTheDocument();
+
+    // Filtra por "Seringa"
+    fireEvent.change(campoFiltroModal, { target: { value: 'Seringa' } });
+
+    // Agora exibe apenas Seringa e oculta Luva
+    expect(within(dialog).getByText('Seringa Descartável 10ml')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Luva de Procedimento Cirúrgico')).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/1 de 2 item\(ns\)/i)).toBeInTheDocument();
+
+    // Limpa o filtro
+    const botaoLimpar = within(dialog).getByTitle('Limpar pesquisa');
+    fireEvent.click(botaoLimpar);
+
+    // Ambos os itens voltam a aparecer
+    expect(within(dialog).getByText('Luva de Procedimento Cirúrgico')).toBeInTheDocument();
+    expect(within(dialog).getByText('Seringa Descartável 10ml')).toBeInTheDocument();
   });
 });
 

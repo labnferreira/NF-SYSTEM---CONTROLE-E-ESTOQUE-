@@ -3348,11 +3348,89 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(within(modalRegras).getByText(/Total em bases corporativas:/i).parentElement?.textContent).toMatch(/R\$\s*0,00/);
     expect(within(modalRegras).getAllByDisplayValue('0,00').length).toBeGreaterThanOrEqual(2);
   }, 20000);
+  it('na aba de Comissões, exibe layout aprimorado com Visão Essencial por padrão, diretrizes retráteis e permite alternar para Visão Detalhada', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mes}_mtz`,
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 50000,
+          metaPlanilha: 40000,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Navega para a aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    // Aguarda o cabeçalho
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    // 1. As Diretrizes iniciam recolhidas: o botão "Ver critérios e regras" está presente
+    const btnDiretrizes = screen.getByRole('button', { name: /Ver critérios e regras/i });
+    expect(btnDiretrizes).toBeInTheDocument();
+
+    // Ao clicar, expande exibindo os cards explicativos
+    fireEvent.click(btnDiretrizes);
+    expect(await screen.findByText(/^Comissão Variável$/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Porto Seguro$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Bônus por Meta$/i })).toBeInTheDocument();
+    expect(screen.getByText(/^Incentivos & Convênios$/i)).toBeInTheDocument();
+
+    // Ao clicar novamente, recolhe
+    const btnRecolher = screen.getByRole('button', { name: /Recolher critérios/i });
+    fireEvent.click(btnRecolher);
+    expect(screen.queryByText(/Percentual sobre as vendas do período, configurado por unidade ou colaborador/i)).toBeNull();
+
+    // 2. Visão Essencial é o padrão: exibe as colunas consolidadas
+    expect(screen.getByText('Unidade / Colaborador')).toBeInTheDocument();
+    expect(screen.getByText('Faturamento & Meta')).toBeInTheDocument();
+    expect(screen.getByText('Comissões & Bônus')).toBeInTheDocument();
+    expect(screen.getByText('Incentivos & Extras')).toBeInTheDocument();
+
+    // Não deve poluir a tela com colunas secundárias desnecessárias na visão essencial
+    expect(screen.queryByText('Operac.')).toBeNull();
+    expect(screen.queryByText('Bônus Padrão')).toBeNull();
+    expect(screen.queryByText('Bônus Faixa')).toBeNull();
+
+    // 3. Alterna para Visão Detalhada
+    const btnVisaoDetalhada = screen.getByRole('button', { name: /Visão Detalhada/i });
+    fireEvent.click(btnVisaoDetalhada);
+
+    // Na visão detalhada, as 13 colunas estão disponíveis para auditoria minuciosa
+    expect(await screen.findByText('Operac.')).toBeInTheDocument();
+    expect(screen.getByText('Bônus Padrão')).toBeInTheDocument();
+    expect(screen.getByText('Bônus Faixa')).toBeInTheDocument();
+    expect(screen.getByText('Aj. Custo')).toBeInTheDocument();
+
+    // 4. Retorna para Visão Essencial com 1 clique
+    const btnVisaoEssencial = screen.getByRole('button', { name: /Visão Essencial/i });
+    fireEvent.click(btnVisaoEssencial);
+
+    expect(screen.queryByText('Operac.')).toBeNull();
+    expect(screen.getByText('Comissões & Bônus')).toBeInTheDocument();
+  }, 15000);
 });
-
-
-
-
-
-
-

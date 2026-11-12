@@ -1,4 +1,4 @@
-import { Navigate, createBrowserRouter } from 'react-router';
+import { Navigate, createBrowserRouter, useSearchParams } from 'react-router';
 import Login from './pages/Login';
 import CadastroUsuario from './pages/CadastroUsuario';
 import CadastroSenhaTerceirizado from './pages/CadastroSenhaTerceirizado';
@@ -52,6 +52,12 @@ import ReceberMateriaisUnidade from './pages/ReceberMateriaisUnidade';
 import HistoricoSolicitacoesUnidade from './pages/HistoricoSolicitacoesUnidade';
 import DashboardAdminEntry from './pages/DashboardAdminEntry';
 import { OPERATIONAL_ROLES } from './utils/accessControl';
+
+function RedirecionarAmostrasHistorico() {
+  const [searchParams] = useSearchParams();
+  const search = searchParams.toString();
+  return <Navigate to={`/app/coleta${search ? `?${search}` : ''}`} replace />;
+}
 
 export const router = createBrowserRouter([
   {
@@ -476,7 +482,7 @@ export const router = createBrowserRouter([
     path: '/app/amostras/historico',
     element: (
       <RequireRole allow={OPERATIONAL_ROLES} moduleKey="amostras">
-        <AmostrasHistorico />
+        <RedirecionarAmostrasHistorico />
       </RequireRole>
     ),
   },

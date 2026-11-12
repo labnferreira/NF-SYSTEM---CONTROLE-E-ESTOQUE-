@@ -19,6 +19,7 @@ import {
   amostrasListUnits,
   amostrasMe,
 } from '../../utils/amostrasApi';
+import { registrarLoteAmostrasParaColeta } from '../../services/coletaService';
 import { useLocation, useNavigate } from 'react-router';
 import { setSession } from '../../utils/session';
 import { getSession } from '../../utils/session';
@@ -304,7 +305,7 @@ export default function Amostras() {
     const params = new URLSearchParams();
     params.set('data', sendDate);
     if (fromUnidadeSlug) params.set('fromUnidade', fromUnidadeSlug);
-    navigate(`/app/amostras/historico?${params.toString()}`);
+    navigate(`/app/coleta?${params.toString()}`);
   };
 
   const parsedBarcodes = useMemo(() => {
@@ -463,6 +464,25 @@ export default function Amostras() {
       };
 
       await amostrasCreateBatch(payload);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('amostras_lote_enviado', { detail: { batchId, unitId: registerUnitId } }));
+      }
+
+      // Integrar com Rastreabilidade de Coletas (/app/coleta)
+      if (parsedBarcodes.length > 0) {
+        try {
+          await registrarLoteAmostrasParaColeta({
+            batchId,
+            unidadeNome: nomeUnidadeSelecionada,
+            unidadeId: String(registerUnitId),
+            usuarioNome: user?.name,
+            dataEnvio: isoToday(),
+            codigosBarras: parsedBarcodes,
+          });
+        } catch (coletaErr) {
+          console.warn('Erro ao integrar lote com Triagem de Coletas:', coletaErr);
+        }
+      }
 
       setDadosEtiquetaImpressao(dadosEtiqueta);
       setModalConfirmacaoAberto(false);
@@ -1080,7 +1100,18 @@ export default function Amostras() {
             </div>
 
             {/* Ações do Rodapé */}
-            <div className="pt-2 flex items-center justify-end gap-3 border-t border-zinc-100">
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalImpressaoAberto(false);
+                  const dataDestino = dadosEtiquetaImpressao?.dataEnvio || isoToday();
+                  navigate(`/app/coleta?data=${encodeURIComponent(dataDestino)}`);
+                }}
+                className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+              >
+                Ver na Triagem de Amostras
+              </button>
               <button
                 type="button"
                 onClick={() => setModalImpressaoAberto(false)}

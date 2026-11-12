@@ -734,6 +734,69 @@ describe('FinanceiroEntrada', () => {
       expect(financeiroCriarRegraImportacao).not.toHaveBeenCalled();
     });
   });
+
+  it('ao criar uma regra na primeira despesa do lote, propaga a regra para as demais despesas do lote sem pedir para recriar', async () => {
+    const file1 = new File(['conteudo 1'], 'Internet_Brisanet_01.pdf', { type: 'application/pdf' });
+    const file2 = new File(['conteudo 2'], 'Internet_Brisanet_02.pdf', { type: 'application/pdf' });
+
+    vi.mocked(financeiroIngestArquivo)
+      .mockResolvedValueOnce({
+        descricao: 'Internet BrisaNet Matriz 01',
+        valor: 150,
+      })
+      .mockResolvedValueOnce({
+        descricao: 'Internet BrisaNet Matriz 02',
+        valor: 150,
+      });
+
+    vi.mocked(financeiroCriarRegraImportacao).mockResolvedValueOnce({
+      id: 'regra-brisanet',
+      palavra_chave: 'Internet BrisaNet Matriz',
+      custo: 'Operacional',
+      fonte_financeira: 'Matriz',
+      unidade: 'Matriz',
+      tipo: 'Despesa Fixa',
+      forma_pagamento: 'Boleto',
+      ativo: true,
+    } as any);
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file1, file2] } });
+
+    // 1. Na primeira despesa, deve detectar a regra pendente
+    expect(await screen.findByText(/Nova regra de importação detectada/i)).toBeInTheDocument();
+
+    // O botão principal deve conter "Criar regra e ir para o próximo"
+    const btnCriarRegraEAvancar = screen.getByRole('button', { name: /Criar regra e ir para o próximo/i });
+    expect(btnCriarRegraEAvancar).toBeInTheDocument();
+
+    // 2. Clica em criar regra e avançar
+    fireEvent.click(btnCriarRegraEAvancar);
+
+    // 3. Verifica que a regra foi criada
+    await waitFor(() => {
+      expect(financeiroCriarRegraImportacao).toHaveBeenCalled();
+    });
+
+    // 4. Aguarda a transição para a segunda despesa
+    await waitFor(() => {
+      expect(screen.getByDisplayValue(/Internet BrisaNet Matriz 02/i)).toBeInTheDocument();
+    });
+
+    // 5. NA SEGUNDA DESPESA DO LOTE:
+    // A regra NÃO deve aparecer para ser criada uma segunda vez!
+    expect(screen.queryByText(/Nova regra de importação detectada/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Criar regra e ir para o próximo/i })).not.toBeInTheDocument();
+
+    // O botão principal agora deve ser diretamente de salvar despesa
+    expect(screen.getByRole('button', { name: /Salvar despesa/i })).toBeInTheDocument();
+  });
 });
 
 

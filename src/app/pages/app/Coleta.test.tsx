@@ -77,15 +77,15 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     cleanup();
   });
 
-  it('em /app/coleta exibe apenas a Rastreabilidade de Coleta iniciando zerada com contadores em 0', () => {
+  it('em /app/coleta exibe apenas a Triagem de Coleta iniciando zerada com contadores em 0', () => {
     render(
       <MemoryRouter>
         <Coleta />
       </MemoryRouter>
     );
 
-    // Título e KPIs da tela de Rastreabilidade
-    expect(screen.getByText('Rastreabilidade de Coleta')).toBeInTheDocument();
+    // Título e KPIs da tela de Triagem de Coleta
+    expect(screen.getByText('Triagem de Coleta')).toBeInTheDocument();
     expect(screen.getByText('Total Comandas')).toBeInTheDocument();
 
     // Não possui mais modal de Nova Coleta embutido, mas sim link para abrir a aba separada /coleta
@@ -462,7 +462,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     ).toBeInTheDocument();
   });
 
-  it('exibe uma nova coleta de 6 dígitos (ex: 139012) no topo da Rastreabilidade de Coleta mesmo quando já existem comandas antigas com 9 dígitos', async () => {
+  it('exibe uma nova coleta de 6 dígitos (ex: 139012) no topo da Triagem de Coleta mesmo quando já existem comandas antigas com 9 dígitos', async () => {
     salvarColetas([
       {
         id: 'col-antiga-9dig',
@@ -530,7 +530,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     });
   });
 
-  it('continua salvando e exibindo em Rastreabilidade de Coleta mesmo quando o localStorage do navegador atinge o limite (QuotaExceededError)', async () => {
+  it('continua salvando e exibindo em Triagem de Coleta mesmo quando o localStorage do navegador atinge o limite (QuotaExceededError)', async () => {
     const origSetItem = Storage.prototype.setItem;
     const spySetItem = vi
       .spyOn(Storage.prototype, 'setItem')

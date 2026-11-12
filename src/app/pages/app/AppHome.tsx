@@ -34,6 +34,7 @@ const moduleMeta: Record<string, { subtitle: string; accent: string }> = {
   equipe: { subtitle: 'Acessos, organização de pessoas e permissões.', accent: 'from-[#9333EA] to-[#C084FC]' },
   relatorios: { subtitle: 'Indicadores e visão de desempenho da operação.', accent: 'from-[#0F766E] to-[#2DD4BF]' },
   amostras: { subtitle: 'Rastreabilidade e controle do fluxo interno.', accent: 'from-[#BE185D] to-[#F472B6]' },
+  coleta: { subtitle: 'Triagem de amostras, bipagem e conferência de coletas.', accent: 'from-[#059669] to-[#10B981]' },
   financeiro: { subtitle: 'Lançamentos, entradas e visão administrativa.', accent: 'from-[#0F766E] to-[#84CC16]' },
   cotacao: { subtitle: 'Central de cotação integrada ao fluxo do laboratório.', accent: 'from-[#2563EB] to-[#22D3EE]' },
   estoque: { subtitle: 'Disponibilidade, movimentações e segurança operacional.', accent: 'from-[#111827] to-[#4B5563]' },

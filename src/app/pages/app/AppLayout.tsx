@@ -81,7 +81,7 @@ const moduleDescriptions: Record<string, string> = {
   equipe: 'Pessoas, acessos e permissões da operação.',
   relatorios: 'Indicadores e acompanhamento gerencial.',
   amostras: 'Rastreabilidade e fluxo interno de coleta.',
-  coleta: 'Rastreabilidade de tubos, urina, fezes e dupla confirmação de coleta.',
+  coleta: 'Triagem de amostras, bipagem física e rastreabilidade de coletas.',
   financeiro: 'Entrada, lançamentos e visão administrativa.',
   cotacao: 'Fluxo de cotações e análise integrada.',
   estoque: 'Controle de entradas, saídas e disponibilidade.',
