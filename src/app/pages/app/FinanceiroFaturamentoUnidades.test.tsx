@@ -1935,6 +1935,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+      { id: 'u-2', nome: 'Serra Negra', slug: 'serra-negra' } as any,
+      { id: 'u-3', nome: 'Teixeira', slug: 'teixeira' } as any,
+    ]);
     vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
@@ -2082,6 +2087,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+      { id: 'u-2', nome: 'Serra Negra', slug: 'serra-negra' } as any,
+      { id: 'u-3', nome: 'Teixeira', slug: 'teixeira' } as any,
+    ]);
     vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
@@ -2198,6 +2208,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     ]);
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+      { id: 'u-2', nome: 'Serra Negra', slug: 'serra-negra' } as any,
+      { id: 'u-3', nome: 'Teixeira', slug: 'teixeira' } as any,
+    ]);
     vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
     vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
@@ -2606,7 +2621,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // Exibe diretamente a Fórmula Corporativa (sem botão/aba de Meta Fixa Mensal)
     expect(screen.queryByRole('button', { name: /Meta Fixa Mensal/i })).not.toBeInTheDocument();
     expect(await screen.findByDisplayValue('45.000,00', {}, { timeout: 10000 })).toBeInTheDocument();
-    expect(await screen.findByDisplayValue('25', {}, { timeout: 10000 })).toBeInTheDocument();
+    const els25 = await screen.findAllByDisplayValue('25', {}, { timeout: 10000 }); expect(els25.length).toBeGreaterThan(0);
   }, 20000);
 
   it('exibe botão de Salvar Dados no Supabase, persiste os dados na nuvem ao clicar e ativa salvamento automático', async () => {
@@ -3174,6 +3189,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+      { id: 'u-2', nome: 'Serra Negra', slug: 'serra-negra' } as any,
+      { id: 'u-3', nome: 'Teixeira', slug: 'teixeira' } as any,
+    ]);
 
     // Teixeira está configurada como inativa no faturamento (visivelNoFaturamento = false)
     vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({
@@ -3356,6 +3376,11 @@ describe('FinanceiroFaturamentoUnidades', () => {
     vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
     vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
     vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+      { id: 'u-2', nome: 'Serra Negra', slug: 'serra-negra' } as any,
+      { id: 'u-3', nome: 'Teixeira', slug: 'teixeira' } as any,
+    ]);
 
     vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
       ano,
@@ -3432,5 +3457,56 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     expect(screen.queryByText('Operac.')).toBeNull();
     expect(screen.getByText('Comissões & Bônus')).toBeInTheDocument();
+  }, 15000);
+  it('em Apuração de Comissões, exibe a linha de Comissão prevista simulando o cenário de meta batida', async () => {
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Matriz', slug: 'matriz' } as any,
+    ]);
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: 'fat_mtz_prev',
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 30000,
+          valorDinheiro: 10000,
+          valorPix: 20000,
+          metaPlanilha: 50000,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Navega para a aba de Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+
+    // Aguarda carregar Apuração de Comissões & Bonificações
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    // Deve exibir a linha da unidade Matriz
+    expect(await screen.findByText(/^Matriz$/i)).toBeInTheDocument();
+
+    // Deve exibir a linha de previsão nomeada exatamente como 'Comissão prevista'
+    expect(await screen.findByText(/^Comissão prevista$/i)).toBeInTheDocument();
   }, 15000);
 });

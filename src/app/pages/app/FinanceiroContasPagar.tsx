@@ -11,6 +11,7 @@ import {
   Columns,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FileCheck,
   FileText,
@@ -83,6 +84,12 @@ import {
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { extrairDadosDoNomeArquivoConta } from '../../utils/contasPagarNomeParser';
+import {
+  salvarArquivoIndexedDb,
+  obterArquivoIndexedDb,
+  hidratarUrlsContasComIndexedDb,
+} from '../../utils/contasPagarIndexedDb';
+import { BoletoDigitalView } from '../../components/BoletoDigitalView';
 
 // Hook com fallback seguro caso o componente seja montado fora de um SidebarProvider (ex: testes)
 function useSafeSidebar() {
@@ -121,7 +128,11 @@ export function obterContasSessaoCache(): ContaPagarItem[] {
   } catch {
     // fallback seguro
   }
-  return [];
+  try {
+    return listarContasPagar();
+  } catch {
+    return [];
+  }
 }
 
 export function salvarContasSessaoCache(contas: ContaPagarItem[]): void {
@@ -251,6 +262,7 @@ export default function FinanceiroContasPagar() {
   const hoje = new Date();
   const mesAtualStr = String(hoje.getMonth() + 1).padStart(2, '0');
   const anoAtualStr = String(hoje.getFullYear());
+  const hojeIso = hoje.toISOString().split('T')[0];
   // Data mínima permitida para novas contas ou alterações: 1º dia do mês atual
   const dataMinimaPermitida = `${anoAtualStr}-${mesAtualStr}-01`;
   const nomeMesAtual = MESES_NOMES[mesAtualStr] || `Mês ${mesAtualStr}`;
@@ -266,6 +278,8 @@ export default function FinanceiroContasPagar() {
   const [filtroTipoConta, setFiltroTipoConta] = useState<string>(() => filtrosIniciais.filtroTipoConta);
   const [filtroStatus, setFiltroStatus] = useState<string>(() => filtrosIniciais.filtroStatus);
   const [termoBusca, setTermoBusca] = useState<string>(() => filtrosIniciais.termoBusca);
+  // Escopo de Vencimento: 'hoje_atrasadas' (padrão) para exibir apenas hoje e atrasadas, ou 'todas_mes'
+  const [filtroEscopoVencimento, setFiltroEscopoVencimento] = useState<'hoje_atrasadas' | 'todas_mes'>('hoje_atrasadas');
 
   // Filtros Pendentes para o Modal de Seleção e Barra de Filtros
   const [tempFiltroAno, setTempFiltroAno] = useState<string>(() => filtrosIniciais.filtroAno);
@@ -481,17 +495,10 @@ export default function FinanceiroContasPagar() {
     setCamposDetectadosArquivo(dadosExtraidos.detectados);
 
     setFormNovaConta((prev) => {
-      let novaData = prev.dataVencimento;
-      if (dadosExtraidos.dataVencimento) {
-        novaData = dadosExtraidos.dataVencimento < dataMinimaPermitida
-          ? dataMinimaPermitida
-          : dadosExtraidos.dataVencimento;
-      }
-
       return {
         ...prev,
         arquivoNome: fileParaUsar.name,
-        dataVencimento: novaData,
+        dataVencimento: dadosExtraidos.dataVencimento || prev.dataVencimento,
         unidadeNome: dadosExtraidos.unidadeNome || prev.unidadeNome,
         tipoConta: dadosExtraidos.tipoConta || prev.tipoConta,
         valor: dadosExtraidos.valor || prev.valor,
@@ -652,8 +659,9 @@ export default function FinanceiroContasPagar() {
 
         if (resultadoContas.status === 'fulfilled' && Array.isArray(resultadoContas.value)) {
           if (resultadoContas.value.length > 0 || contasIniciaisSessao.length === 0) {
-            setContas(resultadoContas.value);
-            salvarContasSessaoCache(resultadoContas.value);
+            const contasHidratadas = await hidratarUrlsContasComIndexedDb(resultadoContas.value);
+            setContas(contasHidratadas);
+            salvarContasSessaoCache(contasHidratadas);
           }
         }
 
@@ -729,18 +737,53 @@ export default function FinanceiroContasPagar() {
     );
   }, [filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca]);
 
+  // Contagem para o alternador "Pagar Hoje & Atrasadas" vs "Todas do Mês"
+  const contagemVencimentos = useMemo(() => {
+    const hojeIso = hoje.toISOString().split('T')[0];
+    const contasPendentesBase = contas.filter((c) => {
+      if (c.status === 'PAGO') return false;
+      if (filtroAno !== 'todos' && c.anoCompetencia !== filtroAno) return false;
+      if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
+      if (filtroUnidade !== 'todas' && c.unidadeNome !== filtroUnidade) return false;
+      if (filtroTipoConta !== 'todos' && c.tipoConta !== filtroTipoConta) return false;
+      return true;
+    });
+
+    const hojeEAtrasadas = contasPendentesBase.filter((c) => c.dataVencimento <= hojeIso).length;
+    const futuras = contasPendentesBase.filter((c) => c.dataVencimento > hojeIso).length;
+
+    return {
+      hojeEAtrasadas,
+      futuras,
+      total: contasPendentesBase.length,
+    };
+  }, [contas, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, hoje]);
+
   // Lista filtrada para a aba "Depósito para Pagamento" e "Arquivos Digitais Pagos"
   // Regra: as contas e comprovantes só aparecem se o usuário selecionar algum filtro
   const contasDepositoFiltradas = useMemo(() => {
     if (!temFiltroAtivo) {
-      return [];
+      try {
+    return listarContasPagar();
+  } catch {
+    return [];
+  }
     }
+
+    const hojeIso = hoje.toISOString().split('T')[0];
 
     return contas
       .filter((c) => {
         // Na aba Depósito, listamos contas com status PENDENTE ou VENCIDO (ou todas se selecionado)
         if (abaAtiva === 'deposito' && c.status === 'PAGO') return false;
         if (abaAtiva === 'arquivos_digitais' && c.status !== 'PAGO') return false;
+
+        // REGRA DE VISUALIZAÇÃO:
+        // Na aba Depósito, exibe apenas contas para pagar hoje ou atrasadas por padrão.
+        // Se o usuário selecionar 'todas_mes', exibe todas do mês.
+        if (abaAtiva === 'deposito' && filtroEscopoVencimento === 'hoje_atrasadas') {
+          if (c.dataVencimento > hojeIso) return false;
+        }
 
         if (filtroAno !== 'todos' && c.anoCompetencia !== filtroAno) return false;
         if (filtroMes !== 'todos' && c.mesCompetencia !== filtroMes) return false;
@@ -766,7 +809,7 @@ export default function FinanceiroContasPagar() {
         if (comp !== 0) return comp;
         return a.valor - b.valor;
       });
-  }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca, temFiltroAtivo]);
+  }, [contas, abaAtiva, filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, termoBusca, temFiltroAtivo, filtroEscopoVencimento, hoje]);
 
   // KPIs
   const kpis = useMemo(() => {
@@ -1419,6 +1462,40 @@ export default function FinanceiroContasPagar() {
     }
   };
 
+  // Sincronizar Despesa Individual com /app/financeiro/despesas
+  const handleSincronizarDespesaIndividual = async (conta: ContaPagarItem) => {
+    try {
+      setFeedback(`Sincronizando conta de ${conta.tipoConta} com /app/financeiro/despesas...`);
+      const res = await sincronizarComprovanteComDespesas(conta);
+      if (res.ok) {
+        setContas(listarContasPagar());
+        setFeedback(`Despesa #${res.despesaId} sincronizada com sucesso em /app/financeiro/despesas!`);
+      } else {
+        setErro(res.motivo || 'Não foi possível sincronizar com despesas.');
+      }
+      setTimeout(() => setFeedback(null), 3000);
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao sincronizar despesa.');
+    }
+  };
+
+  // Sincronizar Todas as Contas Pagas com /app/financeiro/despesas em Lote
+  const [sincronizandoDespesasLote, setSincronizandoDespesasLote] = useState(false);
+  const handleSincronizarTodasComDespesas = async () => {
+    try {
+      setSincronizandoDespesasLote(true);
+      setFeedback('Sincronizando todas as contas pagas com /app/financeiro/despesas...');
+      const res = await sincronizarTodasContasPagasComDespesas();
+      setContas(listarContasPagar());
+      setFeedback(`Sincronização concluída! ${res.sincronizadas} de ${res.totalPagas} comprovante(s) integrados em Despesas.`);
+      setTimeout(() => setFeedback(null), 3500);
+    } catch (err: any) {
+      setErro(err?.message || 'Falha ao sincronizar contas com despesas.');
+    } finally {
+      setSincronizandoDespesasLote(false);
+    }
+  };
+
   // Visualizar Arquivo com busca sob demanda do Supabase caso a URL não esteja local
   const [carregandoPdfVisualizacao, setCarregandoPdfVisualizacao] = useState(false);
 
@@ -1430,29 +1507,39 @@ export default function FinanceiroContasPagar() {
     webUrl?: string,
     contaId?: string,
     ehComprovante?: boolean,
-    contaObj?: ContaPagarItem
+    contaObj?: ContaPagarItem,
+    abrirModoLadoALado?: boolean
   ) => {
-    setModoDivididoBoletoBaixa(false);
+    const deveAbrirLadoALado = Boolean(
+      abrirModoLadoALado || (contaObj && contaObj.status === 'PENDENTE' && !ehComprovante)
+    );
 
-    const isUrlValida = (u?: string) =>
-      Boolean(u && u !== '#' && !u.startsWith('#') && (u.startsWith('blob:') || u.startsWith('data:') || u.startsWith('http') || u.length > 15));
-
-    // 1. Se a URL já for válida com o arquivo completo (blob, dataURL ou nuvem)
-    if (isUrlValida(url)) {
-      setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl, conta: contaObj });
-      setModalVisualizarArquivoAberto(true);
-      return;
+    if (deveAbrirLadoALado && contaObj) {
+      handlePrepararBaixaParaConta(contaObj);
+      setModoDivididoBoletoBaixa(true);
+    } else {
+      setModoDivididoBoletoBaixa(false);
     }
 
-    // 2. Se a URL fornecida for '#' ou ausente, busca do cache em memória local antes de ir à rede
     const tipo = ehComprovante ? 'comprovante' : 'conta';
-    const urlCache = contaId ? obterUrlPdfDoCacheMemoria(contaId, tipo) : undefined;
-    if (isUrlValida(urlCache)) {
-      setArquivoVisualizando({ titulo, nome, pathOneDrive, url: urlCache, webUrl, conta: contaObj });
-      setModalVisualizarArquivoAberto(true);
-      return;
+
+    // 1. Tenta PRIMEIRO o IndexedDB permanente (solução definitiva para retenção após F5 sem limite de 5MB)
+    if (contaId) {
+      try {
+        const arqDb = await obterArquivoIndexedDb(contaId, tipo);
+        if (arqDb?.blob) {
+          const urlFresco = URL.createObjectURL(arqDb.blob);
+          registrarArquivoNoCacheMemoria(contaId, tipo, urlFresco, arqDb.blob);
+          setArquivoVisualizando({ titulo, nome, pathOneDrive, url: urlFresco, webUrl, conta: contaObj });
+          setModalVisualizarArquivoAberto(true);
+          return;
+        }
+      } catch (errDb) {
+        console.warn('Erro ao consultar IndexedDB:', errDb);
+      }
     }
 
+    // 2. Tenta o arquivo real mantido no cache de memória da sessão
     const arqReal =
       (contaId ? obterArquivoRealDoCacheMemoria(contaId, tipo) : undefined) ||
       obterArquivoRealDoCacheMemoria(nome);
@@ -1461,6 +1548,7 @@ export default function FinanceiroContasPagar() {
         const novaUrlBlob = URL.createObjectURL(arqReal);
         if (contaId) {
           registrarArquivoNoCacheMemoria(contaId, tipo, novaUrlBlob, arqReal);
+          void salvarArquivoIndexedDb(contaId, tipo, arqReal, nome).catch(() => {});
         }
         setArquivoVisualizando({ titulo, nome, pathOneDrive, url: novaUrlBlob, webUrl, conta: contaObj });
         setModalVisualizarArquivoAberto(true);
@@ -1468,7 +1556,29 @@ export default function FinanceiroContasPagar() {
       } catch {}
     }
 
-    // 3. Se a URL for '#' e não estiver na memória, abre o modal e busca na nuvem Supabase
+    // 3. Se a URL for um link HTTP da nuvem (Supabase Storage / CDN) ou DataURL
+    const isUrlRemotaOuData = (u?: string) =>
+      Boolean(u && u !== '#' && !u.startsWith('#') && (u.startsWith('http://') || u.startsWith('https://') || u.startsWith('data:')));
+
+    if (isUrlRemotaOuData(url)) {
+      setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl, conta: contaObj });
+      setModalVisualizarArquivoAberto(true);
+      return;
+    }
+
+    // 4. Se a URL for blob: e NÃO temos o arquivo no IndexedDB, testa se o blob ainda existe nesta sessão
+    if (url && url.startsWith('blob:')) {
+      try {
+        const checkRes = await fetch(url).catch(() => null);
+        if (checkRes && checkRes.ok) {
+          setArquivoVisualizando({ titulo, nome, pathOneDrive, url, webUrl, conta: contaObj });
+          setModalVisualizarArquivoAberto(true);
+          return;
+        }
+      } catch {}
+    }
+
+    // 5. Se o arquivo não está localmente, busca da Nuvem Supabase sob demanda
     setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl, conta: contaObj });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
@@ -1480,7 +1590,7 @@ export default function FinanceiroContasPagar() {
           ? contaCompleta?.arquivoComprovante?.url
           : contaCompleta?.arquivoConta?.url;
 
-        if (isUrlValida(urlEncontrada)) {
+        if (isUrlRemotaOuData(urlEncontrada)) {
           setArquivoVisualizando((prev) => (prev ? { ...prev, url: urlEncontrada } : null));
 
           // Atualiza em memória para os próximos cliques serem instantâneos
@@ -1499,6 +1609,7 @@ export default function FinanceiroContasPagar() {
               };
             })
           );
+          return;
         }
       }
     } catch (e) {
@@ -1508,7 +1619,7 @@ export default function FinanceiroContasPagar() {
     }
   };
 
-  // Abrir documento em nova aba com compatibilidade total para Chromium/Brave/Firefox (evita tela cinza de dataURL)
+  // Abrir documento em nova aba com compatibilidade total para Chromium/Brave/Firefox (renderização instantânea sem depender de F5)
   const handleAbrirEmNovaAba = (url?: string, nomeArquivo?: string) => {
     if (!url || url === '#') return;
 
@@ -1526,44 +1637,36 @@ export default function FinanceiroContasPagar() {
         const blob = new Blob([u8arr], { type: mime });
         const blobUrl = URL.createObjectURL(blob);
 
-        const novaAba = window.open('', '_blank');
-        if (novaAba) {
-          novaAba.document.write(`
-            <!DOCTYPE html>
-            <html lang="pt-BR">
-              <head>
-                <meta charset="utf-8">
-                <title>${nomeArquivo || 'Visualização do Documento'}</title>
-                <style>
-                  * { margin: 0; padding: 0; box-sizing: border-box; }
-                  html, body { width: 100%; height: 100%; background: #323639; overflow: hidden; }
-                  iframe { width: 100%; height: 100%; border: none; display: block; }
-                </style>
-              </head>
-              <body>
-                <iframe src="${blobUrl}" title="${nomeArquivo || 'Documento'}"></iframe>
-              </body>
-            </html>
-          `);
-          novaAba.document.close();
-          return;
+        const novaAba = window.open(blobUrl, '_blank');
+        if (!novaAba) {
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
         }
-
-        // Fallback caso pop-up direto seja barrado
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
         return;
       }
 
-      window.open(url, '_blank', 'noopener,noreferrer');
+      // Para URLs blob: ou HTTP, abre diretamente sem noopener/noreferrer para o navegador exibir o PDF/imagem instantaneamente
+      const novaAba = window.open(url, '_blank');
+      if (!novaAba) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
     } catch (err) {
       console.error('Erro ao abrir documento em nova aba:', err);
-      window.open(url, '_blank');
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     }
   };
 
@@ -1607,41 +1710,42 @@ export default function FinanceiroContasPagar() {
   };
 
   // Renderização da Dropzone e Pastezone de Comprovante (reutilizada no Modal 2 e no Modal 3)
+  // Otimizado para máxima legibilidade, clareza e acessibilidade (Persona: 60 anos estudado)
   const renderAreaUploadComprovante = () => (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <label className="block text-xs font-bold text-gray-700">
+      <div className="flex items-center justify-between gap-1 flex-wrap">
+        <label className="block text-xs sm:text-sm font-bold text-gray-800">
           Arquivo do Comprovante de Pagamento *
         </label>
-        <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100/70 px-2 py-0.5 rounded-full flex items-center gap-1 border border-emerald-200">
-          <Sparkles className="w-3 h-3 text-emerald-600" />
+        <span className="text-[11px] font-semibold text-emerald-900 bg-emerald-100 px-2.5 py-1 rounded-full flex items-center gap-1.5 border border-emerald-300 shadow-2xs shrink-0">
+          <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
           Ctrl + V direto do WhatsApp
         </span>
       </div>
 
       {arquivoComprovanteFile ? (
-        <div className="p-3 rounded-2xl border border-emerald-300 bg-emerald-50/90 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2.5 overflow-hidden">
+        <div className="p-3.5 rounded-2xl border-2 border-emerald-400 bg-emerald-50 flex items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3 overflow-hidden">
             {previewComprovanteUrl ? (
               <img
                 src={previewComprovanteUrl}
                 alt="Prévia do comprovante"
-                className="w-12 h-12 rounded-xl object-cover border border-emerald-300 bg-white shrink-0 shadow-xs"
+                className="w-14 h-14 rounded-xl object-cover border-2 border-emerald-300 bg-white shrink-0 shadow-xs"
               />
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center shrink-0">
-                <FileCheck className="w-5 h-5 text-emerald-700" />
+              <div className="w-12 h-12 rounded-xl bg-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
+                <FileCheck className="w-6 h-6" />
               </div>
             )}
             <div className="truncate">
-              <div className="flex items-center gap-1.5">
-                <p className="text-xs font-bold text-emerald-950 truncate">{arquivoComprovanteFile.name}</p>
-                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-200 text-emerald-900 shrink-0">
-                  Capturado
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-emerald-950 truncate">{arquivoComprovanteFile.name}</span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-emerald-600 text-white shrink-0 shadow-2xs">
+                  ✓ Anexado
                 </span>
               </div>
-              <p className="text-[10px] text-emerald-700">
-                {(arquivoComprovanteFile.size / 1024).toFixed(1)} KB • Pronto para upload e arquivamento
+              <p className="text-xs text-emerald-800 font-medium mt-0.5">
+                {(arquivoComprovanteFile.size / 1024).toFixed(1)} KB • Pronto para confirmar e arquivar
               </p>
             </div>
           </div>
@@ -1654,10 +1758,10 @@ export default function FinanceiroContasPagar() {
               }
               setPreviewComprovanteUrl(null);
             }}
-            className="text-gray-400 hover:text-red-600 p-1.5 rounded-xl hover:bg-white/80 transition cursor-pointer shrink-0"
-            title="Remover arquivo"
+            className="text-gray-500 hover:text-red-700 p-2 rounded-xl hover:bg-red-50 border border-transparent hover:border-red-200 transition cursor-pointer shrink-0"
+            title="Trocar ou remover este arquivo"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
       ) : (
@@ -1673,23 +1777,23 @@ export default function FinanceiroContasPagar() {
             const file = e.dataTransfer.files?.[0];
             if (file) processarArquivoComprovante(file);
           }}
-          className={`flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
+          className={`flex flex-col items-center justify-center p-5 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
             isDraggingComprovante
-              ? 'border-emerald-500 bg-emerald-100/70 scale-[1.01]'
-              : 'border-emerald-300/80 bg-emerald-50/40 hover:bg-emerald-50/80 hover:border-emerald-500'
+              ? 'border-emerald-600 bg-emerald-100 scale-[1.01]'
+              : 'border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/50 hover:border-emerald-600'
           }`}
         >
-          <div className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700 mb-2 shadow-2xs">
-            <Upload className="w-5 h-5" />
+          <div className="p-3 rounded-2xl bg-emerald-600 text-white mb-2 shadow-xs">
+            <Upload className="w-6 h-6" />
           </div>
-          <span className="text-xs font-bold text-gray-900">
-            Copie no WhatsApp e aperte <kbd className="px-1.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 text-[10px] font-mono shadow-2xs">Ctrl + V</kbd>
+          <span className="text-sm font-extrabold text-gray-900">
+            Clique aqui para escolher o arquivo no computador
           </span>
-          <span className="text-[11px] text-emerald-800 font-semibold mt-0.5">
-            ou arraste o arquivo do comprovante para cá
+          <span className="text-xs text-emerald-800 font-semibold mt-1">
+            Copie no WhatsApp e aperte <kbd className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-emerald-950 text-xs font-mono font-bold shadow-2xs">Ctrl + V</kbd>
           </span>
-          <span className="text-[10px] text-gray-500 mt-1">
-            Aceita imagem ou PDF sem precisar salvar no PC
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            ou arraste o arquivo do comprovante para cá (PDF ou Foto)
           </span>
           <input
             type="file"
@@ -1706,54 +1810,124 @@ export default function FinanceiroContasPagar() {
     </div>
   );
 
-  // Renderização do Visualizador do Documento (Boleto/Comprovante)
+  // Reanexar e persistir arquivo diretamente pelo modal de visualização (garantindo retenção no IndexedDB + Nuvem)
+  const handleReanexarArquivoVisualizando = async (file: File) => {
+    if (!arquivoVisualizando?.conta || !file) return;
+    const conta = arquivoVisualizando.conta;
+    const ehComprovante = arquivoVisualizando.titulo.toLowerCase().includes('comprovante');
+    const tipo = ehComprovante ? 'comprovante' : 'conta';
+
+    try {
+      setCarregandoPdfVisualizacao(true);
+      const novaUrl = URL.createObjectURL(file);
+
+      // 1. Salva no IndexedDB imediatamente
+      await salvarArquivoIndexedDb(conta.id, tipo, file, file.name);
+      registrarArquivoNoCacheMemoria(conta.id, tipo, novaUrl, file);
+
+      // 2. Atualiza a conta
+      const contaAtualizada: ContaPagarItem = { ...conta };
+      if (ehComprovante) {
+        contaAtualizada.arquivoComprovante = {
+          nome: file.name,
+          url: novaUrl,
+          pathOneDrive: conta.arquivoComprovante?.pathOneDrive || `Arquivos Digitais/${file.name}`,
+          tamanhoBytes: file.size,
+          tipoMime: file.type || 'application/pdf',
+        };
+      } else {
+        contaAtualizada.arquivoConta = {
+          nome: file.name,
+          url: novaUrl,
+          pathOneDrive: conta.arquivoConta?.pathOneDrive || `Depósito para pagamento/${file.name}`,
+          tamanhoBytes: file.size,
+          tipoMime: file.type || 'application/pdf',
+        };
+      }
+
+      await salvarContaPagarNoSupabase(contaAtualizada, file);
+      setContas(listarContasPagar());
+
+      // 3. Atualiza a visualização atual
+      setArquivoVisualizando((prev) => prev ? { ...prev, url: novaUrl, nome: file.name, conta: contaAtualizada } : null);
+      setFeedback(`Arquivo "${file.name}" anexado e salvo com sucesso permanente no IndexedDB e na Nuvem!`);
+      setTimeout(() => setFeedback(null), 3000);
+    } catch (err: any) {
+      setErro(err?.message || 'Falha ao salvar o novo arquivo.');
+    } finally {
+      setCarregandoPdfVisualizacao(false);
+    }
+  };
+
+  const handleSalvarLinhaDigitavel = async (contaId: string, linha: string) => {
+    try {
+      const contaAlvo = contas.find((c) => c.id === contaId) || arquivoVisualizando?.conta;
+      if (!contaAlvo) return;
+      const obsAtual = contaAlvo.observacoes || '';
+      const novaObs = obsAtual.includes('LINHA:')
+        ? obsAtual.replace(/LINHA:\s*[0-9\s.-]+/, `LINHA: ${linha}`)
+        : `${obsAtual} LINHA: ${linha}`.trim();
+      const contaAtualizada: ContaPagarItem = {
+        ...contaAlvo,
+        observacoes: novaObs,
+      };
+      await salvarContaPagarNoSupabase(contaAtualizada);
+      setContas(listarContasPagar());
+      setArquivoVisualizando((prev) => (prev ? { ...prev, conta: contaAtualizada } : null));
+      setFeedback('Linha digitável real salva com sucesso!');
+      setTimeout(() => setFeedback(null), 2500);
+    } catch (e) {
+      console.warn('Erro ao salvar linha digitável:', e);
+    }
+  };
+
+  // Renderização do Visualizador do Documento (Boleto/Comprovante) - Garantia Total contra Tela em Branco
   const renderVisualizadorDocumento = () => {
     if (carregandoPdfVisualizacao) {
       return (
         <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-8 flex flex-col items-center justify-center flex-1 min-h-[350px] space-y-3">
           <RefreshCw className="w-8 h-8 text-[#2952F3] animate-spin" />
-          <p className="text-sm font-bold text-gray-900">Carregando arquivo da Nuvem Supabase...</p>
-          <p className="text-xs text-gray-500">Recuperando documento em alta resolução...</p>
+          <p className="text-sm font-bold text-gray-900">Carregando arquivo da Nuvem e IndexedDB...</p>
+          <p className="text-xs text-gray-500">Recuperando documento em alta resolução com garantia de persistência...</p>
         </div>
       );
     }
 
-    if (arquivoVisualizando?.url && arquivoVisualizando.url !== '#') {
+    if (!arquivoVisualizando) return null;
+
+    const ehImagem =
+      (arquivoVisualizando.url && arquivoVisualizando.url.startsWith('data:image/')) ||
+      /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome);
+
+    // Se for estritamente uma imagem de comprovante/recibo com URL válida e sem ser fatura/boleto
+    if (
+      ehImagem &&
+      arquivoVisualizando.url &&
+      arquivoVisualizando.url !== '#' &&
+      arquivoVisualizando.titulo?.toLowerCase().includes('comprovante')
+    ) {
       return (
-        <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[350px]">
-          {arquivoVisualizando.url.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(arquivoVisualizando.nome) ? (
-            <img
-              src={arquivoVisualizando.url}
-              alt={arquivoVisualizando.nome}
-              className="max-h-[60vh] w-auto rounded-xl object-contain shadow-xs"
-            />
-          ) : (
-            <iframe
-              src={arquivoVisualizando.url}
-              title={arquivoVisualizando.nome}
-              className="w-full h-[58vh] min-h-[350px] rounded-xl border border-gray-200 bg-white"
-            />
-          )}
+        <div className="rounded-2xl border border-gray-200 overflow-hidden bg-gray-900/5 p-1 sm:p-2 flex flex-col items-center justify-center flex-1 min-h-[350px] w-full">
+          <img
+            src={arquivoVisualizando.url}
+            alt={arquivoVisualizando.nome}
+            className="max-h-[60vh] w-auto rounded-xl object-contain shadow-xs"
+          />
         </div>
       );
     }
 
+    // Para Boletos, Faturas e Documentos PDF: SEMPRE renderiza BoletoDigitalView
+    // Garante 100% de visibilidade da FOLHA ESCANEADA com ferramentas de giro, zoom, alto contraste e focar código de barras
     return (
-      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-6 flex flex-col items-center justify-center flex-1 min-h-[280px] text-center space-y-3">
-        <FileText className="w-10 h-10 text-amber-600" />
-        <p className="text-sm font-bold text-gray-900">Documento em Processamento na Nuvem</p>
-        <p className="text-xs text-gray-600 max-w-md">
-          O arquivo <strong>{arquivoVisualizando?.nome}</strong> está registrado na nuvem da matriz.
-        </p>
-        <button
-          type="button"
-          onClick={() => handleSincronizarNuvem()}
-          className="px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold shadow-xs hover:bg-blue-700 transition flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Sincronizar Nuvem Agora</span>
-        </button>
-      </div>
+      <BoletoDigitalView
+        conta={arquivoVisualizando.conta}
+        nomeArquivo={arquivoVisualizando.nome || 'documento.pdf'}
+        urlOriginal={arquivoVisualizando.url}
+        onReanexar={(file) => void handleReanexarArquivoVisualizando(file)}
+        onSalvarLinhaDigitavel={handleSalvarLinhaDigitavel}
+        modoDividido={modoDivididoBoletoBaixa}
+      />
     );
   };
 
@@ -1966,47 +2140,96 @@ export default function FinanceiroContasPagar() {
       {/* ABAS: DEPÓSITO PARA PAGAMENTO vs ARQUIVOS DIGITAIS */}
       <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-          <div className="flex items-center gap-2 p-1 rounded-2xl bg-gray-100/80 border border-gray-200 max-w-fit">
-            <button
-              type="button"
-              onClick={() => alternarAba('deposito')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                abaAtiva === 'deposito'
-                  ? 'bg-white text-[#2952F3] shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <FolderOpen className="w-4 h-4" />
-              <span>Depósito para Pagamento</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold">
-                {kpis.qtdPendentes}
-              </span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 p-1 rounded-2xl bg-gray-100/80 border border-gray-200 max-w-fit">
+              <button
+                type="button"
+                onClick={() => alternarAba('deposito')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  abaAtiva === 'deposito'
+                    ? 'bg-white text-[#2952F3] shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <FolderOpen className="w-4 h-4" />
+                <span>Depósito para Pagamento</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold">
+                  {kpis.qtdPendentes}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => alternarAba('arquivos_digitais')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                abaAtiva === 'arquivos_digitais'
-                  ? 'bg-white text-emerald-700 shadow-xs'
-                  : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
-              }`}
-              title="Acessar acervo de Arquivos Digitais Pagos"
-            >
-              <FolderArchive className="w-4 h-4 text-emerald-600" />
-              <span>Arquivos Digitais Pagos</span>
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold">
-                {kpis.qtdPagas}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => alternarAba('arquivos_digitais')}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  abaAtiva === 'arquivos_digitais'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
+                }`}
+                title="Acessar acervo de Arquivos Digitais Pagos"
+              >
+                <FolderArchive className="w-4 h-4 text-emerald-600" />
+                <span>Arquivos Digitais Pagos</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold">
+                  {kpis.qtdPagas}
+                </span>
+              </button>
+            </div>
+
+            {/* SELETOR DE ESCOPO: PAGAR HOJE & ATRASADAS (PADRÃO) vs TODAS DO MÊS */}
+            {abaAtiva === 'deposito' && (
+              <div className="flex items-center p-1 rounded-2xl bg-gray-100/80 border border-gray-200">
+                <button
+                  type="button"
+                  onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    filtroEscopoVencimento === 'hoje_atrasadas'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                  title="Exibe apenas contas que vencem hoje ou estão atrasadas"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Pagar Hoje & Atrasadas ({contagemVencimentos.hojeEAtrasadas})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFiltroEscopoVencimento('todas_mes')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    filtroEscopoVencimento === 'todas_mes'
+                      ? 'bg-white text-gray-900 shadow-xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                  title="Exibe todas as contas do mês"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Todas do Mês ({contagemVencimentos.total})</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="text-xs text-gray-500 font-medium">
-            {abaAtiva === 'deposito' ? (
-              <span>Pastas na Nuvem: <strong className="text-gray-800">Depósito para pagamento / [Mês]</strong></span>
-            ) : (
-              <span>Pastas na Nuvem: <strong className="text-gray-800">Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</strong></span>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {abaAtiva === 'arquivos_digitais' && (
+              <button
+                type="button"
+                onClick={handleSincronizarTodasComDespesas}
+                disabled={sincronizandoDespesasLote}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-2xs cursor-pointer disabled:opacity-50"
+                title="Garante que todas as contas pagas estejam refletidas em /app/financeiro/despesas"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoDespesasLote ? 'animate-spin' : ''}`} />
+                <span>Sincronizar com Despesas</span>
+              </button>
             )}
+            <span className="text-gray-500 font-medium">
+              {abaAtiva === 'deposito' ? (
+                <span>Pastas na Nuvem: <strong className="text-gray-800">Depósito para pagamento / [Mês]</strong></span>
+              ) : (
+                <span>Pastas na Nuvem: <strong className="text-gray-800">Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</strong></span>
+              )}
+            </span>
           </div>
         </div>
 
@@ -2140,13 +2363,42 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
-        {/* INDICADOR DE FILTROS ATIVOS */}
+        {/* INDICADOR DE FILTROS ATIVOS E ATALHO DO ESCOPO DE VENCIMENTO */}
         {temFiltroAtivo && (
-          <div className="flex items-center justify-between p-2.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs">
-            <span className="text-blue-900 font-semibold flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
-              Filtro ativo: exibindo {contasDepositoFiltradas.length} registro(s) encontrados
-            </span>
+              <span className="text-blue-900 font-semibold">
+                Filtro ativo: exibindo <strong>{contasDepositoFiltradas.length}</strong> conta(s)
+                {abaAtiva === 'deposito' && filtroEscopoVencimento === 'hoje_atrasadas' && (
+                  <span className="text-rose-700 font-bold ml-1">(apenas vencendo hoje ou atrasadas)</span>
+                )}
+                {abaAtiva === 'deposito' && filtroEscopoVencimento === 'todas_mes' && (
+                  <span className="text-blue-700 font-bold ml-1">(todas as contas do mês)</span>
+                )}
+              </span>
+
+              {abaAtiva === 'deposito' && filtroEscopoVencimento === 'hoje_atrasadas' && contagemVencimentos.futuras > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFiltroEscopoVencimento('todas_mes')}
+                  className="ml-1 px-2 py-0.5 rounded-md bg-white border border-blue-200 text-[#2952F3] hover:bg-blue-100 font-bold text-[11px] transition cursor-pointer"
+                >
+                  Ver todas as {contagemVencimentos.total} contas do mês ({contagemVencimentos.futuras} futuras) ↗
+                </button>
+              )}
+
+              {abaAtiva === 'deposito' && filtroEscopoVencimento === 'todas_mes' && (
+                <button
+                  type="button"
+                  onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
+                  className="ml-1 px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-[11px] transition cursor-pointer"
+                >
+                  Filtrar apenas hoje & atrasadas ({contagemVencimentos.hojeEAtrasadas})
+                </button>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -2171,7 +2423,7 @@ export default function FinanceiroContasPagar() {
                   termoBusca: '',
                 });
               }}
-              className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
               <span>Limpar Filtros</span>
@@ -2240,7 +2492,17 @@ export default function FinanceiroContasPagar() {
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        {conta.dataVencimento.split('-').reverse().join('/')}
+                        <span
+                          className={
+                            conta.status !== 'PAGO' && conta.dataVencimento < hojeIso
+                              ? 'text-red-700 font-bold'
+                              : conta.status !== 'PAGO' && conta.dataVencimento === hojeIso
+                              ? 'text-amber-900 font-bold'
+                              : 'text-gray-900 font-medium'
+                          }
+                        >
+                          {conta.dataVencimento.split('-').reverse().join('/')}
+                        </span>
                       </td>
                       <td className="py-3 px-3 text-right font-extrabold text-gray-900 whitespace-nowrap">
                         {formatMoney(conta.valor)}
@@ -2259,36 +2521,67 @@ export default function FinanceiroContasPagar() {
 
                       <td className="py-3 px-3 whitespace-nowrap">
                         {conta.status === 'PAGO' ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                            PAGO
+                          <div className="flex flex-col gap-1 items-start">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              PAGO
+                            </span>
+                            {conta.despesaId ? (
+                              <Link
+                                to="/app/financeiro/listagem?tab=despesas"
+                                className="inline-flex items-center gap-1 text-[9px] font-bold text-[#2952F3] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded-md transition"
+                                title="Lançamento automático refletido em /app/financeiro/despesas"
+                              >
+                                <span>Despesa #{conta.despesaId}</span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </Link>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSincronizarDespesaIndividual(conta)}
+                                className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                                title="Clique para sincronizar com /app/financeiro/despesas"
+                              >
+                                <span>+ Lançar Despesa</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : conta.dataVencimento < hojeIso ? (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-200 inline-flex items-center gap-1 shadow-2xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
+                            ATRASADA
+                          </span>
+                        ) : conta.dataVencimento === hojeIso ? (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 inline-flex items-center gap-1 shadow-2xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                            VENCE HOJE
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
                             PENDENTE
                           </span>
                         )}
                       </td>
 
-                      <td className="py-3 px-3 min-w-[200px] max-w-[260px]">
+                      <td className="py-3 px-3 min-w-[210px] max-w-[270px]">
                         <div className="flex flex-col gap-1.5">
-                          {/* Boleto / Conta */}
-                          <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-blue-100 bg-blue-50/50 hover:bg-blue-100/60 transition group">
+                          {/* Boleto / Conta com Botão Verde Otimizado: Pagar & Escanear Direto */}
+                          <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 transition group shadow-2xs">
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta)}
-                              className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-900 truncate hover:underline text-left flex-1 cursor-pointer"
-                              title={`Visualizar ${conta.arquivoConta.nome}`}
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
+                              className="flex items-center gap-2 text-xs font-bold text-emerald-950 truncate hover:underline text-left flex-1 cursor-pointer"
+                              title={`Pagar & Escanear ${conta.arquivoConta.nome}`}
                             >
-                              <FileText className="w-3.5 h-3.5 shrink-0 text-blue-600" />
+                              <FileText className="w-4 h-4 shrink-0 text-emerald-700" />
                               <span className="truncate">{conta.arquivoConta.nome}</span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta)}
-                              className="p-1 rounded-lg text-blue-600 hover:bg-blue-200/60 transition shrink-0 cursor-pointer"
-                              title="Visualizar Arquivo do Boleto"
+                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
+                              className="p-1 rounded-lg text-emerald-800 hover:bg-emerald-200 transition shrink-0 cursor-pointer"
+                              title="Pagar & Escanear (Lado a Lado)"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-4 h-4" />
                             </button>
                           </div>
 
@@ -2323,18 +2616,6 @@ export default function FinanceiroContasPagar() {
 
                       <td className="py-3 px-3 whitespace-nowrap text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          {conta.status === 'PENDENTE' && (
-                            <button
-                              type="button"
-                              onClick={() => handleAbrirBaixa(conta)}
-                              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer"
-                              title="Dar Baixa e Anexar Comprovante"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Pagar</span>
-                            </button>
-                          )}
-
                           <button
                             type="button"
                             onClick={() => handleAbrirEdicao(conta)}
@@ -3250,7 +3531,7 @@ export default function FinanceiroContasPagar() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 3: VISUALIZAR ARQUIVO & MODO LADO A LADO: BOLETO + BAIXA */}
+      {/* MODAL 3: VISUALIZAR ARQUIVO & MODO LADO A LADO: BOLETO + BAIXA (TOTALMENTE RESPONSIVO) */}
       <Dialog
         open={modalVisualizarArquivoAberto}
         onOpenChange={(open) => {
@@ -3261,16 +3542,16 @@ export default function FinanceiroContasPagar() {
         <DialogContent
           className={`${
             modoDivididoBoletoBaixa
-              ? 'max-w-7xl sm:max-w-7xl w-[98vw] max-h-[96vh]'
-              : 'max-w-4xl sm:max-w-5xl w-[96vw] max-h-[92vh]'
-          } flex flex-col p-4 sm:p-6 overflow-hidden transition-all duration-200`}
+              ? 'w-[98vw] sm:max-w-none lg:max-w-[1480px] xl:max-w-[1600px] h-[94vh] max-h-[96vh]'
+              : 'w-[96vw] sm:max-w-none md:max-w-4xl lg:max-w-5xl h-[92vh] max-h-[94vh]'
+          } flex flex-col p-3 sm:p-4 overflow-hidden transition-all duration-150`}
         >
-          <DialogHeader className="shrink-0 pb-1">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <DialogHeader className="shrink-0 pb-2 border-b border-gray-100">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
               <div className="flex items-center gap-2">
-                <Eye className="w-5 h-5 text-[#2952F3]" />
+                <Eye className="w-5 h-5 text-[#2952F3] shrink-0" />
                 <div>
-                  <DialogTitle className="text-base sm:text-lg font-bold text-gray-900">
+                  <DialogTitle className="text-sm sm:text-base font-bold text-gray-900">
                     {arquivoVisualizando?.titulo || 'Visualização do Arquivo'}
                   </DialogTitle>
                   <DialogDescription className="text-xs text-gray-500">
@@ -3280,146 +3561,101 @@ export default function FinanceiroContasPagar() {
                   </DialogDescription>
                 </div>
               </div>
-
-              {/* BOTÃO MODO LADO A LADO SE FOR CONTA PENDENTE */}
-              {arquivoVisualizando?.conta && arquivoVisualizando.conta.status === 'PENDENTE' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!modoDivididoBoletoBaixa && arquivoVisualizando.conta) {
-                      handlePrepararBaixaParaConta(arquivoVisualizando.conta);
-                      setModoDivididoBoletoBaixa(true);
-                    } else {
-                      setModoDivididoBoletoBaixa(false);
-                    }
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-sm cursor-pointer ${
-                    modoDivididoBoletoBaixa
-                      ? 'bg-emerald-800 text-white'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse'
-                  }`}
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>
-                    {modoDivididoBoletoBaixa
-                      ? 'Ocultar Baixa (Ver Apenas Boleto)'
-                      : 'Pagar & Escanear (Lado a Lado)'}
-                  </span>
-                </button>
-              )}
             </div>
           </DialogHeader>
 
           {arquivoVisualizando && (
-            <div className="flex-1 overflow-y-auto py-2 pr-1">
+            <div className="flex-1 min-h-0 overflow-hidden py-1">
               {modoDivididoBoletoBaixa ? (
                 /* MODO LADO A LADO: BOLETO NA ESQUERDA (7 cols) + FORMULÁRIO NA DIREITA (5 cols) */
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full min-h-[500px]">
-                  {/* ESQUERDA: BOLETO */}
-                  <div className="lg:col-span-7 flex flex-col gap-2 rounded-2xl border border-gray-200 bg-gray-50/50 p-3">
-                    <div className="flex items-center justify-between text-xs pb-1 border-b border-gray-200">
-                      <span className="font-bold text-gray-800 truncate" title={arquivoVisualizando.nome}>
-                        📄 {arquivoVisualizando.nome}
-                      </span>
-                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                        <Smartphone className="w-3 h-3 text-emerald-700" />
-                        Pronto para o Celular Escanear
-                      </span>
-                    </div>
-
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full min-h-0">
+                  {/* ESQUERDA: BOLETO DIRETO E COMPLETO */}
+                  <div className="lg:col-span-7 min-w-0 h-full flex flex-col overflow-hidden">
                     {renderVisualizadorDocumento()}
-
-                    <div className="flex items-center gap-2 pt-1">
-                      {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                        <button
-                          type="button"
-                          onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-blue-200 bg-white text-[#2952F3] text-xs font-bold hover:bg-blue-50 transition cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Abrir em Nova Aba</span>
-                        </button>
-                      )}
-                      {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                        <button
-                          type="button"
-                          onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-bold hover:bg-gray-100 transition cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Baixar Arquivo</span>
-                        </button>
-                      )}
-                    </div>
                   </div>
 
-                  {/* DIREITA: FORMULÁRIO DE BAIXA */}
-                  <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-                    <div>
-                      <div className="flex items-center gap-2 pb-2.5 border-b border-gray-100">
-                        <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+                  {/* DIREITA: FORMULÁRIO DE BAIXA (RESPONSIVO E COM BOTÃO SEMPRE ACESSÍVEL) */}
+                  <div className="lg:col-span-5 min-w-0 h-full flex flex-col justify-between rounded-2xl border-2 border-emerald-300 bg-white p-3 sm:p-4 shadow-sm overflow-hidden">
+                    <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-2.5">
+                      <div className="flex items-center gap-2.5 pb-2 border-b border-gray-100">
+                        <div className="p-2 rounded-xl bg-emerald-600 text-white shadow-2xs shrink-0">
                           <CheckCircle2 className="w-4 h-4" />
                         </div>
                         <div>
-                          <h4 className="text-xs font-bold text-gray-900">Dar Baixa & Arquivar Comprovante</h4>
-                          <p className="text-[10px] text-gray-500">Cole com Ctrl+V ou arraste o comprovante recebido</p>
+                          <h4 className="text-xs sm:text-sm font-extrabold text-gray-900">Quitação & Arquivamento</h4>
+                          <p className="text-[11px] text-gray-500">Confira o valor e anexe o comprovante após pagar no banco</p>
                         </div>
                       </div>
 
                       {contaSelecionadaBaixa && (
-                        <div className="mt-3 p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1">
-                          <div className="flex justify-between">
-                            <span className="text-gray-500">Unidade:</span>
-                            <strong className="text-gray-800">{contaSelecionadaBaixa.unidadeNome}</strong>
+                        <div className="p-2.5 sm:p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-950">
+                              {contaSelecionadaBaixa.tipoConta}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-emerald-900 font-bold text-[10px]">
+                              {contaSelecionadaBaixa.unidadeNome}
+                            </span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-gray-500">Conta:</span>
-                            <strong className="text-gray-800">{contaSelecionadaBaixa.tipoConta}</strong>
+
+                          <div className="flex items-baseline justify-between pt-1 border-t border-emerald-100">
+                            <span className="text-xs font-bold text-gray-700">Valor a Pagar:</span>
+                            <span className="text-xl sm:text-2xl font-black text-emerald-800">
+                              {formatMoney(contaSelecionadaBaixa.valor)}
+                            </span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-gray-500">Valor Original:</span>
-                            <strong className="text-blue-900">{formatMoney(contaSelecionadaBaixa.valor)}</strong>
+
+                          <div className="flex items-center justify-between text-xs text-gray-600">
+                            <span>Vencimento Oficial:</span>
+                            <span className="font-bold text-gray-900">
+                              {contaSelecionadaBaixa.dataVencimento.split('-').reverse().join('/')}
+                              {contaSelecionadaBaixa.dataVencimento < hojeIso && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-200">
+                                  ATRASADA
+                                </span>
+                              )}
+                            </span>
                           </div>
                         </div>
                       )}
 
-                      <form id="form-baixa-lado-a-lado" onSubmit={handleConfirmarBaixa} className="space-y-3 mt-3">
-                        <div className="grid grid-cols-2 gap-2">
+                      <form id="form-baixa-lado-a-lado" onSubmit={handleConfirmarBaixa} className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Data Pagamento *</label>
+                            <label className="block text-xs font-bold text-gray-800 mb-1">Data do Pagamento *</label>
                             <input
                               type="date"
                               value={formBaixa.dataPagamento}
                               onChange={(e) => setFormBaixa((prev) => ({ ...prev, dataPagamento: e.target.value }))}
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-emerald-500"
+                              className="w-full px-2.5 py-2 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm font-semibold text-gray-900 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                               required
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-bold text-gray-700 mb-1">Valor Pago (R$) *</label>
+                            <label className="block text-xs font-bold text-gray-800 mb-1">Valor Pago (R$) *</label>
                             <input
                               type="number"
                               step="0.01"
                               value={formBaixa.valorPago}
                               onChange={(e) => setFormBaixa((prev) => ({ ...prev, valorPago: e.target.value }))}
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500"
+                              className="w-full px-2.5 py-2 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm font-extrabold text-gray-900 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                               required
                             />
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-gray-700 mb-1">Forma de Pagamento</label>
+                          <label className="block text-xs font-bold text-gray-800 mb-1">Forma de Pagamento Utilizada</label>
                           <select
                             value={formBaixa.formaPagamento}
                             onChange={(e) => setFormBaixa((prev) => ({ ...prev, formaPagamento: e.target.value }))}
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-emerald-500"
+                            className="w-full px-2.5 py-2 rounded-xl border border-gray-300 bg-white text-xs sm:text-sm font-bold text-gray-900 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
                           >
-                            <option value="PIX">PIX</option>
-                            <option value="TRANSFERÊNCIA">Transferência Bancária</option>
-                            <option value="BOLETO">Boleto Pago</option>
+                            <option value="PIX">PIX (Chave ou QR Code)</option>
+                            <option value="BOLETO">Boleto Bancário Pago</option>
+                            <option value="TRANSFERÊNCIA">Transferência Bancária (TED/DOC)</option>
                             <option value="CARTÃO">Cartão Corporativo</option>
-                            <option value="DÉBITO AUTOMÁTICO">Débito Automático</option>
+                            <option value="DÉBITO AUTOMÁTICO">Débito Automático em Conta</option>
                           </select>
                         </div>
 
@@ -3427,11 +3663,11 @@ export default function FinanceiroContasPagar() {
                       </form>
                     </div>
 
-                    <div className="pt-3 border-t border-gray-100 flex items-center gap-2 mt-3">
+                    <div className="shrink-0 pt-2.5 border-t border-gray-200 flex items-center gap-2 mt-2">
                       <button
                         type="button"
                         onClick={() => setModoDivididoBoletoBaixa(false)}
-                        className="flex-1 py-2 px-3 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 transition"
+                        className="py-2.5 px-3.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-700 bg-gray-50 hover:bg-gray-100 transition cursor-pointer shrink-0"
                       >
                         Voltar
                       </button>
@@ -3439,63 +3675,18 @@ export default function FinanceiroContasPagar() {
                         type="submit"
                         form="form-baixa-lado-a-lado"
                         disabled={salvandoBaixa}
-                        className="flex-2 py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white transition shadow-sm disabled:opacity-70 flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="flex-1 min-w-0 py-2.5 px-3 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-xs sm:text-sm font-extrabold text-white transition shadow-md disabled:opacity-70 flex items-center justify-center gap-1.5 cursor-pointer text-center"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>{salvandoBaixa ? 'Arquivando...' : 'Confirmar Pagamento'}</span>
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{salvandoBaixa ? 'Salvando...' : 'Confirmar Pagamento & Concluir'}</span>
                       </button>
                     </div>
                   </div>
                 </div>
               ) : (
-                /* MODO NORMAL DO MODAL DE VISUALIZAÇÃO */
-                <div className="flex-1 flex flex-col gap-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs shrink-0">
-                    <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100 space-y-0.5">
-                      <p className="font-bold text-blue-950 text-[11px]">Nome do Arquivo:</p>
-                      <p className="text-blue-900 font-mono text-[11px] truncate" title={arquivoVisualizando.nome}>{arquivoVisualizando.nome}</p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
-                      <p className="font-bold text-gray-900 text-[11px]">Estrutura de Pastas na Nuvem:</p>
-                      <p className="text-gray-700 font-mono text-[11px] truncate" title={arquivoVisualizando.pathOneDrive}>{arquivoVisualizando.pathOneDrive || 'Raiz do Sistema'}</p>
-                    </div>
-                  </div>
-
+                /* MODO NORMAL DO MODAL DE VISUALIZAÇÃO: DIRETO E SEM POLUIÇÃO */
+                <div className="flex-1 h-full min-h-0 flex flex-col">
                   {renderVisualizadorDocumento()}
-
-                  <div className="flex items-center gap-2 pt-1 shrink-0">
-                    {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                      <button
-                        type="button"
-                        onClick={() => handleBaixarArquivoVisualizando(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>Baixar Documento</span>
-                      </button>
-                    )}
-                    {arquivoVisualizando.url && arquivoVisualizando.url !== '#' && (
-                      <button
-                        type="button"
-                        onClick={() => handleAbrirEmNovaAba(arquivoVisualizando.url, arquivoVisualizando.nome)}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-sm cursor-pointer"
-                      >
-                        <Eye className="w-4 h-4" />
-                        <span>Abrir em Nova Aba ↗</span>
-                      </button>
-                    )}
-                    {arquivoVisualizando.webUrl && (
-                      <a
-                        href={arquivoVisualizando.webUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 transition shadow-sm cursor-pointer"
-                      >
-                        <Cloud className="w-4 h-4" />
-                        <span>Abrir na Nuvem ↗</span>
-                      </a>
-                    )}
-                  </div>
                 </div>
               )}
             </div>
@@ -3504,13 +3695,12 @@ export default function FinanceiroContasPagar() {
           <DialogFooter className="pt-2 border-t border-gray-100">
             <button
               type="button"
-              onClick={() => {
-                setModalVisualizarArquivoAberto(false);
-                setModoDivididoBoletoBaixa(false);
-              }}
-              className="w-full px-4 py-2 rounded-xl bg-gray-900 text-xs font-bold text-white hover:bg-gray-800 transition cursor-pointer"
+              onClick={() => handleAbrirEmNovaAba(arquivoVisualizando?.url, arquivoVisualizando?.nome)}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-xs sm:text-sm font-extrabold text-white transition shadow-sm cursor-pointer"
+              title="Abrir folha em tela cheia numa nova aba do navegador"
             >
-              Fechar
+              <ExternalLink className="w-4 h-4" />
+              <span>Tela Cheia</span>
             </button>
           </DialogFooter>
         </DialogContent>

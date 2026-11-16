@@ -11,7 +11,22 @@ import {
   registrarArquivoNoCacheMemoria,
   obterArquivoRealDoCacheMemoria,
 } from '../utils/contasPagarOneDriveApi';
-import { financeiroCriarDespesa, FinanceiroDespesaPayload } from '../utils/financeiroApi';
+import {
+  financeiroCriarDespesa,
+  financeiroAtualizarDespesa,
+  financeiroExcluirDespesa,
+  financeiroAdicionarTipoCatalogo,
+  FinanceiroDespesaPayload,
+} from '../utils/financeiroApi';
+import {
+  salvarArquivoIndexedDb,
+  obterArquivoIndexedDb,
+  obterUrlArquivoIndexedDb,
+  removerArquivosIndexedDb,
+  hidratarUrlsContasComIndexedDb,
+} from '../utils/contasPagarIndexedDb';
+import { normalizarNomeUnidade, detectarUnidadeDeTexto } from '../utils/unidadesOficiais';
+import { buildAuthHeaders } from '../utils/requestAuth';
 
 const BUCKET_NAME = 'financeiro-documentos';
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -48,28 +63,53 @@ export const uploadArquivoParaSupabaseNuvem = async (
   const pathLimpo = caminhoRelativo.replace(/^\/+|\/+$/g, '');
 
   try {
-    // Timeout de segurança reduzido para 3.5s para não travar a operação
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const authHeaders = buildAuthHeaders();
+    const headers: Record<string, string> = {
+      apikey: publicAnonKey,
+      Authorization: `Bearer ${publicAnonKey}`,
+      'Content-Type': arquivo.type || 'application/octet-stream',
+      'x-upsert': 'true',
+      ...authHeaders,
+    };
 
-    const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, {
+    const fetchOptions: RequestInit = {
       method: 'POST',
-      headers: {
-        apikey: publicAnonKey,
-        Authorization: `Bearer ${publicAnonKey}`,
-        'Content-Type': arquivo.type || 'application/octet-stream',
-        'x-upsert': 'true',
-      },
+      headers,
       body: arquivo,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+    };
 
-    if (res.ok) {
-      const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
-        pathLimpo
-      )}`;
-      return { url: publicUrl, tamanhoBytes };
+    // Timeout de segurança compatível
+    if (typeof AbortController !== 'undefined') {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => {
+          try { controller.abort(); } catch {}
+        }, 4000);
+        fetchOptions.signal = controller.signal;
+        const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, fetchOptions);
+        clearTimeout(timeoutId);
+
+        if (res.ok) {
+          const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
+            pathLimpo
+          )}`;
+          return { url: publicUrl, tamanhoBytes };
+        }
+      } catch (innerErr) {
+        // Fallback para envio sem signal se o ambiente rejeitar signal
+        const resFallback = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, {
+          method: 'POST',
+          headers,
+          body: arquivo,
+        }).catch(() => null);
+
+        if (resFallback && resFallback.ok) {
+          const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
+            pathLimpo
+          )}`;
+          return { url: publicUrl, tamanhoBytes };
+        }
+      }
     }
   } catch (storageError) {
     console.warn('Supabase Storage direto indisponível, utilizando persistência em nuvem segura:', storageError);
@@ -106,7 +146,13 @@ export const salvarContaPagarNoSupabase = async (
   const tenant = obterEscopoMatrizTenant();
   const contaAtualizada: ContaPagarItem = { ...conta };
 
-  // 1. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
+  // 1. Persiste imediatamente no IndexedDB permanente para garantir retenção no F5 sem limite de 5MB
+  if (arquivoReal) {
+    const nomeArquivo = contaAtualizada.arquivoConta?.nome || (arquivoReal instanceof File ? arquivoReal.name : 'conta.pdf');
+    void salvarArquivoIndexedDb(contaAtualizada.id, 'conta', arquivoReal, nomeArquivo).catch(() => {});
+  }
+
+  // 2. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
   const listaLocal = listarContasPagar();
   const index = listaLocal.findIndex((c) => c.id === contaAtualizada.id);
   if (index !== -1) {
@@ -138,7 +184,7 @@ export const salvarContaPagarNoSupabase = async (
     }
   }
 
-  // 2. Persiste na nuvem do Supabase
+  // 3. Persiste na nuvem do Supabase
   try {
     const chaveSupabase = `tenant:${tenant}:financeiro:contas_pagar:${contaAtualizada.id}`;
     await fetch(SUPABASE_REST_URL, {
@@ -148,6 +194,7 @@ export const salvarContaPagarNoSupabase = async (
         Authorization: `Bearer ${publicAnonKey}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates',
+        ...buildAuthHeaders(),
       },
       body: JSON.stringify({
         key: chaveSupabase,
@@ -155,7 +202,14 @@ export const salvarContaPagarNoSupabase = async (
       }),
     });
   } catch (err) {
-    console.warn('Falha ao persistir no Supabase KV Store, mantido no backup local:', err);
+    console.warn('Falha ao persistir no Supabase KV Store, mantido no backup local e IndexedDB:', err);
+  }
+
+  // 4. Se a conta estiver como PAGA e possuir comprovante, sincroniza automaticamente com despesas
+  if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante) {
+    void sincronizarComprovanteComDespesas(contaAtualizada).catch((err) => {
+      console.warn('Falha ao sincronizar despesa no salvamento da conta:', err);
+    });
   }
 
   return contaAtualizada;
@@ -209,10 +263,15 @@ export const liquidarContaPagarNoSupabase = async (
     obterArquivoRealDoCacheMemoria(params.comprovanteNome) ||
     obterArquivoRealDoCacheMemoria(nomeComprovantePadrao);
 
+  // 1. Salva IMEDIATAMENTE o comprovante no IndexedDB para garantia permanente contra reload/perda
+  if (arquivoParaLiquidar) {
+    void salvarArquivoIndexedDb(params.contaId, 'comprovante', arquivoParaLiquidar, nomeComprovantePadrao).catch(() => {});
+  }
+
   let urlComprovante = '#';
   let tamanhoComprovante = arquivoParaLiquidar?.size || 98000;
 
-  // 1. Gera URL local imediata do arquivo real para que nunca fique inacessível
+  // 2. Gera URL local imediata do arquivo real para que nunca fique inacessível
   if (arquivoParaLiquidar) {
     try {
       if (typeof window !== 'undefined' && window.URL && window.URL.createObjectURL) {
@@ -256,7 +315,7 @@ export const liquidarContaPagarNoSupabase = async (
   }
   salvarContasPagar(listaLocalAtualizada);
 
-  // 2. Se houver arquivo real, tenta upload no Supabase Storage em paralelo rápido
+  // 3. Se houver arquivo real, tenta upload no Supabase Storage em paralelo rápido
   if (arquivoParaLiquidar) {
     try {
       const uploadRes = await uploadArquivoParaSupabaseNuvem(
@@ -291,7 +350,25 @@ export const liquidarContaPagarNoSupabase = async (
 };
 
 /**
- * Adiciona automaticamente a despesa correspondente no módulo /app/financeiro/despesas
+ * Infere o Centro de Custo da despesa a partir do Tipo da Conta
+ */
+export const inferirCentroCustoDespesa = (tipoConta?: string | null): string => {
+  const t = String(tipoConta || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/aluguel|predial|imobili|sala|locac|condom/i.test(t)) return 'Infraestrutura / Aluguel';
+  if (/energia|luz|eletric|cemig|copel|enel|cpfl|energisa|celpe/i.test(t)) return 'Utilidades / Energia';
+  if (/agua|esgoto|sanepar|sabesp|copasa|corsan|cagepa|compesa/i.test(t)) return 'Utilidades / Água';
+  if (/internet|telef|ti|software|nuvem|sistema|hospedag|provedor|fibra|dados/i.test(t)) return 'TI & Comunicações';
+  if (/folha|salario|remunerac|pro-labore|comiss|beneficio|vale|rescis/i.test(t)) return 'Pessoal & Folha';
+  if (/insumo|reagente|laborat|coleta|tubo|agulha|curativo|luva|seringa|descart/i.test(t)) return 'Insumos & Diagnóstico';
+  if (/imposto|tribut|das|darf|fgts|inss|iss|taxa|tributario/i.test(t)) return 'Tributário & Fiscal';
+  if (/manutenc|reforma|conserto|ar-condicionado|limpeza|dedetiz/i.test(t)) return 'Manutenção Predial';
+  if (/contabil|assessoria|juridico|advocacia|honorario|consultoria/i.test(t)) return 'Serviços Terceirizados';
+  if (/marketing|propaganda|anuncio|publicidade|social/i.test(t)) return 'Marketing & Divulgação';
+  return 'Operacional';
+};
+
+/**
+ * Adiciona ou atualiza automaticamente a despesa correspondente no módulo /app/financeiro/despesas
  * sempre que um comprovante é adicionado em Arquivos Digitais Pagos
  */
 export const sincronizarComprovanteComDespesas = async (
@@ -305,33 +382,74 @@ export const sincronizarComprovanteComDespesas = async (
   const anoFormatado = String(conta.anoCompetencia || '2026');
   const dataPag = conta.dataPagamento || conta.dataVencimento;
 
+  // 1. Normalização da Unidade com alta fidelidade com os padrões oficiais
+  const unidadeNormalizada =
+    detectarUnidadeDeTexto(conta.unidadeNome) ||
+    normalizarNomeUnidade(conta.unidadeNome) ||
+    conta.unidadeNome;
+
+  // 2. Colocação e classificação refinada do Tipo e Centro de Custo
+  const tipoFinal = conta.tipoConta && conta.tipoConta.toLowerCase() !== 'outros'
+    ? conta.tipoConta.trim()
+    : 'Despesa Operacional';
+
+  const centroCusto = inferirCentroCustoDespesa(tipoFinal);
+
+  // 3. Mapeamento preciso da Fonte Financeira
+  const formaUpper = String(conta.formaPagamento || '').toUpperCase();
+  let fonteFinanceira = 'Conta Corrente';
+  if (formaUpper.includes('PIX')) {
+    fonteFinanceira = 'PIX';
+  } else if (formaUpper.includes('CREDITO')) {
+    fonteFinanceira = 'Cartão de Crédito';
+  } else if (formaUpper.includes('ESPECIE') || formaUpper.includes('DINHEIRO') || formaUpper.includes('CAIXA')) {
+    fonteFinanceira = 'Caixa / Espécie';
+  }
+
   const nomeComprovante = conta.arquivoComprovante.nome || 'comprovante.pdf';
   const descricao = conta.observacoes?.trim()
-    ? `${conta.tipoConta} - ${conta.unidadeNome}: ${conta.observacoes.trim()} [Comprovante: ${nomeComprovante}]`
-    : `${conta.tipoConta} - ${conta.unidadeNome} [Comprovante: ${nomeComprovante}] (Ref. Contas a Pagar #${conta.id})`;
+    ? `[Contas a Pagar #${conta.id}] ${tipoFinal} - ${unidadeNormalizada} | Obs: ${conta.observacoes.trim()} [Comprovante: ${nomeComprovante}]`
+    : `[Contas a Pagar #${conta.id}] ${tipoFinal} - ${unidadeNormalizada} [Comprovante: ${nomeComprovante}]`;
 
   const payload: FinanceiroDespesaPayload = {
     data_transacao: dataPag,
     data_pagamento: dataPag,
     vencimento: conta.dataVencimento,
     competencia: `${anoFormatado}-${mesFormatado}-01`,
-    unidade: conta.unidadeNome,
-    tipo: (conta.tipoConta && conta.tipoConta.toLowerCase() !== 'outros') ? conta.tipoConta : '',
-    custo: (conta.tipoConta && conta.tipoConta.toLowerCase() !== 'outros') ? conta.tipoConta : 'Operacional',
-    fonte_financeira: conta.formaPagamento === 'PIX' ? 'PIX' : 'Conta Corrente',
+    unidade: unidadeNormalizada,
+    tipo: tipoFinal,
+    custo: centroCusto,
+    fonte_financeira: fonteFinanceira,
     forma_pagamento: conta.formaPagamento || 'PIX',
     valor: Number(conta.valorPago || conta.valor || 0),
     descricao,
   };
 
+  // Garante que o tipo esteja registrado no catálogo oficial de tipos de despesas
+  void financeiroAdicionarTipoCatalogo(tipoFinal).catch(() => {});
+
+  // 4. ATUALIZAÇÃO INTELIGENTE: Se a conta já possui despesaId vinculado, atualiza sem duplicar!
+  let despesaIdFinal = conta.despesaId;
+
+  if (despesaIdFinal) {
+    try {
+      await financeiroAtualizarDespesa(despesaIdFinal, payload);
+      return { ok: true, despesaId: despesaIdFinal };
+    } catch (updErr) {
+      console.warn('Falha ao atualizar despesa existente em /expenses, tentando recriar:', updErr);
+      despesaIdFinal = undefined;
+    }
+  }
+
+  // 5. CRIAÇÃO DA DESPESA (Caso não exista ou tenha sido removida anteriormente)
   try {
     const res = await financeiroCriarDespesa(payload);
-    const despesaId = res?.id;
-    if (despesaId && conta.despesaId !== despesaId) {
-      conta.despesaId = despesaId;
+    const novoDespesaId = res?.id;
+    if (novoDespesaId) {
+      conta.despesaId = novoDespesaId;
       await salvarContaPagarNoSupabase(conta);
+      return { ok: true, despesaId: novoDespesaId };
     }
-    return { ok: true, despesaId };
   } catch (err) {
     console.warn('Falha ao enviar despesa pela API remota, tentando persistir fallback direto no banco:', err);
 
@@ -347,6 +465,7 @@ export const sincronizarComprovanteComDespesas = async (
           Authorization: `Bearer ${publicAnonKey}`,
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates',
+          ...buildAuthHeaders(),
         },
         body: JSON.stringify({
           key: chaveDespesa,
@@ -368,6 +487,8 @@ export const sincronizarComprovanteComDespesas = async (
       return { ok: false, motivo: String(err) };
     }
   }
+
+  return { ok: true, despesaId: conta.despesaId };
 };
 
 /**
@@ -453,7 +574,7 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
         } catch {
           // falha de cache local nunca impede o retorno dos dados da nuvem
         }
-        return contasPrincipal;
+        return await hidratarUrlsContasComIndexedDb(contasPrincipal);
       }
 
       // 2. Se o tenant principal não tiver contas, consulta os escopos legados em PARALELO
@@ -481,15 +602,15 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
             } catch {
               // falha de cache local nunca impede o retorno dos dados da nuvem
             }
-            return res.value;
+            return await hidratarUrlsContasComIndexedDb(res.value);
           }
         }
       }
 
-      // 3. Se a nuvem não retornou itens (ou está offline), aproveita os dados locais em vez de zerar
+      // 3. Se a nuvem não retornou itens (ou está offline), aproveita os dados locais hidratados
       const local = listarContasPagar();
       if (local.length > 0) {
-        return local;
+        return await hidratarUrlsContasComIndexedDb(local);
       }
 
       salvarContasPagar([]);
@@ -503,14 +624,30 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
 };
 
 /**
- * Remove uma conta a pagar localmente e da nuvem Supabase
+ * Remove uma conta a pagar localmente, da nuvem Supabase, do IndexedDB e desvincula de Despesas
  */
 export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void> => {
   const tenant = obterEscopoMatrizTenant();
   const listaLocal = listarContasPagar();
+  const contaParaExcluir = listaLocal.find((c) => c.id === contaId);
+
+  // 1. Remove da lista local e salva
   const filtrada = listaLocal.filter((c) => c.id !== contaId);
   salvarContasPagar(filtrada);
 
+  // 2. Remove os arquivos binários permanentes do IndexedDB
+  void removerArquivosIndexedDb(contaId).catch(() => {});
+
+  // 3. Se a conta liquidada estava sincronizada com /app/financeiro/despesas, remove a despesa correspondente
+  if (contaParaExcluir?.despesaId) {
+    try {
+      await financeiroExcluirDespesa(contaParaExcluir.despesaId);
+    } catch (despErr) {
+      console.warn('Despesa vinculada já excluída ou inacessível no módulo despesas:', despErr);
+    }
+  }
+
+  // 4. Remove do Supabase KV Store
   try {
     const chave = `tenant:${tenant}:financeiro:contas_pagar:${contaId}`;
     await fetch(`${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chave)}`, {
@@ -518,6 +655,7 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
       headers: {
         apikey: publicAnonKey,
         Authorization: `Bearer ${publicAnonKey}`,
+        ...buildAuthHeaders(),
       },
     });
   } catch (err) {

@@ -284,7 +284,7 @@ export default function ModalConferenciaRecebimentoCaixas({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
+      <DialogContent className="w-full sm:max-w-xl max-h-[92vh] flex flex-col p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
         {/* Cabeçalho do Modal */}
         <div className="bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-5 text-white">
           <div className="flex items-center gap-3">
@@ -498,22 +498,22 @@ export default function ModalConferenciaRecebimentoCaixas({
         </div>
 
         {/* Rodapé do Modal */}
-        <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <DialogFooter className="px-5 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => onOpenChange(false)}
             disabled={submitting}
-            className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+            className="w-full sm:w-auto rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
           >
             Fechar
           </button>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
             {totalCaixasEnviadas > 0 && (
               <button
                 type="button"
                 onClick={marcarNaoRecebido}
                 disabled={submitting}
-                className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {submitting ? (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -527,7 +527,7 @@ export default function ModalConferenciaRecebimentoCaixas({
               type="button"
               onClick={confirmarRecebimento}
               disabled={submitting || totalCaixasEnviadas === 0}
-              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+              className="w-full sm:w-auto inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-md shadow-emerald-200"
             >
               {submitting ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

@@ -359,6 +359,7 @@ describe('FinanceiroContasPagar', () => {
       dataVencimento: `${anoCompetencia}-${mesCompetencia}-12`,
       valor: 150,
     };
+    salvarContasPagar([c1, c2, c3]);
     vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([c1, c2, c3]);
 
     render(
@@ -366,6 +367,10 @@ describe('FinanceiroContasPagar', () => {
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
+
+    // Alterna para ver todas as contas do mês
+    const btnTodasMes = await screen.findByRole('button', { name: /Todas do Mês/i });
+    fireEvent.click(btnTodasMes);
 
     // As datas exibidas devem estar em ordem cronológica crescente: 05, 12, 25
     const datas = await screen.findAllByText(new RegExp(`\\d{2}\\/${mesCompetencia}\\/${anoCompetencia}`));
@@ -408,11 +413,11 @@ describe('FinanceiroContasPagar', () => {
     );
 
     expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
-    const btnPagar = screen.getByRole('button', { name: /^Pagar$/i });
-    fireEvent.click(btnPagar);
+    const btnBoleto = screen.getByTitle(/fatura_luz.pdf/i);
+    fireEvent.click(btnBoleto);
 
-    // Modal de baixa aberto
-    expect(await screen.findByText(/Dar Baixa & Arquivar Comprovante/i)).toBeInTheDocument();
+    // Modal de baixa aberto no modo lado a lado
+    expect(await screen.findByText(/Quitação & Arquivamento/i)).toBeInTheDocument();
     expect(screen.getByText(/Ctrl \+ V direto do WhatsApp/i)).toBeInTheDocument();
     expect(screen.getByText(/Copie no WhatsApp e aperte/i)).toBeInTheDocument();
   });
@@ -424,22 +429,14 @@ describe('FinanceiroContasPagar', () => {
       </MemoryRouter>
     );
 
-    // Clica no boleto para visualizar
+    // Clica no botão verde do boleto na tabela para pagar & escanear direto
     expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
-    const btnBoleto = screen.getByTitle(/Visualizar fatura_luz.pdf/i);
+    const btnBoleto = screen.getByTitle(/fatura_luz.pdf/i);
     fireEvent.click(btnBoleto);
 
-    // Modal de visualização aberto com botão de Pagar & Escanear
+    // Abre direto no modo Pagar & Escanear com formulário de baixa e botão de confirmação, sem o botão redundante no topo
     expect(await screen.findByText('Boleto / Fatura')).toBeInTheDocument();
-    const btnPagarEscanear = screen.getByRole('button', { name: /Pagar & Escanear \(Lado a Lado\)/i });
-    expect(btnPagarEscanear).toBeInTheDocument();
-
-    // Clica para ativar o modo lado a lado
-    fireEvent.click(btnPagarEscanear);
-
-    // Deve exibir o cabeçalho dividido com suporte para leitura do celular e área de comprovante
-    expect(screen.getByText(/Pronto para o Celular Escanear/i)).toBeInTheDocument();
-    expect(screen.getByText(/Ocultar Baixa \(Ver Apenas Boleto\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Ocultar Baixa \(Ver Apenas Boleto\)/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Confirmar Pagamento/i })).toBeInTheDocument();
   });
 
@@ -792,13 +789,13 @@ describe('FinanceiroContasPagar', () => {
     // Aguarda a tabela renderizar a conta inicial
     expect(await screen.findByText('fatura_luz.pdf')).toBeInTheDocument();
 
-    // Encontra o botão de Dar Baixa para a conta inicial
-    const btnBaixa = screen.getByRole('button', { name: /^Pagar$/i });
-    expect(btnBaixa).toBeInTheDocument();
-    fireEvent.click(btnBaixa);
+    // Clica no boleto para abrir o modo de baixa e quitação direta
+    const btnBoleto = screen.getByTitle(/fatura_luz.pdf/i);
+    expect(btnBoleto).toBeInTheDocument();
+    fireEvent.click(btnBoleto);
 
-    // Modal de Baixa deve abrir
-    expect(await screen.findByText(/Dar Baixa & Arquivar Comprovante/i)).toBeInTheDocument();
+    // Modal de Baixa deve abrir no modo lado a lado
+    expect(await screen.findByText(/Quitação & Arquivamento/i)).toBeInTheDocument();
 
     // Simula anexar comprovante via dropzone
     const dropZone = screen.getByText(/ou arraste o arquivo do comprovante para cá/i).closest('label');
@@ -816,8 +813,8 @@ describe('FinanceiroContasPagar', () => {
     });
 
     // Submete a baixa
-    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Pagamento & Arquivar/i });
-    fireEvent.submit(btnConfirmar.closest('form')!);
+    const btnConfirmar = screen.getByRole('button', { name: /Confirmar Pagamento/i });
+    fireEvent.click(btnConfirmar);
 
     // Feedback imediato e modal fechado
     await waitFor(() => {

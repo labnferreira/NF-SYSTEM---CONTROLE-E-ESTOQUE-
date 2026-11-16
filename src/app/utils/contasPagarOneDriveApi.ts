@@ -11,6 +11,13 @@ import {
   financeiroAdicionarTipoCatalogo,
   financeiroExcluirTipoCatalogo,
 } from './financeiroApi';
+import {
+  salvarArquivoIndexedDb,
+  obterArquivoIndexedDb,
+  obterUrlArquivoIndexedDb,
+  removerArquivosIndexedDb,
+  hidratarUrlsContasComIndexedDb,
+} from './contasPagarIndexedDb';
 
 const STORAGE_KEY_CONTAS = 'financeiro-contas-a-pagar';
 const STORAGE_KEY_ONEDRIVE = 'financeiro-matriz-onedrive-config';
@@ -117,9 +124,13 @@ export const registrarArquivoNoCacheMemoria = (
   if (arquivoReal) {
     cacheArquivosBlobEmMemoria.set(`${contaId}:${tipo}`, arquivoReal);
     // Também indexa pelo nome do arquivo para buscas diretas se disponível
-    if ('name' in arquivoReal && typeof (arquivoReal as any).name === 'string') {
-      cacheArquivosBlobEmMemoria.set((arquivoReal as any).name, arquivoReal);
-    }
+    const nome = 'name' in arquivoReal && typeof (arquivoReal as any).name === 'string'
+      ? (arquivoReal as any).name
+      : `${tipo}.pdf`;
+    cacheArquivosBlobEmMemoria.set(nome, arquivoReal);
+
+    // Persiste no IndexedDB permanente para garantir retenção no F5 e sobrevivência sem depender de localStorage
+    void salvarArquivoIndexedDb(contaId, tipo, arquivoReal, nome).catch(() => {});
   }
 };
 
@@ -188,7 +199,7 @@ export const listarContasPagar = (): ContaPagarItem[] => {
 };
 
 export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
-  // Salva no cache em memória todas as URLs válidas dos arquivos
+  // Salva no cache em memória todas as URLs válidas dos arquivos e garante persistência no IndexedDB
   contas.forEach((c) => {
     const prev = cacheUrlsPdfEmMemoria.get(c.id) || {};
     if (c.arquivoConta?.url && c.arquivoConta.url !== '#' && !c.arquivoConta.url.startsWith('#') && c.arquivoConta.url.length > 5) {
@@ -198,6 +209,16 @@ export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
       prev.comprovanteUrl = c.arquivoComprovante.url;
     }
     cacheUrlsPdfEmMemoria.set(c.id, prev);
+
+    // Se houver arquivo real em memória para a conta ou comprovante, garante no IndexedDB
+    const blobConta = cacheArquivosBlobEmMemoria.get(`${c.id}:conta`);
+    if (blobConta) {
+      void salvarArquivoIndexedDb(c.id, 'conta', blobConta, c.arquivoConta?.nome || 'conta.pdf').catch(() => {});
+    }
+    const blobComp = cacheArquivosBlobEmMemoria.get(`${c.id}:comprovante`);
+    if (blobComp) {
+      void salvarArquivoIndexedDb(c.id, 'comprovante', blobComp, c.arquivoComprovante?.nome || 'comprovante.pdf').catch(() => {});
+    }
   });
 
   try {
@@ -205,7 +226,7 @@ export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
   } catch {
     // Se estourar a cota de 5MB do localStorage por causa de arquivos PDF embutidos,
     // armazena apenas os metadados no cache local sem travar a aplicação,
-    // preservando os PDFs completos no cache em memória
+    // preservando os PDFs completos no IndexedDB e cache em memória
     try {
       const leves = contas.map((c) => ({
         ...c,

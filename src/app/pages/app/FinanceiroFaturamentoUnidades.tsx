@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
 import { Link } from 'react-router';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -313,6 +313,7 @@ export default function FinanceiroFaturamentoUnidades() {
     'todas' | 'com_meta' | 'sem_meta' | 'sem_faturamento' | 'ocultas'
   >('todas');
   const [mostrarOcultasNaTabela, setMostrarOcultasNaTabela] = useState<boolean>(false);
+  const [mostrarPrevisaoMetaBatida, setMostrarPrevisaoMetaBatida] = useState<boolean>(true);
   const [unidadeConfigExpandida, setUnidadeConfigExpandida] = useState<string | null>(null);
   const [regrasDuplicidadesCaixa, setRegrasDuplicidadesCaixa] = useState<MapaRegrasDuplicidadesCaixa>({});
   const [regrasDuplicidadesCaixaRascunho, setRegrasDuplicidadesCaixaRascunho] = useState<MapaRegrasDuplicidadesCaixa>({});
@@ -658,7 +659,11 @@ export default function FinanceiroFaturamentoUnidades() {
       }
     }
     setMetasCustomizadas(novoMap);
-    localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(novoMap));
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(novoMap));
+      }
+    } catch { }
     void salvarMetasConfigUnidades(novoMap, [chave])
       .then((mapaNuvem) => {
         if (isMountedRef.current && mapaNuvem) {
@@ -1796,13 +1801,27 @@ export default function FinanceiroFaturamentoUnidades() {
 
   // Filtragem de busca e foco de unidade
   const unidadesFiltradas = useMemo(() => {
+    const termo = normalizarTexto(termoBusca.trim());
+    const foco = unidadeFoco !== 'todas' && Boolean(unidadeFoco) ? normalizarTexto(unidadeFoco.trim()) : '';
+
     return dadosFaturamento.unidadesStats.filter((u) => {
       if (!mostrarOcultasNaTabela && !u.visivelNoFaturamento) return false;
-      if (unidadeFoco !== 'todas' && u.unidade !== unidadeFoco) return false;
-      if (termoBusca) {
-        const termo = termoBusca.toLowerCase();
-        return u.unidade.toLowerCase().includes(termo);
+
+      const uNorm = normalizarTexto(u.unidade || '');
+      const divNorm = u.divisaoNome ? normalizarTexto(u.divisaoNome) : '';
+
+      // 1. Se houver unidade específica em foco (selecionada no dropdown ou botão)
+      if (foco) {
+        const atendeFoco = uNorm === foco || uNorm.includes(foco);
+        if (!atendeFoco) return false;
       }
+
+      // 2. Se houver termo digitado no campo de busca que não seja idêntico ao foco
+      if (termo && termo !== foco) {
+        const atendeTermo = uNorm.includes(termo) || divNorm.includes(termo);
+        if (!atendeTermo) return false;
+      }
+
       return true;
     });
   }, [dadosFaturamento.unidadesStats, unidadeFoco, termoBusca, mostrarOcultasNaTabela]);
@@ -2662,7 +2681,11 @@ export default function FinanceiroFaturamentoUnidades() {
       }
       if (houveAtualizacaoMetas) {
         setMetasCustomizadas(mapMetasAtualizado);
-        localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(mapMetasAtualizado));
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(mapMetasAtualizado));
+          }
+        } catch { }
         await salvarMetasConfigUnidades(mapMetasAtualizado, chavesMetasAlteradas).catch((err) => {
           console.error('[FaturamentoUnidades] Erro ao sincronizar metas importadas com nuvem:', err);
         });
@@ -3091,6 +3114,7 @@ export default function FinanceiroFaturamentoUnidades() {
 
     let qtdUnidadesBonificadas = 0;
     let qtdPortoSeguroAtivo = 0;
+    let totalPrevisaoSalarioMetaGeral = 0;
 
     const lista: Array<(typeof dadosFaturamento.unidadesStats)[0] & {
       colaboradorId?: string;
@@ -3099,6 +3123,7 @@ export default function FinanceiroFaturamentoUnidades() {
       chaveComissao: string;
       regra: RegraComissaoUnidade;
       calc: ResultadoCalculoComissao;
+      calcPrevisto?: ResultadoCalculoComissao;
     }> = [];
 
     dadosFaturamento.unidadesStats
@@ -3283,6 +3308,17 @@ export default function FinanceiroFaturamentoUnidades() {
               regra
             );
 
+            const fatPrevisto = u.temMeta && u.meta > 0 ? Math.max(u.meta, u.faturamentoAtual) : u.faturamentoAtual;
+            const calcPrevisto: ResultadoCalculoComissao = calcularComissaoUnidade(
+              u.unidade,
+              u.divisaoId,
+              u.divisaoNome,
+              u.meta,
+              fatPrevisto,
+              true,
+              regra
+            );
+
             if (isUnidadeAtiva) {
               totalPagoGeral += calc.valorFinal;
               totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
@@ -3307,6 +3343,10 @@ export default function FinanceiroFaturamentoUnidades() {
               }
             }
 
+            if (isUnidadeAtiva) {
+              totalPrevisaoSalarioMetaGeral += calcPrevisto.valorFinal;
+            }
+
             lista.push({
               ...u,
               identificadorUnico: `${u.identificadorUnico}__colab_${colab.id}`,
@@ -3316,6 +3356,7 @@ export default function FinanceiroFaturamentoUnidades() {
               chaveComissao: chave,
               regra,
               calc,
+              calcPrevisto,
             });
           });
         } else {
@@ -3343,6 +3384,17 @@ export default function FinanceiroFaturamentoUnidades() {
             regra
           );
 
+          const fatPrevisto = u.temMeta && u.meta > 0 ? Math.max(u.meta, u.faturamentoAtual) : u.faturamentoAtual;
+          const calcPrevisto: ResultadoCalculoComissao = calcularComissaoUnidade(
+            u.unidade,
+            u.divisaoId,
+            u.divisaoNome,
+            u.meta,
+            fatPrevisto,
+            true,
+            regra
+          );
+
           if (isUnidadeAtiva) {
             totalPagoGeral += calc.valorFinal;
             totalSalarioBaseGeral += (calc.salarioBaseValor || 0);
@@ -3367,11 +3419,16 @@ export default function FinanceiroFaturamentoUnidades() {
             }
           }
 
+          if (isUnidadeAtiva) {
+            totalPrevisaoSalarioMetaGeral += calcPrevisto.valorFinal;
+          }
+
           lista.push({
             ...u,
             chaveComissao: chave,
             regra,
             calc,
+            calcPrevisto,
           });
         }
       });
@@ -3389,6 +3446,7 @@ export default function FinanceiroFaturamentoUnidades() {
       totalComissaoHojeGeral,
       totalComissoesEspeciaisGeral,
       totalSupervisorGeral,
+      totalPrevisaoSalarioMetaGeral,
 
       qtdUnidadesBonificadas,
       qtdPortoSeguroAtivo,
@@ -5047,6 +5105,55 @@ export default function FinanceiroFaturamentoUnidades() {
     }
   };
 
+  const renderAbasModoVisao = () => (
+    <div className="flex items-center bg-gray-100 p-1 rounded-2xl w-full shrink-0">
+      <button
+        type="button"
+        onClick={() => setModoVisao('esquematico')}
+        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+          modoVisao === 'esquematico'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+        }`}
+      >
+        Esquemático (Planilha)
+      </button>
+      <button
+        type="button"
+        onClick={() => setModoVisao('detalhado')}
+        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+          modoVisao === 'detalhado'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+        }`}
+      >
+        Cards Detalhados
+      </button>
+      <button
+        type="button"
+        onClick={() => setModoVisao('diario')}
+        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+          modoVisao === 'diario'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+        }`}
+      >
+        Metas Diárias
+      </button>
+      <button
+        type="button"
+        onClick={() => setModoVisao('comissoes')}
+        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ml-auto ${
+          modoVisao === 'comissoes'
+            ? 'bg-white text-[#2952F3] shadow-xs'
+            : 'text-gray-600 hover:text-gray-900'
+        }`}
+      >
+        Comissões
+      </button>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       {/* FEEDBACK DE AÇÃO */}
@@ -5467,191 +5574,196 @@ export default function FinanceiroFaturamentoUnidades() {
         </>
       )}
 
-      {/* BARRA DE FILTROS E ALTERNÂNCIA DE VISÃO */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-3xl border border-[#E5E8F0] shadow-xs">
-        {/* GRUPO DE FILTROS: UNIDADE, MÊS/ANO E RECARREGAR */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* CAMPO UNIFICADO E DIGITÁVEL DE SELEÇÃO POR UNIDADES */}
-          <div className="relative min-w-[260px] sm:min-w-[320px]">
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={termoBusca}
-                onFocus={() => setDropdownUnidadesAberto(true)}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setTermoBusca(val);
-                  setDropdownUnidadesAberto(true);
-                  if (!val.trim()) {
-                    setUnidadeFoco('todas');
-                  }
-                }}
-                placeholder="Digite para buscar ou selecione a unidade..."
-                className="w-full pl-9 pr-9 py-2.5 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
-              />
-              {termoBusca ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTermoBusca('');
-                    setUnidadeFoco('todas');
-                    setDropdownUnidadesAberto(false);
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
-                  title="Limpar seleção"
-                >
-                  <XCircle className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setDropdownUnidadesAberto((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
-                >
-                  <ChevronRight className={`w-4 h-4 transition-transform duration-200 ${dropdownUnidadesAberto ? 'rotate-90' : ''}`} />
-                </button>
-              )}
-            </div>
+      {/* Abas de Modo de Visualização (Exibidas acima do filtro quando nos modos Esquemático, Cards e Diário) */}
+      {modoVisao !== 'comissoes' && renderAbasModoVisao()}
 
-            {/* LISTA SUSPENSA COM SUGESTÕES DIGITÁVEIS */}
-            {dropdownUnidadesAberto && (
+      {/* BARRA UNIFICADA DE FILTRO E SELEÇÃO DE UNIDADES (Esquemático, Cards Detalhados e Metas Diárias) */}
+      {modoVisao !== 'comissoes' && (
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-3xl border border-[#E5E8F0] shadow-xs">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            {modoVisao === 'diario' ? (
+              /* No modo Diário: Seletor Direto de Unidades (Sem campo de pesquisa textual) */
+              <div className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-2xl px-3.5 py-2 shadow-2xs text-xs">
+                <span className="text-gray-500 font-bold text-xs whitespace-nowrap">Unidade:</span>
+                <select
+                  value={unidadeFoco}
+                  onChange={(e) => {
+                    const sel = e.target.value;
+                    setUnidadeFoco(sel);
+                    setTermoBusca(sel !== 'todas' ? sel : '');
+                  }}
+                  className="bg-transparent font-extrabold text-[#2952F3] focus:outline-none cursor-pointer text-xs sm:text-sm"
+                >
+                  <option value="todas">-- Todas as Unidades --</option>
+                  {nomesUnidades.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              /* Nos modos Esquemático e Cards Detalhados: Campo de Busca Rápida com Autocomplete */
               <>
-                <div
-                  className="fixed inset-0 z-20"
-                  onClick={() => setDropdownUnidadesAberto(false)}
-                />
-                <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl border border-gray-200 shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-gray-100 p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUnidadeFoco('todas');
-                      setTermoBusca('');
-                      setDropdownUnidadesAberto(false);
-                    }}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${unidadeFoco === 'todas' && !termoBusca
-                      ? 'bg-blue-50 text-[#2952F3]'
-                      : 'text-gray-700 hover:bg-gray-50'
-                      }`}
-                  >
-                    <span>Todas as Unidades ({nomesUnidades.length})</span>
-                    {unidadeFoco === 'todas' && !termoBusca && (
-                      <CheckCircle2 className="w-4 h-4 text-[#2952F3]" />
-                    )}
-                  </button>
-                  {nomesUnidades
-                    .filter((u) => !termoBusca || u.toLowerCase().includes(termoBusca.toLowerCase()))
-                    .map((u) => (
+                <div className="relative flex-1 min-w-[240px] max-w-md">
+                  <div className="relative flex items-center">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={termoBusca}
+                      onFocus={() => setDropdownUnidadesAberto(true)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTermoBusca(val);
+                        const matchExato = nomesUnidades.find(
+                          (u) => normalizarTexto(u) === normalizarTexto(val.trim())
+                        );
+                        if (matchExato) {
+                          setUnidadeFoco(matchExato);
+                        } else if (!val.trim()) {
+                          setUnidadeFoco('todas');
+                        }
+                      }}
+                      placeholder="Digite para buscar ou selecione a unidade..."
+                      className="w-full pl-9 pr-9 py-2.5 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#2952F3]/20 focus:border-[#2952F3]"
+                    />
+                    {termoBusca || unidadeFoco !== 'todas' ? (
                       <button
-                        key={u}
                         type="button"
                         onClick={() => {
-                          setUnidadeFoco(u);
-                          setTermoBusca(u);
+                          setTermoBusca('');
+                          setUnidadeFoco('todas');
                           setDropdownUnidadesAberto(false);
                         }}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${unidadeFoco === u
-                          ? 'bg-blue-50 text-[#2952F3]'
-                          : 'text-gray-700 hover:bg-gray-50'
-                          }`}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                        title="Limpar seleção de unidade"
                       >
-                        <div className="flex items-center gap-2">
-                          <Building2 className="w-3.5 h-3.5 text-gray-400" />
-                          <span>{u}</span>
-                        </div>
-                        {unidadeFoco === u && (
-                          <CheckCircle2 className="w-4 h-4 text-[#2952F3]" />
-                        )}
+                        <XCircle className="w-4 h-4" />
                       </button>
-                    ))}
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDropdownUnidadesAberto((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                        title="Ver lista de unidades"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${dropdownUnidadesAberto ? 'rotate-180' : ''}`} />
+                      </button>
+                    )}
+                  </div>
+
+                  {dropdownUnidadesAberto && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setDropdownUnidadesAberto(false)}
+                      />
+                      <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl border border-gray-200 shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-gray-100 p-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUnidadeFoco('todas');
+                            setTermoBusca('');
+                            setDropdownUnidadesAberto(false);
+                          }}
+                          className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                            unidadeFoco === 'todas' && !termoBusca
+                              ? 'bg-blue-50 text-[#2952F3]'
+                              : 'text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          <span>Todas as Unidades ({nomesUnidades.length})</span>
+                          {unidadeFoco === 'todas' && !termoBusca && (
+                            <CheckCircle2 className="w-4 h-4 text-[#2952F3]" />
+                          )}
+                        </button>
+                        {nomesUnidades
+                          .filter((u) => {
+                            if (!termoBusca.trim()) return true;
+                            return normalizarTexto(u).includes(normalizarTexto(termoBusca.trim()));
+                          })
+                          .map((u) => {
+                            const estaSelecionada =
+                              unidadeFoco === u ||
+                              (termoBusca && normalizarTexto(u) === normalizarTexto(termoBusca.trim()));
+                            return (
+                              <button
+                                key={u}
+                                type="button"
+                                onClick={() => {
+                                  setUnidadeFoco(u);
+                                  setTermoBusca(u);
+                                  setDropdownUnidadesAberto(false);
+                                }}
+                                className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                                  estaSelecionada
+                                    ? 'bg-blue-50 text-[#2952F3]'
+                                    : 'text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                <span>{u}</span>
+                                {estaSelecionada && (
+                                  <CheckCircle2 className="w-4 h-4 text-[#2952F3]" />
+                                )}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </>
+                  )}
                 </div>
+
+                {/* Badge da unidade selecionada */}
+                {unidadeFoco !== 'todas' && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-blue-50 text-[#2952F3] border border-blue-200 shrink-0">
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>{unidadeFoco}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnidadeFoco('todas');
+                        setTermoBusca('');
+                      }}
+                      className="hover:text-blue-900 ml-0.5 cursor-pointer"
+                      title="Remover filtro de unidade"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
+                )}
               </>
             )}
           </div>
+
+          {/* Seletor de Competência (Mês / Ano) */}
+          <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+            <div className="inline-flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 text-xs font-semibold shadow-2xs">
+              <select
+                value={mesSelecionado}
+                onChange={(e) => setMesSelecionado(Number(e.target.value))}
+                className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1 focus:outline-none cursor-pointer"
+              >
+                {mesesNomes.map((nome, idx) => (
+                  <option key={idx + 1} value={idx + 1}>
+                    {nome}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={anoSelecionado}
+                onChange={(e) => setAnoSelecionado(Number(e.target.value))}
+                className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-2 py-1 border-l border-gray-200 focus:outline-none cursor-pointer"
+              >
+                {anosDisponiveis.map((ano) => (
+                  <option key={ano} value={ano}>
+                    {ano}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
-
-        {/* SELETOR DE MÊS E ANO */}
-        <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 shadow-xs">
-          <select
-            value={mesSelecionado}
-            onChange={(e) => setMesSelecionado(Number(e.target.value))}
-            className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 focus:outline-none cursor-pointer"
-          >
-            {mesesNomes.map((nome, idx) => (
-              <option key={idx + 1} value={idx + 1}>
-                {nome}
-              </option>
-            ))}
-          </select>
-          <select
-            value={anoSelecionado}
-            onChange={(e) => setAnoSelecionado(Number(e.target.value))}
-            className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 border-l border-gray-200 focus:outline-none cursor-pointer"
-          >
-            {anosDisponiveis.map((ano) => (
-              <option key={ano} value={ano}>
-                {ano}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* BOTÃO RECARREGAR */}
-        <button
-          type="button"
-          onClick={() => void carregarDados(false)}
-          disabled={carregando}
-          className="p-2.5 rounded-2xl bg-white border border-gray-200 text-gray-600 hover:text-[#2952F3] hover:border-[#2952F3] transition shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-          title="Atualizar dados"
-        >
-          <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin text-[#2952F3]' : ''}`} />
-          <span className="hidden sm:inline">Recarregar</span>
-        </button>
-      </div>
-
-      {/* Abas de Modo de Visualização */}
-      <div className="flex items-center bg-gray-100 p-1 rounded-2xl self-start xl:self-auto shrink-0">
-        <button
-          type="button"
-          onClick={() => setModoVisao('esquematico')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'esquematico'
-            ? 'bg-white text-[#2952F3] shadow-xs'
-            : 'text-gray-600 hover:text-gray-900'
-            }`}
-        >
-          Esquemático (Planilha)
-        </button>
-        <button
-          type="button"
-          onClick={() => setModoVisao('detalhado')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'detalhado'
-            ? 'bg-white text-[#2952F3] shadow-xs'
-            : 'text-gray-600 hover:text-gray-900'
-            }`}
-        >
-          Cards Detalhados
-        </button>
-        <button
-          type="button"
-          onClick={() => setModoVisao('diario')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${modoVisao === 'diario'
-            ? 'bg-white text-[#2952F3] shadow-xs'
-            : 'text-gray-600 hover:text-gray-900'
-            }`}
-        >
-          Metas Diárias
-        </button>
-        <button
-          type="button"
-          onClick={() => setModoVisao('comissoes')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ml-auto ${modoVisao === 'comissoes'
-            ? 'bg-white text-[#2952F3] shadow-xs'
-            : 'text-gray-600 hover:text-gray-900'
-            }`}
-        >
-          Comissões
-        </button>
-      </div>
+      )}
 
       {/* MODO 1: TABELA ESQUEMÁTICA E DINÂMICA (ESTILO DA PLANILHA ORIGINAL) */}
       {modoVisao === 'esquematico' && (
@@ -5665,9 +5777,15 @@ export default function FinanceiroFaturamentoUnidades() {
                 <h3 className="text-base font-extrabold text-gray-900">
                   Quadro Esquemático de Metas e Faturamento Mensal
                 </h3>
-                <p className="text-xs text-gray-500">
-                  Referência: {mesesNomes[mesSelecionado - 1]} de {anoSelecionado}
-                </p>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="text-xs text-gray-500">
+                    Competência: <strong className="text-gray-800">{mesesNomes[mesSelecionado - 1]}/{anoSelecionado}</strong>
+                  </span>
+                  <span className="text-xs text-gray-400">•</span>
+                  <span className="text-xs text-gray-500">
+                    {unidadesFiltradas.length} unidade(s) listada(s)
+                  </span>
+                </div>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -6082,7 +6200,7 @@ export default function FinanceiroFaturamentoUnidades() {
         </div>
       )}
 
-      {/* MODO 2: CARDS DETALHADOS POR UNIDADE (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
+      {/* MODO 2: CARDS DETALHADOS POR UNIDADE */}
       {modoVisao === 'detalhado' && (
         !temFiltroUnidadeAtivo ? (
           <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
@@ -6093,8 +6211,24 @@ export default function FinanceiroFaturamentoUnidades() {
               Selecione ou busque uma unidade para visualizar os Cards Detalhados
             </h3>
             <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
-              Utilize o campo de busca acima para pesquisar pelo nome da unidade ou clique para selecionar na lista.
+              Utilize o campo de busca acima ou clique em uma das unidades cadastradas para ver o desempenho detalhado.
             </p>
+            <div className="pt-4 flex flex-wrap justify-center gap-2 max-w-3xl mx-auto">
+              {nomesUnidades.map((nomeU) => (
+                <button
+                  key={nomeU}
+                  type="button"
+                  onClick={() => {
+                    setUnidadeFoco(nomeU);
+                    setTermoBusca(nomeU);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-gray-200 bg-gray-50 hover:bg-blue-50 hover:border-[#2952F3] hover:text-[#2952F3] text-xs font-bold text-gray-700 transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                >
+                  <Building2 className="w-3.5 h-3.5 text-gray-400" />
+                  <span>{nomeU}</span>
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -6273,23 +6407,33 @@ export default function FinanceiroFaturamentoUnidades() {
         )
       )}
 
-      {/* MODO 3: VISUALIZAÇÃO ESQUEMÁTICA DIÁRIA DO MÊS (EXIBIDO APÓS FILTRAGEM OU SELEÇÃO) */}
+      {/* MODO 3: VISUALIZAÇÃO ESQUEMÁTICA DIÁRIA DO MÊS */}
       {modoVisao === 'diario' && (
-        !temFiltroUnidadeAtivo ? (
-          <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-[#2952F3] mx-auto mb-3">
-              <Calendar className="w-7 h-7" />
+        <div className="space-y-6">
+          {unidadesFiltradas.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-12 text-center shadow-xs">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-50 text-gray-400 mx-auto mb-2">
+                <Search className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-extrabold text-gray-900">
+                Nenhuma unidade encontrada para "{termoBusca || unidadeFoco}"
+              </h3>
+              <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+                Verifique a digitação ou selecione outra unidade no seletor acima.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTermoBusca('');
+                  setUnidadeFoco('todas');
+                }}
+                className="mt-3 px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold hover:bg-blue-700 transition cursor-pointer"
+              >
+                Ver Todas as Unidades ({dadosFaturamento.unidadesStats.length})
+              </button>
             </div>
-            <h3 className="text-base font-extrabold text-gray-900">
-              Selecione ou busque uma unidade para visualizar as Metas Diárias
-            </h3>
-            <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
-              Escolha uma unidade no campo de pesquisa acima para analisar o desempenho diário detalhado de cada dia do mês.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {unidadesFiltradas.map((u) => (
+          ) : (
+            unidadesFiltradas.map((u) => (
               <div key={u.identificadorUnico || u.unidade} className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
                   <div className="flex items-center gap-3">
@@ -6478,9 +6622,9 @@ export default function FinanceiroFaturamentoUnidades() {
                   })}
                 </div>
               </div>
-            ))}
-          </div>
-        )
+            ))
+          )}
+        </div>
       )}
 
       {/* MODO 4: PAINEL DE COMISSÕES */}
@@ -6632,9 +6776,14 @@ export default function FinanceiroFaturamentoUnidades() {
                 <h3 className="text-2xl font-black text-gray-900 tracking-tight">
                   {formatMoney(dadosComissoes.totalPagoGeral)}
                 </h3>
-                <p className="text-[11px] font-semibold text-gray-400 mt-1">
-                  {dadosComissoes.totalUnidadesComissao} unidades/divisões apuradas
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-1 mt-1 text-[11px] font-semibold">
+                  <span className="text-gray-400">{dadosComissoes.totalUnidadesComissao} unidades/divisões apuradas</span>
+                  {dadosComissoes.totalPrevisaoSalarioMetaGeral > 0 && (
+                    <span className="text-emerald-700 font-bold" title="Previsão salarial global caso 100% das unidades atinjam suas metas">
+                      Cenário 100% meta: {formatMoney(dadosComissoes.totalPrevisaoSalarioMetaGeral)}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -6700,6 +6849,9 @@ export default function FinanceiroFaturamentoUnidades() {
             </div>
           </div>
 
+          {/* Abas de Modo de Visualização (Posicionadas simetricamente logo acima do filtro de pesquisa) */}
+          {renderAbasModoVisao()}
+
           {/* Barra de Filtros, Visualizações e Busca */}
           <div className="rounded-3xl border border-[#E5E8F0] bg-white p-4 shadow-xs flex flex-col xl:flex-row items-center justify-between gap-3">
             <div className="flex flex-col sm:flex-row items-center gap-3 w-full xl:w-auto">
@@ -6752,9 +6904,35 @@ export default function FinanceiroFaturamentoUnidades() {
                   <span>Visão Detalhada</span>
                 </button>
               </div>
+
+              {/* Seletor de Mês e Ano */}
+              <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 shadow-2xs shrink-0">
+                <select
+                  value={mesSelecionado}
+                  onChange={(e) => setMesSelecionado(Number(e.target.value))}
+                  className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 focus:outline-none cursor-pointer"
+                >
+                  {mesesNomes.map((nome, idx) => (
+                    <option key={idx + 1} value={idx + 1}>
+                      {nome}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={anoSelecionado}
+                  onChange={(e) => setAnoSelecionado(Number(e.target.value))}
+                  className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 border-l border-gray-200 focus:outline-none cursor-pointer"
+                >
+                  {anosDisponiveis.map((ano) => (
+                    <option key={ano} value={ano}>
+                      {ano}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {/* Pílulas de Filtro */}
+            {/* Ações e Filtros de Inativas */}
             <div className="flex flex-wrap items-center gap-1.5 w-full xl:w-auto justify-start xl:justify-end">
               <button
                 type="button"
@@ -6766,38 +6944,18 @@ export default function FinanceiroFaturamentoUnidades() {
               >
                 Todas ({dadosComissoes.totalUnidadesComissao})
               </button>
+
               <button
                 type="button"
-                onClick={() => setFiltroComissao('bonificadas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'bonificadas'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                onClick={() => setMostrarPrevisaoMetaBatida(!mostrarPrevisaoMetaBatida)}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${mostrarPrevisaoMetaBatida
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs'
+                  : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
                   }`}
+                title={mostrarPrevisaoMetaBatida ? 'Ocultar linhas de Comissão prevista' : 'Exibir linhas de Comissão prevista (Cenário 100% da Meta)'}
               >
-                <Award className="w-3.5 h-3.5" />
-                <span>Meta Batida ({dadosComissoes.qtdUnidadesBonificadas})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroComissao('porto_seguro')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'porto_seguro'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
-                  }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Porto Seguro ({dadosComissoes.qtdPortoSeguroAtivo})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroComissao('ajuda_custo')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${filtroComissao === 'ajuda_custo'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
-                  }`}
-              >
-                <Coins className="w-3.5 h-3.5" />
-                <span>Ajuda de Custo</span>
+                <Sparkles className={`w-3.5 h-3.5 ${mostrarPrevisaoMetaBatida ? 'text-emerald-600' : 'text-gray-400'}`} />
+                <span>{mostrarPrevisaoMetaBatida ? 'Comissão Prevista Ativa' : 'Ver Comissão Prevista'}</span>
               </button>
 
               {nomesUnidades.some(
@@ -6886,11 +7044,37 @@ export default function FinanceiroFaturamentoUnidades() {
 
                       const extrasTotal = calc.ajudaCustoValor + somaEspeciais;
 
+                      // Previsão de Meta Batida (Cenário onde a unidade atinge 100% da meta)
+                      const temMetaDefinida = Boolean(item.temMeta && item.meta > 0);
+                      const fatPrevisto = temMetaDefinida ? Math.max(item.meta, item.faturamentoAtual) : item.faturamentoAtual;
+                      const calcPrevisto = item.calcPrevisto || calcularComissaoUnidade(
+                        item.unidade,
+                        item.divisaoId,
+                        item.divisaoNome,
+                        item.meta,
+                        fatPrevisto,
+                        true,
+                        item.regra
+                      );
+
+                      const somaEspeciaisPrevista =
+                        calcPrevisto.comissoesEspeciaisTotal !== undefined
+                          ? calcPrevisto.comissoesEspeciaisTotal
+                          : calcPrevisto.comissaoPascValor + calcPrevisto.comissaoMedicoValor + calcPrevisto.comissaoPrefeituraValor;
+
+                      const comissaoTotalVariavelPrevista =
+                        calcPrevisto.comissaoHojeValor +
+                        (calcPrevisto.bonusMetaPadraoValor ?? 0) +
+                        (calcPrevisto.bonusMetaFaixasValor ?? 0) +
+                        calcPrevisto.bonusFaturamentoValor;
+
+                      const extrasTotalPrevisto = calcPrevisto.ajudaCustoValor + somaEspeciaisPrevista;
+
                       // RENDERIZAÇÃO DA VISÃO ESSENCIAL (7 COLUNAS LIMPAS E DIRETAS)
                       if (modoVisualizacaoComissao === 'essencial') {
                         return (
+                          <Fragment key={item.identificadorUnico}>
                           <tr
-                            key={item.identificadorUnico}
                             className={`hover:bg-blue-50/30 transition-colors group ${
                               item.visivelNoFaturamento === false || item.isCadastradaInativa
                                 ? 'opacity-50 bg-gray-50/40'
@@ -7106,12 +7290,145 @@ export default function FinanceiroFaturamentoUnidades() {
                               </button>
                             </td>
                           </tr>
+
+                          {/* LINHA COMPANHEIRA: COMISSÃO PREVISTA (CENÁRIO META BATIDA) */}
+                          {mostrarPrevisaoMetaBatida && temMetaDefinida && (
+                            <tr
+                              key={`${item.identificadorUnico}__prevista`}
+                              className={`bg-emerald-50/35 border-b border-emerald-100/70 hover:bg-emerald-50/60 transition-colors ${
+                                item.visivelNoFaturamento === false || item.isCadastradaInativa ? 'opacity-50' : ''
+                              }`}
+                            >
+                              {/* 1. Nome da linha: Comissão prevista */}
+                              <td className="py-2.5 px-3">
+                                <div className="flex items-center gap-1.5 pl-2.5 sm:pl-3 border-l-2 border-emerald-500">
+                                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span className="font-extrabold text-emerald-950 text-xs whitespace-nowrap">
+                                    Comissão prevista
+                                  </span>
+                                  <span
+                                    className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-extrabold border border-emerald-200 shrink-0"
+                                    title="Previsão calculada caso a unidade atinja 100% da meta"
+                                  >
+                                    Meta Batida
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* 2. Faturamento & Meta no cenário previsto */}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <div className="flex flex-col items-end gap-0.5 leading-tight">
+                                  <span className="font-black text-emerald-900 text-xs">
+                                    {formatMoney(fatPrevisto)}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                                    <span>Alcançada</span>
+                                  </span>
+                                  <span className="text-[10px] text-gray-400 font-normal">
+                                    Meta: {formatMoney(item.meta)}
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* 3. Comissões & Bônus previstos */}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                {comissaoTotalVariavelPrevista > 0 ? (
+                                  <div className="flex flex-col items-end leading-tight gap-0.5">
+                                    <span className="font-bold text-emerald-700 text-xs">
+                                      {formatMoney(comissaoTotalVariavelPrevista)}
+                                    </span>
+                                    <div className="flex items-center gap-1 flex-wrap justify-end text-[10px] text-emerald-700 font-medium">
+                                      {((calcPrevisto.bonusMetaPadraoValor ?? 0) + (calcPrevisto.bonusMetaFaixasValor ?? 0)) > 0 && (
+                                        <span title="Bônus por bater a meta">
+                                          Bônus: {formatMoney((calcPrevisto.bonusMetaPadraoValor ?? 0) + (calcPrevisto.bonusMetaFaixasValor ?? 0))}
+                                        </span>
+                                      )}
+                                      {calcPrevisto.comissaoHojeValor > 0 && (
+                                        <span title="Comissão sobre faturamento">
+                                          • Fat: {formatMoney(calcPrevisto.comissaoHojeValor)}
+                                        </span>
+                                      )}
+                                      {calcPrevisto.bonusFaturamentoValor > 0 && (
+                                        <span title="Bônus por faixa de faturamento">
+                                          • Faixa: {formatMoney(calcPrevisto.bonusFaturamentoValor)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-300 font-semibold">—</span>
+                                )}
+                              </td>
+
+                              {/* 4. Salário Base / Piso */}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                {calcPrevisto.salarioBaseValor > 0 ? (
+                                  <div className="flex flex-col items-end leading-tight gap-0.5">
+                                    <span className="font-bold text-blue-900 text-xs">
+                                      {formatMoney(calcPrevisto.salarioBaseValor)}
+                                    </span>
+                                  </div>
+                                ) : calcPrevisto.portoSeguroAtivo ? (
+                                  <div className="flex flex-col items-end leading-tight gap-0.5">
+                                    <span className="font-bold text-blue-700 text-xs">
+                                      {formatMoney(calcPrevisto.portoSeguroValor)}
+                                    </span>
+                                    <span className="text-[9px] text-blue-600 font-bold">Porto Seguro</span>
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-300 font-semibold">—</span>
+                                )}
+                              </td>
+
+                              {/* 5. Incentivos & Extras */}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                {extrasTotalPrevisto > 0 ? (
+                                  <div className="flex flex-col items-end leading-tight gap-0.5">
+                                    <span className="font-bold text-purple-700 text-xs">
+                                      {formatMoney(extrasTotalPrevisto)}
+                                    </span>
+                                    <div className="flex items-center gap-1 text-[10px] text-gray-500 font-medium">
+                                      {calcPrevisto.ajudaCustoValor > 0 && (
+                                        <span>Ajuda: {formatMoney(calcPrevisto.ajudaCustoValor)}</span>
+                                      )}
+                                      {somaEspeciaisPrevista > 0 && (
+                                        <span>• Esp.: {formatMoney(somaEspeciaisPrevista)}</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-300 font-semibold">—</span>
+                                )}
+                              </td>
+
+                              {/* 6. Salário Total Previsto com Meta Batida */}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-950 border border-emerald-300 font-black text-xs sm:text-sm shadow-2xs">
+                                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>{formatMoney(calcPrevisto.salarioPrevisaoTotal)}</span>
+                                </div>
+                              </td>
+
+                              {/* 7. Ações / Status */}
+                              <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-white text-emerald-700 border border-emerald-200 shadow-2xs"
+                                  title="Cenário simulado: previsão caso atinja 100% da meta estabelecida"
+                                >
+                                  <Target className="w-3 h-3 text-emerald-600" />
+                                  <span>Previsão</span>
+                                </span>
+                              </td>
+                            </tr>
+                          )}
+                          </Fragment>
                         );
                       }
 
                       return (
+                        <Fragment key={item.identificadorUnico}>
                         <tr
-                          key={item.identificadorUnico}
                           className={`hover:bg-blue-50/30 transition-colors group ${
                             item.visivelNoFaturamento === false || item.isCadastradaInativa
                               ? 'opacity-50 bg-gray-50/40'
@@ -7398,6 +7715,144 @@ export default function FinanceiroFaturamentoUnidades() {
                             </button>
                           </td>
                         </tr>
+
+                        {/* LINHA COMPANHEIRA DETALHADA: COMISSÃO PREVISTA (13 COLUNAS) */}
+                        {mostrarPrevisaoMetaBatida && temMetaDefinida && (
+                          <tr
+                            key={`${item.identificadorUnico}__prevista_det`}
+                            className={`bg-emerald-50/35 border-b border-emerald-100/70 hover:bg-emerald-50/60 transition-colors ${
+                              item.visivelNoFaturamento === false || item.isCadastradaInativa ? 'opacity-50' : ''
+                            }`}
+                          >
+                            {/* 1. Unidade */}
+                            <td className="py-2.5 px-2.5">
+                              <div className="flex items-center gap-1.5 pl-2 border-l-2 border-emerald-500">
+                                <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span className="font-extrabold text-emerald-950 text-xs whitespace-nowrap">
+                                  Comissão prevista
+                                </span>
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-200 shrink-0">
+                                  Meta Batida
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* 2. Operacional */}
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                              <span className="text-[10px] text-emerald-700 font-semibold">100% Meta</span>
+                            </td>
+
+                            {/* 3. Faturamento */}
+                            <td className="py-2.5 px-2 text-right font-black text-emerald-900 text-xs whitespace-nowrap">
+                              {formatMoney(fatPrevisto)}
+                            </td>
+
+                            {/* 4. Status da Meta */}
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                                <span>Alcançada</span>
+                              </span>
+                            </td>
+
+                            {/* 5. Comissão Hoje */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {calcPrevisto.comissaoHojeValor > 0 ? (
+                                <span className="font-bold text-indigo-700 text-xs">
+                                  {formatMoney(calcPrevisto.comissaoHojeValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 6. Bônus de Meta Padrão */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {(calcPrevisto.bonusMetaPadraoValor ?? 0) > 0 ? (
+                                <span className="font-bold text-emerald-700 text-xs">
+                                  {formatMoney(calcPrevisto.bonusMetaPadraoValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 7. Faixas Condicionais de Bônus de Meta */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {(calcPrevisto.bonusMetaFaixasValor ?? 0) > 0 ? (
+                                <span className="font-bold text-teal-700 text-xs">
+                                  {formatMoney(calcPrevisto.bonusMetaFaixasValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 8. Bônus por Faixa de Faturamento */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {calcPrevisto.bonusFaturamentoValor > 0 ? (
+                                <span className="font-bold text-amber-700 text-xs">
+                                  {formatMoney(calcPrevisto.bonusFaturamentoValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 9. Salário Base */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {calcPrevisto.salarioBaseValor > 0 ? (
+                                <span className="font-semibold text-blue-900 text-xs">
+                                  {formatMoney(calcPrevisto.salarioBaseValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 10. Garantia Piso / Porto Seguro */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {calcPrevisto.portoSeguroAtivo ? (
+                                <span className="font-bold text-blue-700 text-xs">
+                                  {formatMoney(calcPrevisto.portoSeguroValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 11. Ajuda de Custo */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {calcPrevisto.ajudaCustoValor > 0 ? (
+                                <span className="font-semibold text-purple-700 text-xs">
+                                  {formatMoney(calcPrevisto.ajudaCustoValor)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 12. Especiais */}
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                              {somaEspeciaisPrevista > 0 ? (
+                                <span className="font-semibold text-teal-700 text-xs">
+                                  {formatMoney(somaEspeciaisPrevista)}
+                                </span>
+                              ) : (
+                                <span className="text-gray-300 font-semibold">—</span>
+                              )}
+                            </td>
+
+                            {/* 13. Previsão Salarial Total */}
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-950 border border-emerald-300 font-black text-xs shadow-2xs">
+                                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>{formatMoney(calcPrevisto.salarioPrevisaoTotal)}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })
                   )}

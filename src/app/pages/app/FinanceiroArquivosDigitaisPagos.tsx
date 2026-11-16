@@ -664,31 +664,26 @@ export default function FinanceiroArquivosDigitaisPagos() {
         const blob = new Blob([u8arr], { type: mime });
         const blobUrl = URL.createObjectURL(blob);
 
-        const novaAba = window.open('', '_blank');
-        if (novaAba) {
-          novaAba.document.write(`
-            <!DOCTYPE html>
-            <html lang="pt-BR">
-              <head>
-                <meta charset="utf-8">
-                <title>${nomeArquivo || 'Visualização do Documento'}</title>
-                <style>
-                  * { margin: 0; padding: 0; box-sizing: border-box; }
-                  html, body { width: 100%; height: 100%; background: #323639; overflow: hidden; }
-                  iframe { width: 100%; height: 100%; border: none; display: block; }
-                </style>
-              </head>
-              <body>
-                <iframe src="${blobUrl}"></iframe>
-              </body>
-            </html>
-          `);
-          novaAba.document.close();
-        } else {
-          window.location.href = blobUrl;
+        const novaAba = window.open(blobUrl, '_blank');
+        if (!novaAba) {
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.target = '_blank';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
         }
-      } else {
-        window.open(url, '_blank');
+        return;
+      }
+
+      const novaAba = window.open(url, '_blank');
+      if (!novaAba) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
       }
     } catch {
       window.open(url, '_blank');
