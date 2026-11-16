@@ -33,11 +33,15 @@ const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f6
 const SUPABASE_STORAGE_URL = `https://${projectId}.supabase.co/storage/v1/object/${BUCKET_NAME}`;
 
 /**
- * Retorna o prefixo do escopo da matriz atual para isolamento multi-tenant
+ * Retorna o prefixo do escopo da matriz atual para isolamento multi-tenant.
+ * Se o usuário não tiver matriz explicitamente definida ou estiver como matriz-padrao,
+ * padroniza para '8188' garantindo que todos os PCs compartilhem a mesma base em tempo real.
  */
 export const obterEscopoMatrizTenant = (): string => {
   const session = getSession();
-  return String(session?.matrizSlug || session?.matrizCodigo || 'matriz-padrao').trim();
+  const sc = String(session?.matrizCodigo || session?.matrizSlug || '').trim();
+  if (sc && sc !== 'matriz-padrao') return sc;
+  return '8188';
 };
 
 /**

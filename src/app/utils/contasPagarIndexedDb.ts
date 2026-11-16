@@ -185,6 +185,27 @@ export const removerArquivosIndexedDb = async (contaId: string): Promise<boolean
 };
 
 /**
+ * Converte de forma segura uma string DataURL em um Blob binário
+ */
+export const dataUrlParaBlob = (dataUrl: string): Blob | null => {
+  try {
+    const parts = dataUrl.split(',');
+    if (parts.length < 2) return null;
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+    const bstr = atob(parts[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new Blob([u8arr], { type: mime });
+  } catch {
+    return null;
+  }
+};
+
+/**
  * Restaura e hidrata as URLs dos arquivos de uma lista de contas a pagar
  * caso estejam vazias, inválidas ('#') ou de sessões expiradas
  */
@@ -219,6 +240,16 @@ export const hidratarUrlsContasComIndexedDb = async (
           };
         } catch {}
       }
+    } else if (urlConta && urlConta.startsWith('data:')) {
+      // Valida e armazena cópia binária no IndexedDB para acesso ultra veloz e economia de memória
+      void obterArquivoIndexedDb(c.id, 'conta').then((existente) => {
+        if (!existente) {
+          const blob = dataUrlParaBlob(urlConta);
+          if (blob) {
+            void salvarArquivoIndexedDb(c.id, 'conta', blob, itemAtualizado.arquivoConta?.nome || 'conta.pdf');
+          }
+        }
+      }).catch(() => {});
     }
 
     // 2. Verifica arquivo do comprovante
@@ -242,6 +273,15 @@ export const hidratarUrlsContasComIndexedDb = async (
             };
           } catch {}
         }
+      } else if (urlComp && urlComp.startsWith('data:')) {
+        void obterArquivoIndexedDb(c.id, 'comprovante').then((existente) => {
+          if (!existente) {
+            const blob = dataUrlParaBlob(urlComp);
+            if (blob) {
+              void salvarArquivoIndexedDb(c.id, 'comprovante', blob, itemAtualizado.arquivoComprovante?.nome || 'comprovante.pdf');
+            }
+          }
+        }).catch(() => {});
       }
     }
 
