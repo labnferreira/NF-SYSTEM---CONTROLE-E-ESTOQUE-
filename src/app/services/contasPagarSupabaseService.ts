@@ -41,6 +41,95 @@ export const obterEscopoMatrizTenant = (): string => {
 };
 
 /**
+ * Retorna todos os escopos possíveis de tenants da matriz para sincronização multi-PC infalível
+ */
+export const obterTodosEscoposContasPagar = (): string[] => {
+  const session = getSession();
+  const tenantPrincipal = obterEscopoMatrizTenant();
+  return Array.from(
+    new Set(
+      [
+        tenantPrincipal,
+        session?.matrizCodigo,
+        session?.matrizSlug,
+        '8188',
+        'demo-matriz',
+        'laboratorio-teste',
+        'matriz-padrao',
+      ].filter(Boolean) as string[]
+    )
+  );
+};
+
+const STORAGE_KEY_EXCLUIDOS_LOCAL = 'contas_pagar_excluidos_locais';
+
+export const obterExcluidosLocais = (): Set<string> => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(STORAGE_KEY_EXCLUIDOS_LOCAL);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.map(String));
+      }
+    }
+  } catch {}
+  return new Set();
+};
+
+export const adicionarExcluidoLocal = (contaId: string): void => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const set = obterExcluidosLocais();
+      set.add(contaId);
+      localStorage.setItem(STORAGE_KEY_EXCLUIDOS_LOCAL, JSON.stringify(Array.from(set)));
+    }
+  } catch {}
+};
+
+export const removerExcluidoLocal = (contaId: string): void => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const set = obterExcluidosLocais();
+      if (set.has(contaId)) {
+        set.delete(contaId);
+        localStorage.setItem(STORAGE_KEY_EXCLUIDOS_LOCAL, JSON.stringify(Array.from(set)));
+      }
+    }
+  } catch {}
+};
+
+export const consultarExcluidosSupabase = async (escopos: string[]): Promise<Set<string>> => {
+  const excluidos = new Set<string>();
+  try {
+    const urls = escopos.map(
+      (esc) => `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(`tenant:${esc}:financeiro:contas_pagar_excluidos:`)}%25&select=value`
+    );
+    const results = await Promise.allSettled(
+      urls.map((u) =>
+        fetch(u, {
+          headers: {
+            apikey: publicAnonKey,
+            Authorization: `Bearer ${publicAnonKey}`,
+          },
+        }).then((res) => (res.ok ? res.json() : []))
+      )
+    );
+    for (const res of results) {
+      if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+        res.value.forEach((item: any) => {
+          if (item?.value?.deletedAt && typeof item?.value?.id === 'string') {
+            excluidos.add(item.value.id);
+          } else if (typeof item?.value === 'string' && !item.value.startsWith('{')) {
+            excluidos.add(item.value);
+          }
+        });
+      }
+    }
+  } catch {}
+  return excluidos;
+};
+
+/**
  * Converte um arquivo File/Blob para Base64 DataURL garantindo retenção local offline
  */
 export const arquivoParaDataUrl = (file: File | Blob): Promise<string> => {
@@ -184,23 +273,44 @@ export const salvarContaPagarNoSupabase = async (
     }
   }
 
-  // 3. Persiste na nuvem do Supabase
+  // 3. Persiste na nuvem do Supabase em todos os escopos e remove qualquer tombstone de exclusão
+  const escopos = obterTodosEscoposContasPagar();
+  removerExcluidoLocal(contaAtualizada.id);
+
   try {
-    const chaveSupabase = `tenant:${tenant}:financeiro:contas_pagar:${contaAtualizada.id}`;
-    await fetch(SUPABASE_REST_URL, {
-      method: 'POST',
-      headers: {
-        apikey: publicAnonKey,
-        Authorization: `Bearer ${publicAnonKey}`,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
-        ...buildAuthHeaders(),
-      },
-      body: JSON.stringify({
-        key: chaveSupabase,
-        value: contaAtualizada,
-      }),
+    // Remove tombstone de exclusão se existia anteriormente (reativação/recriação)
+    const removeTombstones = escopos.map((esc) => {
+      const chaveExcluido = `tenant:${esc}:financeiro:contas_pagar_excluidos:${contaAtualizada.id}`;
+      return fetch(`${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chaveExcluido)}`, {
+        method: 'DELETE',
+        headers: {
+          apikey: publicAnonKey,
+          Authorization: `Bearer ${publicAnonKey}`,
+          ...buildAuthHeaders(),
+        },
+      }).catch(() => {});
     });
+
+    // Salva nos escopos conhecidos para sincronização instantânea com todos os PCs
+    const saveCalls = escopos.map((esc) => {
+      const chaveSupabase = `tenant:${esc}:financeiro:contas_pagar:${contaAtualizada.id}`;
+      return fetch(SUPABASE_REST_URL, {
+        method: 'POST',
+        headers: {
+          apikey: publicAnonKey,
+          Authorization: `Bearer ${publicAnonKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+          ...buildAuthHeaders(),
+        },
+        body: JSON.stringify({
+          key: chaveSupabase,
+          value: contaAtualizada,
+        }),
+      });
+    });
+
+    await Promise.allSettled([...removeTombstones, ...saveCalls]);
   } catch (err) {
     console.warn('Falha ao persistir no Supabase KV Store, mantido no backup local e IndexedDB:', err);
   }
@@ -563,51 +673,87 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
 
   promessaCarregamentoEmAndamento = (async () => {
     try {
-      const session = getSession();
+      const escopos = obterTodosEscoposContasPagar();
       const tenantPrincipal = obterEscopoMatrizTenant();
 
-      // 1. Tenta PRIMEIRO o tenant principal ativo (retorna em 1 único request rápido se houver contas)
-      const contasPrincipal = await consultarContasPorTenant(tenantPrincipal, 3000);
+      // 1. Busca lista de excluídos na nuvem e combina com excluídos locais
+      const [excluidosNuvem, contasPrincipal] = await Promise.all([
+        consultarExcluidosSupabase(escopos),
+        consultarContasPorTenant(tenantPrincipal, 3500),
+      ]);
+
+      const todosExcluidos = new Set([
+        ...Array.from(obterExcluidosLocais()),
+        ...Array.from(excluidosNuvem),
+      ]);
+
+      // 2. Se o tenant principal retornou contas
       if (contasPrincipal.length > 0) {
+        const contasValidas = contasPrincipal.filter((c) => !todosExcluidos.has(c.id));
         try {
-          salvarContasPagar(contasPrincipal);
+          salvarContasPagar(contasValidas);
         } catch {
           // falha de cache local nunca impede o retorno dos dados da nuvem
         }
-        return await hidratarUrlsContasComIndexedDb(contasPrincipal);
+        return await hidratarUrlsContasComIndexedDb(contasValidas);
       }
 
-      // 2. Se o tenant principal não tiver contas, consulta os escopos legados em PARALELO
-      const outrosEscopos = Array.from(
-        new Set(
-          [
-            session?.matrizSlug,
-            session?.matrizCodigo,
-            'laboratorio-teste',
-            '8188',
-            'matriz-padrao',
-          ].filter(Boolean) as string[]
-        )
-      ).filter((t) => t !== tenantPrincipal);
-
+      // 3. Se o tenant principal não tiver contas, consulta os demais escopos em paralelo
+      const outrosEscopos = escopos.filter((t) => t !== tenantPrincipal);
       if (outrosEscopos.length > 0) {
         const resultados = await Promise.allSettled(
           outrosEscopos.map((t) => consultarContasPorTenant(t, 2500))
         );
 
+        const mapaContas = new Map<string, ContaPagarItem>();
         for (const res of resultados) {
-          if (res.status === 'fulfilled' && res.value.length > 0) {
-            try {
-              salvarContasPagar(res.value);
-            } catch {
-              // falha de cache local nunca impede o retorno dos dados da nuvem
+          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+            for (const conta of res.value) {
+              if (conta && conta.id && !todosExcluidos.has(conta.id)) {
+                if (!mapaContas.has(conta.id)) {
+                  mapaContas.set(conta.id, conta);
+                }
+              }
             }
-            return await hidratarUrlsContasComIndexedDb(res.value);
           }
+        }
+
+        const listaMesclada = Array.from(mapaContas.values());
+        if (listaMesclada.length > 0) {
+          // Replica para o tenant principal para que próximas leituras sejam instantâneas
+          void Promise.allSettled(
+            listaMesclada.map((item) => {
+              const chaveSupabase = `tenant:${tenantPrincipal}:financeiro:contas_pagar:${item.id}`;
+              return fetch(SUPABASE_REST_URL, {
+                method: 'POST',
+                headers: {
+                  apikey: publicAnonKey,
+                  Authorization: `Bearer ${publicAnonKey}`,
+                  'Content-Type': 'application/json',
+                  Prefer: 'resolution=merge-duplicates',
+                  ...buildAuthHeaders(),
+                },
+                body: JSON.stringify({ key: chaveSupabase, value: item }),
+              });
+            })
+          ).catch(() => {});
+
+          try {
+            salvarContasPagar(listaMesclada);
+          } catch {}
+          return await hidratarUrlsContasComIndexedDb(listaMesclada);
         }
       }
 
-      // 3. Se a nuvem não retornou itens (ou está offline), aproveita os dados locais hidratados
+      // 4. Se a nuvem não retornou itens ou todos foram excluídos:
+      // Se há registros de exclusão, a lista DEVE ser vazia (não ressuscita itens locais excluídos)
+      if (todosExcluidos.size > 0) {
+        const local = listarContasPagar().filter((c) => !todosExcluidos.has(c.id));
+        salvarContasPagar(local);
+        return await hidratarUrlsContasComIndexedDb(local);
+      }
+
+      // Se não há registros de exclusão e a nuvem estava inacessível, aproveita dados locais
       const local = listarContasPagar();
       if (local.length > 0) {
         return await hidratarUrlsContasComIndexedDb(local);
@@ -627,13 +773,14 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
  * Remove uma conta a pagar localmente, da nuvem Supabase, do IndexedDB e desvincula de Despesas
  */
 export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void> => {
-  const tenant = obterEscopoMatrizTenant();
+  const escopos = obterTodosEscoposContasPagar();
   const listaLocal = listarContasPagar();
   const contaParaExcluir = listaLocal.find((c) => c.id === contaId);
 
-  // 1. Remove da lista local e salva
+  // 1. Remove da lista local, salva e registra exclusão local permanente
   const filtrada = listaLocal.filter((c) => c.id !== contaId);
   salvarContasPagar(filtrada);
+  adicionarExcluidoLocal(contaId);
 
   // 2. Remove os arquivos binários permanentes do IndexedDB
   void removerArquivosIndexedDb(contaId).catch(() => {});
@@ -647,10 +794,10 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
     }
   }
 
-  // 4. Remove do Supabase KV Store
-  try {
-    const chave = `tenant:${tenant}:financeiro:contas_pagar:${contaId}`;
-    await fetch(`${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chave)}`, {
+  // 4. Remove do Supabase KV Store em TODOS os escopos conhecidos em paralelo
+  const deleteCalls = escopos.map((esc) => {
+    const chave = `tenant:${esc}:financeiro:contas_pagar:${contaId}`;
+    return fetch(`${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chave)}`, {
       method: 'DELETE',
       headers: {
         apikey: publicAnonKey,
@@ -658,6 +805,32 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
         ...buildAuthHeaders(),
       },
     });
+  });
+
+  // 5. Registra o tombstone de exclusão no Supabase em TODOS os escopos para sincronização cross-PC
+  const tombstoneCalls = escopos.map((esc) => {
+    const chaveExcluido = `tenant:${esc}:financeiro:contas_pagar_excluidos:${contaId}`;
+    return fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        apikey: publicAnonKey,
+        Authorization: `Bearer ${publicAnonKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        key: chaveExcluido,
+        value: {
+          id: contaId,
+          deletedAt: new Date().toISOString(),
+        },
+      }),
+    });
+  });
+
+  try {
+    await Promise.allSettled([...deleteCalls, ...tombstoneCalls]);
   } catch (err) {
     console.warn('Falha ao remover item do Supabase:', err);
   }

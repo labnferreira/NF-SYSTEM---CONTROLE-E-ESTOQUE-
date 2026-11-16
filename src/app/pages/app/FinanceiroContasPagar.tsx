@@ -118,9 +118,9 @@ export function obterContasSessaoCache(): ContaPagarItem[] {
   try {
     if (typeof window !== 'undefined') {
       const raw = sessionStorage.getItem(SESSION_KEY_CACHE_CONTAS_PAGAR);
-      if (raw) {
+      if (raw !== null) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
@@ -243,9 +243,7 @@ export default function FinanceiroContasPagar() {
 
   // Sincroniza o cache da sessão sempre que contas forem atualizadas
   useEffect(() => {
-    if (contas.length > 0) {
-      salvarContasSessaoCache(contas);
-    }
+    salvarContasSessaoCache(contas);
   }, [contas]);
 
   // Modal Novo Tipo de Conta
@@ -658,11 +656,9 @@ export default function FinanceiroContasPagar() {
         if (!ativo) return;
 
         if (resultadoContas.status === 'fulfilled' && Array.isArray(resultadoContas.value)) {
-          if (resultadoContas.value.length > 0 || contasIniciaisSessao.length === 0) {
-            const contasHidratadas = await hidratarUrlsContasComIndexedDb(resultadoContas.value);
-            setContas(contasHidratadas);
-            salvarContasSessaoCache(contasHidratadas);
-          }
+          const contasHidratadas = await hidratarUrlsContasComIndexedDb(resultadoContas.value);
+          setContas(contasHidratadas);
+          salvarContasSessaoCache(contasHidratadas);
         }
 
         if (resultadoUnidades.status === 'fulfilled' && Array.isArray(resultadoUnidades.value)) {
@@ -1454,7 +1450,9 @@ export default function FinanceiroContasPagar() {
   const handleExcluir = async (contaId: string) => {
     if (confirm('Deseja realmente remover este lançamento de conta a pagar?')) {
       await excluirContaPagarDoSupabase(contaId);
-      setContas(listarContasPagar());
+      const listaAtualizada = listarContasPagar();
+      setContas(listaAtualizada);
+      salvarContasSessaoCache(listaAtualizada);
       setFeedback('Lançamento removido com sucesso da nuvem e do dispositivo.');
       setTimeout(() => {
         setFeedback((prev) => (prev === 'Lançamento removido com sucesso da nuvem e do dispositivo.' ? null : prev));

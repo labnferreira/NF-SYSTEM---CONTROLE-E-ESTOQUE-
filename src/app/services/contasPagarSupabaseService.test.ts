@@ -47,11 +47,17 @@ describe('contasPagarSupabaseService', () => {
     };
 
     // Mock do fetch para o Supabase REST (POST salva, GET retorna o registro)
-    global.fetch = vi.fn().mockImplementation(async (_url: any, opts?: any) => {
+    global.fetch = vi.fn().mockImplementation(async (url: any, opts?: any) => {
       if (opts?.method === 'POST') {
         return {
           ok: true,
           json: async () => ({ status: 'success' }),
+        };
+      }
+      if (String(url).includes('contas_pagar_excluidos')) {
+        return {
+          ok: true,
+          json: async () => [],
         };
       }
       return {
