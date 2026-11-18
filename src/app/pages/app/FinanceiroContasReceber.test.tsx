@@ -69,6 +69,14 @@ vi.mock('../../utils/unidadesOficiais', () => ({
   UNIDADES_OFICIAIS: ['Matriz', 'Unidade Centro', 'Brejinho', 'Teixeira'],
 }));
 
+vi.mock('../../services/contasPagarSupabaseService', () => ({
+  carregarContasPagarDoSupabase: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock('../../utils/contasPagarOneDriveApi', () => ({
+  listarContasPagar: vi.fn().mockReturnValue([]),
+}));
+
 vi.mock('../../services/contasReceberService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/contasReceberService')>();
   return {

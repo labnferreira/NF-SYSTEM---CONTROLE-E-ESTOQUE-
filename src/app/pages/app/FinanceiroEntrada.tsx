@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
   AlertCircle,
   AlertTriangle,
@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
+  FileCheck,
   FileText,
   Layers,
   Loader2,
   Maximize2,
+  RefreshCw,
   SkipForward,
   Sparkles,
   Trash2,
@@ -35,7 +38,20 @@ import {
 import { formatarErro } from '../../utils/formatarErro';
 import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades, detectarUnidadeDeTexto } from '../../utils/unidadesOficiais';
-import { sincronizarTodasContasPagasComDespesas } from '../../services/contasPagarSupabaseService';
+import {
+  carregarContasPagarDoSupabase,
+  obterContasPagasPendentesConferencia,
+  salvarContaPagarNoSupabase,
+  gerarPayloadDespesaDeConta,
+  obterDoCofrePermanenteBd,
+  sincronizarTodasContasPagasComDespesas,
+} from '../../services/contasPagarSupabaseService';
+import {
+  listarContasPagar,
+  obterArquivoRealDoCacheMemoria,
+} from '../../utils/contasPagarOneDriveApi';
+import { obterArquivoIndexedDb } from '../../utils/contasPagarIndexedDb';
+import { ContaPagarItem } from '../../types/contasPagar';
 import {
   extrairPalavraChaveDeNomeArquivo,
   encontrarRegraAplicavel,
@@ -68,6 +84,7 @@ export interface DespesaParaSalvar {
   regraPendenteCriacao?: FinanceiroRegraImportacaoPayload | null;
   regraAplicada?: string | null;
   fileQueueId?: string;
+  contaPagarId?: string;
 }
 
 export interface ModalConfirmacaoDespesa {
@@ -336,6 +353,13 @@ export default function FinanceiroEntrada() {
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [modalPreviewExpandido, setModalPreviewExpandido] = useState(false);
 
+  // Estados para fluxo de conferência de Contas Pagas (pendentes de confirmação pelo usuário)
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [contasPagasPendentes, setContasPagasPendentes] = useState<ContaPagarItem[]>([]);
+  const [contaPendenteAtiva, setContaPendenteAtiva] = useState<ContaPagarItem | null>(null);
+  const [carregandoComprovantePendente, setCarregandoComprovantePendente] = useState(false);
+  const [carregandoPendentes, setCarregandoPendentes] = useState(false);
+
   // Fila de arquivos para seleção e processamento sequencial
   const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
   const [currentQueueId, setCurrentQueueId] = useState<string | null>(null);
@@ -399,12 +423,108 @@ export default function FinanceiroEntrada() {
     currentQueueIdRef.current = currentQueueId;
   }, [currentQueueId]);
 
+  const selecionarContaPendenteParaConferencia = useCallback(async (conta: ContaPagarItem) => {
+    setContaPendenteAtiva(conta);
+    setCurrentQueueId(null);
+    setRegraPendenteCriacao(null);
+    setError(null);
+
+    // Pré-preenche o formulário com os dados da conta a pagar
+    const payloadBase = gerarPayloadDespesaDeConta(conta);
+    setForm(payloadBase);
+    setRegraAplicada(conta.tipoConta ? `Conta a Pagar: ${conta.tipoConta}` : 'Contas a Pagar');
+
+    // Carrega o comprovante para exibição na tela dividida
+    setCarregandoComprovantePendente(true);
+    try {
+      let urlComprovante: string | null = null;
+
+      // 1. IndexedDB permanente
+      try {
+        const arqDb = await obterArquivoIndexedDb(conta.id, 'comprovante');
+        if (arqDb?.blob) {
+          urlComprovante = URL.createObjectURL(arqDb.blob);
+        }
+      } catch {}
+
+      // 2. Cache em memória da sessão
+      if (!urlComprovante) {
+        const arqMem =
+          obterArquivoRealDoCacheMemoria(conta.id, 'comprovante') ||
+          obterArquivoRealDoCacheMemoria(conta.arquivoComprovante?.nome || '');
+        if (arqMem) {
+          urlComprovante = URL.createObjectURL(arqMem);
+        }
+      }
+
+      // 3. Cofre permanente no BD (Supabase KV)
+      if (!urlComprovante) {
+        const docCofre = await obterDoCofrePermanenteBd(conta.id, 'comprovante');
+        if (docCofre?.conteudoDataUrl) {
+          urlComprovante = docCofre.conteudoDataUrl;
+        }
+      }
+
+      // 4. URL direta (Storage ou link web)
+      if (!urlComprovante && conta.arquivoComprovante?.url && conta.arquivoComprovante.url !== '#' && !conta.arquivoComprovante.url.startsWith('#')) {
+        urlComprovante = conta.arquivoComprovante.url;
+      }
+
+      setFilePreviewUrl(urlComprovante);
+    } catch (err) {
+      console.warn('Erro ao carregar visualização do comprovante da conta:', err);
+    } finally {
+      setCarregandoComprovantePendente(false);
+    }
+  }, []);
+
+  const carregarContasPagasPendentes = useCallback(async (contaIdParaSelecionar?: string | null) => {
+    try {
+      setCarregandoPendentes(true);
+      const rawTodas = await carregarContasPagarDoSupabase();
+      const todas = Array.isArray(rawTodas) ? rawTodas : [];
+      const pendentes = todas.filter((c) => c && c.status === 'PAGO' && c.arquivoComprovante && !c.despesaId);
+      setContasPagasPendentes(pendentes);
+
+      const targetId = contaIdParaSelecionar || searchParams.get('contaId');
+      if (targetId) {
+        const alvo = pendentes.find((c) => c.id === targetId);
+        if (alvo) {
+          void selecionarContaPendenteParaConferencia(alvo);
+        }
+      }
+      return pendentes;
+    } catch (err) {
+      console.warn('Erro ao carregar contas pendentes do Supabase, tentando local:', err);
+      const rawLocais = obterContasPagasPendentesConferencia();
+      const pendentesLocais = Array.isArray(rawLocais) ? rawLocais : [];
+      setContasPagasPendentes(pendentesLocais);
+      return pendentesLocais;
+    } finally {
+      setCarregandoPendentes(false);
+    }
+  }, [searchParams, selecionarContaPendenteParaConferencia]);
+
+  const cancelarConferenciaContaPendente = useCallback(() => {
+    setContaPendenteAtiva(null);
+    setFilePreviewUrl(null);
+    setForm(initialForm);
+    setRegraAplicada(null);
+    setRegraPendenteCriacao(null);
+    if (searchParams.get('contaId')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('contaId');
+      setSearchParams(next);
+    }
+  }, [searchParams, setSearchParams]);
+
   const handleSincronizarComprovantes = async () => {
     try {
       setSincronizandoComprovantes(true);
       setError(null);
       const res = await sincronizarTodasContasPagasComDespesas();
       setSuccess(`Sincronização concluída! ${res.sincronizadas} comprovante(s) de Contas a Pagar integrados em Despesas.`);
+      await carregarContasPagasPendentes();
     } catch (err: any) {
       setError(err?.message || 'Falha ao sincronizar comprovantes de contas a pagar.');
     } finally {
@@ -446,13 +566,16 @@ export default function FinanceiroEntrada() {
 
         setUnidadesOptions(opcoesUnidades);
         setRegrasImportacao(Array.isArray(regrasData) ? regrasData : []);
+
+        // Carrega as contas pagas que estão pendentes de conferência pelo usuário
+        void carregarContasPagasPendentes();
       } catch (e) {
         setError(formatarErro(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [carregarContasPagasPendentes]);
 
   const competenciaSugerida = useMemo(() => {
     if (!form.data_transacao) return '';
@@ -1060,9 +1183,9 @@ export default function FinanceiroEntrada() {
         regraAplicada: regraMsg,
       });
     } else {
-      // Despesa única / avulsa (sem fila): abre modal para CONFERÊNCIA E CONFIRMAÇÃO
+      // Despesa única / avulsa OU conferência de conta paga: abre modal para CONFERÊNCIA E CONFIRMAÇÃO
       const itemUnico: ConferenciaDespesaItem = {
-        descricao: String(payloadAtual.descricao || 'Despesa avulsa'),
+        descricao: String(payloadAtual.descricao || (contaPendenteAtiva ? `[Contas a Pagar #${contaPendenteAtiva.id}] ${contaPendenteAtiva.tipoConta}` : 'Despesa avulsa')),
         valor: payloadAtual.valor,
         data_transacao: payloadAtual.data_transacao,
         competencia: payloadAtual.competencia,
@@ -1074,8 +1197,10 @@ export default function FinanceiroEntrada() {
 
       setModalConfirmacao({
         etapa: 'conferir',
-        titulo: 'Conferência da Despesa',
-        mensagem: 'Confira os dados antes de gravar a despesa no sistema.',
+        titulo: contaPendenteAtiva ? 'Conferência de Conta Paga' : 'Conferência da Despesa',
+        mensagem: contaPendenteAtiva
+          ? 'Confira os dados da conta paga antes de confirmar e cadastrar oficialmente no sistema.'
+          : 'Confira os dados antes de gravar a despesa no sistema.',
         totalDespesas: 1,
         valorTotal: Number(payloadAtual.valor) || 0,
         itensConferencia: [itemUnico],
@@ -1084,6 +1209,7 @@ export default function FinanceiroEntrada() {
             payload: payloadAtual,
             regraPendenteCriacao: regraCriadaObj ? null : regraParaSalvar,
             regraAplicada: regraCriadaObj?.palavra_chave || regraAplicada,
+            contaPagarId: contaPendenteAtiva?.id,
           },
         ],
         regraAplicada: regraMsg,
@@ -1127,7 +1253,19 @@ export default function FinanceiroEntrada() {
           }
         }
 
-        await financeiroCriarDespesa(item.payload);
+        const resDespesa = await financeiroCriarDespesa(item.payload);
+        const novoDespesaId = resDespesa?.id;
+
+        // Se esta despesa veio de uma conta a pagar pendente de conferência, vincula definitivamente
+        const contaIdAlvo = item.contaPagarId || (contaPendenteAtiva ? contaPendenteAtiva.id : undefined);
+        if (contaIdAlvo && novoDespesaId) {
+          const todas = listarContasPagar();
+          const idx = todas.findIndex((c) => c.id === contaIdAlvo);
+          if (idx !== -1) {
+            todas[idx].despesaId = novoDespesaId;
+            await salvarContaPagarNoSupabase(todas[idx]);
+          }
+        }
       }
 
       fileQueueRef.current = [];
@@ -1137,7 +1275,21 @@ export default function FinanceiroEntrada() {
       setRegraAplicada(null);
       setRegraPendenteCriacao(null);
 
-      const msgSucesso = totalDespesas > 1
+      const eraContaPendente = Boolean(contaPendenteAtiva);
+      if (eraContaPendente) {
+        setContaPendenteAtiva(null);
+        setFilePreviewUrl(null);
+        void carregarContasPagasPendentes();
+        if (searchParams.get('contaId')) {
+          const next = new URLSearchParams(searchParams);
+          next.delete('contaId');
+          setSearchParams(next);
+        }
+      }
+
+      const msgSucesso = eraContaPendente
+        ? 'Despesa conferida e cadastrada com sucesso! Vinculada à conta a pagar.'
+        : totalDespesas > 1
         ? `Lote de ${totalDespesas} despesas finalizado com sucesso no sistema!`
         : 'Despesa lançada com sucesso no sistema!';
 
@@ -1146,7 +1298,11 @@ export default function FinanceiroEntrada() {
       setModalConfirmacao({
         ...modalConfirmacao,
         etapa: 'sucesso',
-        titulo: totalDespesas > 1 ? 'Conferência de Despesas Lançadas' : 'Despesa Lançada com Sucesso!',
+        titulo: eraContaPendente
+          ? 'Despesa Conferida e Cadastrada!'
+          : totalDespesas > 1
+          ? 'Conferência de Despesas Lançadas'
+          : 'Despesa Lançada com Sucesso!',
         mensagem: msgSucesso,
       });
     } catch (e) {
@@ -1205,6 +1361,9 @@ export default function FinanceiroEntrada() {
   const progressPercent = totalFilesInQueue > 0 ? Math.round((savedFilesInQueue / totalFilesInQueue) * 100) : 0;
 
   useEffect(() => {
+    if (contaPendenteAtiva) {
+      return;
+    }
     const activeFile = currentItem?.file;
     if (!activeFile) {
       setFilePreviewUrl(null);
@@ -1221,7 +1380,7 @@ export default function FinanceiroEntrada() {
     } else {
       setFilePreviewUrl('blob:preview-simulado');
     }
-  }, [currentItem?.file]);
+  }, [currentItem?.file, contaPendenteAtiva]);
 
   return (
     <div
@@ -1315,6 +1474,116 @@ export default function FinanceiroEntrada() {
           </div>
         </div>
       ) : null}
+
+      {/* SEÇÃO: CONTAS PAGAS PENDENTES DE CONFERÊNCIA */}
+      {Array.isArray(contasPagasPendentes) && contasPagasPendentes.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50/90 via-white to-amber-50/60 p-5 shadow-xs space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-xs">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-amber-950">
+                    Contas Pagas Pendentes de Conferência ({contasPagasPendentes.length})
+                  </h3>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300">
+                    Aguardando confirmação
+                  </span>
+                </div>
+                <p className="text-xs text-amber-800/80 mt-0.5">
+                  Contas com comprovante pago em Contas a Pagar. Confira o documento e os dados antes de oficializar o lançamento da despesa.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => carregarContasPagasPendentes()}
+                disabled={carregandoPendentes}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-semibold transition cursor-pointer shadow-2xs disabled:opacity-50"
+                title="Atualizar lista de contas pendentes de conferência"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-amber-700 ${carregandoPendentes ? 'animate-spin' : ''}`} />
+                <span>Atualizar</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Cards horizontais das contas pendentes */}
+          <div
+            style={{ scrollbarWidth: 'thin' }}
+            className="flex items-center gap-2.5 overflow-x-auto pb-2 pt-1 scroll-smooth"
+          >
+            {contasPagasPendentes.map((conta) => {
+              const isAtiva = contaPendenteAtiva?.id === conta.id;
+              const valorFormatado = currencyFormatter.format(Number(conta.valorPago || conta.valor || 0));
+              return (
+                <div
+                  key={conta.id}
+                  className={`flex items-center gap-3 p-3 rounded-xl border text-xs transition-all shrink-0 shadow-2xs ${
+                    isAtiva
+                      ? 'border-amber-500 bg-amber-100/90 text-amber-950 ring-2 ring-amber-400 font-medium'
+                      : 'border-amber-200/90 bg-white hover:border-amber-300 text-zinc-800'
+                  }`}
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-zinc-900">{conta.tipoConta || 'Despesa'}</span>
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-semibold border border-amber-200">
+                        {conta.unidadeNome || 'Matriz'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                      <span>{conta.dataPagamento || conta.dataVencimento}</span>
+                      <span>•</span>
+                      <strong className="text-emerald-700 font-bold">R$ {valorFormatado}</strong>
+                    </div>
+                    {conta.arquivoComprovante?.nome && (
+                      <span className="text-[10px] text-zinc-400 truncate max-w-[150px]" title={conta.arquivoComprovante.nome}>
+                        {conta.arquivoComprovante.nome}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isAtiva
+                        ? cancelarConferenciaContaPendente()
+                        : selecionarContaPendenteParaConferencia(conta)
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer shadow-xs ${
+                      isAtiva
+                        ? 'bg-amber-600 text-white hover:bg-amber-700'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    }`}
+                    title={
+                      isAtiva
+                        ? 'Cancelar conferência desta conta'
+                        : 'Visualizar comprovante e conferir para cadastrar'
+                    }
+                  >
+                    {isAtiva ? (
+                      <>
+                        <X className="w-3.5 h-3.5" />
+                        <span>Cancelar</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Conferir e Cadastrar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* FILA DE PROCESSAMENTO SEQUENCIAL DE ARQUIVOS */}
       {totalFilesInQueue > 0 && (
@@ -1436,21 +1705,34 @@ export default function FinanceiroEntrada() {
       )}
 
       {/* ÁREA PRINCIPAL: COM VISUALIZAÇÃO SE HOUVER ARQUIVO, OU GRID PADRÃO */}
-      {currentItem ? (
+      {currentItem || contaPendenteAtiva ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-          {/* VISUALIZAÇÃO DA CONTA / PDF / IMAGEM */}
+          {/* VISUALIZAÇÃO DA CONTA / COMPROVANTE / PDF / IMAGEM */}
           <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs space-y-3">
             <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs uppercase shadow-2xs">
-                  {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? 'PDF' : 'IMG'}
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-bold text-xs uppercase shadow-2xs ${
+                  contaPendenteAtiva ? 'bg-amber-100 text-amber-800' : 'bg-indigo-50 text-indigo-700'
+                }`}>
+                  {contaPendenteAtiva
+                    ? (contaPendenteAtiva.arquivoComprovante?.nome?.toLowerCase().endsWith('.pdf') ? 'PDF' : 'IMG')
+                    : (currentItem?.file.name.toLowerCase().endsWith('.pdf') || currentItem?.file.type === 'application/pdf' ? 'PDF' : 'IMG')}
                 </span>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-zinc-900 truncate" title={currentItem.file.name}>
-                    {currentItem.file.name}
+                  <div
+                    className="text-sm font-bold text-zinc-900 truncate"
+                    title={contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante') : currentItem?.file.name}
+                  >
+                    {contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante de Pagamento') : currentItem?.file.name}
                   </div>
                   <div className="text-xs text-zinc-500">
-                    {(currentItem.file.size / 1024).toFixed(1)} KB • Arquivo #{currentItemIndex + 1} de {totalFilesInQueue}
+                    {contaPendenteAtiva ? (
+                      <span className="text-amber-800 font-semibold">
+                        Conta #{contaPendenteAtiva.id} • {contaPendenteAtiva.unidadeNome} • {contaPendenteAtiva.tipoConta}
+                      </span>
+                    ) : (
+                      `${((currentItem?.file.size || 0) / 1024).toFixed(1)} KB • Arquivo #${currentItemIndex + 1} de ${totalFilesInQueue}`
+                    )}
                   </div>
                 </div>
               </div>
@@ -1461,7 +1743,7 @@ export default function FinanceiroEntrada() {
                   disabled={!filePreviewUrl}
                   onClick={() => setModalPreviewExpandido(true)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-zinc-700 text-xs font-medium transition cursor-pointer shadow-2xs"
-                  title="Expandir visualização da conta"
+                  title="Expandir visualização do arquivo"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Expandir</span>
@@ -1482,22 +1764,30 @@ export default function FinanceiroEntrada() {
             </div>
 
             <div className="w-full rounded-xl border border-zinc-200 bg-zinc-50 overflow-hidden flex items-center justify-center min-h-[580px]">
-              {!filePreviewUrl ? (
+              {carregandoComprovantePendente ? (
+                <div className="flex flex-col items-center justify-center gap-2 text-zinc-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-amber-600" />
+                  <span className="text-xs">Carregando comprovante do cofre permanente...</span>
+                </div>
+              ) : !filePreviewUrl ? (
                 <div className="flex flex-col items-center justify-center gap-2 text-zinc-400">
                   <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
                   <span className="text-xs">Carregando visualização do arquivo...</span>
                 </div>
-              ) : currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
+              ) : (contaPendenteAtiva
+                  ? (contaPendenteAtiva.arquivoComprovante?.nome?.toLowerCase().endsWith('.pdf') || filePreviewUrl.startsWith('data:application/pdf'))
+                  : (currentItem?.file.name.toLowerCase().endsWith('.pdf') || currentItem?.file.type === 'application/pdf')
+                ) ? (
                 <iframe
                   src={filePreviewUrl}
-                  title={`Visualização da Conta - ${currentItem.file.name}`}
+                  title={`Visualização - ${contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante') : currentItem?.file.name}`}
                   className="w-full h-[620px] rounded-xl border-none bg-white"
                 />
               ) : (
                 <div className="w-full h-[620px] p-2 flex items-center justify-center overflow-auto">
                   <img
                     src={filePreviewUrl}
-                    alt={currentItem.file.name}
+                    alt={contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante') : currentItem?.file.name}
                     className="max-h-full max-w-full object-contain rounded-lg shadow-sm"
                   />
                 </div>
@@ -1518,40 +1808,61 @@ export default function FinanceiroEntrada() {
                 )}
               </div>
 
-              {/* Seletor ativo da fila */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs">
-                <div className="flex items-center gap-2 text-indigo-950 font-medium">
-                  <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <span>
-                    Arquivo <strong className="font-bold">#{currentItemIndex + 1}</strong> de{' '}
-                    <strong>{totalFilesInQueue}</strong>:{' '}
-                    <span className="font-semibold text-zinc-900">{currentItem.file.name}</span>
-                  </span>
-                  {currentItem.status === 'processing' && (
-                    <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md font-semibold text-[11px]">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Extraindo dados...
+              {/* Seletor ativo da conferência de conta pendente ou da fila de arquivos */}
+              {contaPendenteAtiva ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-amber-50/90 border border-amber-300 text-xs text-amber-950">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Conferência de Conta Paga: <strong className="font-bold">{contaPendenteAtiva.tipoConta}</strong> •{' '}
+                      <strong>{contaPendenteAtiva.unidadeNome}</strong>
                     </span>
-                  )}
-                  {regraAplicada && (
-                    <span
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md"
-                      title="Regra de importação correspondente aplicada automaticamente"
-                    >
-                      Regra: {regraAplicada}
-                    </span>
-                  )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={cancelarConferenciaContaPendente}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-[11px] font-semibold transition cursor-pointer self-end sm:self-auto shadow-2xs"
+                    title="Cancelar conferência desta conta e voltar ao formulário padrão"
+                  >
+                    <X className="w-3 h-3 text-amber-700" />
+                    <span>Cancelar conferência</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onSkipCurrentFile}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
-                  title="Pular este arquivo e ir para o próximo"
-                >
-                  <SkipForward className="w-3 h-3 text-indigo-600" />
-                  <span>Pular arquivo</span>
-                </button>
-              </div>
+              ) : currentItem ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs">
+                  <div className="flex items-center gap-2 text-indigo-950 font-medium">
+                    <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>
+                      Arquivo <strong className="font-bold">#{currentItemIndex + 1}</strong> de{' '}
+                      <strong>{totalFilesInQueue}</strong>:{' '}
+                      <span className="font-semibold text-zinc-900">{currentItem.file.name}</span>
+                    </span>
+                    {currentItem.status === 'processing' && (
+                      <span className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2 py-0.5 rounded-md font-semibold text-[11px]">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Extraindo dados...
+                      </span>
+                    )}
+                    {regraAplicada && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md"
+                        title="Regra de importação correspondente aplicada automaticamente"
+                      >
+                        Regra: {regraAplicada}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSkipCurrentFile}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-800 text-[11px] font-medium transition cursor-pointer self-end sm:self-auto"
+                    title="Pular este arquivo e ir para o próximo"
+                  >
+                    <SkipForward className="w-3 h-3 text-indigo-600" />
+                    <span>Pular arquivo</span>
+                  </button>
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1">
@@ -1622,90 +1933,117 @@ export default function FinanceiroEntrada() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={onSkipCurrentFile}
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                  <span>Pular e ir para o próximo</span>
-                </button>
-                <div className="flex flex-wrap items-center gap-2 ml-auto">
-                  {regraPendenteCriacao && (
-                    <button
-                      type="button"
-                      onClick={() => onSave(false)}
-                      disabled={saving || criandoRegra || currentItem?.status === 'processing'}
-                      className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-60 transition cursor-pointer shadow-2xs"
-                      title="Salvar esta despesa sem criar a regra de importação"
-                    >
-                      {currentItemIndex < totalFilesInQueue - 1
-                        ? `Salvar sem regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
-                        : 'Salvar sem regra'}
-                    </button>
-                  )}
+                {contaPendenteAtiva ? (
                   <button
                     type="button"
-                    onClick={() => onSave(true)}
-                    disabled={saving || criandoRegra || currentItem?.status === 'processing'}
-                    className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                    onClick={cancelarConferenciaContaPendente}
+                    className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
                   >
-                    {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                    {regraPendenteCriacao
-                      ? currentItemIndex < totalFilesInQueue - 1
-                        ? `Criar regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
-                        : 'Criar regra e salvar despesa'
-                      : currentItemIndex < totalFilesInQueue - 1
-                      ? `Salvar despesa e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
-                      : 'Salvar despesa'}
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cancelar conferência</span>
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onSkipCurrentFile}
+                    className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition cursor-pointer"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    <span>Pular e ir para o próximo</span>
+                  </button>
+                )}
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {contaPendenteAtiva ? (
+                    <button
+                      type="button"
+                      onClick={() => onSave(true)}
+                      disabled={saving}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                    >
+                      {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <CheckCircle2 className="w-4 h-4" />}
+                      <span>Confirmar e Cadastrar Despesa</span>
+                    </button>
+                  ) : (
+                    <>
+                      {regraPendenteCriacao && (
+                        <button
+                          type="button"
+                          onClick={() => onSave(false)}
+                          disabled={saving || criandoRegra || currentItem?.status === 'processing'}
+                          className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-60 transition cursor-pointer shadow-2xs"
+                          title="Salvar esta despesa sem criar a regra de importação"
+                        >
+                          {currentItemIndex < totalFilesInQueue - 1
+                            ? `Salvar sem regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                            : 'Salvar sem regra'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSave(true)}
+                        disabled={saving || criandoRegra || currentItem?.status === 'processing'}
+                        className="flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                      >
+                        {saving || criandoRegra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                        {regraPendenteCriacao
+                          ? currentItemIndex < totalFilesInQueue - 1
+                            ? `Criar regra e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                            : 'Criar regra e salvar despesa'
+                          : currentItemIndex < totalFilesInQueue - 1
+                          ? `Salvar despesa e ir para o próximo (${currentItemIndex + 1}/${totalFilesInQueue})`
+                          : 'Salvar despesa'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Adicionar mais arquivos */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragAddActive(true);
-              }}
-              onDragEnter={(e) => {
-                e.preventDefault();
-                setIsDragAddActive(true);
-              }}
-              onDragLeave={(e) => {
-                e.preventDefault();
-                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                setIsDragAddActive(false);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragAddActive(false);
-                const files = Array.from(e.dataTransfer.files || []);
-                if (files.length > 0) onUploadFiles(files);
-              }}
-              className={`rounded-2xl border border-dashed transition-all p-4 text-center ${
-                isDragAddActive
-                  ? 'border-indigo-500 bg-indigo-50/90 ring-2 ring-indigo-300'
-                  : 'border-zinc-300 bg-zinc-50/70 hover:bg-zinc-100/70'
-              }`}
-            >
-              <label className="cursor-pointer inline-flex items-center justify-center gap-2 text-xs font-semibold text-indigo-700 hover:text-indigo-800">
-                <Upload className="w-4 h-4" />
-                <span>Adicionar mais comprovantes ou notas (PDF ou imagem)</span>
-                <input
-                  type="file"
-                  accept="application/pdf,image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    if (files.length > 0) onUploadFiles(files);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            </div>
+            {!contaPendenteAtiva && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragAddActive(true);
+                }}
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  setIsDragAddActive(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setIsDragAddActive(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragAddActive(false);
+                  const files = Array.from(e.dataTransfer.files || []);
+                  if (files.length > 0) onUploadFiles(files);
+                }}
+                className={`rounded-2xl border border-dashed transition-all p-4 text-center ${
+                  isDragAddActive
+                    ? 'border-indigo-500 bg-indigo-50/90 ring-2 ring-indigo-300'
+                    : 'border-zinc-300 bg-zinc-50/70 hover:bg-zinc-100/70'
+                }`}
+              >
+                <label className="cursor-pointer inline-flex items-center justify-center gap-2 text-xs font-semibold text-indigo-700 hover:text-indigo-800">
+                  <Upload className="w-4 h-4" />
+                  <span>Adicionar mais comprovantes ou notas (PDF ou imagem)</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      if (files.length > 0) onUploadFiles(files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -1870,7 +2208,7 @@ export default function FinanceiroEntrada() {
       )}
 
       {/* MODAL EXPANDIDO DE VISUALIZAÇÃO DO ARQUIVO */}
-      {modalPreviewExpandido && filePreviewUrl && currentItem && (
+      {modalPreviewExpandido && filePreviewUrl && (currentItem || contaPendenteAtiva) && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1883,8 +2221,16 @@ export default function FinanceiroEntrada() {
             <div className="p-4 border-b border-zinc-200 flex items-center justify-between bg-zinc-50">
               <div className="flex items-center gap-2">
                 <FileText className="w-5 h-5 text-indigo-600" />
-                <span className="font-bold text-sm text-zinc-900 truncate max-w-md">{currentItem.file.name}</span>
-                <span className="text-xs text-zinc-500">({(currentItem.file.size / 1024).toFixed(1)} KB)</span>
+                <span className="font-bold text-sm text-zinc-900 truncate max-w-md">
+                  {contaPendenteAtiva
+                    ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante de Pagamento')
+                    : currentItem?.file.name}
+                </span>
+                <span className="text-xs text-zinc-500">
+                  {contaPendenteAtiva
+                    ? `(Conta #${contaPendenteAtiva.id} • ${contaPendenteAtiva.unidadeNome})`
+                    : `(${((currentItem?.file.size || 0) / 1024).toFixed(1)} KB)`}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <a
@@ -1907,17 +2253,20 @@ export default function FinanceiroEntrada() {
               </div>
             </div>
             <div className="flex-1 bg-zinc-100 p-2 overflow-hidden flex items-center justify-center">
-              {currentItem.file.name.toLowerCase().endsWith('.pdf') || currentItem.file.type === 'application/pdf' ? (
+              {(contaPendenteAtiva
+                ? (contaPendenteAtiva.arquivoComprovante?.nome || '').toLowerCase().endsWith('.pdf')
+                : (currentItem?.file.name.toLowerCase().endsWith('.pdf') || currentItem?.file.type === 'application/pdf')) ||
+              filePreviewUrl.startsWith('data:application/pdf') ? (
                 <iframe
                   src={filePreviewUrl}
-                  title={currentItem.file.name}
+                  title={contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante') : currentItem?.file.name}
                   className="w-full h-full rounded-xl border border-zinc-200 bg-white"
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center overflow-auto p-4">
                   <img
                     src={filePreviewUrl}
-                    alt={currentItem.file.name}
+                    alt={contaPendenteAtiva ? (contaPendenteAtiva.arquivoComprovante?.nome || 'Comprovante') : currentItem?.file.name}
                     className="max-h-full max-w-full object-contain rounded-lg shadow-sm"
                   />
                 </div>

@@ -13,8 +13,8 @@ const anoCompetencia = String(hoje.getFullYear());
 const contaMock = {
   id: 'cp-teste-inicial',
   matrizId: 'matriz-padrao',
-  unidadeId: 'u-patos',
-  unidadeNome: 'UNIDADE PATOS',
+  unidadeId: 'u-matriz',
+  unidadeNome: 'Matriz',
   tipoConta: 'Energia Elétrica',
   mesCompetencia,
   anoCompetencia,
@@ -38,14 +38,24 @@ describe('FinanceiroContasPagar', () => {
     salvarContasPagar([{ ...contaMock }]);
     vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue([{ ...contaMock }]);
     vi.spyOn(supabaseService, 'obterContaPagarDoSupabase').mockResolvedValue({ ...contaMock });
-    vi.spyOn(supabaseService, 'salvarContaPagarNoSupabase').mockImplementation(async (c: any) => c);
+    vi.spyOn(supabaseService, 'salvarContaPagarNoSupabase').mockImplementation(async (c: any) => {
+      const listaLocal = listarContasPagar();
+      const index = listaLocal.findIndex((item) => item.id === c.id);
+      if (index !== -1) {
+        listaLocal[index] = c;
+      } else {
+        listaLocal.unshift(c);
+      }
+      salvarContasPagar(listaLocal);
+      return c;
+    });
     vi.spyOn(supabaseService, 'excluirContaPagarDoSupabase').mockImplementation(async () => {
       salvarContasPagar([]);
     });
     vi.spyOn(financeiroApi, 'financeiroListarCatalogos').mockResolvedValue({
       custo: ['Operacional'],
       fonte_financeira: ['PIX'],
-      unidade: ['UNIDADE PATOS'],
+      unidade: ['Matriz'],
       tipo: ['Energia', 'Água', 'Internet / Telefonia', 'Aluguel', 'Software / Sistemas'],
       forma_pagamento: ['PIX'],
     });
@@ -250,7 +260,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Ativa filtro para listar contas
     const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
-    fireEvent.change(inputBusca, { target: { value: 'Patos' } });
+    fireEvent.change(inputBusca, { target: { value: 'Matriz' } });
 
     // Localiza o botão de editar de uma conta existente
     const btnEditar = (await screen.findAllByTitle(/Editar Dados da Conta/i))[0];
@@ -284,7 +294,7 @@ describe('FinanceiroContasPagar', () => {
 
     // Ativa filtro para listar contas
     const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
-    fireEvent.change(inputBusca, { target: { value: 'Patos' } });
+    fireEvent.change(inputBusca, { target: { value: 'Matriz' } });
 
     const btnExcluir = (await screen.findAllByTitle(/Remover Conta/i))[0];
     expect(btnExcluir).toBeInTheDocument();
@@ -750,7 +760,7 @@ describe('FinanceiroContasPagar', () => {
     vi.spyOn(financeiroApi, 'financeiroListarCatalogos').mockResolvedValue({
       custo: ['Operacional'],
       fonte_financeira: ['PIX'],
-      unidade: ['UNIDADE PATOS'],
+      unidade: ['Matriz'],
       tipo: ['Aluguel Imobiliário', 'Energia Solar', 'Internet Fibra Óptica'],
       forma_pagamento: ['PIX'],
     });
@@ -958,6 +968,58 @@ describe('FinanceiroContasPagar', () => {
       expect(contaSalva?.tipoConta).toBe('Água');
       expect(contaSalva?.arquivoComprovante?.nome).toContain('ÁGUA');
       expect(contaSalva?.arquivoConta?.nome).toContain('ÁGUA');
+    });
+  });
+
+  it('preserva a unidade e o tipo de conta escolhidos manualmente pelo usuário mesmo se o arquivo anexado contiver outros dados no nome', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // 1. Usuário seleciona manualmente a Unidade e o Tipo de Conta
+    const selects = screen.getAllByRole('combobox');
+    const selectUnidade = selects[0];
+    const selectTipo = selects[1];
+
+    fireEvent.change(selectUnidade, { target: { value: 'Teixeira' } });
+    fireEvent.change(selectTipo, { target: { value: 'Internet / Telefonia' } });
+
+    // 2. Anexa um arquivo cujo nome tem "ENERGIA" e "MATRIZ"
+    const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i).closest('label');
+    const fakeFile = new File(['pdf doc'], '11.20 - ENERGIA - MATRIZ - R$ 999,00.pdf', { type: 'application/pdf' });
+
+    fireEvent.dragOver(dropZone!);
+    fireEvent.drop(dropZone!, {
+      dataTransfer: {
+        files: [fakeFile],
+      },
+    });
+
+    // 3. A Unidade e o Tipo de Conta continuam exatamente como o usuário escolheu
+    expect((selectUnidade as HTMLSelectElement).value).toBe('Teixeira');
+    expect((selectTipo as HTMLSelectElement).value).toBe('Internet / Telefonia');
+
+    // Valor aproveitado da extração
+    const inputValor = screen.getByPlaceholderText('0,00') as HTMLInputElement;
+    expect(inputValor.value).toBe('999.00');
+
+    // 4. Submete o cadastro
+    const btnSalvar = screen.getByRole('button', { name: /Cadastrar e Salvar na Nuvem/i });
+    fireEvent.submit(btnSalvar.closest('form')!);
+
+    await waitFor(() => {
+      const contasAtualizadas = listarContasPagar();
+      const contaCriada = contasAtualizadas[0];
+      expect(contaCriada.unidadeNome).toBe('Teixeira');
+      expect(contaCriada.tipoConta).toBe('Internet / Telefonia');
+      expect(contaCriada.valor).toBe(999);
     });
   });
 });

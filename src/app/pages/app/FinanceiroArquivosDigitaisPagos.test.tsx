@@ -13,8 +13,8 @@ const anoCompetencia = String(hoje.getFullYear());
 const contaPagaMock = {
   id: 'cp-paga-teste',
   matrizId: 'matriz-padrao',
-  unidadeId: 'u-patos',
-  unidadeNome: 'UNIDADE PATOS',
+  unidadeId: 'u-matriz',
+  unidadeNome: 'Matriz',
   tipoConta: 'Internet',
   mesCompetencia,
   anoCompetencia,

@@ -10,6 +10,11 @@ import {
   financeiroListarRegrasImportacao,
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
+import {
+  carregarContasPagarDoSupabase,
+  gerarPayloadDespesaDeConta,
+  salvarContaPagarNoSupabase,
+} from '../../services/contasPagarSupabaseService';
 
 vi.mock('../../utils/financeiroApi', () => ({
   financeiroListarCatalogos: vi.fn(),
@@ -30,6 +35,23 @@ vi.mock('../../utils/unidadesApi', () => ({
 
 vi.mock('../../services/contasPagarSupabaseService', () => ({
   sincronizarTodasContasPagasComDespesas: vi.fn().mockResolvedValue({ sincronizadas: 0 }),
+  carregarContasPagarDoSupabase: vi.fn().mockResolvedValue([]),
+  obterContasPagasPendentesConferencia: vi.fn().mockReturnValue([]),
+  salvarContaPagarNoSupabase: vi.fn().mockResolvedValue({}),
+  gerarPayloadDespesaDeConta: vi.fn().mockReturnValue({
+    data_transacao: '2026-11-18',
+    data_pagamento: '2026-11-18',
+    vencimento: '2026-11-18',
+    competencia: '2026-11-01',
+    unidade: 'Matriz',
+    tipo: 'Energia',
+    custo: 'Utilidades / Energia',
+    fonte_financeira: 'Conta Corrente',
+    forma_pagamento: 'PIX',
+    valor: 450,
+    descricao: '[Contas a Pagar #c1] Energia - Matriz',
+  }),
+  obterDoCofrePermanenteBd: vi.fn().mockResolvedValue(null),
 }));
 
 describe('FinanceiroEntrada', () => {
@@ -796,6 +818,83 @@ describe('FinanceiroEntrada', () => {
 
     // O botão principal agora deve ser diretamente de salvar despesa
     expect(screen.getByRole('button', { name: /Salvar despesa/i })).toBeInTheDocument();
+  });
+
+  it('exibe seção de contas pagas pendentes de conferência e permite selecionar uma conta para conferir e cadastrar', async () => {
+    const contaPendenteMock = {
+      id: 'conta-pend-1',
+      matrizId: '8188',
+      unidadeId: 'u1',
+      unidadeNome: 'Matriz',
+      tipoConta: 'Energia',
+      mesCompetencia: '11',
+      anoCompetencia: '2026',
+      dataVencimento: '2026-11-20',
+      dataPagamento: '2026-11-18',
+      valor: 350,
+      valorPago: 350,
+      status: 'PAGO' as const,
+      arquivoConta: { nome: 'fatura_energia.pdf', url: '#' },
+      arquivoComprovante: { nome: 'comprovante_energia.pdf', url: '#' },
+      createdAt: '2026-11-18',
+      updatedAt: '2026-11-18',
+    };
+
+    vi.mocked(carregarContasPagarDoSupabase).mockResolvedValue([contaPendenteMock]);
+    vi.mocked(gerarPayloadDespesaDeConta).mockReturnValue({
+      data_transacao: '2026-11-18',
+      data_pagamento: '2026-11-18',
+      vencimento: '2026-11-20',
+      competencia: '2026-11-01',
+      unidade: 'Matriz',
+      tipo: 'Energia',
+      custo: 'Utilidades / Energia',
+      fonte_financeira: 'Conta Corrente',
+      forma_pagamento: 'PIX',
+      valor: 350,
+      descricao: '[Contas a Pagar #conta-pend-1] Energia - Matriz',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    // Deve exibir o card de pendência de conferência
+    expect(await screen.findByText(/Contas Pagas Pendentes de Conferência \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText('comprovante_energia.pdf')).toBeInTheDocument();
+
+    // Clica no botão "Conferir e Cadastrar"
+    const btnConferir = screen.getByRole('button', { name: /Conferir e Cadastrar/i });
+    fireEvent.click(btnConferir);
+
+    // Deve abrir a visualização em split com o banner de conferência ativa e o botão "Confirmar e Cadastrar Despesa"
+    expect(await screen.findByText(/Conferência de Conta Paga:/i)).toBeInTheDocument();
+    const btnConfirmarDespesa = screen.getByRole('button', { name: /Confirmar e Cadastrar Despesa/i });
+    expect(btnConfirmarDespesa).toBeInTheDocument();
+
+    // Clica em confirmar e cadastrar despesa
+    fireEvent.click(btnConfirmarDespesa);
+
+    // Deve abrir o modal de conferência
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Conferência de Conta Paga/i })).toBeInTheDocument();
+
+    // No modal, clica em "Confirmar e Salvar no Sistema"
+    vi.mocked(financeiroCriarDespesa).mockResolvedValue({ id: 999 } as any);
+    const btnSalvarModal = screen.getByRole('button', { name: /Confirmar e Salvar no Sistema/i });
+    fireEvent.click(btnSalvarModal);
+
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledWith(
+        expect.objectContaining({
+          valor: 350,
+          unidade: 'Matriz',
+          tipo: 'Energia',
+        }),
+      );
+    });
   });
 });
 

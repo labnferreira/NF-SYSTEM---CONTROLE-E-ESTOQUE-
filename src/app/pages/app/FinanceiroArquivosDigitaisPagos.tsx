@@ -58,6 +58,7 @@ import {
   uploadArquivoParaSupabaseNuvem,
   sincronizarComprovanteComDespesas,
   sincronizarTodasContasPagasComDespesas,
+  obterDoCofrePermanenteBd,
 } from '../../services/contasPagarSupabaseService';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { deduplicarUnidades } from '../../utils/unidadesOficiais';
@@ -607,13 +608,21 @@ export default function FinanceiroArquivosDigitaisPagos() {
       } catch {}
     }
 
-    // 3. Se a URL for '#' e não estiver na memória, abre o modal e busca na nuvem Supabase
+    // 3. Se a URL for '#' e não estiver na memória, busca no Cofre Permanente no BD e na nuvem
     setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
 
     try {
       if (contaId) {
+        // Tenta primeiro o Cofre Permanente no Banco de Dados
+        const docCofre = await obterDoCofrePermanenteBd(contaId, tipo);
+        if (docCofre?.conteudoDataUrl) {
+          setArquivoVisualizando((prev) => (prev ? { ...prev, url: docCofre.conteudoDataUrl } : null));
+          setCarregandoPdfVisualizacao(false);
+          return;
+        }
+
         const contaCompleta = await obterContaPagarDoSupabase(contaId);
         const urlEncontrada = ehComprovante
           ? contaCompleta?.arquivoComprovante?.url

@@ -22,6 +22,43 @@ import {
 const STORAGE_KEY_CONTAS = 'financeiro-contas-a-pagar';
 const STORAGE_KEY_ONEDRIVE = 'financeiro-matriz-onedrive-config';
 
+export const RESET_MARKER_CLEAN_ID = 'RESET_20261117_CLEAN';
+export const RESET_ACK_STORAGE_KEY = 'contas_pagar_reset_ack';
+
+/**
+ * Valida se este navegador já assimilou o reset global do módulo de Contas a Pagar.
+ * Se não tiver assimilado, expurga imediatamente todo o cache local e de sessão antigo.
+ */
+export const verificarELimparCacheReset = (): boolean => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const ack = localStorage.getItem(RESET_ACK_STORAGE_KEY);
+      if (ack !== RESET_MARKER_CLEAN_ID) {
+        const escopos = ['8188', 'matriz-padrao', 'demo-matriz', 'laboratorio-teste'];
+        let tinhaLegado = false;
+        escopos.forEach((esc) => {
+          if (localStorage.getItem(`financeiro-contas-a-pagar:${esc}`) !== null) {
+            tinhaLegado = true;
+            localStorage.removeItem(`financeiro-contas-a-pagar:${esc}`);
+          }
+        });
+        if (localStorage.getItem('financeiro-contas-a-pagar') !== null) {
+          tinhaLegado = true;
+          localStorage.removeItem('financeiro-contas-a-pagar');
+        }
+        localStorage.removeItem('contas_pagar_excluidos_locais');
+
+        if (tinhaLegado && typeof sessionStorage !== 'undefined') {
+          sessionStorage.removeItem('financeiro_contas_pagar_sessao_cache');
+        }
+        localStorage.setItem(RESET_ACK_STORAGE_KEY, RESET_MARKER_CLEAN_ID);
+        return tinhaLegado;
+      }
+    }
+  } catch {}
+  return false;
+};
+
 export const obterChaveStorageMatriz = (chaveBase: string): string => {
   const session = getSession();
   const matrizScope = String(session?.matrizSlug || session?.matrizCodigo || 'matriz-padrao').trim();
@@ -161,36 +198,33 @@ export const obterUrlPdfDoCacheMemoria = (
 
 export const listarContasPagar = (): ContaPagarItem[] => {
   try {
+    verificarELimparCacheReset();
     const raw = localStorage.getItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        // Restaura as URLs reais dos arquivos a partir do cache em memória
+        // Restaura as URLs reais dos arquivos a partir do cache em memória e normaliza unidade
         return parsed.map((item: ContaPagarItem) => {
           const cache = cacheUrlsPdfEmMemoria.get(item.id);
-          if (!cache) return item;
+          const uNomeLimpo = item.unidadeNome?.toUpperCase().includes('PATOS') ? 'Matriz' : (item.unidadeNome || 'Matriz');
+          const baseItem = uNomeLimpo !== item.unidadeNome ? { ...item, unidadeNome: uNomeLimpo } : item;
+          if (!cache) return baseItem;
           return {
-            ...item,
+            ...baseItem,
             arquivoConta: {
-              ...item.arquivoConta,
-              url: (cache.arquivoUrl && cache.arquivoUrl !== '#' && !cache.arquivoUrl.startsWith('#')) ? cache.arquivoUrl : item.arquivoConta?.url,
+              ...baseItem.arquivoConta,
+              url: (cache.arquivoUrl && cache.arquivoUrl !== '#' && !cache.arquivoUrl.startsWith('#')) ? cache.arquivoUrl : baseItem.arquivoConta?.url,
             },
-            arquivoComprovante: item.arquivoComprovante
+            arquivoComprovante: baseItem.arquivoComprovante
               ? {
-                  ...item.arquivoComprovante,
-                  url: (cache.comprovanteUrl && cache.comprovanteUrl !== '#' && !cache.comprovanteUrl.startsWith('#')) ? cache.comprovanteUrl : item.arquivoComprovante?.url,
+                  ...baseItem.arquivoComprovante,
+                  url: (cache.comprovanteUrl && cache.comprovanteUrl !== '#' && !cache.comprovanteUrl.startsWith('#')) ? cache.comprovanteUrl : baseItem.arquivoComprovante?.url,
                 }
               : null,
           };
         });
       }
       return [];
-    }
-    // Dados iniciais de demonstração apenas para matriz genérica de teste local
-    const session = getSession();
-    const matrizCodigo = session?.matrizCodigo || session?.matrizSlug;
-    if (!matrizCodigo || matrizCodigo === 'matriz-padrao') {
-      return gerarDadosExemploContas();
     }
     return [];
   } catch {
@@ -223,6 +257,7 @@ export const salvarContasPagar = (contas: ContaPagarItem[]): void => {
 
   try {
     localStorage.setItem(obterChaveStorageMatriz(STORAGE_KEY_CONTAS), JSON.stringify(contas));
+    localStorage.setItem(RESET_ACK_STORAGE_KEY, RESET_MARKER_CLEAN_ID);
   } catch {
     // Se estourar a cota de 5MB do localStorage por causa de arquivos PDF embutidos,
     // armazena apenas os metadados no cache local sem travar a aplicação,
@@ -586,8 +621,8 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
     {
       id: 'cp-exemplo-1',
       matrizId,
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Energia',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -596,9 +631,9 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
       valor: 485.5,
       status: 'PENDENTE',
       arquivoConta: {
-        nome: '09.15 - ENERGIA - UNIDADE PATOS - R$ 485,50.pdf',
+        nome: '09.15 - ENERGIA - MATRIZ - R$ 485,50.pdf',
         url: '#',
-        pathOneDrive: 'Depósito para pagamento/09 - Setembro/09.15 - ENERGIA - UNIDADE PATOS - R$ 485,50.pdf',
+        pathOneDrive: 'Depósito para pagamento/09 - Setembro/09.15 - ENERGIA - MATRIZ - R$ 485,50.pdf',
       },
       createdAt: '2026-09-01T10:00:00.000Z',
       updatedAt: '2026-09-01T10:00:00.000Z',
@@ -606,8 +641,8 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
     {
       id: 'cp-exemplo-2',
       matrizId,
-      unidadeId: 'u-catole',
-      unidadeNome: 'UNIDADE CATOLÉ',
+      unidadeId: 'u-teixeira',
+      unidadeNome: 'Teixeira',
       tipoConta: 'Internet / Telefonia',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -616,9 +651,9 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
       valor: 199.9,
       status: 'PENDENTE',
       arquivoConta: {
-        nome: '09.10 - INTERNET / TELEFONIA - UNIDADE CATOLÉ - R$ 199,90.pdf',
+        nome: '09.10 - INTERNET / TELEFONIA - TEIXEIRA - R$ 199,90.pdf',
         url: '#',
-        pathOneDrive: 'Depósito para pagamento/09 - Setembro/09.10 - INTERNET / TELEFONIA - UNIDADE CATOLÉ - R$ 199,90.pdf',
+        pathOneDrive: 'Depósito para pagamento/09 - Setembro/09.10 - INTERNET / TELEFONIA - TEIXEIRA - R$ 199,90.pdf',
       },
       createdAt: '2026-09-01T10:00:00.000Z',
       updatedAt: '2026-09-01T10:00:00.000Z',
@@ -626,8 +661,8 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
     {
       id: 'cp-exemplo-3',
       matrizId,
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Aluguel',
       mesCompetencia: '08',
       anoCompetencia: '2026',
@@ -639,14 +674,14 @@ function gerarDadosExemploContas(): ContaPagarItem[] {
       formaPagamento: 'PIX',
       status: 'PAGO',
       arquivoConta: {
-        nome: '08.05 - ALUGUEL - UNIDADE PATOS - R$ 2.500,00.pdf',
+        nome: '08.05 - ALUGUEL - MATRIZ - R$ 2.500,00.pdf',
         url: '#',
-        pathOneDrive: 'Arquivos Digitais 2026/08 - Agosto/UNIDADE PATOS/ALUGUEL/08.05 - ALUGUEL - UNIDADE PATOS - R$ 2.500,00.pdf',
+        pathOneDrive: 'Arquivos Digitais 2026/08 - Agosto/MATRIZ/ALUGUEL/08.05 - ALUGUEL - MATRIZ - R$ 2.500,00.pdf',
       },
       arquivoComprovante: {
-        nome: '08.05 - COMPROVANTE - ALUGUEL - UNIDADE PATOS - R$ 2.500,00.pdf',
+        nome: '08.05 - COMPROVANTE - ALUGUEL - MATRIZ - R$ 2.500,00.pdf',
         url: '#',
-        pathOneDrive: 'Arquivos Digitais 2026/08 - Agosto/UNIDADE PATOS/ALUGUEL/08.05 - COMPROVANTE - ALUGUEL - UNIDADE PATOS - R$ 2.500,00.pdf',
+        pathOneDrive: 'Arquivos Digitais 2026/08 - Agosto/MATRIZ/ALUGUEL/08.05 - COMPROVANTE - ALUGUEL - MATRIZ - R$ 2.500,00.pdf',
       },
       createdAt: '2026-08-01T10:00:00.000Z',
       updatedAt: '2026-08-05T14:30:00.000Z',

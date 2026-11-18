@@ -8,6 +8,11 @@ import {
   baixarBackupLocalContas,
   sincronizarComprovanteComDespesas,
   sincronizarTodasContasPagasComDespesas,
+  resetarContasPagarDoSistema,
+  arquivarNoCofrePermanenteBd,
+  obterDoCofrePermanenteBd,
+  listarCofrePermanenteBd,
+  restaurarContasPagasDoCofrePermanente,
 } from './contasPagarSupabaseService';
 import { ContaPagarItem } from '../types/contasPagar';
 
@@ -27,8 +32,8 @@ describe('contasPagarSupabaseService', () => {
     const novaConta: ContaPagarItem = {
       id: 'cp-teste-1',
       matrizId: 'matriz-teste',
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Energia Elétrica',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -83,8 +88,8 @@ describe('contasPagarSupabaseService', () => {
     const novaConta: ContaPagarItem = {
       id: 'cp-teste-2',
       matrizId: 'matriz-teste',
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Água',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -126,8 +131,8 @@ describe('contasPagarSupabaseService', () => {
     const conta: ContaPagarItem = {
       id: 'cp-teste-del',
       matrizId: 'matriz-teste',
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Internet',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -177,8 +182,8 @@ describe('contasPagarSupabaseService', () => {
     const contaPaga: ContaPagarItem = {
       id: 'cp-teste-pago',
       matrizId: 'matriz-teste',
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Energia Elétrica',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -214,8 +219,8 @@ describe('contasPagarSupabaseService', () => {
     const contaPaga: ContaPagarItem = {
       id: 'cp-teste-todas',
       matrizId: 'matriz-teste',
-      unidadeId: 'u-patos',
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
       tipoConta: 'Energia',
       mesCompetencia: '09',
       anoCompetencia: '2026',
@@ -234,5 +239,107 @@ describe('contasPagarSupabaseService', () => {
     const resultado = await sincronizarTodasContasPagasComDespesas();
     expect(resultado.totalPagas).toBeGreaterThanOrEqual(1);
     expect(resultado.sincronizadas).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reseta completamente os dados transitórios de contas a pagar preservando o cofre', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    });
+
+    const res = await resetarContasPagarDoSistema();
+    expect(res).toBe(true);
+
+    const lista = await carregarContasPagarDoSupabase();
+    expect(lista).toHaveLength(0);
+  });
+
+  it('arquiva documento no cofre permanente do banco de dados e recupera com integridade', async () => {
+    const fakeDataUrl = 'data:application/pdf;base64,JVBERi0xLjQKJVRlc3RlIERvY3VtZW50bw==';
+
+    global.fetch = vi.fn().mockImplementation(async (url: any, opts?: any) => {
+      if (opts?.method === 'POST') {
+        return { ok: true, json: async () => ({ status: 'success' }) };
+      }
+      return {
+        ok: true,
+        json: async () => [
+          {
+            value: {
+              key: 'financeiro:cofre_arquivos_permanentes:cp-cofre-1:comprovante',
+              contaId: 'cp-cofre-1',
+              tipo: 'comprovante',
+              nomeArquivo: 'comprovante_energia.pdf',
+              tipoMime: 'application/pdf',
+              tamanhoBytes: 1500,
+              conteudoDataUrl: fakeDataUrl,
+              unidadeNome: 'Matriz',
+              tipoConta: 'Energia',
+              valor: 350.0,
+              valorPago: 350.0,
+              dataPagamento: '2026-11-18',
+              arquivadoEm: '2026-11-18T10:00:00Z',
+              protegido: true,
+            },
+          },
+        ],
+      };
+    });
+
+    const arquivado = await arquivarNoCofrePermanenteBd(
+      {
+        contaId: 'cp-cofre-1',
+        tipo: 'comprovante',
+        nomeArquivo: 'comprovante_energia.pdf',
+        unidadeNome: 'Matriz',
+        tipoConta: 'Energia',
+        valor: 350.0,
+        valorPago: 350.0,
+        dataPagamento: '2026-11-18',
+      },
+      fakeDataUrl
+    );
+
+    expect(arquivado).not.toBeNull();
+    expect(arquivado?.protegido).toBe(true);
+    expect(arquivado?.conteudoDataUrl).toBe(fakeDataUrl);
+
+    const recuperado = await obterDoCofrePermanenteBd('cp-cofre-1', 'comprovante');
+    expect(recuperado).not.toBeNull();
+    expect(recuperado?.contaId).toBe('cp-cofre-1');
+    expect(recuperado?.conteudoDataUrl).toBe(fakeDataUrl);
+  });
+
+  it('restaura contas pagas e comprovantes a partir do cofre permanente no BD', async () => {
+    global.fetch = vi.fn().mockImplementation(async (url: any) => {
+      return {
+        ok: true,
+        json: async () => [
+          {
+            value: [
+              {
+                key: 'financeiro:cofre_arquivos_permanentes:cp-recup-1:comprovante',
+                contaId: 'cp-recup-1',
+                tipo: 'comprovante',
+                nomeArquivo: 'comprovante_recup.pdf',
+                tipoMime: 'application/pdf',
+                tamanhoBytes: 2500,
+                unidadeNome: 'Matriz',
+                tipoConta: 'Aluguel',
+                valor: 1500.0,
+                valorPago: 1500.0,
+                dataPagamento: '2026-11-15',
+                arquivadoEm: '2026-11-15T12:00:00Z',
+                protegido: true,
+              },
+            ],
+          },
+        ],
+      };
+    });
+
+    const resultado = await restaurarContasPagasDoCofrePermanente();
+    expect(resultado.totalRestauradas).toBeGreaterThanOrEqual(1);
+    expect(resultado.contas.some((c) => c.id === 'cp-recup-1')).toBe(true);
   });
 });

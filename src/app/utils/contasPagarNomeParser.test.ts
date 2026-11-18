@@ -2,16 +2,16 @@ import { describe, it, expect } from 'vitest';
 import { extrairDadosDoNomeArquivoConta } from './contasPagarNomeParser';
 
 describe('extrairDadosDoNomeArquivoConta', () => {
-  const unidades = ['MATRIZ', 'UNIDADE PATOS', 'UNIDADE SERRA NEGRA', 'CATINGUEIRA', 'SANTA GERTRUDES'];
+  const unidades = ['MATRIZ', 'UNIDADE SERRA NEGRA', 'CATINGUEIRA', 'SANTA GERTRUDES'];
   const tipos = ['Energia Elétrica', 'Água', 'Aluguel', 'Internet', 'Telefonia'];
 
-  it('extrai data, tipo, unidade e valor do formato padrão oficial do sistema', () => {
+  it('extrai data, tipo, unidade e valor do formato padrão oficial do sistema mapeando Patos para Matriz', () => {
     const nome = '10.15 - ENERGIA ELÉTRICA - UNIDADE PATOS - R$ 350,00.pdf';
     const dados = extrairDadosDoNomeArquivoConta(nome, unidades, tipos, 2026);
 
     expect(dados.dataVencimento).toBe('2026-10-15');
     expect(dados.tipoConta).toBe('Energia Elétrica');
-    expect(dados.unidadeNome).toBe('UNIDADE PATOS');
+    expect(dados.unidadeNome).toBe('Matriz');
     expect(dados.valor).toBe('350.00');
     expect(dados.detectados).toContain('Data de Vencimento');
     expect(dados.detectados).toContain('Valor');
@@ -25,7 +25,7 @@ describe('extrairDadosDoNomeArquivoConta', () => {
 
     expect(dados.dataVencimento).toBe('2026-10-20');
     expect(dados.tipoConta).toBe('Aluguel');
-    expect(dados.unidadeNome).toBe('UNIDADE PATOS');
+    expect(dados.unidadeNome).toBe('Matriz');
     expect(dados.valor).toBe('1500.00');
   });
 
@@ -49,13 +49,13 @@ describe('extrairDadosDoNomeArquivoConta', () => {
     expect(dados.valor).toBe('99.90');
   });
 
-  it('reconhece sinônimo "LUZ" como "Energia Elétrica"', () => {
+  it('reconhece sinônimo "LUZ" como "Energia Elétrica" e Patos como Matriz', () => {
     const nome = '10.12 - LUZ - PATOS - R$ 412,30.pdf';
     const dados = extrairDadosDoNomeArquivoConta(nome, unidades, tipos, 2026);
 
     expect(dados.dataVencimento).toBe('2026-10-12');
     expect(dados.tipoConta).toBe('Energia Elétrica');
-    expect(dados.unidadeNome).toBe('UNIDADE PATOS');
+    expect(dados.unidadeNome).toBe('Matriz');
     expect(dados.valor).toBe('412.30');
   });
 
@@ -65,7 +65,7 @@ describe('extrairDadosDoNomeArquivoConta', () => {
 
     expect(dados.dataVencimento).toBe('2026-10-15');
     expect(dados.tipoConta).toBe('Energia Elétrica');
-    expect(dados.unidadeNome).toBe('UNIDADE PATOS');
+    expect(dados.unidadeNome).toBe('Matriz');
     expect(dados.valor).toBe('350.00');
   });
 });

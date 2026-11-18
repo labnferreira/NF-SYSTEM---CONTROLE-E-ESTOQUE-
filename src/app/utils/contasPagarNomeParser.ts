@@ -102,6 +102,9 @@ export function extrairDadosDoNomeArquivoConta(
 
   for (const u of unidadesDisponiveis) {
     if (!u) continue;
+    // Unidade Patos não existe: qualquer referência a Patos é Matriz
+    if (u.toUpperCase().includes('PATOS')) continue;
+
     const uNorm = normalizarTexto(u);
     const uSemPrefixo = uNorm.replace(/^unidade\s+/, '').trim();
     const canonicoU = normalizarTexto(obterNomeCanonicoUnidade(u));
@@ -123,6 +126,13 @@ export function extrairDadosDoNomeArquivoConta(
         melhorUnidadeMatch = u;
       }
     }
+  }
+
+  // Se nenhuma outra unidade casou e o texto menciona patos ou matriz, mapeia para Matriz
+  if (!melhorUnidadeMatch && (nomeNorm.includes('patos') || nomeNorm.includes('matriz'))) {
+    melhorUnidadeMatch = 'Matriz';
+  } else if (melhorUnidadeMatch && melhorUnidadeMatch.toUpperCase().includes('PATOS')) {
+    melhorUnidadeMatch = 'Matriz';
   }
 
   if (melhorUnidadeMatch) {

@@ -24,6 +24,7 @@ import {
   RefreshCw,
   MoreVertical,
   Search,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
@@ -62,6 +63,7 @@ import {
   formatarNomeArquivoConta,
   formatarNomeArquivoComprovante,
   obterPathOneDriveArquivosDigitais,
+  verificarELimparCacheReset,
 } from '../../utils/contasPagarOneDriveApi';
 import {
   carregarContasPagarDoSupabase,
@@ -69,11 +71,15 @@ import {
   salvarContaPagarNoSupabase,
   liquidarContaPagarNoSupabase,
   excluirContaPagarDoSupabase,
+  resetarContasPagarDoSistema,
   baixarBackupLocalContas,
   obterEscopoMatrizTenant,
   uploadArquivoParaSupabaseNuvem,
   sincronizarComprovanteComDespesas,
   sincronizarTodasContasPagasComDespesas,
+  obterDoCofrePermanenteBd,
+  listarCofrePermanenteBd,
+  restaurarContasPagasDoCofrePermanente,
 } from '../../services/contasPagarSupabaseService';
 import {
   financeiroListarCatalogos,
@@ -82,7 +88,7 @@ import {
   financeiroExcluirTipoCatalogo,
 } from '../../utils/financeiroApi';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
-import { deduplicarUnidades } from '../../utils/unidadesOficiais';
+import { UNIDADES_OFICIAIS, deduplicarUnidades, normalizarNomeUnidade } from '../../utils/unidadesOficiais';
 import { extrairDadosDoNomeArquivoConta } from '../../utils/contasPagarNomeParser';
 import {
   salvarArquivoIndexedDb,
@@ -115,6 +121,7 @@ export const SESSION_KEY_FILTROS_CONTAS_PAGAR = 'financeiro_contas_pagar_filtros
 export const SESSION_KEY_CACHE_CONTAS_PAGAR = 'financeiro_contas_pagar_sessao_cache';
 
 export function obterContasSessaoCache(): ContaPagarItem[] {
+  verificarELimparCacheReset();
   try {
     if (typeof window !== 'undefined') {
       const raw = sessionStorage.getItem(SESSION_KEY_CACHE_CONTAS_PAGAR);
@@ -342,7 +349,7 @@ export default function FinanceiroContasPagar() {
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataMin = `${anoAtualStr}-${mesAtualStr}-01`;
     return {
-      unidadeNome: 'UNIDADE PATOS',
+      unidadeNome: 'Matriz',
       tipoConta: TIPOS_CONTA_PADRAO[0],
       dataVencimento: dataHojeIso < dataMin ? dataMin : dataHojeIso,
       dataEmissao: dataHojeIso,
@@ -355,6 +362,8 @@ export default function FinanceiroContasPagar() {
   // Estados para filtro pesquisável do Tipo de Conta no modal Nova Conta
   const [buscaTipoNovaConta, setBuscaTipoNovaConta] = useState('');
   const [dropdownTipoAberto, setDropdownTipoAberto] = useState(false);
+  const [unidadeManualModificada, setUnidadeManualModificada] = useState(false);
+  const [tipoManualModificado, setTipoManualModificado] = useState(false);
 
   // Lista de tipos de conta filtrados pela pesquisa em tempo real
   const tiposFiltradosNovaConta = useMemo(() => {
@@ -503,15 +512,31 @@ export default function FinanceiroContasPagar() {
       Number(anoAtualStr)
     );
 
-    setCamposDetectadosArquivo(dadosExtraidos.detectados);
+    // Se o usuário JÁ escolheu manualmente a Unidade, respeita a escolha do usuário e não sobrescreve
+    const devePreencherUnidade = !unidadeManualModificada && Boolean(dadosExtraidos.unidadeNome);
+    // Se o usuário JÁ escolheu manualmente o Tipo de Conta, respeita a escolha do usuário e não sobrescreve
+    const devePreencherTipo = !tipoManualModificado && Boolean(dadosExtraidos.tipoConta);
+
+    const camposPreenchidos = [
+      ...(dadosExtraidos.dataVencimento ? ['Data de Vencimento'] : []),
+      ...(dadosExtraidos.valor ? ['Valor'] : []),
+      ...(devePreencherUnidade ? ['Unidade'] : []),
+      ...(devePreencherTipo ? ['Tipo de Conta'] : []),
+    ];
+
+    setCamposDetectadosArquivo(camposPreenchidos.length > 0 ? camposPreenchidos : dadosExtraidos.detectados);
 
     setFormNovaConta((prev) => {
+      let unidNova = prev.unidadeNome;
+      if (devePreencherUnidade && dadosExtraidos.unidadeNome) {
+        unidNova = dadosExtraidos.unidadeNome.toUpperCase().includes('PATOS') ? 'Matriz' : dadosExtraidos.unidadeNome;
+      }
       return {
         ...prev,
         arquivoNome: fileParaUsar.name,
         dataVencimento: dadosExtraidos.dataVencimento || prev.dataVencimento,
-        unidadeNome: dadosExtraidos.unidadeNome || prev.unidadeNome,
-        tipoConta: dadosExtraidos.tipoConta || prev.tipoConta,
+        unidadeNome: unidNova,
+        tipoConta: devePreencherTipo ? (dadosExtraidos.tipoConta || prev.tipoConta) : prev.tipoConta,
         valor: dadosExtraidos.valor || prev.valor,
       };
     });
@@ -638,10 +663,11 @@ export default function FinanceiroContasPagar() {
         if (tiposFormatados.length > 0) {
           setTiposConta(tiposFormatados);
           setFormNovaConta((prev) => {
-            if (!prev.tipoConta || !tiposFormatados.includes(prev.tipoConta)) {
-              return { ...prev, tipoConta: tiposFormatados[0] || '' };
+            // Se já houver um tipo de conta selecionado no formulário, preserva a escolha do usuário
+            if (prev.tipoConta && prev.tipoConta.trim().length > 0) {
+              return prev;
             }
-            return prev;
+            return { ...prev, tipoConta: tiposFormatados[0] || '' };
           });
         }
       }
@@ -711,38 +737,45 @@ export default function FinanceiroContasPagar() {
       setSincronizandoFundo(true);
       const resultado = await carregarContasPagarDoSupabase();
       if (Array.isArray(resultado)) {
-        setContas((prevContas) => {
-          // Detecta se houve inclusão, exclusão ou atualização de status/dados
-          const mudouQuantidade = prevContas.length !== resultado.length;
-          let mudouConteudo = false;
-          if (!mudouQuantidade) {
-            const mapNovo = new Map(resultado.map((r) => [r.id, r]));
-            for (const c of prevContas) {
-              const novo = mapNovo.get(c.id);
-              if (
-                !novo ||
-                novo.status !== c.status ||
-                novo.updatedAt !== c.updatedAt ||
-                novo.valorPago !== c.valorPago ||
-                novo.dataPagamento !== c.dataPagamento ||
-                novo.arquivoComprovante?.nome !== c.arquivoComprovante?.nome ||
-                novo.arquivoConta?.nome !== c.arquivoConta?.nome
-              ) {
-                mudouConteudo = true;
-                break;
+        if (resultado.length === 0) {
+          setContas((prevContas) => {
+            if (prevContas.length > 0) {
+              salvarContasSessaoCache([]);
+              return [];
+            }
+            return prevContas;
+          });
+        } else {
+          const hid = await hidratarUrlsContasComIndexedDb(resultado);
+          setContas((prevContas) => {
+            const mudouQuantidade = prevContas.length !== hid.length;
+            let mudouConteudo = false;
+            if (!mudouQuantidade) {
+              const mapNovo = new Map(hid.map((r) => [r.id, r]));
+              for (const c of prevContas) {
+                const novo = mapNovo.get(c.id);
+                if (
+                  !novo ||
+                  novo.status !== c.status ||
+                  novo.updatedAt !== c.updatedAt ||
+                  novo.valorPago !== c.valorPago ||
+                  novo.dataPagamento !== c.dataPagamento ||
+                  novo.arquivoComprovante?.nome !== c.arquivoComprovante?.nome ||
+                  novo.arquivoConta?.nome !== c.arquivoConta?.nome
+                ) {
+                  mudouConteudo = true;
+                  break;
+                }
               }
             }
-          }
 
-          if (mudouQuantidade || mudouConteudo) {
-            void hidratarUrlsContasComIndexedDb(resultado).then((hid) => {
-              setContas(hid);
+            if (mudouQuantidade || mudouConteudo) {
               salvarContasSessaoCache(hid);
-            });
+              return hid;
+            }
             return prevContas;
-          }
-          return prevContas;
-        });
+          });
+        }
         setUltimaSincronizacao(new Date());
       }
     } catch {
@@ -813,11 +846,41 @@ export default function FinanceiroContasPagar() {
   }, [feedback]);
 
   const unidadesNomes = useMemo(() => {
-    return deduplicarUnidades([
-      ...unidades.map((u) => u.nome),
-      ...contas.map((c) => c.unidadeNome),
-    ]);
-  }, [unidades, contas]);
+    const nomes = new Set<string>();
+    // 1. Unidades oficiais da rede (20 unidades oficiais estritas)
+    UNIDADES_OFICIAIS.forEach((u) => nomes.add(u));
+    // 2. Unidades cadastradas no sistema
+    unidades.forEach((u) => {
+      const norm = normalizarNomeUnidade(u.nome);
+      if (norm) nomes.add(norm);
+      else if (u.nome?.trim()) nomes.add(u.nome.trim());
+    });
+    // 3. Unidades presentes nos lançamentos já existentes
+    contas.forEach((c) => {
+      const norm = normalizarNomeUnidade(c.unidadeNome);
+      if (norm) nomes.add(norm);
+      else if (c.unidadeNome?.trim()) nomes.add(c.unidadeNome.trim());
+    });
+    // 4. Preserva seleção atual do formulário (normalizada)
+    if (formNovaConta.unidadeNome?.trim()) {
+      const norm = normalizarNomeUnidade(formNovaConta.unidadeNome);
+      nomes.add(norm || formNovaConta.unidadeNome.trim());
+    }
+    if (formEdicao.unidadeNome?.trim()) {
+      const norm = normalizarNomeUnidade(formEdicao.unidadeNome);
+      nomes.add(norm || formEdicao.unidadeNome.trim());
+    }
+
+    // Unidade Patos não existe: qualquer referência a Patos é a Matriz
+    Array.from(nomes).forEach((n) => {
+      if (n.toUpperCase().includes('PATOS')) {
+        nomes.delete(n);
+      }
+    });
+    nomes.add('Matriz');
+
+    return Array.from(nomes).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [unidades, contas, formNovaConta.unidadeNome, formEdicao.unidadeNome]);
 
   // Persistir filtros no sessionStorage sempre que forem alterados
   useEffect(() => {
@@ -949,12 +1012,18 @@ export default function FinanceiroContasPagar() {
     setCamposDetectadosArquivo([]);
     setBuscaTipoNovaConta('');
     setDropdownTipoAberto(false);
+    setUnidadeManualModificada(false);
+    setTipoManualModificado(false);
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
-    setFormNovaConta((prev) => ({
-      ...prev,
-      dataVencimento: prev.dataVencimento < dataMinimaPermitida ? dataVencPadrao : prev.dataVencimento,
-    }));
+    setFormNovaConta((prev) => {
+      const uNome = (!prev.unidadeNome || prev.unidadeNome.toUpperCase().includes('PATOS')) ? 'Matriz' : prev.unidadeNome;
+      return {
+        ...prev,
+        unidadeNome: uNome,
+        dataVencimento: prev.dataVencimento < dataMinimaPermitida ? dataVencPadrao : prev.dataVencimento,
+      };
+    });
     void sincronizarTiposCatalogoOficial();
     setModalNovaContaAberto(true);
   };
@@ -1007,13 +1076,17 @@ export default function FinanceiroContasPagar() {
         }
       }
 
+      const rawUnidade = formNovaConta.unidadeNome.trim();
+      const unidadeFinal = rawUnidade.toUpperCase().includes('PATOS') ? 'Matriz' : (rawUnidade || 'Matriz');
+      const tipoFinal = formNovaConta.tipoConta.trim();
+
       const novaContaId = `cp-${crypto.randomUUID()}`;
       const nova: ContaPagarItem = {
         id: novaContaId,
         matrizId: obterEscopoMatrizTenant(),
-        unidadeId: `u-${formNovaConta.unidadeNome.toLowerCase().replace(/\s+/g, '-')}`,
-        unidadeNome: formNovaConta.unidadeNome,
-        tipoConta: formNovaConta.tipoConta,
+        unidadeId: `u-${unidadeFinal.toLowerCase().replace(/\s+/g, '-')}`,
+        unidadeNome: unidadeFinal,
+        tipoConta: tipoFinal,
         mesCompetencia: formNovaConta.dataVencimento.split('-')[1] || '01',
         anoCompetencia: formNovaConta.dataVencimento.split('-')[0] || '2026',
         dataVencimento: formNovaConta.dataVencimento,
@@ -1040,11 +1113,13 @@ export default function FinanceiroContasPagar() {
       // Fecha modal e limpa form IMEDIATAMENTE
       setModalNovaContaAberto(false);
       setArquivoContaFile(null);
+      setUnidadeManualModificada(false);
+      setTipoManualModificado(false);
       const dataHojeIso = hoje.toISOString().split('T')[0];
       const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
       setFormNovaConta({
-        unidadeNome: unidadesNomes[0] || '',
-        tipoConta: TIPOS_CONTA_PADRAO[0],
+        unidadeNome: 'Matriz',
+        tipoConta: tiposConta[0] || TIPOS_CONTA_PADRAO[0],
         dataVencimento: dataVencPadrao,
         dataEmissao: dataHojeIso,
         valor: '',
@@ -1085,6 +1160,7 @@ export default function FinanceiroContasPagar() {
       const listaAtualizada = await financeiroAdicionarTipoCatalogo(nomeLimpo);
       setTiposConta(listaAtualizada);
       setFiltroTipoConta(nomeLimpo);
+      setTipoManualModificado(true);
       setFormNovaConta((prev) => ({ ...prev, tipoConta: nomeLimpo }));
       setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
       setTimeout(() => {
@@ -1096,6 +1172,7 @@ export default function FinanceiroContasPagar() {
       const listaAtualizada = cadastrarNovoTipoConta(nomeLimpo);
       setTiposConta(listaAtualizada);
       setFiltroTipoConta(nomeLimpo);
+      setTipoManualModificado(true);
       setFormNovaConta((prev) => ({ ...prev, tipoConta: nomeLimpo }));
       setFeedback(`Novo tipo de conta "${nomeLimpo}" cadastrado com sucesso!`);
       setTimeout(() => {
@@ -1434,12 +1511,12 @@ export default function FinanceiroContasPagar() {
 
       await salvarContaPagarNoSupabase(contaAtualizada);
 
-      // Sincronizar com /app/financeiro/despesas se for conta paga
-      if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante) {
+      // Sincronizar com /app/financeiro/despesas apenas se a despesa já foi conferida e cadastrada (despesaId)
+      if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante && contaAtualizada.despesaId) {
         try {
           await sincronizarComprovanteComDespesas(contaAtualizada);
         } catch (despErr) {
-          console.warn('Falha ao sincronizar despesa na edição:', despErr);
+          console.warn('Falha ao atualizar despesa na edição:', despErr);
         }
       }
 
@@ -1559,6 +1636,38 @@ export default function FinanceiroContasPagar() {
     setTimeout(() => {
       setFeedback((prev) => (prev === msg ? null : prev));
     }, 1500);
+  };
+
+  // Resetar Contas a Pagar do Módulo
+  const handleResetarContas = async () => {
+    if (confirm('ATENÇÃO: Deseja realmente resetar todas as contas a pagar, PDFs e fotos deste módulo? Essa ação limpará os registros da nuvem e dos computadores para você recadastrar do zero.')) {
+      setLoading(true);
+      await resetarContasPagarDoSistema();
+      setContas([]);
+      salvarContasSessaoCache([]);
+      notificarOutrasAbas();
+      setLoading(false);
+      setFeedback('Módulo de Contas a Pagar resetado com sucesso! Pronto para novos cadastros sincronizados.');
+      setTimeout(() => setFeedback(null), 3500);
+    }
+  };
+
+  // Restaurar Contas Pagas e Comprovantes do Cofre Permanente do BD
+  const handleRestaurarDoCofre = async () => {
+    try {
+      setTextoCarregamento('Consultando Cofre Permanente no BD');
+      setSubtextoCarregamento('Recuperando arquivos e comprovantes garantidos...');
+      setModalCarregandoAberto(true);
+      const res = await restaurarContasPagasDoCofrePermanente();
+      setContas(listarContasPagar());
+      notificarOutrasAbas();
+      setFeedback(`Cofre Permanente no BD: ${res.totalRestauradas} conta(s) pagas e comprovantes sincronizados!`);
+      setTimeout(() => setFeedback(null), 3000);
+    } catch (err: any) {
+      setErro(err?.message || 'Falha ao consultar cofre permanente no BD.');
+    } finally {
+      setModalCarregandoAberto(false);
+    }
   };
 
   // Excluir Conta
@@ -1692,13 +1801,21 @@ export default function FinanceiroContasPagar() {
       } catch {}
     }
 
-    // 5. Se o arquivo não está localmente, busca da Nuvem Supabase sob demanda
+    // 5. Se o arquivo não está localmente, busca no Cofre Permanente no Banco de Dados Supabase
     setArquivoVisualizando({ titulo, nome, pathOneDrive, url: undefined, webUrl, conta: contaObj });
     setModalVisualizarArquivoAberto(true);
     setCarregandoPdfVisualizacao(true);
 
     try {
       if (contaId) {
+        // Tenta primeiro no Cofre Permanente no BD (garantido e imutável para todos os PCs)
+        const docCofre = await obterDoCofrePermanenteBd(contaId, tipo);
+        if (docCofre?.conteudoDataUrl) {
+          setArquivoVisualizando((prev) => (prev ? { ...prev, url: docCofre.conteudoDataUrl } : null));
+          setCarregandoPdfVisualizacao(false);
+          return;
+        }
+
         const contaCompleta = await obterContaPagarDoSupabase(contaId);
         const urlEncontrada = ehComprovante
           ? contaCompleta?.arquivoComprovante?.url
@@ -1727,7 +1844,7 @@ export default function FinanceiroContasPagar() {
         }
       }
     } catch (e) {
-      console.warn('Erro ao carregar PDF do Supabase:', e);
+      console.warn('Erro ao carregar documento do Cofre Permanente do BD:', e);
     } finally {
       setCarregandoPdfVisualizacao(false);
     }
@@ -2140,13 +2257,27 @@ export default function FinanceiroContasPagar() {
                 <MoreVertical className="w-4 h-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56 p-1.5 rounded-2xl shadow-xl border border-gray-100">
+            <DropdownMenuContent align="end" className="w-64 p-1.5 rounded-2xl shadow-xl border border-gray-100">
+              <DropdownMenuItem
+                onClick={handleRestaurarDoCofre}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 rounded-xl cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>Restaurar do Cofre no BD</span>
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={handleBaixarBackup}
                 className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-gray-700 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl cursor-pointer"
               >
                 <Download className="w-4 h-4 text-[#2952F3]" />
                 <span>Backup dos Arquivos (JSON)</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={handleResetarContas}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-red-600 hover:text-red-700 hover:bg-red-50 rounded-xl cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 text-red-500" />
+                <span>Resetar Contas a Pagar</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -2673,14 +2804,14 @@ export default function FinanceiroContasPagar() {
                                 <ExternalLink className="w-2.5 h-2.5" />
                               </Link>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleSincronizarDespesaIndividual(conta)}
-                                className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded-md transition cursor-pointer"
-                                title="Clique para sincronizar com /app/financeiro/despesas"
+                              <Link
+                                to={`/app/financeiro/despesas?contaId=${conta.id}`}
+                                className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-md transition"
+                                title="Pendente de conferência em /app/financeiro/despesas para você confirmar e cadastrar"
                               >
-                                <span>+ Lançar Despesa</span>
-                              </button>
+                                <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                <span>Pendente Conferência</span>
+                              </Link>
                             )}
                           </div>
                         ) : conta.dataVencimento < hojeIso ? (
@@ -2852,7 +2983,10 @@ export default function FinanceiroContasPagar() {
                 <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
                 <select
                   value={formNovaConta.unidadeNome}
-                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, unidadeNome: e.target.value }))}
+                  onChange={(e) => {
+                    setUnidadeManualModificada(true);
+                    setFormNovaConta((prev) => ({ ...prev, unidadeNome: e.target.value }));
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                   required
                 >
@@ -2898,7 +3032,18 @@ export default function FinanceiroContasPagar() {
                     data-testid="input-filtro-tipo-conta"
                     placeholder="Pesquisar tipo de conta..."
                     value={buscaTipoNovaConta}
-                    onChange={(e) => setBuscaTipoNovaConta(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBuscaTipoNovaConta(val);
+                      if (val.trim()) {
+                        const termo = val.toLowerCase().trim();
+                        const filtrados = tiposConta.filter((t) => t.toLowerCase().includes(termo));
+                        if (filtrados.length > 0 && !filtrados.includes(formNovaConta.tipoConta)) {
+                          setFormNovaConta((prev) => ({ ...prev, tipoConta: filtrados[0] }));
+                          setTipoManualModificado(true);
+                        }
+                      }
+                    }}
                     className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#2952F3] focus:bg-white transition"
                   />
                   {buscaTipoNovaConta && (
@@ -2917,7 +3062,10 @@ export default function FinanceiroContasPagar() {
                 <div className="flex gap-1.5">
                   <select
                     value={formNovaConta.tipoConta}
-                    onChange={(e) => setFormNovaConta((prev) => ({ ...prev, tipoConta: e.target.value }))}
+                    onChange={(e) => {
+                      setTipoManualModificado(true);
+                      setFormNovaConta((prev) => ({ ...prev, tipoConta: e.target.value }));
+                    }}
                     className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                     required
                   >

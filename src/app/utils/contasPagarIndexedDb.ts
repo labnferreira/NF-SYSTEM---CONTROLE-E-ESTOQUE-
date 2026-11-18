@@ -19,6 +19,7 @@ interface RegistroArquivoDb {
   mimeType: string;
   tamanhoBytes: number;
   updatedAt: string;
+  permanente?: boolean;
 }
 
 let dbInstancePromise: Promise<IDBDatabase | null> | null = null;
@@ -70,7 +71,8 @@ export const salvarArquivoIndexedDb = async (
   contaId: string,
   tipo: 'conta' | 'comprovante',
   arquivo: Blob | File,
-  nomeArquivo: string
+  nomeArquivo: string,
+  permanente?: boolean
 ): Promise<boolean> => {
   if (!contaId || !arquivo) return false;
   try {
@@ -90,6 +92,7 @@ export const salvarArquivoIndexedDb = async (
         mimeType: arquivo.type || 'application/pdf',
         tamanhoBytes: arquivo.size,
         updatedAt: new Date().toISOString(),
+        permanente: permanente ?? (tipo === 'comprovante'),
       };
 
       const putReq = store.put(registro);
@@ -161,9 +164,10 @@ export const obterUrlArquivoIndexedDb = async (
 };
 
 /**
- * Remove os arquivos persistidos de uma conta no IndexedDB (ao excluir a conta)
+ * Remove os arquivos transitórios de uma conta no IndexedDB (ao excluir conta pendente).
+ * Se o arquivo for comprovante ou estiver marcado como permanente, é preservado no cofre.
  */
-export const removerArquivosIndexedDb = async (contaId: string): Promise<boolean> => {
+export const removerArquivosIndexedDb = async (contaId: string, forcarRemoverComprovante = false): Promise<boolean> => {
   if (!contaId) return false;
   try {
     const db = await abrirBancoIndexedDb();
@@ -174,10 +178,55 @@ export const removerArquivosIndexedDb = async (contaId: string): Promise<boolean
       const store = transaction.objectStore(STORE_ARQUIVOS);
 
       store.delete(`${contaId}:conta`);
-      store.delete(`${contaId}:comprovante`);
+      if (forcarRemoverComprovante) {
+        store.delete(`${contaId}:comprovante`);
+      }
 
       transaction.oncomplete = () => resolve(true);
       transaction.onerror = () => resolve(false);
+    });
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Limpa arquivos transitórios no IndexedDB, preservando rigorosamente comprovantes e arquivos permanentes.
+ */
+export const limparTodosArquivosIndexedDb = async (preservarPermanentes = true): Promise<boolean> => {
+  try {
+    const db = await abrirBancoIndexedDb();
+    if (!db) return false;
+
+    if (!preservarPermanentes) {
+      return new Promise((resolve) => {
+        const transaction = db.transaction([STORE_ARQUIVOS], 'readwrite');
+        const store = transaction.objectStore(STORE_ARQUIVOS);
+        const clearReq = store.clear();
+        clearReq.onsuccess = () => resolve(true);
+        clearReq.onerror = () => resolve(false);
+      });
+    }
+
+    // Preserva comprovantes e registros permanentes
+    return new Promise((resolve) => {
+      const transaction = db.transaction([STORE_ARQUIVOS], 'readwrite');
+      const store = transaction.objectStore(STORE_ARQUIVOS);
+      const req = store.openCursor();
+
+      req.onsuccess = (e) => {
+        const cursor = (e.target as IDBRequest<IDBCursorWithValue>).result;
+        if (cursor) {
+          const item = cursor.value as RegistroArquivoDb;
+          if (!item.permanente && item.tipo !== 'comprovante') {
+            cursor.delete();
+          }
+          cursor.continue();
+        } else {
+          resolve(true);
+        }
+      };
+      req.onerror = () => resolve(false);
     });
   } catch {
     return false;

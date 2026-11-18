@@ -29,6 +29,7 @@ export type ContaPagarItem = {
   arquivoConta: ContaPagarArquivo;
   arquivoComprovante?: ContaPagarArquivo | null;
   despesaId?: number | string; // ID da despesa vinculada no módulo /app/financeiro/despesas
+  contaReceberVinculadaId?: string; // ID da despesa prevista vinculada em /app/financeiro/contas-a-receber
   observacoes?: string;
   createdAt: string;
   updatedAt: string;
