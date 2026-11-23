@@ -172,4 +172,48 @@ describe('ModalConferenciaRecebimentoCaixas', () => {
       await screen.findByText(/Já conferido anteriormente \(1 caixa\(s\) confirmada\(s\)\), por Maria Silva\./i)
     ).toBeInTheDocument();
   });
+
+  it('mostra no select de Unidade Remetente apenas as unidades que enviaram caixas', async () => {
+    // u1 (Patos) enviou caixa, u2 (Serra Negra) não enviou caixa
+    render(
+      <ModalConferenciaRecebimentoCaixas
+        open={true}
+        onOpenChange={vi.fn()}
+        dataReferenciaIso="2026-11-11"
+        usuarioNome="Técnico João"
+      />
+    );
+
+    expect(await screen.findByText('3 caixas declaradas')).toBeInTheDocument();
+
+    const select = screen.getByRole('combobox');
+    const options = Array.from(select.querySelectorAll('option')).map((o) => o.textContent?.trim());
+
+    // Patos deve estar presente nas opções
+    expect(options).toContain('Patos');
+    // Serra Negra NÃO deve estar presente nas opções pois não enviou caixas
+    expect(options).not.toContain('Serra Negra');
+    expect(options.length).toBe(1);
+  });
+
+  it('exibe mensagem apropriada e desabilita o seletor quando nenhuma unidade enviou caixas na data', async () => {
+    amostrasListEventsMock.mockResolvedValue([]);
+
+    render(
+      <ModalConferenciaRecebimentoCaixas
+        open={true}
+        onOpenChange={vi.fn()}
+        dataReferenciaIso="2026-11-11"
+        usuarioNome="Técnico João"
+      />
+    );
+
+    expect(
+      await screen.findByText(/Nenhuma unidade enviou caixas térmicas em/i)
+    ).toBeInTheDocument();
+
+    const select = screen.getByRole('combobox');
+    expect(select).toBeDisabled();
+    expect(screen.getByText('Nenhuma unidade com envio nesta data')).toBeInTheDocument();
+  });
 });

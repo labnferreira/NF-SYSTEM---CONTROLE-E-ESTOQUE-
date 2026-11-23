@@ -117,16 +117,24 @@ export default function ModalConferenciaRecebimentoCaixas({
       setUnits(unidadesValidas);
       setEvents(eventosValidos);
 
-      // Encontra a primeira unidade que tem envio de caixas registrado
+      // Encontra a primeira unidade que tem envio de caixas registrado nesta data
       const unidadeComEnvio = unidadesValidas.find((u) => {
         return eventosValidos.some((e) => {
-          if (String(e.unit_id) !== String(u.id)) return false;
           const { envio } = parseStatusCaixa(e.box_status);
-          return envio === 'sent';
+          if (envio !== 'sent') return false;
+          const eUnitId = String(e.unit_id || '').trim().toLowerCase();
+          const eUnitName = String(e.unit_name || '').trim().toLowerCase();
+          const uId = String(u.id || '').trim().toLowerCase();
+          const uCode = String(u.code || '').trim().toLowerCase();
+          const uName = String(u.name || '').trim().toLowerCase();
+          return (
+            (eUnitId && (eUnitId === uId || eUnitId === uCode || eUnitId === uName)) ||
+            (eUnitName && (eUnitName === uName || eUnitName === uCode || eUnitName === uId))
+          );
         });
       });
 
-      const proximaUnitId = unidadeComEnvio?.id || unidadesValidas[0]?.id || '';
+      const proximaUnitId = unidadeComEnvio?.id || '';
       setSelectedUnitId(proximaUnitId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar envios das unidades.');
@@ -138,8 +146,23 @@ export default function ModalConferenciaRecebimentoCaixas({
   // Eventos e caixas da unidade selecionada
   const eventosUnidade = useMemo(() => {
     if (!selectedUnitId) return [];
-    return events.filter((e) => String(e.unit_id) === String(selectedUnitId));
-  }, [events, selectedUnitId]);
+    return events.filter((e) => {
+      if (String(e.unit_id) === String(selectedUnitId)) return true;
+      const u = units.find((un) => String(un.id) === String(selectedUnitId));
+      if (u) {
+        const eUnitId = String(e.unit_id || '').trim().toLowerCase();
+        const eUnitName = String(e.unit_name || '').trim().toLowerCase();
+        const uId = String(u.id || '').trim().toLowerCase();
+        const uCode = String(u.code || '').trim().toLowerCase();
+        const uName = String(u.name || '').trim().toLowerCase();
+        return (
+          (eUnitId && (eUnitId === uId || eUnitId === uCode || eUnitId === uName)) ||
+          (eUnitName && (eUnitName === uName || eUnitName === uCode || eUnitName === uId))
+        );
+      }
+      return false;
+    });
+  }, [events, selectedUnitId, units]);
 
   const eventoCaixaEnviado = useMemo(() => {
     return eventosUnidade.find((e) => {
@@ -178,6 +201,78 @@ export default function ModalConferenciaRecebimentoCaixas({
     return statusCaixa.boxesCount && statusCaixa.boxesCount > 0 ? statusCaixa.boxesCount : 1;
   }, [statusCaixa]);
 
+  // Lista exclusivamente as unidades que enviaram caixas na data da consulta
+  const unidadesComEnvio = useMemo(() => {
+    const encontradas: AmostrasUnit[] = [];
+    const idsAdicionados = new Set<string>();
+
+    for (const u of units) {
+      const temEnvio = events.some((e) => {
+        const { envio } = parseStatusCaixa(e.box_status);
+        if (envio !== 'sent') return false;
+
+        const eUnitId = String(e.unit_id || '').trim().toLowerCase();
+        const eUnitName = String(e.unit_name || '').trim().toLowerCase();
+        const uId = String(u.id || '').trim().toLowerCase();
+        const uCode = String(u.code || '').trim().toLowerCase();
+        const uName = String(u.name || '').trim().toLowerCase();
+
+        return (
+          (eUnitId && (eUnitId === uId || eUnitId === uCode || eUnitId === uName)) ||
+          (eUnitName && (eUnitName === uName || eUnitName === uCode || eUnitName === uId))
+        );
+      });
+
+      if (temEnvio && !idsAdicionados.has(String(u.id))) {
+        encontradas.push(u);
+        idsAdicionados.add(String(u.id));
+      }
+    }
+
+    // Se houver algum evento com unit_name ou unit_id não presente no catálogo de units:
+    for (const e of events) {
+      const { envio } = parseStatusCaixa(e.box_status);
+      if (envio !== 'sent') continue;
+
+      const eUnitId = String(e.unit_id || '').trim();
+      const eUnitName = String(e.unit_name || '').trim();
+      if (!eUnitId && !eUnitName) continue;
+
+      const jaExiste = encontradas.some(
+        (u) =>
+          (eUnitId && String(u.id).toLowerCase() === eUnitId.toLowerCase()) ||
+          (eUnitName && u.name.toLowerCase() === eUnitName.toLowerCase())
+      );
+
+      if (!jaExiste) {
+        const idFallback = eUnitId || `unit_fallback_${eUnitName}`;
+        if (!idsAdicionados.has(idFallback)) {
+          encontradas.push({
+            id: idFallback,
+            name: eUnitName || eUnitId,
+            code: '',
+            active: true,
+          });
+          idsAdicionados.add(idFallback);
+        }
+      }
+    }
+
+    return encontradas.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [units, events]);
+
+  // Garante que a unidade selecionada seja sempre uma das que enviaram caixas
+  useEffect(() => {
+    if (unidadesComEnvio.length > 0) {
+      const exists = unidadesComEnvio.some((u) => String(u.id) === String(selectedUnitId));
+      if (!exists) {
+        setSelectedUnitId(unidadesComEnvio[0].id);
+      }
+    } else {
+      setSelectedUnitId('');
+    }
+  }, [unidadesComEnvio, selectedUnitId]);
+
   // Atualiza a quantidade recebida com base no envio ou histórico
   useEffect(() => {
     if (totalCaixasEnviadas > 0) {
@@ -192,19 +287,11 @@ export default function ModalConferenciaRecebimentoCaixas({
   }, [selectedUnitId, totalCaixasEnviadas, statusRecebimento]);
 
   const unidadeSelecionada = useMemo(() => {
-    return units.find((u) => String(u.id) === String(selectedUnitId));
-  }, [units, selectedUnitId]);
-
-  // Lista unidades com envio para o seletor
-  const unidadesComEnvio = useMemo(() => {
-    return units.filter((u) => {
-      return events.some((e) => {
-        if (String(e.unit_id) !== String(u.id)) return false;
-        const { envio } = parseStatusCaixa(e.box_status);
-        return envio === 'sent';
-      });
-    });
-  }, [units, events]);
+    return (
+      unidadesComEnvio.find((u) => String(u.id) === String(selectedUnitId)) ||
+      units.find((u) => String(u.id) === String(selectedUnitId))
+    );
+  }, [unidadesComEnvio, units, selectedUnitId]);
 
   const confirmarRecebimento = async () => {
     if (!selectedUnitId) return;
@@ -336,16 +423,20 @@ export default function ModalConferenciaRecebimentoCaixas({
               <select
                 value={selectedUnitId}
                 onChange={(e) => setSelectedUnitId(e.target.value)}
-                className="w-full text-xs font-semibold bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-zinc-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                disabled={unidadesComEnvio.length === 0}
+                className="w-full text-xs font-semibold bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-zinc-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400 disabled:cursor-not-allowed"
               >
-                {units.map((u) => {
-                  const temEnvio = unidadesComEnvio.some((env) => env.id === u.id);
-                  return (
+                {unidadesComEnvio.length === 0 ? (
+                  <option value="" disabled>
+                    Nenhuma unidade com envio nesta data
+                  </option>
+                ) : (
+                  unidadesComEnvio.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.name} {temEnvio ? '📦 (Envio Registrado)' : ''}
+                      {u.name}
                     </option>
-                  );
-                })}
+                  ))
+                )}
               </select>
             </div>
           </div>
@@ -354,6 +445,15 @@ export default function ModalConferenciaRecebimentoCaixas({
             <div className="py-8 flex flex-col items-center justify-center text-zinc-500 text-xs gap-2">
               <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
               <span>Consultando envios de caixas da unidade...</span>
+            </div>
+          ) : unidadesComEnvio.length === 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center space-y-2">
+              <p className="text-xs font-semibold text-amber-900">
+                Nenhuma unidade enviou caixas térmicas em {formatarDataBr(dataConsulta)}.
+              </p>
+              <p className="text-[11px] text-amber-700">
+                Verifique se as filiais registraram o envio de amostras ou ajuste a data acima para conferir os lotes enviados.
+              </p>
             </div>
           ) : totalCaixasEnviadas === 0 ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center space-y-2">
