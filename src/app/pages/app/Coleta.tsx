@@ -665,79 +665,126 @@ export default function Coleta() {
         </button>
       </div>
 
-      {/* Triagem de amostras */}
-      <div className="bg-white border border-[#E5E8F0] rounded-xl px-4 py-3 shadow-xs">
-        <form
-          onSubmit={handleBipRapidoSubmit}
-          className="flex flex-col md:flex-row md:items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="p-1.5 bg-[#EEF2FF] text-[#4169E1] rounded-lg">
-              <Scan className="w-4 h-4" />
-            </div>
-            <span className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-              Triagem de amostras
-            </span>
-          </div>
-
-          <div className="flex items-start gap-2 w-full md:max-w-xl">
-            <div className="flex-1 space-y-1">
-              <textarea
-                rows={1}
-                value={bipRapidoTexto}
-                onChange={(e) => setBipRapidoTexto(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    processarBipRapido();
-                  }
-                }}
-                placeholder="Bipe a etiqueta física..."
-                className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#D7DCEC] rounded-lg text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] focus:outline-none resize-y"
-              />
-              {codigosBipRapidoFila.length > 0 && (
-                <div className="flex items-center justify-between text-[11px] text-[#4169E1] px-0.5">
-                  <span className="font-semibold">
-                    {codigosBipRapidoFila.length} etiqueta(s) na fila para confirmar
+      {/* Estação de Triagem e Leitor de Amostras */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-slate-800 rounded-2xl p-4 md:p-5 shadow-lg text-white">
+        <form onSubmit={handleBipRapidoSubmit} className="space-y-3.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {/* Lado Esquerdo: Identificação da Estação de Bipagem */}
+            <div className="flex items-center gap-3.5 shrink-0">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 shadow-inner">
+                <Scan className="w-6 h-6 text-indigo-300" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-white">
+                    Triagem de Amostras
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Leitor Pronto
                   </span>
                 </div>
-              )}
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Bipe o código de barras com leitor óptico ou insira em lote para conferência
+                </p>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="submit"
-                className="px-4 py-1.5 bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-bold rounded-lg transition shrink-0 shadow-xs"
-              >
-                Bipar
-              </button>
-              {bipRapidoTexto.trim() !== '' && (
+            {/* Lado Direito: Input estilizado de leitura rápida + Botões */}
+            <div className="flex-1 w-full lg:max-w-2xl">
+              <div className="flex items-stretch gap-2">
+                <div className="relative flex-1">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Scan className="w-4 h-4 text-indigo-400" />
+                  </div>
+                  <textarea
+                    rows={1}
+                    value={bipRapidoTexto}
+                    onChange={(e) => setBipRapidoTexto(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        processarBipRapido();
+                      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        processarBipRapido();
+                      }
+                    }}
+                    placeholder="Bipe a etiqueta física..."
+                    className="w-full pl-10 pr-20 py-2.5 text-xs font-mono bg-slate-800/80 hover:bg-slate-800 focus:bg-slate-900 border border-slate-700 focus:border-indigo-400 rounded-xl text-white placeholder-slate-400 focus:ring-2 focus:ring-indigo-400/40 focus:outline-none transition resize-none leading-relaxed"
+                  />
+                  {bipRapidoTexto.trim() !== '' && (
+                    <button
+                      type="button"
+                      onClick={() => setBipRapidoTexto('')}
+                      className="absolute right-2.5 top-2.5 text-[11px] font-semibold text-slate-400 hover:text-white px-2 py-0.5 rounded-md hover:bg-white/10 transition cursor-pointer"
+                      title="Limpar campo"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+
                 <button
-                  type="button"
-                  onClick={() => setBipRapidoTexto('')}
-                  className="px-2.5 py-1.5 bg-white hover:bg-gray-50 text-gray-600 border border-[#D7DCEC] text-[11px] font-semibold rounded-lg transition"
+                  type="submit"
+                  className="px-5 py-2.5 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 active:scale-98 text-white text-xs font-bold rounded-xl transition shadow-md shadow-indigo-900/40 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                 >
-                  Limpar
+                  <Scan className="w-4 h-4" />
+                  Bipar
                 </button>
-              )}
+              </div>
+
+              {/* Informações de fila e atalhos */}
+              <div className="flex items-center justify-between text-[11px] mt-1.5 px-1">
+                <span className="text-slate-400 text-[10px]">
+                  💡 Pressione <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[9px]">Enter</kbd> após bipar • Aceita leitor fixo ou manual
+                </span>
+                {codigosBipRapidoFila.length > 0 && (
+                  <span className="font-bold text-indigo-300 bg-indigo-500/20 px-2 py-0.5 rounded-md border border-indigo-400/30">
+                    {codigosBipRapidoFila.length} etiqueta(s) na fila para confirmar
+                  </span>
+                )}
+              </div>
             </div>
           </div>
+
+          {/* Tags visuais das etiquetas na fila quando houver mais de 1 código */}
+          {codigosBipRapidoFila.length > 0 && (
+            <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                Etiquetas detectadas:
+              </span>
+              {codigosBipRapidoFila.slice(0, 12).map((cod) => (
+                <span
+                  key={cod}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-800 text-indigo-200 border border-indigo-400/20"
+                >
+                  {cod}
+                </span>
+              ))}
+              {codigosBipRapidoFila.length > 12 && (
+                <span className="text-[10px] text-slate-400 font-semibold">
+                  +{codigosBipRapidoFila.length - 12} mais...
+                </span>
+              )}
+            </div>
+          )}
         </form>
 
         {bipRapidoFeedback && (
           <div
-            className={`mt-2 p-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
+            className={`mt-3 p-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition shadow-sm ${
               bipRapidoFeedback.tipo === 'sucesso'
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
+                ? 'bg-emerald-950/80 text-emerald-200 border border-emerald-500/40'
+                : 'bg-rose-950/80 text-rose-200 border border-rose-500/40'
             }`}
           >
             {bipRapidoFeedback.tipo === 'sucesso' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             )}
-            <span>{bipRapidoFeedback.mensagem}</span>
+            <span className="flex-1">{bipRapidoFeedback.mensagem}</span>
           </div>
         )}
       </div>

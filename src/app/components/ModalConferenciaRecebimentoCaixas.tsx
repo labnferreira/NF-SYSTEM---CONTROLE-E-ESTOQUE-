@@ -49,10 +49,10 @@ const parseStatusCaixa = (status: string | null | undefined) => {
   const refToken = tokens.find((item) => item.startsWith('ref:')) || '';
   const refDates = refToken
     ? refToken
-        .replace('ref:', '')
-        .split(',')
-        .map((d) => d.trim())
-        .filter(Boolean)
+      .replace('ref:', '')
+      .split(',')
+      .map((d) => d.trim())
+      .filter(Boolean)
     : [];
 
   const porToken = tokens.find((item) => item.startsWith('por:')) || '';
