@@ -7,6 +7,7 @@ import {
   Package,
   Plus,
   RefreshCw,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import {
@@ -28,8 +29,10 @@ export interface ModalConferenciaRecebimentoCaixasProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dataReferenciaIso?: string; // YYYY-MM-DD
+  unidadePreselecionadaId?: string;
   usuarioNome?: string;
   onConfirmado?: (mensagem: string) => void;
+  onAbrirRastreamento?: () => void;
 }
 
 const parseStatusCaixa = (status: string | null | undefined) => {
@@ -80,8 +83,10 @@ export default function ModalConferenciaRecebimentoCaixas({
   open,
   onOpenChange,
   dataReferenciaIso,
+  unidadePreselecionadaId,
   usuarioNome = 'Matriz',
   onConfirmado,
+  onAbrirRastreamento,
 }: ModalConferenciaRecebimentoCaixasProps) {
   const [dataConsulta, setDataConsulta] = useState<string>(dataReferenciaIso || isoHoje());
   const [loading, setLoading] = useState(false);
@@ -90,7 +95,7 @@ export default function ModalConferenciaRecebimentoCaixas({
 
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
-  const [selectedUnitId, setSelectedUnitId] = useState<string>('');
+  const [selectedUnitId, setSelectedUnitId] = useState<string>(unidadePreselecionadaId || '');
   const [quantidadeCaixasRecebidas, setQuantidadeCaixasRecebidas] = useState<number>(1);
 
   // Sincroniza data inicial quando o modal abre
@@ -98,11 +103,14 @@ export default function ModalConferenciaRecebimentoCaixas({
     if (open) {
       const dataAlvo = dataReferenciaIso || isoHoje();
       setDataConsulta(dataAlvo);
-      void carregarDados(dataAlvo);
+      if (unidadePreselecionadaId) {
+        setSelectedUnitId(unidadePreselecionadaId);
+      }
+      void carregarDados(dataAlvo, unidadePreselecionadaId);
     }
-  }, [open, dataReferenciaIso]);
+  }, [open, dataReferenciaIso, unidadePreselecionadaId]);
 
-  const carregarDados = async (data: string) => {
+  const carregarDados = async (data: string, preselectUnitId?: string) => {
     setLoading(true);
     setError(null);
     try {
@@ -117,8 +125,8 @@ export default function ModalConferenciaRecebimentoCaixas({
       setUnits(unidadesValidas);
       setEvents(eventosValidos);
 
-      // Encontra a primeira unidade que tem envio de caixas registrado nesta data
-      const unidadeComEnvio = unidadesValidas.find((u) => {
+      // Encontra as unidades com envio
+      const unidadesEnviaram = unidadesValidas.filter((u) => {
         return eventosValidos.some((e) => {
           const { envio } = parseStatusCaixa(e.box_status);
           if (envio !== 'sent') return false;
@@ -134,8 +142,12 @@ export default function ModalConferenciaRecebimentoCaixas({
         });
       });
 
-      const proximaUnitId = unidadeComEnvio?.id || '';
-      setSelectedUnitId(proximaUnitId);
+      const alvoId = preselectUnitId || selectedUnitId;
+      if (alvoId && unidadesEnviaram.some((u) => String(u.id) === String(alvoId))) {
+        setSelectedUnitId(alvoId);
+      } else {
+        setSelectedUnitId(unidadesEnviaram[0]?.id || '');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível carregar envios das unidades.');
     } finally {
@@ -374,18 +386,35 @@ export default function ModalConferenciaRecebimentoCaixas({
       <DialogContent className="w-full sm:max-w-xl max-h-[92vh] flex flex-col p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
         {/* Cabeçalho do Modal */}
         <div className="bg-gradient-to-r from-indigo-600 to-indigo-700 px-6 py-5 text-white">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-xs">
-              <Package className="h-6 w-6" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-xs">
+                <Package className="h-6 w-6" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold text-white">
+                  Confirmação de Recebimento de Caixas
+                </DialogTitle>
+                <DialogDescription className="text-xs text-indigo-100 mt-0.5">
+                  Conferência física das caixas térmicas enviadas pelas filiais à Matriz
+                </DialogDescription>
+              </div>
             </div>
-            <div>
-              <DialogTitle className="text-base font-bold text-white">
-                Confirmação de Recebimento de Caixas
-              </DialogTitle>
-              <DialogDescription className="text-xs text-indigo-100 mt-0.5">
-                Conferência física das caixas térmicas enviadas pelas filiais à Matriz
-              </DialogDescription>
-            </div>
+
+            {onAbrirRastreamento && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  onAbrirRastreamento();
+                }}
+                className="flex items-center gap-1.5 text-xs font-bold bg-white/15 hover:bg-white/25 text-white px-3 py-1.5 rounded-xl border border-white/20 transition cursor-pointer shrink-0 shadow-2xs"
+                title="Rastrear envio e status de todas as caixas térmicas"
+              >
+                <Truck className="w-3.5 h-3.5 text-indigo-200" />
+                Rastrear Envios
+              </button>
+            )}
           </div>
         </div>
 

@@ -22,6 +22,7 @@ import {
   ChevronUp,
   Cloud,
   Package,
+  Truck,
 } from 'lucide-react';
 import {
   ColetaAtendimento,
@@ -44,6 +45,7 @@ import { getSession } from '../../utils/session';
 import ModalConfirmarColeta from '../../components/ModalConfirmarColeta';
 import ModalDetalheColeta from '../../components/ModalDetalheColeta';
 import ModalConferenciaRecebimentoCaixas from '../../components/ModalConferenciaRecebimentoCaixas';
+import ModalRastreamentoEnvioCaixas from '../../components/ModalRastreamentoEnvioCaixas';
 
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
 type DirecaoOrdenacao = 'asc' | 'desc';
@@ -131,6 +133,11 @@ export default function Coleta() {
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false);
   const [coletaParaDetalhe, setColetaParaDetalhe] = useState<ColetaAtendimento | null>(null);
   const [modalCaixasAberto, setModalCaixasAberto] = useState(() => caixasParam === '1');
+  const [modalRastreamentoCaixasAberto, setModalRastreamentoCaixasAberto] = useState(
+    () => searchParams.get('rastrear') === '1' || searchParams.get('rastreamento') === '1'
+  );
+  const [unidadeConferenciaPreselecionada, setUnidadeConferenciaPreselecionada] = useState<string>('');
+  const [dataConferenciaPreselecionada, setDataConferenciaPreselecionada] = useState<string>('');
 
   // Leitor Rápido Global (Barra superior - Múltiplas etiquetas de uma vez)
   const [bipRapidoTexto, setBipRapidoTexto] = useState('');
@@ -550,7 +557,20 @@ export default function Coleta() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setModalCaixasAberto(true)}
+            onClick={() => setModalRastreamentoCaixasAberto(true)}
+            className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-900 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            title="Rastrear envio e status de caixas térmicas das filiais em tempo real"
+          >
+            <Truck className="w-3.5 h-3.5 text-indigo-600" />
+            Rastrear Envio de Caixas
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUnidadeConferenciaPreselecionada('');
+              setDataConferenciaPreselecionada('');
+              setModalCaixasAberto(true);
+            }}
             className="px-3.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
             title="Conferir recebimento físico de caixas térmicas enviadas pelas filiais"
           >
@@ -1410,11 +1430,24 @@ export default function Coleta() {
       <ModalConferenciaRecebimentoCaixas
         open={modalCaixasAberto}
         onOpenChange={setModalCaixasAberto}
-        dataReferenciaIso={brParaIsoDate(filtros.data) || brParaIsoDate(dataHojeFormatada)}
+        dataReferenciaIso={dataConferenciaPreselecionada || brParaIsoDate(filtros.data) || brParaIsoDate(dataHojeFormatada)}
+        unidadePreselecionadaId={unidadeConferenciaPreselecionada}
         usuarioNome={usuarioNome}
+        onAbrirRastreamento={() => setModalRastreamentoCaixasAberto(true)}
         onConfirmado={(msg) => {
           setBipRapidoFeedback({ tipo: 'sucesso', mensagem: msg });
           setTimeout(() => setBipRapidoFeedback(null), 6000);
+        }}
+      />
+      {/* Modal de Rastreamento de Envio de Caixas */}
+      <ModalRastreamentoEnvioCaixas
+        open={modalRastreamentoCaixasAberto}
+        onOpenChange={setModalRastreamentoCaixasAberto}
+        dataReferenciaIso={brParaIsoDate(filtros.data) || brParaIsoDate(dataHojeFormatada)}
+        onAbrirConferenciaUnidade={(unidadeId, dataIso) => {
+          setUnidadeConferenciaPreselecionada(unidadeId);
+          setDataConferenciaPreselecionada(dataIso);
+          setModalCaixasAberto(true);
         }}
       />
     </div>
