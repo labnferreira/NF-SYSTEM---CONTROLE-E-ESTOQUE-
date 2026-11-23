@@ -521,6 +521,11 @@ describe('FinanceiroReceita', () => {
     const btnExcluir = screen.getByTitle('Excluir registro');
     fireEvent.click(btnExcluir);
 
+    // O modal de confirmação de exclusão abre
+    expect(screen.getByText('Excluir Caixa Diário?')).toBeInTheDocument();
+    const btnConfirmarExclusao = screen.getByRole('button', { name: /Confirmar Exclusão/i });
+    fireEvent.click(btnConfirmarExclusao);
+
     expect(spyExcluir).toHaveBeenCalledWith('cx-999', 'São Bento', '2026-08-26');
 
     // Ao ir para caixas pendentes, o caixa excluído NÃO retorna para pendentes
@@ -1813,5 +1818,36 @@ describe('FinanceiroReceita', () => {
     const btnAtualizar = screen.getByRole('button', { name: /Atualizar/i });
     expect(btnAtualizar).toBeInTheDocument();
     fireEvent.click(btnAtualizar);
+  });
+
+  it('impede duplicação de caixas cadastrados e salva somente uma vez mesmo com cliques rápidos', async () => {
+    const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario').mockImplementation(async (c) => c);
+
+    renderWithPeriod();
+
+    const btnNovo = screen.getByRole('button', { name: /Registrar Caixa Diário/i });
+    fireEvent.click(btnNovo);
+
+    const respInput = screen.getByPlaceholderText('Digite ou selecione o responsável...');
+    fireEvent.change(respInput, { target: { value: 'Operador AntiDuplicacao' } });
+
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputs[0], { target: { value: '350,00' } });
+
+    const btnSalvar = screen.getByRole('button', { name: /Salvar Caixa Diário/i });
+    // Dispara múltiplos cliques no botão de salvar
+    fireEvent.click(btnSalvar);
+    fireEvent.click(btnSalvar);
+
+    await waitFor(() => {
+      expect(screen.getByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+    });
+
+    // Garante que a API de salvar só foi chamada exatamente 1 vez para o novo registro
+    expect(spySalvar).toHaveBeenCalledTimes(1);
+
+    // Na tabela de Caixas Diários, o responsável Operador AntiDuplicacao aparece apenas UMA vez
+    const ocorrenciasResp = screen.getAllByText('Operador AntiDuplicacao');
+    expect(ocorrenciasResp.length).toBe(1);
   });
 });

@@ -86,10 +86,14 @@ import {
   financeiroListarTiposCatalogo,
   financeiroAdicionarTipoCatalogo,
   financeiroExcluirTipoCatalogo,
+  financeiroListarRegrasImportacao,
+  financeiroObterRegrasImportacaoLocal,
+  FinanceiroRegraImportacao,
 } from '../../utils/financeiroApi';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { UNIDADES_OFICIAIS, deduplicarUnidades, normalizarNomeUnidade } from '../../utils/unidadesOficiais';
-import { extrairDadosDoNomeArquivoConta } from '../../utils/contasPagarNomeParser';
+import { extrairDadosDoNomeArquivoConta, resolverTipoContaDeRegra } from '../../utils/contasPagarNomeParser';
+import { encontrarRegraAplicavel } from '../../utils/financeiroImportRulesDefaults';
 import {
   salvarArquivoIndexedDb,
   obterArquivoIndexedDb,
@@ -104,14 +108,29 @@ function useSafeSidebar() {
   } catch {
     return {
       open: true,
-      setOpen: () => {},
-      toggleSidebar: () => {},
+      setOpen: () => { },
+      toggleSidebar: () => { },
       state: 'expanded' as const,
       isMobile: false,
       openMobile: false,
-      setOpenMobile: () => {},
+      setOpenMobile: () => { },
     };
   }
+}
+
+// Estrutura para suporte a lote de arquivos no modal Nova Conta a Pagar
+export interface ItemLoteNovaConta {
+  id: string;
+  file: File;
+  nomeArquivo: string;
+  unidadeNome: string;
+  tipoConta: string;
+  dataVencimento: string;
+  dataEmissao: string;
+  valor: string;
+  observacoes: string;
+  detectados: string[];
+  regraAplicada?: string;
 }
 
 // Chave do sessionStorage para persistir filtros durante a sessão do navegador
@@ -243,6 +262,9 @@ export default function FinanceiroContasPagar() {
   const [contas, setContas] = useState<ContaPagarItem[]>(contasIniciaisSessao);
   const [unidades, setUnidades] = useState<UnidadeResumo[]>([]);
   const [tiposConta, setTiposConta] = useState<string[]>(listarTiposConta());
+  const [regrasImportacao, setRegrasImportacao] = useState<FinanceiroRegraImportacao[]>(() =>
+    financeiroObterRegrasImportacaoLocal()
+  );
   const [loading, setLoading] = useState<boolean>(contasIniciaisSessao.length === 0);
   const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
   const [sincronizandoFundo, setSincronizandoFundo] = useState(false);
@@ -258,7 +280,7 @@ export default function FinanceiroContasPagar() {
         canal.postMessage({ tipo: 'ATUALIZAR_CONTAS_PAGAR', ts: Date.now() });
         canal.close();
       }
-    } catch {}
+    } catch { }
   }, []);
 
   // Sincroniza o cache da sessão sempre que contas forem atualizadas
@@ -334,6 +356,7 @@ export default function FinanceiroContasPagar() {
 
   // Estados de Upload Real e Drag & Drop
   const [arquivoContaFile, setArquivoContaFile] = useState<File | null>(null);
+  const [arquivosLote, setArquivosLote] = useState<ItemLoteNovaConta[]>([]);
   const [arquivoComprovanteFile, setArquivoComprovanteFile] = useState<File | null>(null);
   const [previewComprovanteUrl, setPreviewComprovanteUrl] = useState<string | null>(null);
   const [camposDetectadosArquivo, setCamposDetectadosArquivo] = useState<string[]>([]);
@@ -365,12 +388,28 @@ export default function FinanceiroContasPagar() {
   const [unidadeManualModificada, setUnidadeManualModificada] = useState(false);
   const [tipoManualModificado, setTipoManualModificado] = useState(false);
 
-  // Lista de tipos de conta filtrados pela pesquisa em tempo real
+  // Lista de tipos de conta filtrados pela pesquisa em tempo real,
+  // integrando busca por nome e pelas palavras-chave das Regras de Importação de /app/financeiro/configuracoes
   const tiposFiltradosNovaConta = useMemo(() => {
     if (!buscaTipoNovaConta.trim()) return tiposConta;
     const termo = buscaTipoNovaConta.toLowerCase().trim();
-    return tiposConta.filter((t) => t.toLowerCase().includes(termo));
-  }, [tiposConta, buscaTipoNovaConta]);
+
+    const porNome = tiposConta.filter((t) => t.toLowerCase().includes(termo));
+    const porRegra: string[] = [];
+
+    for (const regra of regrasImportacao) {
+      if (!regra.palavra_chave) continue;
+      const kw = regra.palavra_chave.toLowerCase();
+      if (kw.includes(termo) || termo.includes(kw)) {
+        const tipoResolvido = resolverTipoContaDeRegra(regra, tiposConta);
+        if (tipoResolvido && !porNome.includes(tipoResolvido) && !porRegra.includes(tipoResolvido)) {
+          porRegra.push(tipoResolvido);
+        }
+      }
+    }
+
+    return [...porNome, ...porRegra];
+  }, [tiposConta, buscaTipoNovaConta, regrasImportacao]);
 
   // Formulário Baixa / Comprovante
   const [formBaixa, setFormBaixa] = useState({
@@ -464,7 +503,7 @@ export default function FinanceiroContasPagar() {
       const proximo = !prev;
       try {
         localStorage.setItem('modo_tela_dividida_contas_pagar', String(proximo));
-      } catch {}
+      } catch { }
       if (proximo) {
         sidebar.setOpen(false);
       } else {
@@ -505,23 +544,35 @@ export default function FinanceiroContasPagar() {
     setArquivoContaFile(fileParaUsar);
 
     // Extração automática de Data, Unidade, Valor e Tipo a partir do nome do arquivo
+    // aplicando a sistemática de palavras-chave das Regras de Importação de /app/financeiro/configuracoes
     const dadosExtraidos = extrairDadosDoNomeArquivoConta(
       fileParaUsar.name,
       unidadesNomes,
       tiposConta,
-      Number(anoAtualStr)
+      Number(anoAtualStr),
+      regrasImportacao
     );
+
+    // Se o tipo extraído for novo e ainda não constar na lista local, adiciona e sincroniza
+    if (dadosExtraidos.tipoConta && !tiposConta.includes(dadosExtraidos.tipoConta)) {
+      setTiposConta((prev) => [...prev, dadosExtraidos.tipoConta!]);
+      cadastrarNovoTipoConta(dadosExtraidos.tipoConta);
+    }
 
     // Se o usuário JÁ escolheu manualmente a Unidade, respeita a escolha do usuário e não sobrescreve
     const devePreencherUnidade = !unidadeManualModificada && Boolean(dadosExtraidos.unidadeNome);
     // Se o usuário JÁ escolheu manualmente o Tipo de Conta, respeita a escolha do usuário e não sobrescreve
     const devePreencherTipo = !tipoManualModificado && Boolean(dadosExtraidos.tipoConta);
 
+    const labelTipoDetectado = dadosExtraidos.regraAplicada
+      ? `Tipo de Conta (Regra: "${dadosExtraidos.regraAplicada}")`
+      : 'Tipo de Conta';
+
     const camposPreenchidos = [
       ...(dadosExtraidos.dataVencimento ? ['Data de Vencimento'] : []),
       ...(dadosExtraidos.valor ? ['Valor'] : []),
       ...(devePreencherUnidade ? ['Unidade'] : []),
-      ...(devePreencherTipo ? ['Tipo de Conta'] : []),
+      ...(devePreencherTipo ? [labelTipoDetectado] : []),
     ];
 
     setCamposDetectadosArquivo(camposPreenchidos.length > 0 ? camposPreenchidos : dadosExtraidos.detectados);
@@ -541,7 +592,11 @@ export default function FinanceiroContasPagar() {
       };
     });
 
-    if (dadosExtraidos.detectados.length > 0) {
+    if (dadosExtraidos.regraAplicada && devePreencherTipo) {
+      setFeedback(
+        `Arquivo "${fileParaUsar.name}" anexado! Tipo "${dadosExtraidos.tipoConta}" puxado automaticamente pela palavra-chave "${dadosExtraidos.regraAplicada}" de Regras de Importação.`
+      );
+    } else if (dadosExtraidos.detectados.length > 0) {
       setFeedback(`Arquivo "${fileParaUsar.name}" anexado! Identificado no nome: ${dadosExtraidos.detectados.join(', ')}.`);
     } else {
       setFeedback(`Arquivo "${fileParaUsar.name}" anexado com sucesso!`);
@@ -551,6 +606,125 @@ export default function FinanceiroContasPagar() {
       setFeedback((prev) => (prev?.includes('anexado') ? null : prev));
     }, 3500);
   };
+
+  // Processar múltiplos arquivos da conta/boleto (Upload em lote, Drag & Drop ou Ctrl+V)
+  const processarArquivosConta = (files: File[]) => {
+    if (!files || files.length === 0) return;
+
+    const dataHojeIso = hoje.toISOString().split('T')[0];
+    const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
+
+    // Se é exatamente 1 arquivo e atualmente não há nenhum arquivo nem lote carregado:
+    if (files.length === 1 && arquivosLote.length === 0 && !arquivoContaFile) {
+      processarArquivoConta(files[0]);
+      return;
+    }
+
+    const listaInicial: ItemLoteNovaConta[] = [...arquivosLote];
+
+    // Se havia 1 arquivo carregado no formulário unitário, converte para o primeiro item do lote
+    if (arquivoContaFile && listaInicial.length === 0) {
+      listaInicial.push({
+        id: `lote-${Date.now()}-prev`,
+        file: arquivoContaFile,
+        nomeArquivo: arquivoContaFile.name,
+        unidadeNome: formNovaConta.unidadeNome || 'Matriz',
+        tipoConta: formNovaConta.tipoConta || tiposConta[0] || 'Energia',
+        dataVencimento: formNovaConta.dataVencimento || dataVencPadrao,
+        dataEmissao: formNovaConta.dataEmissao || dataHojeIso,
+        valor: formNovaConta.valor || '',
+        observacoes: formNovaConta.observacoes || '',
+        detectados: [...camposDetectadosArquivo],
+      });
+      setArquivoContaFile(null);
+    }
+
+    // Processa os novos arquivos recebidos
+    const novosItens: ItemLoteNovaConta[] = [];
+    files.forEach((file, idx) => {
+      let fileParaUsar = file;
+      if (file.name === 'image.png' || !file.name) {
+        const tipoFormatado = (formNovaConta.tipoConta || 'conta').toLowerCase().replace(/[^a-z0-9]/g, '_');
+        const ext = file.type === 'image/jpeg' ? 'jpg' : file.type === 'application/pdf' ? 'pdf' : 'png';
+        fileParaUsar = new File([file], `conta_${tipoFormatado}_${dataHojeIso}_${Date.now()}_${idx + 1}.${ext}`, { type: file.type });
+      }
+
+      const dadosExtraidos = extrairDadosDoNomeArquivoConta(
+        fileParaUsar.name,
+        unidadesNomes,
+        tiposConta,
+        Number(anoAtualStr),
+        regrasImportacao
+      );
+
+      if (dadosExtraidos.tipoConta && !tiposConta.includes(dadosExtraidos.tipoConta)) {
+        setTiposConta((prev) => [...prev, dadosExtraidos.tipoConta!]);
+        cadastrarNovoTipoConta(dadosExtraidos.tipoConta);
+      }
+
+      let unid = dadosExtraidos.unidadeNome || formNovaConta.unidadeNome || 'Matriz';
+      if (unid.toUpperCase().includes('PATOS')) unid = 'Matriz';
+
+      const tipo = dadosExtraidos.tipoConta || formNovaConta.tipoConta || tiposConta[0] || 'Energia';
+      const venc = dadosExtraidos.dataVencimento || dataVencPadrao;
+      const val = dadosExtraidos.valor || '';
+
+      novosItens.push({
+        id: `lote-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        file: fileParaUsar,
+        nomeArquivo: fileParaUsar.name,
+        unidadeNome: unid,
+        tipoConta: tipo,
+        dataVencimento: venc,
+        dataEmissao: dataHojeIso,
+        valor: val,
+        observacoes: '',
+        detectados: dadosExtraidos.detectados || [],
+        regraAplicada: dadosExtraidos.regraAplicada,
+      });
+    });
+
+    const loteCompleto = [...listaInicial, ...novosItens];
+    setArquivosLote(loteCompleto);
+    setArquivoContaFile(null);
+    setCamposDetectadosArquivo([]);
+    setFeedback(`Lote com ${loteCompleto.length} contas pronto! Confira os dados antes de cadastrar.`);
+    setTimeout(() => {
+      setFeedback((prev) => (prev?.includes('Lote') ? null : prev));
+    }, 4000);
+  };
+
+  const atualizarItemLote = (id: string, campo: keyof ItemLoteNovaConta, valor: string) => {
+    setArquivosLote((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        return { ...item, [campo]: valor };
+      })
+    );
+  };
+
+  const handleRemoverItemLote = (id: string) => {
+    setArquivosLote((prev) => prev.filter((it) => it.id !== id));
+  };
+
+  const handleLimparLote = () => {
+    setArquivosLote([]);
+    setArquivoContaFile(null);
+    setCamposDetectadosArquivo([]);
+  };
+
+  const totalLote = useMemo(() => {
+    return arquivosLote.reduce((acc, item) => {
+      let valorTexto = String(item.valor || '').replace(/r\$\s*/gi, '').trim();
+      if (valorTexto.includes(',') && valorTexto.includes('.')) {
+        valorTexto = valorTexto.replace(/\./g, '').replace(',', '.');
+      } else if (valorTexto.includes(',')) {
+        valorTexto = valorTexto.replace(',', '.');
+      }
+      const num = parseFloat(valorTexto);
+      return acc + (isNaN(num) ? 0 : num);
+    }, 0);
+  }, [arquivosLote]);
 
   // Processar arquivo de comprovante vindo de upload, drag&drop ou Ctrl+V
   const processarArquivoComprovante = (file: File) => {
@@ -594,21 +768,24 @@ export default function FinanceiroContasPagar() {
   // Escuta global de Paste (Ctrl + V) para capturar print/imagem copiada no WhatsApp Web
   useEffect(() => {
     const handleGlobalPaste = (e: ClipboardEvent) => {
-      // Se o modal de Nova Conta estiver aberto, captura imagem ou arquivo colado
+      // Se o modal de Nova Conta estiver aberto, captura imagem ou arquivo colado (inclusive múltiplos)
       if (modalNovaContaAberto) {
         const items = e.clipboardData?.items;
         if (!items) return;
 
+        const filesColados: File[] = [];
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (item.type.indexOf('image') !== -1 || item.kind === 'file') {
             const file = item.getAsFile();
             if (file) {
-              e.preventDefault();
-              processarArquivoConta(file);
-              return;
+              filesColados.push(file);
             }
           }
+        }
+        if (filesColados.length > 0) {
+          e.preventDefault();
+          processarArquivosConta(filesColados);
         }
         return;
       }
@@ -634,7 +811,7 @@ export default function FinanceiroContasPagar() {
 
     window.addEventListener('paste', handleGlobalPaste);
     return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [modalNovaContaAberto, modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando, formNovaConta.tipoConta]);
+  }, [modalNovaContaAberto, modalBaixaAberto, modoDivididoBoletoBaixa, contaSelecionadaBaixa, arquivoVisualizando, formNovaConta.tipoConta, arquivosLote]);
 
   // Sincroniza tipos de conta com o catálogo oficial em /app/financeiro/configuracoes (chave "tipo")
   const sincronizarTiposCatalogoOficial = useCallback(async () => {
@@ -645,7 +822,7 @@ export default function FinanceiroContasPagar() {
         if (Array.isArray(catalogos?.tipo) && catalogos.tipo.length > 0) {
           listaTipos = catalogos.tipo;
         }
-      } catch {}
+      } catch { }
 
       if (listaTipos.length === 0) {
         try {
@@ -653,7 +830,7 @@ export default function FinanceiroContasPagar() {
           if (Array.isArray(tiposDiretos) && tiposDiretos.length > 0) {
             listaTipos = tiposDiretos;
           }
-        } catch {}
+        } catch { }
       }
 
       if (listaTipos.length > 0) {
@@ -687,12 +864,17 @@ export default function FinanceiroContasPagar() {
 
     const carregar = async () => {
       try {
-        const [resultadoContas, resultadoUnidades] = await Promise.allSettled([
+        const [resultadoContas, resultadoUnidades, resultadoRegras] = await Promise.allSettled([
           carregarContasPagarDoSupabase(),
           listarUnidades(),
+          financeiroListarRegrasImportacao(),
         ]);
 
         if (!ativo) return;
+
+        if (resultadoRegras.status === 'fulfilled' && Array.isArray(resultadoRegras.value)) {
+          setRegrasImportacao(resultadoRegras.value);
+        }
 
         if (resultadoContas.status === 'fulfilled' && Array.isArray(resultadoContas.value)) {
           const contasHidratadas = await hidratarUrlsContasComIndexedDb(resultadoContas.value);
@@ -725,6 +907,19 @@ export default function FinanceiroContasPagar() {
       ativo = false;
     };
   }, []);
+
+  // Ao abrir o modal Nova Conta a Pagar, recarrega as regras de importação de /app/financeiro/configuracoes
+  useEffect(() => {
+    if (modalNovaContaAberto) {
+      void financeiroListarRegrasImportacao()
+        .then((regras) => {
+          if (Array.isArray(regras)) {
+            setRegrasImportacao(regras);
+          }
+        })
+        .catch(() => { });
+    }
+  }, [modalNovaContaAberto]);
 
   // Sincronização silenciosa em segundo plano com a nuvem Supabase
   const sincronizarSilenciosoComNuvem = useCallback(async () => {
@@ -817,7 +1012,7 @@ export default function FinanceiroContasPagar() {
           }
         };
       }
-    } catch {}
+    } catch { }
 
     return () => {
       ativo = false;
@@ -826,7 +1021,7 @@ export default function FinanceiroContasPagar() {
       document.removeEventListener('visibilitychange', handleFocusOuVisivel);
       try {
         canal?.close();
-      } catch {}
+      } catch { }
     };
   }, [sincronizarSilenciosoComNuvem]);
 
@@ -933,10 +1128,10 @@ export default function FinanceiroContasPagar() {
   const contasDepositoFiltradas = useMemo(() => {
     if (!temFiltroAtivo) {
       try {
-    return listarContasPagar();
-  } catch {
-    return [];
-  }
+        return listarContasPagar();
+      } catch {
+        return [];
+      }
     }
 
     const hojeIso = hoje.toISOString().split('T')[0];
@@ -1014,6 +1209,8 @@ export default function FinanceiroContasPagar() {
     setDropdownTipoAberto(false);
     setUnidadeManualModificada(false);
     setTipoManualModificado(false);
+    setArquivosLote([]);
+    setArquivoContaFile(null);
     const dataHojeIso = hoje.toISOString().split('T')[0];
     const dataVencPadrao = dataHojeIso < dataMinimaPermitida ? dataMinimaPermitida : dataHojeIso;
     setFormNovaConta((prev) => {
@@ -1028,10 +1225,128 @@ export default function FinanceiroContasPagar() {
     setModalNovaContaAberto(true);
   };
 
-  // Cadastrar nova conta com Salvamento Otimista Instantâneo (Zero espera)
+  // Cadastrar nova conta (Individual ou Lote com múltiplos PDFs) com Salvamento Otimista Instantâneo
   const handleCadastrarConta = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      // CENÁRIO 1: CADASTRO EM LOTE (Múltiplos PDFs)
+      if (arquivosLote.length > 0) {
+        // Validação completa de cada boleto do lote
+        for (const item of arquivosLote) {
+          if (!item.unidadeNome) {
+            setErro(`Selecione a unidade da conta para o arquivo "${item.nomeArquivo}".`);
+            return;
+          }
+          if (!item.dataVencimento) {
+            setErro(`Informe a data de vencimento para o arquivo "${item.nomeArquivo}".`);
+            return;
+          }
+          if (item.dataVencimento < dataMinimaPermitida) {
+            const partes = item.dataVencimento.split('-');
+            const mesVenc = partes[1] || '01';
+            const anoVenc = partes[0] || anoAtualStr;
+            const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+            setErro(
+              `O arquivo "${item.nomeArquivo}" está com vencimento anterior ao permitido (${nomeMesVenc}/${anoVenc}). Só é permitido lançar contas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+            );
+            return;
+          }
+          let valorTexto = String(item.valor || '').replace(/r\$\s*/gi, '').trim();
+          if (valorTexto.includes(',') && valorTexto.includes('.')) {
+            valorTexto = valorTexto.replace(/\./g, '').replace(',', '.');
+          } else if (valorTexto.includes(',')) {
+            valorTexto = valorTexto.replace(',', '.');
+          }
+          const valorNum = parseFloat(valorTexto);
+          if (isNaN(valorNum) || valorNum <= 0) {
+            setErro(`Informe um valor numérico válido para o arquivo "${item.nomeArquivo}".`);
+            return;
+          }
+        }
+
+        const loteParaSalvar = arquivosLote.map((item) => {
+          let valorTexto = String(item.valor || '').replace(/r\$\s*/gi, '').trim();
+          if (valorTexto.includes(',') && valorTexto.includes('.')) {
+            valorTexto = valorTexto.replace(/\./g, '').replace(',', '.');
+          } else if (valorTexto.includes(',')) {
+            valorTexto = valorTexto.replace(',', '.');
+          }
+          const valorNum = parseFloat(valorTexto) || 0;
+
+          let urlLocalTemp = '#';
+          if (item.file && typeof window !== 'undefined' && window.URL?.createObjectURL) {
+            try {
+              urlLocalTemp = URL.createObjectURL(item.file);
+            } catch {
+              urlLocalTemp = '#';
+            }
+          }
+
+          const rawUnidade = item.unidadeNome.trim();
+          const unidadeFinal = rawUnidade.toUpperCase().includes('PATOS') ? 'Matriz' : (rawUnidade || 'Matriz');
+          const tipoFinal = item.tipoConta.trim();
+          const mesComp = item.dataVencimento.split('-')[1] || '01';
+          const anoComp = item.dataVencimento.split('-')[0] || anoAtualStr;
+          const nomeMesVenc = MESES_NOMES[mesComp] || mesComp;
+
+          const novaId = `cp-${crypto.randomUUID()}`;
+          const novaConta: ContaPagarItem = {
+            id: novaId,
+            matrizId: obterEscopoMatrizTenant(),
+            unidadeId: `u-${unidadeFinal.toLowerCase().replace(/\s+/g, '-')}`,
+            unidadeNome: unidadeFinal,
+            tipoConta: tipoFinal,
+            mesCompetencia: mesComp,
+            anoCompetencia: anoComp,
+            dataVencimento: item.dataVencimento,
+            dataEmissao: item.dataEmissao || hoje.toISOString().split('T')[0],
+            valor: valorNum,
+            status: 'PENDENTE',
+            arquivoConta: {
+              nome: item.nomeArquivo,
+              url: urlLocalTemp,
+              pathOneDrive: `Depósito para pagamento/${nomeMesVenc}/${item.nomeArquivo}`,
+              tamanhoBytes: item.file.size,
+            },
+            observacoes: item.observacoes,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+
+          return { conta: novaConta, file: item.file };
+        });
+
+        // 1. SALVAMENTO OTIMISTA IMEDIATO NO LOCALSTORAGE: Zero espera
+        const listaLocal = listarContasPagar();
+        listaLocal.unshift(...loteParaSalvar.map((x) => x.conta));
+        salvarContasPagar(listaLocal);
+        setContas([...listaLocal]);
+
+        const qtdLote = loteParaSalvar.length;
+        setModalNovaContaAberto(false);
+        setArquivosLote([]);
+        setArquivoContaFile(null);
+        setFeedback(`Lote de ${qtdLote} contas cadastradas com sucesso no Depósito para Pagamento!`);
+        notificarOutrasAbas();
+
+        // 2. SINCRONIZAÇÃO EM SEGUNDO PLANO COM O SUPABASE
+        Promise.allSettled(
+          loteParaSalvar.map(({ conta, file }) => salvarContaPagarNoSupabase(conta, file))
+        )
+          .then((resultados) => {
+            const sucessos = resultados.filter((r) => r.status === 'fulfilled').length;
+            setContas(listarContasPagar());
+            notificarOutrasAbas();
+            setFeedback(`${sucessos} de ${qtdLote} contas salvas com segurança na nuvem Supabase!`);
+          })
+          .catch((syncErr) => {
+            console.warn('Sincronização em lote no Supabase falhou, mantida localmente:', syncErr);
+          });
+
+        return;
+      }
+
+      // CENÁRIO 2: CADASTRO INDIVIDUAL (1 CONTA)
       if (!formNovaConta.unidadeNome) {
         setErro('Selecione a unidade da conta.');
         return;
@@ -1261,7 +1576,7 @@ export default function FinanceiroContasPagar() {
       if (fileComprovante && (!urlComprovanteImediata || urlComprovanteImediata === '#')) {
         try {
           urlComprovanteImediata = URL.createObjectURL(fileComprovante);
-        } catch {}
+        } catch { }
       }
 
       // Registra o comprovante no cache em memória imediatamente indexado
@@ -1771,12 +2086,12 @@ export default function FinanceiroContasPagar() {
         const novaUrlBlob = URL.createObjectURL(arqReal);
         if (contaId) {
           registrarArquivoNoCacheMemoria(contaId, tipo, novaUrlBlob, arqReal);
-          void salvarArquivoIndexedDb(contaId, tipo, arqReal, nome).catch(() => {});
+          void salvarArquivoIndexedDb(contaId, tipo, arqReal, nome).catch(() => { });
         }
         setArquivoVisualizando({ titulo, nome, pathOneDrive, url: novaUrlBlob, webUrl, conta: contaObj });
         setModalVisualizarArquivoAberto(true);
         return;
-      } catch {}
+      } catch { }
     }
 
     // 3. Se a URL for um link HTTP da nuvem (Supabase Storage / CDN) ou DataURL
@@ -1798,7 +2113,7 @@ export default function FinanceiroContasPagar() {
           setModalVisualizarArquivoAberto(true);
           return;
         }
-      } catch {}
+      } catch { }
     }
 
     // 5. Se o arquivo não está localmente, busca no Cofre Permanente no Banco de Dados Supabase
@@ -2008,11 +2323,10 @@ export default function FinanceiroContasPagar() {
             const file = e.dataTransfer.files?.[0];
             if (file) processarArquivoComprovante(file);
           }}
-          className={`flex flex-col items-center justify-center p-5 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
-            isDraggingComprovante
-              ? 'border-emerald-600 bg-emerald-100 scale-[1.01]'
-              : 'border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/50 hover:border-emerald-600'
-          }`}
+          className={`flex flex-col items-center justify-center p-5 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${isDraggingComprovante
+            ? 'border-emerald-600 bg-emerald-100 scale-[1.01]'
+            : 'border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/50 hover:border-emerald-600'
+            }`}
         >
           <div className="p-3 rounded-2xl bg-emerald-600 text-white mb-2 shadow-xs">
             <Upload className="w-6 h-6" />
@@ -2220,11 +2534,10 @@ export default function FinanceiroContasPagar() {
           <button
             type="button"
             onClick={toggleModoTelaDividida}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer ${
-              modoTelaDividida
-                ? 'border-[#2952F3] bg-[#2952F3] text-white shadow-blue-500/20'
-                : 'border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100'
-            }`}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer ${modoTelaDividida
+              ? 'border-[#2952F3] bg-[#2952F3] text-white shadow-blue-500/20'
+              : 'border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100'
+              }`}
             title={
               modoTelaDividida
                 ? 'Voltar ao modo padrão (expandido)'
@@ -2332,14 +2645,6 @@ export default function FinanceiroContasPagar() {
             <span className="font-semibold text-gray-500 text-[11px] uppercase">Total Período:</span>
             <strong className="text-blue-950 font-extrabold">{formatMoney(kpis.totalGeralMes)}</strong>
           </div>
-
-          <button
-            type="button"
-            onClick={toggleModoTelaDividida}
-            className="ml-auto text-[11px] font-bold text-[#2952F3] hover:underline shrink-0"
-          >
-            Modo Normal ↗
-          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2414,11 +2719,10 @@ export default function FinanceiroContasPagar() {
               <button
                 type="button"
                 onClick={() => alternarAba('deposito')}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  abaAtiva === 'deposito'
-                    ? 'bg-white text-[#2952F3] shadow-xs'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${abaAtiva === 'deposito'
+                  ? 'bg-white text-[#2952F3] shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900'
+                  }`}
               >
                 <FolderOpen className="w-4 h-4" />
                 <span>Depósito para Pagamento</span>
@@ -2430,11 +2734,10 @@ export default function FinanceiroContasPagar() {
               <button
                 type="button"
                 onClick={() => alternarAba('arquivos_digitais')}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  abaAtiva === 'arquivos_digitais'
-                    ? 'bg-white text-emerald-700 shadow-xs'
-                    : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
-                }`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${abaAtiva === 'arquivos_digitais'
+                  ? 'bg-white text-emerald-700 shadow-xs'
+                  : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
+                  }`}
                 title="Acessar acervo de Arquivos Digitais Pagos"
               >
                 <FolderArchive className="w-4 h-4 text-emerald-600" />
@@ -2451,11 +2754,10 @@ export default function FinanceiroContasPagar() {
                 <button
                   type="button"
                   onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    filtroEscopoVencimento === 'hoje_atrasadas'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroEscopoVencimento === 'hoje_atrasadas'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                    }`}
                   title="Exibe apenas contas que vencem hoje ou estão atrasadas"
                 >
                   <Clock className="w-3.5 h-3.5" />
@@ -2465,11 +2767,10 @@ export default function FinanceiroContasPagar() {
                 <button
                   type="button"
                   onClick={() => setFiltroEscopoVencimento('todas_mes')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    filtroEscopoVencimento === 'todas_mes'
-                      ? 'bg-white text-gray-900 shadow-xs'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroEscopoVencimento === 'todas_mes'
+                    ? 'bg-white text-gray-900 shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                    }`}
                   title="Exibe todas as contas do mês"
                 >
                   <Calendar className="w-3.5 h-3.5 text-blue-600" />
@@ -2766,8 +3067,8 @@ export default function FinanceiroContasPagar() {
                             conta.status !== 'PAGO' && conta.dataVencimento < hojeIso
                               ? 'text-red-700 font-bold'
                               : conta.status !== 'PAGO' && conta.dataVencimento === hojeIso
-                              ? 'text-amber-900 font-bold'
-                              : 'text-gray-900 font-medium'
+                                ? 'text-amber-900 font-bold'
+                                : 'text-gray-900 font-medium'
                           }
                         >
                           {conta.dataVencimento.split('-').reverse().join('/')}
@@ -2927,22 +3228,27 @@ export default function FinanceiroContasPagar() {
         </div>
       </div>
 
-      {/* MODAL 1: CADASTRAR NOVA CONTA (DEPÓSITO PARA PAGAMENTO) */}
+      {/* MODAL 1: CADASTRAR NOVA CONTA (DEPÓSITO PARA PAGAMENTO / SUPORTE A MÚLTIPLOS PDFS EM LOTE) */}
       <Dialog
         open={modalNovaContaAberto}
         onOpenChange={(aberto) => {
           setModalNovaContaAberto(aberto);
-          if (!aberto) setIsDraggingConta(false);
+          if (!aberto) {
+            setIsDraggingConta(false);
+            setArquivosLote([]);
+          }
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className={arquivosLote.length > 1 ? "sm:max-w-3xl max-h-[90vh] overflow-y-auto" : "sm:max-w-lg"}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
               <Receipt className="w-5 h-5 text-[#2952F3]" />
-              Nova Conta a Pagar
+              {arquivosLote.length > 1 ? `Nova Conta a Pagar - Lote com ${arquivosLote.length} Boletos` : 'Nova Conta a Pagar'}
             </DialogTitle>
             <DialogDescription>
-              Lance o boleto/fatura. O arquivo é protegido e arquivado com segurança na nuvem Supabase em 'Depósito para pagamento'.
+              {arquivosLote.length > 1
+                ? 'Confira os dados extraídos automaticamente de cada boleto antes de salvar em lote no Supabase e no Depósito para Pagamento.'
+                : "Lance o boleto/fatura ou selecione múltiplos PDFs para cadastro em lote. Arquivos protegidos e salvos na nuvem em 'Depósito para pagamento'."}
             </DialogDescription>
           </DialogHeader>
 
@@ -2956,12 +3262,12 @@ export default function FinanceiroContasPagar() {
               </div>
             )}
 
-            {camposDetectadosArquivo.length > 0 && (
+            {camposDetectadosArquivo.length > 0 && arquivosLote.length <= 1 && (
               <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5 shadow-2xs">
                 <Sparkles className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-950">Preenchimento Automático pelo Nome do Arquivo</span>
+                    <span className="font-bold text-emerald-950">Preenchimento Automático pelo Nome do Arquivo & Palavras-Chave</span>
                     <button
                       type="button"
                       onClick={() => setCamposDetectadosArquivo([])}
@@ -2978,123 +3284,282 @@ export default function FinanceiroContasPagar() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
-                <select
-                  value={formNovaConta.unidadeNome}
-                  onChange={(e) => {
-                    setUnidadeManualModificada(true);
-                    setFormNovaConta((prev) => ({ ...prev, unidadeNome: e.target.value }));
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                  required
-                >
-                  <option value="">Selecione a Unidade</option>
-                  {unidadesNomes.map((u) => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
-              </div>
+            {arquivosLote.length > 1 ? (
+              /* MODO LOTE COM MÚLTIPLOS PDFS */
+              <div className="space-y-4">
+                {/* BARRA SUPERIOR DO LOTE */}
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-blue-50 via-indigo-50/60 to-white border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-[#2952F3] text-white text-[10px] font-extrabold uppercase tracking-wider">
+                        Modo Lote
+                      </span>
+                      <h4 className="text-xs font-bold text-blue-950">
+                        {arquivosLote.length} contas identificadas automaticamente
+                      </h4>
+                    </div>
+                    <p className="text-[11px] text-blue-700 mt-0.5">
+                      Unidade, tipo, vencimento e valor preenchidos automaticamente. Revise ou ajuste qualquer dado.
+                    </p>
+                  </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-gray-700">Tipo de Conta *</label>
-                  <div className="flex items-center gap-2">
-                    <Link
-                      to="/app/financeiro/configuracoes"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[10px] font-semibold text-gray-500 hover:text-[#2952F3] hover:underline"
-                      title="Gerenciar tipos no catálogo oficial de Configurações (/app/financeiro/configuracoes)"
-                    >
-                      Configurações
-                    </Link>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-300 bg-white text-xs font-bold text-[#2952F3] hover:bg-blue-50 transition cursor-pointer shadow-2xs">
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Mais PDFs</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".pdf,image/*"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files || []);
+                          if (files.length > 0) {
+                            processarArquivosConta(files);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+
                     <button
                       type="button"
-                      onClick={() => {
-                        setErroNovoTipo(null);
-                        setNovoTipoNome('');
-                        setModalNovoTipoAberto(true);
-                      }}
-                      className="text-[10px] font-bold text-[#2952F3] hover:underline cursor-pointer"
+                      onClick={handleLimparLote}
+                      className="px-3 py-1.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                      title="Limpar lote e voltar ao formulário individual"
                     >
-                      + Novo tipo
+                      Limpar Lote
                     </button>
                   </div>
                 </div>
 
-                {/* Filtro de Pesquisa em Tempo Real */}
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
-                  <input
-                    type="text"
-                    data-testid="input-filtro-tipo-conta"
-                    placeholder="Pesquisar tipo de conta..."
-                    value={buscaTipoNovaConta}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setBuscaTipoNovaConta(val);
-                      if (val.trim()) {
-                        const termo = val.toLowerCase().trim();
-                        const filtrados = tiposConta.filter((t) => t.toLowerCase().includes(termo));
-                        if (filtrados.length > 0 && !filtrados.includes(formNovaConta.tipoConta)) {
-                          setFormNovaConta((prev) => ({ ...prev, tipoConta: filtrados[0] }));
-                          setTipoManualModificado(true);
-                        }
-                      }
-                    }}
-                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#2952F3] focus:bg-white transition"
-                  />
-                  {buscaTipoNovaConta && (
-                    <button
-                      type="button"
-                      onClick={() => setBuscaTipoNovaConta('')}
-                      className="absolute right-2 top-2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
-                      title="Limpar pesquisa"
+                {/* LISTAGEM DOS CARDS DE CONTAS DO LOTE */}
+                <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+                  {arquivosLote.map((item, index) => (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-2xl border border-gray-200 bg-white hover:border-blue-300 transition shadow-2xs space-y-3"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                      {/* CABEÇALHO DO CARD */}
+                      <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-6 h-6 rounded-lg bg-blue-100/80 text-[#2952F3] flex items-center justify-center font-bold text-xs shrink-0">
+                            {index + 1}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <FileText className="w-4 h-4 text-[#2952F3] shrink-0" />
+                              <p className="text-xs font-bold text-gray-900 truncate" title={item.nomeArquivo}>
+                                {item.nomeArquivo}
+                              </p>
+                              <span className="text-[10px] text-gray-400 shrink-0">
+                                ({(item.file.size / 1024).toFixed(1)} KB)
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                              {item.regraAplicada && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
+                                  <Sparkles className="w-3 h-3 text-emerald-600" />
+                                  Regra: "{item.regraAplicada}"
+                                </span>
+                              )}
+                              {item.detectados.length > 0 && (
+                                <span className="text-[10px] text-gray-500">
+                                  Detectados: {item.detectados.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoverItemLote(item.id)}
+                          className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
+                          title="Remover este arquivo do lote"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* CAMPOS EDITÁVEIS INLINE */}
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        {/* Unidade */}
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-0.5">Unidade *</label>
+                          <select
+                            value={item.unidadeNome}
+                            onChange={(e) => atualizarItemLote(item.id, 'unidadeNome', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                            required
+                          >
+                            <option value="">Selecione</option>
+                            {unidadesNomes.map((u) => (
+                              <option key={u} value={u}>{u}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Tipo de Conta */}
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-0.5">Tipo de Conta *</label>
+                          <select
+                            value={item.tipoConta}
+                            onChange={(e) => atualizarItemLote(item.id, 'tipoConta', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                            required
+                          >
+                            {tiposConta.map((t) => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Vencimento */}
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-0.5">Vencimento *</label>
+                          <input
+                            type="date"
+                            min={dataMinimaPermitida}
+                            value={item.dataVencimento}
+                            onChange={(e) => atualizarItemLote(item.id, 'dataVencimento', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                            required
+                          />
+                        </div>
+
+                        {/* Valor */}
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-0.5">Valor (R$) *</label>
+                          <div className="relative flex items-center rounded-xl border border-gray-200 bg-gray-50 focus-within:border-[#2952F3] focus-within:bg-white transition">
+                            <span className="pl-2.5 pr-1 text-[11px] font-bold text-gray-500">R$</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="0,00"
+                              value={item.valor}
+                              onChange={(e) => atualizarItemLote(item.id, 'valor', e.target.value)}
+                              className="w-full pr-2 py-1.5 bg-transparent text-xs font-bold text-gray-900 focus:outline-none"
+                              required
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Observações */}
+                      <div>
+                        <input
+                          type="text"
+                          placeholder="Observações complementares (opcional)..."
+                          value={item.observacoes}
+                          onChange={(e) => atualizarItemLote(item.id, 'observacoes', e.target.value)}
+                          className="w-full px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 text-[11px] text-gray-700 placeholder:text-gray-400 focus:outline-none focus:border-[#2952F3]"
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
 
-                {/* Select com opções filtradas pela pesquisa */}
-                <div className="flex gap-1.5">
+                {/* RESUMO DO LOTE */}
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-gray-600">
+                    Total: <strong>{arquivosLote.length} contas</strong>
+                  </span>
+                  <span className="font-bold text-blue-950">
+                    Soma Total Estimada: <span className="text-[#2952F3] text-sm font-extrabold">{formatMoney(totalLote)}</span>
+                  </span>
+                </div>
+              </div>
+            ) : (
+              /* FORMULÁRIO INDIVIDUAL PADRÃO */
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Unidade *</label>
                   <select
-                    value={formNovaConta.tipoConta}
+                    value={formNovaConta.unidadeNome}
                     onChange={(e) => {
-                      setTipoManualModificado(true);
-                      setFormNovaConta((prev) => ({ ...prev, tipoConta: e.target.value }));
+                      setUnidadeManualModificada(true);
+                      setFormNovaConta((prev) => ({ ...prev, unidadeNome: e.target.value }));
                     }}
-                    className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                     required
                   >
-                    {tiposFiltradosNovaConta.length > 0 ? (
-                      tiposFiltradosNovaConta.map((t) => (
-                        <option key={t} value={t}>{t}</option>
-                      ))
-                    ) : (
-                      <option value="" disabled>Nenhum tipo encontrado para "{buscaTipoNovaConta}"</option>
-                    )}
+                    <option value="">Selecione a Unidade</option>
+                    {unidadesNomes.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
                   </select>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErroNovoTipo(null);
-                      setNovoTipoNome(buscaTipoNovaConta.trim());
-                      setModalNovoTipoAberto(true);
-                    }}
-                    className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
-                    title={buscaTipoNovaConta ? `Cadastrar "${buscaTipoNovaConta}"` : 'Adicionar Novo Tipo'}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
                 </div>
 
-                {buscaTipoNovaConta && tiposFiltradosNovaConta.length === 0 && (
-                  <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-xl border border-amber-200 flex items-center justify-between">
-                    <span>Nenhum tipo encontrado.</span>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-gray-700">Tipo de Conta *</label>
+
+                  {/* Filtro de Pesquisa em Tempo Real por Tipo ou Palavra-Chave das Regras */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="input-filtro-tipo-conta"
+                      placeholder="Pesquisar tipo ou palavra-chave (ex: Energisa, Cagepa, BrisaNet)..."
+                      value={buscaTipoNovaConta}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBuscaTipoNovaConta(val);
+                        if (val.trim()) {
+                          const termo = val.toLowerCase().trim();
+                          // 1. Tenta identificar por regra de importação com palavra-chave
+                          const regraMatch = encontrarRegraAplicavel({ descricao: termo }, termo, regrasImportacao);
+                          const tipoPelaRegra = regraMatch ? resolverTipoContaDeRegra(regraMatch, tiposConta) : null;
+
+                          if (tipoPelaRegra) {
+                            if (!tiposConta.includes(tipoPelaRegra)) {
+                              setTiposConta((prev) => [...prev, tipoPelaRegra]);
+                              cadastrarNovoTipoConta(tipoPelaRegra);
+                            }
+                            setFormNovaConta((prev) => ({ ...prev, tipoConta: tipoPelaRegra }));
+                            setTipoManualModificado(true);
+                          } else {
+                            const filtrados = tiposConta.filter((t) => t.toLowerCase().includes(termo));
+                            if (filtrados.length > 0 && !filtrados.includes(formNovaConta.tipoConta)) {
+                              setFormNovaConta((prev) => ({ ...prev, tipoConta: filtrados[0] }));
+                              setTipoManualModificado(true);
+                            }
+                          }
+                        }
+                      }}
+                      className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#2952F3] focus:bg-white transition"
+                    />
+                    {buscaTipoNovaConta && (
+                      <button
+                        type="button"
+                        onClick={() => setBuscaTipoNovaConta('')}
+                        className="absolute right-2 top-2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                        title="Limpar pesquisa"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Select com opções filtradas pela pesquisa */}
+                  <div className="flex gap-1.5">
+                    <select
+                      value={formNovaConta.tipoConta}
+                      onChange={(e) => {
+                        setTipoManualModificado(true);
+                        setFormNovaConta((prev) => ({ ...prev, tipoConta: e.target.value }));
+                      }}
+                      className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                      required
+                    >
+                      {tiposFiltradosNovaConta.length > 0 ? (
+                        tiposFiltradosNovaConta.map((t) => (
+                          <option key={t} value={t}>{t}</option>
+                        ))
+                      ) : (
+                        <option value="" disabled>Nenhum tipo encontrado para "{buscaTipoNovaConta}"</option>
+                      )}
+                    </select>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -3102,190 +3567,259 @@ export default function FinanceiroContasPagar() {
                         setNovoTipoNome(buscaTipoNovaConta.trim());
                         setModalNovoTipoAberto(true);
                       }}
-                      className="font-bold underline text-amber-900 cursor-pointer ml-1"
+                      className="px-2.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[#2952F3] transition cursor-pointer"
+                      title={buscaTipoNovaConta ? `Cadastrar "${buscaTipoNovaConta}"` : 'Adicionar Novo Tipo'}
                     >
-                      Cadastrar "{buscaTipoNovaConta.trim()}"?
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
-                  </p>
-                )}
-              </div>
+                  </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-gray-700">Data de Vencimento *</label>
-                  <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md">
-                    A partir de {mesAtualStr}/{anoAtualStr}
-                  </span>
+                  {buscaTipoNovaConta && tiposFiltradosNovaConta.length === 0 && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-xl border border-amber-200 flex items-center justify-between">
+                      <span>Nenhum tipo encontrado.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErroNovoTipo(null);
+                          setNovoTipoNome(buscaTipoNovaConta.trim());
+                          setModalNovoTipoAberto(true);
+                        }}
+                        className="font-bold underline text-amber-900 cursor-pointer ml-1"
+                      >
+                        Cadastrar "{buscaTipoNovaConta.trim()}"?
+                      </button>
+                    </p>
+                  )}
                 </div>
-                <input
-                  type="date"
-                  min={dataMinimaPermitida}
-                  data-testid="input-vencimento-nova-conta"
-                  value={formNovaConta.dataVencimento}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setFormNovaConta((prev) => ({ ...prev, dataVencimento: val }));
-                    if (val && val < dataMinimaPermitida) {
-                      const partes = val.split('-');
-                      const mesVenc = partes[1] || '01';
-                      const anoVenc = partes[0] || anoAtualStr;
-                      const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
-                      setErro(
-                        `Não é permitido cadastrar contas de meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido lançar contas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
-                      );
-                    } else if (erro?.includes('meses anteriores')) {
-                      setErro(null);
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                  required
-                />
-                <p className="text-[10px] text-gray-500 mt-1">
-                  Permitido apenas contas do mês atual ({nomeMesAtual} de {anoAtualStr}) em diante.
-                </p>
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Valor da Conta (R$) *</label>
-                <div className="relative flex items-center rounded-xl border border-gray-200 bg-gray-50 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/10 focus-within:bg-white transition shadow-2xs">
-                  <span className="pl-3.5 pr-1.5 py-2 text-xs font-extrabold text-gray-500 select-none">
-                    R$
-                  </span>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-gray-700">Data de Vencimento *</label>
+                    <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md">
+                      A partir de {mesAtualStr}/{anoAtualStr}
+                    </span>
+                  </div>
                   <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0,00"
-                    value={formNovaConta.valor}
-                    onChange={(e) => setFormNovaConta((prev) => ({ ...prev, valor: e.target.value }))}
-                    className="w-full pr-3 py-2 bg-transparent text-xs font-bold text-gray-900 focus:outline-none"
+                    type="date"
+                    min={dataMinimaPermitida}
+                    data-testid="input-vencimento-nova-conta"
+                    value={formNovaConta.dataVencimento}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormNovaConta((prev) => ({ ...prev, dataVencimento: val }));
+                      if (val && val < dataMinimaPermitida) {
+                        const partes = val.split('-');
+                        const mesVenc = partes[1] || '01';
+                        const anoVenc = partes[0] || anoAtualStr;
+                        const nomeMesVenc = MESES_NOMES[mesVenc] || `Mês ${mesVenc}`;
+                        setErro(
+                          `Não é permitido cadastrar contas de meses anteriores (${nomeMesVenc}/${anoVenc}). Só é permitido lançar contas do mês atual (${nomeMesAtual}/${anoAtualStr}) em diante.`
+                        );
+                      } else if (erro?.includes('meses anteriores')) {
+                        setErro(null);
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                     required
+                  />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    Permitido apenas contas do mês atual ({nomeMesAtual} de {anoAtualStr}) em diante.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Valor da Conta (R$) *</label>
+                  <div className="relative flex items-center rounded-xl border border-gray-200 bg-gray-50 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/10 focus-within:bg-white transition shadow-2xs">
+                    <span className="pl-3.5 pr-1.5 py-2 text-xs font-extrabold text-gray-500 select-none">
+                      R$
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0,00"
+                      value={formNovaConta.valor}
+                      onChange={(e) => setFormNovaConta((prev) => ({ ...prev, valor: e.target.value }))}
+                      className="w-full pr-3 py-2 bg-transparent text-xs font-bold text-gray-900 focus:outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2 space-y-2">
+                  <label className="block text-xs font-bold text-gray-700">
+                    Arquivo da Conta / Boleto (PDF ou Imagem)
+                  </label>
+
+                  {arquivoContaFile ? (
+                    <div className="p-3 rounded-2xl border border-blue-200 bg-blue-50/60 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 overflow-hidden">
+                        <FileText className="w-5 h-5 text-[#2952F3] shrink-0" />
+                        <div className="truncate">
+                          <p className="text-xs font-bold text-blue-950 truncate">{arquivoContaFile.name}</p>
+                          <p className="text-[10px] text-blue-700">
+                            {(arquivoContaFile.size / 1024).toFixed(1)} KB • Pronto para upload no OneDrive
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2952F3] hover:underline cursor-pointer bg-white/70 px-2.5 py-1 rounded-lg border border-blue-200">
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Mais PDFs</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept=".pdf,image/*"
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files || []);
+                              if (files.length > 0) {
+                                processarArquivosConta(files);
+                              }
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArquivoContaFile(null);
+                            setCamposDetectadosArquivo([]);
+                            setFormNovaConta((prev) => ({ ...prev, arquivoNome: '' }));
+                          }}
+                          className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-white/80 transition cursor-pointer"
+                          title="Remover arquivo"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingConta(true);
+                      }}
+                      onDragEnter={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingConta(true);
+                      }}
+                      onDragLeave={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingConta(false);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsDraggingConta(false);
+                        const files = Array.from(e.dataTransfer.files || []);
+                        if (files.length > 0) {
+                          processarArquivosConta(files);
+                        }
+                      }}
+                      className={`flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${isDraggingConta
+                        ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01] shadow-2xs'
+                        : 'border-blue-200/80 bg-blue-50/30 hover:bg-blue-50/70 hover:border-[#2952F3]/60'
+                        }`}
+                    >
+                      <div className="p-2 rounded-xl bg-blue-100/80 text-[#2952F3] mb-1.5 shadow-2xs">
+                        <Cloud className="w-5 h-5" />
+                      </div>
+                      <span className="text-xs font-bold text-gray-800">
+                        Arraste o arquivo da conta ou clique para selecionar
+                      </span>
+                      <span className="text-[10px] text-gray-500 mt-0.5">
+                        PDF, PNG, JPG • Selecione um ou vários arquivos de uma vez para lote inteligente • Suporta <kbd className="px-1.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 text-[10px] font-mono shadow-2xs">Ctrl + V</kbd>
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".pdf,image/*"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files || []);
+                          if (files.length > 0) {
+                            processarArquivosConta(files);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    O sistema renomeará automaticamente para: <strong>{formNovaConta.dataVencimento.split('-')[1] || 'MM'}.{formNovaConta.dataVencimento.split('-')[2] || 'DD'} - {formNovaConta.tipoConta.toUpperCase()} - {formNovaConta.unidadeNome.toUpperCase() || 'UNIDADE'} - R$ {formNovaConta.valor || '0,00'}.pdf</strong>
+                  </p>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Observações</label>
+                  <textarea
+                    rows={2}
+                    value={formNovaConta.observacoes}
+                    onChange={(e) => {
+                      const text = e.target.value;
+                      setFormNovaConta((prev) => ({ ...prev, observacoes: text }));
+                      if (!tipoManualModificado && text.trim()) {
+                        const regraMatch = encontrarRegraAplicavel({ observacoes: text }, text, regrasImportacao);
+                        if (regraMatch) {
+                          const tipoPelaRegra = resolverTipoContaDeRegra(regraMatch, tiposConta);
+                          if (tipoPelaRegra) {
+                            if (!tiposConta.includes(tipoPelaRegra)) {
+                              setTiposConta((prev) => [...prev, tipoPelaRegra]);
+                              cadastrarNovoTipoConta(tipoPelaRegra);
+                            }
+                            setFormNovaConta((prev) => ({ ...prev, tipoConta: tipoPelaRegra }));
+                            setCamposDetectadosArquivo((prev) => {
+                              const semTipo = prev.filter((p) => !p.startsWith('Tipo de Conta'));
+                              return [...semTipo, `Tipo de Conta (Regra: "${regraMatch.palavra_chave}")`];
+                            });
+                          }
+                        }
+                      }
+                    }}
+                    placeholder="Observações complementares..."
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
                   />
                 </div>
               </div>
+            )}
 
-              <div className="sm:col-span-2 space-y-2">
-                <label className="block text-xs font-bold text-gray-700">
-                  Arquivo da Conta / Boleto (PDF ou Imagem)
-                </label>
-
-                {arquivoContaFile ? (
-                  <div className="p-3 rounded-2xl border border-blue-200 bg-blue-50/60 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5 overflow-hidden">
-                      <FileText className="w-5 h-5 text-[#2952F3] shrink-0" />
-                      <div className="truncate">
-                        <p className="text-xs font-bold text-blue-950 truncate">{arquivoContaFile.name}</p>
-                        <p className="text-[10px] text-blue-700">
-                          {(arquivoContaFile.size / 1024).toFixed(1)} KB • Pronto para upload no OneDrive
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setArquivoContaFile(null);
-                        setCamposDetectadosArquivo([]);
-                        setFormNovaConta((prev) => ({ ...prev, arquivoNome: '' }));
-                      }}
-                      className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-white/80 transition cursor-pointer"
-                      title="Remover arquivo"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <label
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setIsDraggingConta(true);
-                    }}
-                    onDragEnter={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setIsDraggingConta(true);
-                    }}
-                    onDragLeave={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setIsDraggingConta(false);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setIsDraggingConta(false);
-                      const file = e.dataTransfer.files?.[0];
-                      if (file) {
-                        processarArquivoConta(file);
-                      }
-                    }}
-                    className={`flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-2xl cursor-pointer transition text-center ${
-                      isDraggingConta
-                        ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01] shadow-2xs'
-                        : 'border-blue-200/80 bg-blue-50/30 hover:bg-blue-50/70 hover:border-[#2952F3]/60'
-                    }`}
-                  >
-                    <div className="p-2 rounded-xl bg-blue-100/80 text-[#2952F3] mb-1.5 shadow-2xs">
-                      <Cloud className="w-5 h-5" />
-                    </div>
-                    <span className="text-xs font-bold text-gray-800">
-                      Arraste o arquivo da conta ou clique para selecionar
-                    </span>
-                    <span className="text-[10px] text-gray-500 mt-0.5">
-                      PDF, PNG, JPG (Será enviado ao OneDrive da Matriz) • Suporta <kbd className="px-1.5 py-0.5 rounded-md bg-white border border-gray-300 text-gray-800 text-[10px] font-mono shadow-2xs">Ctrl + V</kbd>
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          processarArquivoConta(file);
-                        }
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-
-                <p className="text-[10px] text-gray-500 mt-1">
-                  O sistema renomeará automaticamente para: <strong>{formNovaConta.dataVencimento.split('-')[1] || 'MM'}.{formNovaConta.dataVencimento.split('-')[2] || 'DD'} - {formNovaConta.tipoConta.toUpperCase()} - {formNovaConta.unidadeNome.toUpperCase() || 'UNIDADE'} - R$ {formNovaConta.valor || '0,00'}.pdf</strong>
-                </p>
+            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-between sm:justify-between w-full">
+              <span className="text-xs text-gray-500 font-medium">
+                {arquivosLote.length > 1 ? `${arquivosLote.length} contas prontas para cadastro` : ''}
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalNovaContaAberto(false);
+                    setArquivosLote([]);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={salvandoConta}
+                  className="px-5 py-2 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 shadow-sm disabled:opacity-70 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {salvandoConta ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Salvando na nuvem Supabase...</span>
+                    </>
+                  ) : arquivosLote.length > 1 ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Cadastrar {arquivosLote.length} Contas na Nuvem</span>
+                    </>
+                  ) : (
+                    <span>Cadastrar e Salvar na Nuvem</span>
+                  )}
+                </button>
               </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-gray-700 mb-1">Observações</label>
-                <textarea
-                  rows={2}
-                  value={formNovaConta.observacoes}
-                  onChange={(e) => setFormNovaConta((prev) => ({ ...prev, observacoes: e.target.value }))}
-                  placeholder="Observações complementares..."
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-900 focus:outline-none focus:border-[#2952F3]"
-                />
-              </div>
-            </div>
-
-            <DialogFooter className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setModalNovaContaAberto(false)}
-                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={salvandoConta}
-                className="px-5 py-2 rounded-xl bg-[#2952F3] text-xs font-bold text-white hover:bg-blue-700 shadow-sm disabled:opacity-70 flex items-center gap-1.5"
-              >
-                {salvandoConta ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Salvando na nuvem Supabase...</span>
-                  </>
-                ) : (
-                  <span>Cadastrar e Salvar na Nuvem</span>
-                )}
-              </button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -3462,11 +3996,10 @@ export default function FinanceiroContasPagar() {
                       const file = e.dataTransfer.files?.[0];
                       if (file) setArquivoEdicaoContaFile(file);
                     }}
-                    className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-3 cursor-pointer transition ${
-                      isDraggingEdicaoConta
-                        ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01]'
-                        : 'border-gray-200 hover:border-[#2952F3] bg-gray-50/50 hover:bg-blue-50/20'
-                    }`}
+                    className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-3 cursor-pointer transition ${isDraggingEdicaoConta
+                      ? 'border-[#2952F3] bg-blue-100/70 scale-[1.01]'
+                      : 'border-gray-200 hover:border-[#2952F3] bg-gray-50/50 hover:bg-blue-50/20'
+                      }`}
                   >
                     <Upload className="w-5 h-5 text-gray-400 mb-1" />
                     <span className="text-[11px] font-bold text-gray-700">Substituir arquivo do boleto (arraste ou clique)</span>
@@ -3584,11 +4117,10 @@ export default function FinanceiroContasPagar() {
                           const file = e.dataTransfer.files?.[0];
                           if (file) setArquivoEdicaoComprovanteFile(file);
                         }}
-                        className={`flex items-center justify-center gap-2 border border-dashed rounded-xl p-2 cursor-pointer transition text-[11px] text-emerald-800 font-bold ${
-                          isDraggingEdicaoComprovante
-                            ? 'border-emerald-500 bg-emerald-100/80 scale-[1.01]'
-                            : 'border-emerald-300 hover:border-emerald-500 bg-white/60 hover:bg-white'
-                        }`}
+                        className={`flex items-center justify-center gap-2 border border-dashed rounded-xl p-2 cursor-pointer transition text-[11px] text-emerald-800 font-bold ${isDraggingEdicaoComprovante
+                          ? 'border-emerald-500 bg-emerald-100/80 scale-[1.01]'
+                          : 'border-emerald-300 hover:border-emerald-500 bg-white/60 hover:bg-white'
+                          }`}
                       >
                         <Upload className="w-3.5 h-3.5 text-emerald-600" />
                         <span>Substituir Comprovante (arraste ou clique)</span>
@@ -3826,11 +4358,10 @@ export default function FinanceiroContasPagar() {
         }}
       >
         <DialogContent
-          className={`${
-            modoDivididoBoletoBaixa
-              ? 'w-[98vw] sm:max-w-none lg:max-w-[1480px] xl:max-w-[1600px] h-[94vh] max-h-[96vh]'
-              : 'w-[96vw] sm:max-w-none md:max-w-4xl lg:max-w-5xl h-[92vh] max-h-[94vh]'
-          } flex flex-col p-3 sm:p-4 overflow-hidden transition-all duration-150`}
+          className={`${modoDivididoBoletoBaixa
+            ? 'w-[98vw] sm:max-w-none lg:max-w-[1480px] xl:max-w-[1600px] h-[94vh] max-h-[96vh]'
+            : 'w-[96vw] sm:max-w-none md:max-w-4xl lg:max-w-5xl h-[92vh] max-h-[94vh]'
+            } flex flex-col p-3 sm:p-4 overflow-hidden transition-all duration-150`}
         >
           <DialogHeader className="shrink-0 pb-2 border-b border-gray-100">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
@@ -3994,7 +4525,7 @@ export default function FinanceiroContasPagar() {
 
 
       {/* MODAL DE CARREGAMENTO & PROCESSAMENTO DE FILTROS */}
-      <Dialog open={modalCarregandoAberto} onOpenChange={() => {}}>
+      <Dialog open={modalCarregandoAberto} onOpenChange={() => { }}>
         <DialogContent
           aria-describedby="dialog-carregamento-desc"
           className="max-w-sm w-full p-6 sm:p-8 rounded-3xl border border-blue-100 bg-white/95 backdrop-blur-xl shadow-2xl text-center flex flex-col items-center justify-center space-y-4 [&>button]:hidden"

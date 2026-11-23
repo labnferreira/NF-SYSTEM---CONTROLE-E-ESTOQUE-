@@ -228,6 +228,14 @@ const readLocalRegrasState = () => readLocalJsonState<FinanceiroRegraImportacao[
 
 const writeLocalRegras = (value: FinanceiroRegraImportacao[]) => writeLocalJson(FINANCEIRO_LOCAL_REGRAS_KEY, value);
 
+export const financeiroObterRegrasImportacaoLocal = (): FinanceiroRegraImportacao[] => {
+  try {
+    const local = readLocalRegras();
+    if (Array.isArray(local) && local.length > 0) return local;
+  } catch {}
+  return [];
+};
+
 const buildUrl = (path: string, query?: Record<string, string | number | undefined>) => {
   const url = new URL(`${API_BASE}${path.startsWith('/') ? path : `/${path}`}`);
   if (query) {
@@ -1219,7 +1227,7 @@ export interface CaixaExcluidoItem {
 export const FINANCEIRO_LOCAL_CAIXAS_KEY = 'caixas_diarios_financeiro';
 export const FINANCEIRO_LOCAL_EXCLUIDOS_KEY = 'caixas_excluidos_financeiro';
 
-const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
+export const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
   const vistos = new Map<string, CaixaDiarioItem>();
   for (const item of items) {
     if (!item) continue;
@@ -1228,7 +1236,26 @@ const deduplicarCaixas = (items: CaixaDiarioItem[]): CaixaDiarioItem[] => {
       vistos.set(chave, item);
     }
   }
-  return Array.from(vistos.values()).sort((a, b) =>
+
+  // Deduplica também por regra de negócio (mesma origemPendenteId ou mesma unidade + data + responsável)
+  const porNegocio = new Map<string, CaixaDiarioItem>();
+  for (const item of vistos.values()) {
+    const chaveNegocio = item.origemPendenteId
+      ? `origem:${item.origemPendenteId}`
+      : `cx:${String(item.unidadeNome || '').trim().toLowerCase()}:${String(item.dataCaixa || '').trim()}:${String(item.responsavel || '').trim().toLowerCase()}`;
+    const anterior = porNegocio.get(chaveNegocio);
+    if (!anterior) {
+      porNegocio.set(chaveNegocio, item);
+    } else {
+      const dAnt = String(anterior.updated_at || anterior.created_at || '');
+      const dItem = String(item.updated_at || item.created_at || '');
+      if (dItem >= dAnt) {
+        porNegocio.set(chaveNegocio, item);
+      }
+    }
+  }
+
+  return Array.from(porNegocio.values()).sort((a, b) =>
     String(b.dataCaixa || b.created_at || '').localeCompare(String(a.dataCaixa || a.created_at || ''))
   );
 };

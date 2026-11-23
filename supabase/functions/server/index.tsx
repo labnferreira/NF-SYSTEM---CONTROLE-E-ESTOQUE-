@@ -4225,7 +4225,25 @@ app.get("/server/financeiro/caixas-diarios", async (c) => {
       }
     }
 
-    const items = Array.from(vistos.values()).sort((a: any, b: any) =>
+    // Deduplica também por chave de negócio (mesma origemPendenteId ou mesma unidade + data + responsável)
+    const porNegocio = new Map<string, any>();
+    for (const item of vistos.values()) {
+      const chaveNegocio = item.origemPendenteId
+        ? `origem:${item.origemPendenteId}`
+        : `cx:${String(item.unidadeNome || '').trim().toLowerCase()}:${String(item.dataCaixa || '').trim()}:${String(item.responsavel || '').trim().toLowerCase()}`;
+      const anterior = porNegocio.get(chaveNegocio);
+      if (!anterior) {
+        porNegocio.set(chaveNegocio, item);
+      } else {
+        const dAnt = String(anterior.updated_at || anterior.created_at || '');
+        const dItem = String(item.updated_at || item.created_at || '');
+        if (dItem >= dAnt) {
+          porNegocio.set(chaveNegocio, item);
+        }
+      }
+    }
+
+    const items = Array.from(porNegocio.values()).sort((a: any, b: any) =>
       String(b.dataCaixa || b.created_at || "").localeCompare(String(a.dataCaixa || a.created_at || ""))
     );
 
@@ -4249,14 +4267,36 @@ app.post("/server/financeiro/caixas-diarios", async (c) => {
     const unidadeNome = String(body.unidadeNome || "Matriz").trim();
     const dataCaixa = String(body.dataCaixa || now.slice(0, 10)).trim();
 
-    const id = String(body.id || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    let id = String(body.id || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
 
     let parsedExisting: any = null;
-    const existingRaw = await store.get(financeiroCaixaDiarioKey(id));
+    let existingRaw = await store.get(financeiroCaixaDiarioKey(id));
     if (existingRaw) {
       try {
         parsedExisting = typeof existingRaw === "string" ? JSON.parse(existingRaw) : existingRaw;
       } catch {}
+    }
+
+    // Se for inserção com ID gerado automaticamente, checa se já existe registro com mesma origemPendenteId ou mesma unidade+data+responsavel
+    if (!parsedExisting && (!body.id || String(body.id).startsWith("cx-"))) {
+      const responsavelAlvo = String(body.responsavel || "Operador").trim().toLowerCase();
+      const todosEntries = await store.getByPrefix("financeiro:caixa_diario:");
+      for (const ent of todosEntries) {
+        try {
+          const item = typeof ent === "string" ? JSON.parse(ent) : ent;
+          if (!item) continue;
+          const matchOrigem = body.origemPendenteId && item.origemPendenteId && String(item.origemPendenteId).trim() === String(body.origemPendenteId).trim();
+          const matchUnidadeDataResp =
+            String(item.unidadeNome || "").trim().toLowerCase() === unidadeNome.toLowerCase() &&
+            String(item.dataCaixa || "").trim() === dataCaixa &&
+            String(item.responsavel || "").trim().toLowerCase() === responsavelAlvo;
+          if (matchOrigem || matchUnidadeDataResp) {
+            id = item.id;
+            parsedExisting = item;
+            break;
+          }
+        } catch {}
+      }
     }
 
     const payload = {

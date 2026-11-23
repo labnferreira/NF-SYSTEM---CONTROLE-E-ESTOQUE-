@@ -68,4 +68,55 @@ describe('extrairDadosDoNomeArquivoConta', () => {
     expect(dados.unidadeNome).toBe('Matriz');
     expect(dados.valor).toBe('350.00');
   });
+
+  it('puxa o tipo automaticamente a partir das palavras-chave das regras de importação (/app/financeiro/configuracoes)', () => {
+    const regras = [
+      {
+        id: 'regra-1',
+        palavra_chave: 'energisa',
+        tipo: 'Energia Elétrica',
+        custo: 'Utilidades',
+      },
+      {
+        id: 'regra-2',
+        palavra_chave: 'cagepa',
+        tipo: 'Água',
+        custo: 'Utilidades',
+      },
+      {
+        id: 'regra-3',
+        palavra_chave: 'brisanet',
+        tipo: 'Internet',
+        custo: 'Tecnologia',
+        unidade: 'Santa Gertrudes',
+      },
+      {
+        id: 'regra-4',
+        palavra_chave: 'uber',
+        custo: 'Transporte',
+      },
+    ];
+
+    // Arquivo mencionando apenas "Energisa"
+    const dados1 = extrairDadosDoNomeArquivoConta('fatura_energisa_11_2026.pdf', unidades, tipos, 2026, regras);
+    expect(dados1.tipoConta).toBe('Energia Elétrica');
+    expect(dados1.regraAplicada).toBe('energisa');
+    expect(dados1.detectados).toContain('Tipo de Conta');
+
+    // Arquivo mencionando "Cagepa"
+    const dados2 = extrairDadosDoNomeArquivoConta('boleto_cagepa_venc_10.15.pdf', unidades, tipos, 2026, regras);
+    expect(dados2.tipoConta).toBe('Água');
+    expect(dados2.regraAplicada).toBe('cagepa');
+
+    // Arquivo mencionando "BrisaNet" (puxa tipo Internet e unidade Santa Gertrudes da regra)
+    const dados3 = extrairDadosDoNomeArquivoConta('documento_brisanet_fibra.pdf', unidades, tipos, 2026, regras);
+    expect(dados3.tipoConta).toBe('Internet');
+    expect(dados3.unidadeNome).toBe('Santa Gertrudes');
+    expect(dados3.regraAplicada).toBe('brisanet');
+
+    // Arquivo com Uber mapeado para custo Transporte
+    const dados4 = extrairDadosDoNomeArquivoConta('recibo_uber_viagem.pdf', unidades, [...tipos, 'Transporte'], 2026, regras);
+    expect(dados4.tipoConta).toBe('Transporte');
+    expect(dados4.regraAplicada).toBe('uber');
+  });
 });

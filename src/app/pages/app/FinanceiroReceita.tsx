@@ -15,6 +15,7 @@ import {
   CreditCard,
   Eye,
   Filter,
+  Loader2,
   Package,
   Pencil,
   Plus,
@@ -67,6 +68,7 @@ import {
 import {
   CaixaDiarioItem,
   CaixaExcluidoItem,
+  deduplicarCaixas,
   FINANCEIRO_LOCAL_CAIXAS_KEY,
   FINANCEIRO_LOCAL_EXCLUIDOS_KEY,
   financeiroExcluirCaixaDiario,
@@ -354,11 +356,15 @@ export default function FinanceiroReceita() {
   dataFimRef.current = dataFimFiltro;
 
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
+  const [salvandoCaixa, setSalvandoCaixa] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState<CaixaDiarioItem | null>(null);
   const [modalDuplicidadeInfo, setModalDuplicidadeInfo] = useState<{
     responsavel: string;
     dataCaixa: string;
   } | null>(null);
+  const [caixaParaExcluir, setCaixaParaExcluir] = useState<CaixaDiarioItem | null>(null);
+  const [excluindoCaixa, setExcluindoCaixa] = useState(false);
   const [caixaEditandoId, setCaixaEditandoId] = useState<string | null>(null);
   const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
   const timeoutMsgRef = useRef<any>(null);
@@ -963,6 +969,7 @@ export default function FinanceiroReceita() {
 
   const handleSalvarCaixa = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current || salvandoCaixa) return;
     if (!form.dataCaixa) {
       alert('Por favor, informe a data do caixa.');
       return;
@@ -971,11 +978,18 @@ export default function FinanceiroReceita() {
     const responsavelNome = form.responsavel.trim() || 'Operador';
     const responsavelNormalizado = responsavelNome.toLowerCase();
     const dataCaixaFormatada = form.dataCaixa;
+    const unidadeNormalizada = (form.unidadeNome || 'Matriz').trim().toLowerCase();
+
+    // Reúne todos os caixas conhecidos no sistema (tela atual e histórico geral) para checagem abrangente
+    const todosCaixasConhecidos = deduplicarCaixas([
+      ...caixas,
+      ...todosCaixasLancadosDb,
+    ]);
 
     // Validação: em novos cadastros, impede que o mesmo Responsável pelo Fechamento cadastre mais de um caixa para a mesma data.
     // Em modo de edição (caixaEditandoId presente), a alteração/salvamento ocorre normalmente.
     if (!caixaEditandoId) {
-      const caixaExistenteResponsavel = caixas.find(
+      const caixaExistenteResponsavel = todosCaixasConhecidos.find(
         (c) =>
           String(c.dataCaixa || '').trim() === dataCaixaFormatada &&
           String(c.responsavel || '').trim().toLowerCase() === responsavelNormalizado
@@ -990,131 +1004,162 @@ export default function FinanceiroReceita() {
       }
     }
 
-    const targetId =
-      caixaEditandoId || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    // Ativa trava imediata contra múltiplos cliques / submissões simultâneas
+    isSubmittingRef.current = true;
+    setSalvandoCaixa(true);
 
-    const novoItem: CaixaDiarioItem = {
-      id: targetId,
-      unidadeNome: form.unidadeNome || 'Matriz',
-      dataCaixa: form.dataCaixa,
-      dataRecebimento: form.dataRecebimento || new Date().toISOString().slice(0, 10),
-      valorDinheiro: parseCurrencyValue(form.valorDinheiro),
-      valorPix: parseCurrencyValue(form.valorPix),
-      valorDebito: parseCurrencyValue(form.valorDebito),
-      valorCredito: parseCurrencyValue(form.valorCredito),
-      valorEnvioCaixa: parseCurrencyValue(form.valorEnvioCaixa),
-      valorSaida: parseCurrencyValue(form.valorSaida),
-      valorOutros: parseCurrencyValue(form.valorOutros),
-      valorTotal: formValorTotal,
-      status: form.status,
-      responsavel: form.responsavel.trim() || 'Operador',
-      observacoes: form.observacoes.trim() || undefined,
-      origemPendenteId:
-        form.origemPendenteId ||
-        (caixaEditandoId ? caixas.find((c) => c.id === caixaEditandoId)?.origemPendenteId : undefined),
-    };
+    try {
+      // Se houver caixa existente com a mesma origemPendenteId, reutiliza o ID para evitar duplicação no banco
+      const caixaExistenteMesmaOrigem = form.origemPendenteId
+        ? todosCaixasConhecidos.find((c) => c.origemPendenteId && c.origemPendenteId === form.origemPendenteId)
+        : null;
 
-    // Remove das exclusões se por acaso estava marcado como excluído antes
-    setCaixasExcluidos((prev) =>
-      prev.filter(
-        (e) =>
-          !(
-            e.id === novoItem.id ||
-            (e.unidadeNome.toLowerCase() === novoItem.unidadeNome.toLowerCase() &&
-              e.dataCaixa === novoItem.dataCaixa)
-          )
-      )
-    );
+      const targetId =
+        caixaEditandoId || caixaExistenteMesmaOrigem?.id || `cx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-    // Se a data do novo caixa estiver fora do filtro atual, expande o filtro para exibi-lo imediatamente
-    if (dataInicioFiltro && form.dataCaixa < dataInicioFiltro) {
-      setDataInicioFiltro(form.dataCaixa);
-      dataInicioRef.current = form.dataCaixa;
-    }
-    if (dataFimFiltro && form.dataCaixa > dataFimFiltro) {
-      setDataFimFiltro(form.dataCaixa);
-      dataFimRef.current = form.dataCaixa;
-    }
-
-    const atualizados = [
-      novoItem,
-      ...caixas.filter((c) => c.id !== novoItem.id),
-    ];
-    persistirCaixas(atualizados);
-    void financeiroSalvarCaixaDiario(novoItem);
-
-    // Se estiver em fluxo de múltiplas caixas e ainda houver caixas pendentes de lançamento
-    if (fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas) {
-      const proximoIndex = fluxoMultiplo.caixaAtualIndex + 1;
-      const proximaData =
-        fluxoMultiplo.refDates[proximoIndex] ||
-        fluxoMultiplo.refDates[0] ||
-        fluxoMultiplo.dataEnvio ||
-        new Date().toISOString().slice(0, 10);
-
-      const novosSalvos = [
-        ...fluxoMultiplo.caixasSalvos,
-        { id: novoItem.id, dataCaixa: form.dataCaixa, valorTotal: formValorTotal },
-      ];
-
-      setFluxoMultiplo({
-        ...fluxoMultiplo,
-        caixaAtualIndex: proximoIndex,
-        caixasSalvos: novosSalvos,
-      });
-
-      setForm({
-        unidadeNome: fluxoMultiplo.unidadeNome,
-        dataCaixa: proximaData,
+      const novoItem: CaixaDiarioItem = {
+        id: targetId,
+        unidadeNome: form.unidadeNome || 'Matriz',
+        dataCaixa: form.dataCaixa,
         dataRecebimento: form.dataRecebimento || new Date().toISOString().slice(0, 10),
-        valorDinheiro: '',
-        valorPix: '',
-        valorDebito: '',
-        valorCredito: '',
-        valorEnvioCaixa: '',
-        valorSaida: '',
-        valorOutros: '',
-        status: 'conferido',
-        responsavel: form.responsavel, // mantém o responsável preenchido para agilizar
-        observacoes: `Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas} — Ref: ${formatDate(proximaData)}`,
-        origemPendenteId: `${fluxoMultiplo.pendenteId}-cx-${proximoIndex + 1}`,
-      });
+        valorDinheiro: parseCurrencyValue(form.valorDinheiro),
+        valorPix: parseCurrencyValue(form.valorPix),
+        valorDebito: parseCurrencyValue(form.valorDebito),
+        valorCredito: parseCurrencyValue(form.valorCredito),
+        valorEnvioCaixa: parseCurrencyValue(form.valorEnvioCaixa),
+        valorSaida: parseCurrencyValue(form.valorSaida),
+        valorOutros: parseCurrencyValue(form.valorOutros),
+        valorTotal: formValorTotal,
+        status: form.status,
+        responsavel: responsavelNome,
+        observacoes: form.observacoes.trim() || undefined,
+        origemPendenteId:
+          form.origemPendenteId ||
+          (caixaEditandoId ? caixas.find((c) => c.id === caixaEditandoId)?.origemPendenteId : undefined),
+      };
 
-      exibirSucessoMsg(
-        `Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} (${formatDate(
-          form.dataCaixa,
-        )}) registrado com sucesso! Agora preencha o Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas}.`,
-        3500,
+      // Remove das exclusões se por acaso estava marcado como excluído antes
+      setCaixasExcluidos((prev) =>
+        prev.filter(
+          (e) =>
+            !(
+              e.id === novoItem.id ||
+              (e.unidadeNome.toLowerCase() === novoItem.unidadeNome.toLowerCase() &&
+                e.dataCaixa === novoItem.dataCaixa)
+            )
+        )
       );
-    } else {
-      // Concluiu todos os caixas do fluxo ou caixa único / edição
-      const msg = caixaEditandoId
-        ? `Informações do caixa de ${form.unidadeNome} atualizadas com sucesso!`
-        : fluxoMultiplo
-          ? `Todos os ${fluxoMultiplo.totalCaixas} caixas da unidade ${fluxoMultiplo.unidadeNome} foram lançados com sucesso!`
-          : 'Caixa diário registrado com sucesso!';
 
-      setCaixaEditandoId(null);
-      setFluxoMultiplo(null);
-      setForm({
-        unidadeNome: 'Matriz',
-        dataCaixa: new Date().toISOString().slice(0, 10),
-        dataRecebimento: new Date().toISOString().slice(0, 10),
-        valorDinheiro: '',
-        valorPix: '',
-        valorDebito: '',
-        valorCredito: '',
-        valorEnvioCaixa: '',
-        valorSaida: '',
-        valorOutros: '',
-        status: 'conferido',
-        responsavel: '',
-        observacoes: '',
-        origemPendenteId: undefined,
+      // Se a data do novo caixa estiver fora do filtro atual, expande o filtro para exibi-lo imediatamente
+      if (dataInicioFiltro && form.dataCaixa < dataInicioFiltro) {
+        setDataInicioFiltro(form.dataCaixa);
+        dataInicioRef.current = form.dataCaixa;
+      }
+      if (dataFimFiltro && form.dataCaixa > dataFimFiltro) {
+        setDataFimFiltro(form.dataCaixa);
+        dataFimRef.current = form.dataCaixa;
+      }
+
+      // Elimina qualquer duplicata prévia garantindo que o novo registro substitua itens redundantes
+      const atualizados = deduplicarCaixas([
+        novoItem,
+        ...caixas.filter((c) => {
+          if (c.id === novoItem.id) return false;
+          if (novoItem.origemPendenteId && c.origemPendenteId === novoItem.origemPendenteId) return false;
+          if (
+            c.unidadeNome.trim().toLowerCase() === novoItem.unidadeNome.trim().toLowerCase() &&
+            c.dataCaixa === novoItem.dataCaixa &&
+            c.responsavel.trim().toLowerCase() === novoItem.responsavel.trim().toLowerCase()
+          ) {
+            return false;
+          }
+          return true;
+        }),
+      ]);
+
+      persistirCaixas(atualizados);
+      setTodosCaixasLancadosDb((prev) => deduplicarCaixas([novoItem, ...prev]));
+      void financeiroSalvarCaixaDiario(novoItem).finally(() => {
+        isSubmittingRef.current = false;
+        setSalvandoCaixa(false);
       });
 
-      setModalNovoAberto(false);
-      exibirSucessoMsg(msg, 4000);
+      // Se estiver em fluxo de múltiplas caixas e ainda houver caixas pendentes de lançamento
+      if (fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas) {
+        const proximoIndex = fluxoMultiplo.caixaAtualIndex + 1;
+        const proximaData =
+          fluxoMultiplo.refDates[proximoIndex] ||
+          fluxoMultiplo.refDates[0] ||
+          fluxoMultiplo.dataEnvio ||
+          new Date().toISOString().slice(0, 10);
+
+        const novosSalvos = [
+          ...fluxoMultiplo.caixasSalvos,
+          { id: novoItem.id, dataCaixa: form.dataCaixa, valorTotal: formValorTotal },
+        ];
+
+        setFluxoMultiplo({
+          ...fluxoMultiplo,
+          caixaAtualIndex: proximoIndex,
+          caixasSalvos: novosSalvos,
+        });
+
+        setForm({
+          unidadeNome: fluxoMultiplo.unidadeNome,
+          dataCaixa: proximaData,
+          dataRecebimento: form.dataRecebimento || new Date().toISOString().slice(0, 10),
+          valorDinheiro: '',
+          valorPix: '',
+          valorDebito: '',
+          valorCredito: '',
+          valorEnvioCaixa: '',
+          valorSaida: '',
+          valorOutros: '',
+          status: 'conferido',
+          responsavel: form.responsavel, // mantém o responsável preenchido para agilizar
+          observacoes: `Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas} — Ref: ${formatDate(proximaData)}`,
+          origemPendenteId: `${fluxoMultiplo.pendenteId}-cx-${proximoIndex + 1}`,
+        });
+
+        exibirSucessoMsg(
+          `Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} (${formatDate(
+            form.dataCaixa,
+          )}) registrado com sucesso! Agora preencha o Caixa ${proximoIndex + 1}/${fluxoMultiplo.totalCaixas}.`,
+          3500,
+        );
+      } else {
+        // Concluiu todos os caixas do fluxo ou caixa único / edição
+        const msg = caixaEditandoId
+          ? `Informações do caixa de ${form.unidadeNome} atualizadas com sucesso!`
+          : fluxoMultiplo
+            ? `Todos os ${fluxoMultiplo.totalCaixas} caixas da unidade ${fluxoMultiplo.unidadeNome} foram lançados com sucesso!`
+            : 'Caixa diário registrado com sucesso!';
+
+        setCaixaEditandoId(null);
+        setFluxoMultiplo(null);
+        setForm({
+          unidadeNome: 'Matriz',
+          dataCaixa: new Date().toISOString().slice(0, 10),
+          dataRecebimento: new Date().toISOString().slice(0, 10),
+          valorDinheiro: '',
+          valorPix: '',
+          valorDebito: '',
+          valorCredito: '',
+          valorEnvioCaixa: '',
+          valorSaida: '',
+          valorOutros: '',
+          status: 'conferido',
+          responsavel: '',
+          observacoes: '',
+          origemPendenteId: undefined,
+        });
+
+        setModalNovoAberto(false);
+        exibirSucessoMsg(msg, 4000);
+      }
+    } catch {
+      isSubmittingRef.current = false;
+      setSalvandoCaixa(false);
     }
   };
 
@@ -1322,13 +1367,23 @@ export default function FinanceiroReceita() {
     persistirCaixas(atualizados);
   };
 
-  const handleExcluirCaixa = async (id: string) => {
-    if (!window.confirm('Tem certeza que deseja excluir permanentemente este registro de caixa diário?')) return;
+  const handleExcluirCaixa = (id: string) => {
     const itemAlvo = caixas.find((c) => c.id === id);
-    const atualizados = caixas.filter((c) => c.id !== id);
-    persistirCaixas(atualizados);
-
     if (itemAlvo) {
+      setCaixaParaExcluir(itemAlvo);
+    }
+  };
+
+  const handleConfirmarExclusaoCaixa = async () => {
+    if (!caixaParaExcluir) return;
+    const itemAlvo = caixaParaExcluir;
+    const id = itemAlvo.id;
+
+    setExcluindoCaixa(true);
+    try {
+      const atualizados = caixas.filter((c) => c.id !== id);
+      persistirCaixas(atualizados);
+
       const itemExclusao: CaixaExcluidoItem = {
         id,
         unidadeNome: itemAlvo.unidadeNome,
@@ -1346,8 +1401,14 @@ export default function FinanceiroReceita() {
         ),
         itemExclusao,
       ]);
+
       await financeiroExcluirCaixaDiario(id, itemAlvo.unidadeNome, itemAlvo.dataCaixa);
       exibirSucessoMsg(`Registro de caixa da unidade ${itemAlvo.unidadeNome} excluído com sucesso!`, 3000);
+      setCaixaParaExcluir(null);
+    } catch (err) {
+      console.error('[FinanceiroReceita] Erro ao excluir caixa:', err);
+    } finally {
+      setExcluindoCaixa(false);
     }
   };
 
@@ -1530,7 +1591,7 @@ export default function FinanceiroReceita() {
   };
 
   const caixasFiltrados = useMemo(() => {
-    return caixas.filter((c) => {
+    const filtrados = caixas.filter((c) => {
       if (!isCaixaValidoVinculo(c, unidades, usuariosEquipe)) {
         return false;
       }
@@ -1547,6 +1608,8 @@ export default function FinanceiroReceita() {
 
       return matchBusca && matchUnidade && matchStatus && matchData;
     });
+
+    return deduplicarCaixas(filtrados);
   }, [caixas, unidades, usuariosEquipe, busca, unidadeFiltro, statusFiltro, dataFiltro]);
 
   const todosCaixasAbertos = useMemo(() => {
@@ -1870,8 +1933,8 @@ export default function FinanceiroReceita() {
             type="button"
             onClick={() => setAbaAtiva('dashboard')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'dashboard'
-                ? 'bg-[#2952F3] text-white shadow-sm'
-                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+              ? 'bg-[#2952F3] text-white shadow-sm'
+              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
             <BarChart3 className="w-4 h-4" />
@@ -1882,8 +1945,8 @@ export default function FinanceiroReceita() {
             type="button"
             onClick={() => setAbaAtiva('caixas_diarios')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer ${abaAtiva === 'caixas_diarios'
-                ? 'bg-[#2952F3] text-white shadow-sm'
-                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+              ? 'bg-[#2952F3] text-white shadow-sm'
+              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
             Caixas Diários
@@ -1896,8 +1959,8 @@ export default function FinanceiroReceita() {
               void carregarCaixasPendentes();
             }}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_pendentes'
-                ? 'bg-[#2952F3] text-white shadow-sm'
-                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+              ? 'bg-[#2952F3] text-white shadow-sm'
+              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
             <span>Caixas Pendentes</span>
@@ -1915,8 +1978,8 @@ export default function FinanceiroReceita() {
             type="button"
             onClick={() => setAbaAtiva('caixas_resolver')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_resolver'
-                ? 'bg-[#2952F3] text-white shadow-sm'
-                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+              ? 'bg-[#2952F3] text-white shadow-sm'
+              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
             <span>Caixas a serem resolvidos</span>
@@ -1934,8 +1997,8 @@ export default function FinanceiroReceita() {
             type="button"
             onClick={() => setAbaAtiva('caixas_devidos')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_devidos'
-                ? 'bg-[#2952F3] text-white shadow-sm'
-                : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
+              ? 'bg-[#2952F3] text-white shadow-sm'
+              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
             <Clock className="w-4 h-4" />
@@ -2440,10 +2503,10 @@ export default function FinanceiroReceita() {
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         <span
                           className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${item.status === 'conferido'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : item.status === 'pendente'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-red-100 text-red-800'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : item.status === 'pendente'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
                             }`}
                         >
                           {item.status === 'conferido'
@@ -2734,12 +2797,12 @@ export default function FinanceiroReceita() {
                             )
                           }
                           className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${item.statusEnvio === 'conferido'
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
-                              : item.statusEnvio === 'recebido'
-                                ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
-                                : item.statusEnvio === 'nao_recebido'
-                                  ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
-                                  : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
+                            : item.statusEnvio === 'recebido'
+                              ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
+                              : item.statusEnvio === 'nao_recebido'
+                                ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
+                                : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
                             }`}
                         >
                           <option value="pendente">Pendente</option>
@@ -2971,8 +3034,8 @@ export default function FinanceiroReceita() {
               <div className="flex items-center gap-3">
                 <div
                   className={`p-2.5 rounded-2xl ${caixaEditandoId
-                      ? 'bg-amber-50 text-amber-700'
-                      : 'bg-[#EEF2FF] text-[#2952F3]'
+                    ? 'bg-amber-50 text-amber-700'
+                    : 'bg-[#EEF2FF] text-[#2952F3]'
                     }`}
                 >
                   {caixaEditandoId ? <Pencil className="w-6 h-6" /> : <Wallet className="w-6 h-6" />}
@@ -3032,10 +3095,10 @@ export default function FinanceiroReceita() {
                       <div
                         key={`${dt}-${idx}`}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${salvo
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : ativo
-                              ? 'bg-[#2952F3] text-white shadow-xs scale-102 ring-2 ring-[#2952F3]/30'
-                              : 'bg-white/80 text-gray-400 border border-gray-200'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                          : ativo
+                            ? 'bg-[#2952F3] text-white shadow-xs scale-102 ring-2 ring-[#2952F3]/30'
+                            : 'bg-white/80 text-gray-400 border border-gray-200'
                           }`}
                       >
                         {salvo ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : null}
@@ -3145,8 +3208,8 @@ export default function FinanceiroReceita() {
                               setDropdownResponsavelAberto(false);
                             }}
                             className={`w-full text-left flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition cursor-pointer ${form.responsavel === usr.nome
-                                ? 'bg-[#EEF2FF] text-[#2952F3]'
-                                : 'hover:bg-[#F8FAFC] text-gray-800'
+                              ? 'bg-[#EEF2FF] text-[#2952F3]'
+                              : 'hover:bg-[#F8FAFC] text-gray-800'
                               }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -3423,10 +3486,15 @@ export default function FinanceiroReceita() {
                   </button>
                   <button
                     type="submit"
-                    disabled={!form.dataCaixa}
+                    disabled={!form.dataCaixa || salvandoCaixa}
                     className="px-5 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
-                    {caixaEditandoId
+                    {salvandoCaixa ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Salvando Caixa...</span>
+                      </>
+                    ) : caixaEditandoId
                       ? 'Salvar Alterações'
                       : fluxoMultiplo && fluxoMultiplo.caixaAtualIndex + 1 < fluxoMultiplo.totalCaixas
                         ? `Salvar Caixa ${fluxoMultiplo.caixaAtualIndex + 1}/${fluxoMultiplo.totalCaixas} e Avançar →`
@@ -3595,6 +3663,98 @@ export default function FinanceiroReceita() {
                 className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#2952F3] text-white text-sm font-semibold hover:bg-[#1F3C88] shadow-sm hover:shadow transition cursor-pointer"
               >
                 Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal de Confirmação para Excluir Caixa Diário */}
+      {caixaParaExcluir ? (
+        <div
+          data-testid="modal-confirmar-exclusao-caixa"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão de caixa diário"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-[#E5E8F0] animate-in zoom-in-95 duration-200 text-center space-y-5">
+            {/* Ícone de Exclusão / Alerta */}
+            <div className="relative mx-auto flex items-center justify-center w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 shadow-xs">
+              <Trash2 className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-lg font-bold text-gray-900">
+                Excluir Caixa Diário?
+              </h3>
+              <p className="text-sm text-gray-600 leading-relaxed">
+                Tem certeza que deseja excluir permanentemente o registro de caixa da unidade{' '}
+                <span className="font-bold text-gray-900">
+                  {caixaParaExcluir.unidadeNome}
+                </span>{' '}
+                referente ao dia{' '}
+                <span className="font-bold text-gray-900">
+                  {formatDate(caixaParaExcluir.dataCaixa)}
+                </span>
+                ?
+              </p>
+
+              {/* Card com Detalhes do Caixa */}
+              <div className="mt-3 p-4 rounded-2xl bg-gray-50 border border-gray-200 text-left text-xs space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Unidade:</span>
+                  <span className="font-semibold text-gray-800">{caixaParaExcluir.unidadeNome}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Data do Caixa:</span>
+                  <span className="font-semibold text-gray-800">{formatDate(caixaParaExcluir.dataCaixa)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Valor Total:</span>
+                  <span className="font-bold text-emerald-600">{formatMoney(caixaParaExcluir.valorTotal)}</span>
+                </div>
+                {caixaParaExcluir.responsavel ? (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Responsável:</span>
+                    <span className="font-semibold text-gray-800">{caixaParaExcluir.responsavel}</span>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="pt-2">
+                <div className="rounded-xl bg-rose-50/80 border border-rose-200/80 p-3 text-xs text-rose-800 font-medium text-left">
+                  Esta ação removerá este caixa do sistema e do banco de dados permanentemente.
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 flex flex-col-reverse sm:flex-row gap-3 justify-end sm:justify-center">
+              <button
+                type="button"
+                onClick={() => setCaixaParaExcluir(null)}
+                disabled={excluindoCaixa}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmarExclusaoCaixa}
+                disabled={excluindoCaixa}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 shadow-sm hover:shadow transition cursor-pointer disabled:opacity-50"
+              >
+                {excluindoCaixa ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Excluindo...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    Confirmar Exclusão
+                  </>
+                )}
               </button>
             </div>
           </div>

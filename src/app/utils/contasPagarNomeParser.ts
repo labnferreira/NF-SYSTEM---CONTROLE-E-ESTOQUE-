@@ -1,4 +1,6 @@
 import { normalizarTexto, obterNomeCanonicoUnidade } from './planilhaFaturamentoParser';
+import { FinanceiroRegraImportacao, financeiroObterRegrasImportacaoLocal } from './financeiroApi';
+import { encontrarRegraAplicavel } from './financeiroImportRulesDefaults';
 
 export interface DadosArquivoContaExtraidos {
   dataVencimento?: string; // Formato 'YYYY-MM-DD'
@@ -6,6 +8,76 @@ export interface DadosArquivoContaExtraidos {
   tipoConta?: string;
   valor?: string; // Formato '350.00'
   detectados: string[]; // Lista dos campos identificados com sucesso
+  regraAplicada?: string; // Palavra-chave da regra de importação que identificou o tipo
+}
+
+export const SINONIMOS_TIPOS_PADRAO: Record<string, string[]> = {
+  energia: ['energia eletrica', 'energia', 'luz', 'enel', 'energisa', 'celpe', 'neoenergia', 'equatorial'],
+  agua: ['agua', 'cagepa', 'compesa', 'saneamento', 'sabesp', 'sanepar'],
+  internet: ['internet', 'fibra', 'provedor', 'banda larga', 'wifi', 'brisanet', 'starlink'],
+  telefonia: ['telefone', 'telefonia', 'celular', 'claro', 'vivo', 'tim', 'oi'],
+  aluguel: ['aluguel', 'locacao', 'imovel'],
+  contabilidade: ['contabilidade', 'contador', 'contabil', 'assessoria contabil'],
+  juridico: ['juridico', 'advocacia', 'assessoria juridica'],
+  software: ['software', 'sistema', 'licenca', 'ti'],
+  seguranca: ['seguranca', 'vigilancia', 'alarme', 'monitoramento'],
+  limpeza: ['limpeza', 'descartaveis', 'materiais de limpeza'],
+  impostos: ['imposto', 'impostos', 'tributos', 'darf', 'das', 'fgts', 'inss', 'taxa'],
+  transporte: ['transporte', 'uber', '99', 'combustivel', 'taxi', 'passagem'],
+};
+
+/**
+ * Resolve o Tipo de Conta a partir de uma Regra de Importação de /app/financeiro/configuracoes
+ * comparando de forma inteligente com os tipos disponíveis.
+ */
+export function resolverTipoContaDeRegra(
+  regra: FinanceiroRegraImportacao,
+  tiposContaDisponiveis: string[] = []
+): string | null {
+  if (!regra) return null;
+
+  const tipoRegra = (regra.tipo || '').trim();
+  const custoRegra = (regra.custo || '').trim();
+
+  // 1. Correspondência direta pelo campo tipo (insensível a maiúsculas)
+  if (tipoRegra) {
+    const match = tiposContaDisponiveis.find((t) => t.toLowerCase() === tipoRegra.toLowerCase());
+    if (match) return match;
+  }
+
+  // 2. Correspondência direta pelo campo custo / categoria se tipo não casou
+  if (custoRegra) {
+    const matchCusto = tiposContaDisponiveis.find((t) => t.toLowerCase() === custoRegra.toLowerCase());
+    if (matchCusto) return matchCusto;
+  }
+
+  // 3. Busca por sinônimos conhecidos no catálogo
+  for (const [chave, termos] of Object.entries(SINONIMOS_TIPOS_PADRAO)) {
+    const tipoCasa = tipoRegra && (tipoRegra.toLowerCase().includes(chave) || termos.some((t) => tipoRegra.toLowerCase().includes(t)));
+    const custoCasa = custoRegra && (custoRegra.toLowerCase().includes(chave) || termos.some((t) => custoRegra.toLowerCase().includes(t)));
+
+    if (tipoCasa || custoCasa) {
+      const match = tiposContaDisponiveis.find(
+        (t) => t.toLowerCase().includes(chave) || termos.some((termo) => t.toLowerCase().includes(termo))
+      );
+      if (match) return match;
+    }
+  }
+
+  // 4. Se o tipo da regra não for genérico (como 'Despesa Operacional' ou 'Outros'), utiliza o tipo da regra
+  if (tipoRegra) {
+    const tipoNorm = tipoRegra.toLowerCase();
+    if (tipoNorm !== 'despesa operacional' && tipoNorm !== 'outros') {
+      return tipoRegra;
+    }
+  }
+
+  // 5. Se o tipo da regra for genérico mas o custo for específico, utiliza o custo
+  if (custoRegra && custoRegra.toLowerCase() !== 'outros') {
+    return custoRegra;
+  }
+
+  return tipoRegra || custoRegra || null;
 }
 
 /**
@@ -20,7 +92,8 @@ export function extrairDadosDoNomeArquivoConta(
   nomeArquivo: string,
   unidadesDisponiveis: string[] = [],
   tiposContaDisponiveis: string[] = [],
-  anoReferencia: number = new Date().getFullYear()
+  anoReferencia: number = new Date().getFullYear(),
+  regrasImportacao?: FinanceiroRegraImportacao[]
 ): DadosArquivoContaExtraidos {
   if (!nomeArquivo || typeof nomeArquivo !== 'string') {
     return { detectados: [] };
@@ -142,37 +215,57 @@ export function extrairDadosDoNomeArquivoConta(
 
   // 4. EXTRAÇÃO DO TIPO DE CONTA
   let melhorTipoMatch: string | null = null;
-  let maiorScoreTipo = 0;
+  let regraAplicadaNome: string | null = null;
 
-  const sinonimosTipos: Record<string, string[]> = {
-    'energia': ['energia eletrica', 'energia', 'luz', 'enel', 'energisa', 'celpe', 'neoenergia'],
-    'agua': ['agua', 'cagepa', 'compesa', 'saneamento', 'sabesp'],
-    'internet': ['internet', 'fibra', 'provedor', 'banda larga', 'wifi'],
-    'telefonia': ['telefone', 'telefonia', 'celular', 'claro', 'vivo', 'tim', 'oi'],
-    'aluguel': ['aluguel', 'locacao', 'imovel'],
-    'contabilidade': ['contabilidade', 'contador', 'contabil', 'assessoria contabil'],
-    'juridico': ['juridico', 'advocacia', 'assessoria juridica'],
-    'software': ['software', 'sistema', 'licenca', 'ti'],
-    'seguranca': ['seguranca', 'vigilancia', 'alarme', 'monitoramento'],
-    'limpeza': ['limpeza', 'descartaveis', 'materiais de limpeza'],
-  };
+  // 4.1 Prioridade Máxima: Regras de Importação de /app/financeiro/configuracoes
+  const regrasEfetivas =
+    regrasImportacao && regrasImportacao.length > 0
+      ? regrasImportacao
+      : financeiroObterRegrasImportacaoLocal();
 
-  for (const t of tiposContaDisponiveis) {
-    if (!t) continue;
-    const tNorm = normalizarTexto(t);
+  if (regrasEfetivas.length > 0) {
+    const regraEncontrada = encontrarRegraAplicavel(
+      { descricao: nomeSemExt },
+      nomeSemExt,
+      regrasEfetivas
+    );
 
-    if (tNorm.length > 2 && nomeNorm.includes(tNorm)) {
-      if (tNorm.length > maiorScoreTipo) {
-        maiorScoreTipo = tNorm.length;
-        melhorTipoMatch = t;
+    if (regraEncontrada) {
+      const tipoDaRegra = resolverTipoContaDeRegra(regraEncontrada, tiposContaDisponiveis);
+      if (tipoDaRegra) {
+        melhorTipoMatch = tipoDaRegra;
+        regraAplicadaNome = regraEncontrada.palavra_chave;
       }
-    } else {
-      for (const [chave, termos] of Object.entries(sinonimosTipos)) {
-        if (tNorm.includes(chave) || termos.some((termo) => tNorm.includes(termo))) {
-          if (termos.some((termo) => nomeNorm.includes(termo))) {
-            if (tNorm.length > maiorScoreTipo) {
-              maiorScoreTipo = tNorm.length;
-              melhorTipoMatch = t;
+
+      // Se a regra também possui unidade e ainda não foi preenchida, aproveita
+      if (!resultado.unidadeNome && regraEncontrada.unidade) {
+        const uNome = regraEncontrada.unidade.trim();
+        resultado.unidadeNome = uNome.toUpperCase().includes('PATOS') ? 'Matriz' : uNome;
+        detectados.push('Unidade');
+      }
+    }
+  }
+
+  // 4.2 Fallback para correspondência direta e sinônimos padrão
+  if (!melhorTipoMatch) {
+    let maiorScoreTipo = 0;
+    for (const t of tiposContaDisponiveis) {
+      if (!t) continue;
+      const tNorm = normalizarTexto(t);
+
+      if (tNorm.length > 2 && nomeNorm.includes(tNorm)) {
+        if (tNorm.length > maiorScoreTipo) {
+          maiorScoreTipo = tNorm.length;
+          melhorTipoMatch = t;
+        }
+      } else {
+        for (const [chave, termos] of Object.entries(SINONIMOS_TIPOS_PADRAO)) {
+          if (tNorm.includes(chave) || termos.some((termo) => tNorm.includes(termo))) {
+            if (termos.some((termo) => nomeNorm.includes(termo))) {
+              if (tNorm.length > maiorScoreTipo) {
+                maiorScoreTipo = tNorm.length;
+                melhorTipoMatch = t;
+              }
             }
           }
         }
@@ -182,6 +275,9 @@ export function extrairDadosDoNomeArquivoConta(
 
   if (melhorTipoMatch) {
     resultado.tipoConta = melhorTipoMatch;
+    if (regraAplicadaNome) {
+      resultado.regraAplicada = regraAplicadaNome;
+    }
     detectados.push('Tipo de Conta');
   }
 

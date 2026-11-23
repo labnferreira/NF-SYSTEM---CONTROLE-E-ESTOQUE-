@@ -66,6 +66,20 @@ describe('FinanceiroContasPagar', () => {
     vi.spyOn(financeiroApi, 'financeiroExcluirTipoCatalogo').mockImplementation(async (tipo: string) => {
       return financeiroApi.financeiroObterTiposCatalogoLocal().filter((t) => t.toLowerCase() !== tipo.toLowerCase());
     });
+    vi.spyOn(financeiroApi, 'financeiroListarRegrasImportacao').mockResolvedValue([
+      {
+        id: 'regra-energisa',
+        palavra_chave: 'energisa',
+        tipo: 'Energia',
+        custo: 'Utilidades',
+      },
+      {
+        id: 'regra-brisanet',
+        palavra_chave: 'brisanet',
+        tipo: 'Internet / Telefonia',
+        custo: 'Tecnologia',
+      },
+    ]);
   });
 
   afterEach(() => {
@@ -408,10 +422,10 @@ describe('FinanceiroContasPagar', () => {
 
     // A barra compacta de KPIs deve ser exibida
     expect(screen.getByText(/A Pagar \(Pendentes\):/i)).toBeInTheDocument();
-    expect(screen.getByText(/Modo Normal ↗/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Modo Normal ↗/i)).not.toBeInTheDocument();
 
-    // Clica novamente para voltar ao modo normal
-    fireEvent.click(screen.getByText(/Modo Normal ↗/i));
+    // Clica novamente no botão de alternância para voltar ao modo normal
+    fireEvent.click(btnModoDividido);
     expect(screen.getByText(/Modo Tela Dividida \(WhatsApp\)/i)).toBeInTheDocument();
   });
 
@@ -1020,6 +1034,92 @@ describe('FinanceiroContasPagar', () => {
       expect(contaCriada.unidadeNome).toBe('Teixeira');
       expect(contaCriada.tipoConta).toBe('Internet / Telefonia');
       expect(contaCriada.valor).toBe(999);
+    });
+  });
+
+  it('puxa o Tipo de Conta automaticamente em Nova Conta a Pagar usando as regras de importação com palavras-chave de /app/financeiro/configuracoes', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    const btnNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(btnNovaConta);
+
+    expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    // 1. Simula anexo de arquivo com palavra-chave "energisa"
+    const fakeFile = new File(['conteudo-pdf'], 'fatura_energisa_matriz.pdf', { type: 'application/pdf' });
+    const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i);
+
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        files: [fakeFile],
+      },
+    });
+
+    // 2. Deve identificar automaticamente a regra e puxar "Energia"
+    await waitFor(() => {
+      expect(screen.getByText(/Preenchimento Automático pelo Nome do Arquivo & Palavras-Chave/i)).toBeInTheDocument();
+      expect(screen.getByText(/Tipo de Conta \(Regra: "energisa"\)/i)).toBeInTheDocument();
+    });
+
+    // 3. Também filtra em tempo real ao digitar a palavra-chave no campo de pesquisa
+    const inputPesquisa = screen.getByTestId('input-filtro-tipo-conta');
+    fireEvent.change(inputPesquisa, { target: { value: 'brisanet' } });
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /Internet \/ Telefonia/i })).toBeInTheDocument();
+    });
+  });
+
+  it('permite anexar múltiplos PDFs por vez em Nova Conta a Pagar e cadastrar em lote', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // Abre o modal Nova Conta
+    const botaoNovaConta = await screen.findByRole('button', { name: /Nova Conta a Pagar/i });
+    fireEvent.click(botaoNovaConta);
+
+    expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+    const mes = String(new Date().getMonth() + 1).padStart(2, '0');
+
+    // 1. Simula envio simultâneo de 2 PDFs com dados no nome
+    const file1 = new File(['conteudo-pdf-1'], `15.${mes} - ENERGIA - MATRIZ - R$ 450,00.pdf`, {
+      type: 'application/pdf',
+    });
+    const file2 = new File(['conteudo-pdf-2'], `20.${mes} - CAGEPA - CONCEICAO - R$ 180,50.pdf`, {
+      type: 'application/pdf',
+    });
+
+    const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i);
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        files: [file1, file2],
+      },
+    });
+
+    // 2. Deve entrar no modo lote exibindo o contador de 2 boletos
+    await waitFor(() => {
+      expect(screen.getByText(/Modo Lote/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 contas identificadas automaticamente/i)).toBeInTheDocument();
+      expect(screen.getByText(file1.name)).toBeInTheDocument();
+      expect(screen.getByText(file2.name)).toBeInTheDocument();
+    });
+
+    // 3. Cadastra o lote
+    const botaoSalvarLote = screen.getByRole('button', { name: /Cadastrar 2 Contas na Nuvem/i });
+    fireEvent.submit(botaoSalvarLote.closest('form')!);
+
+    // 4. Modal fecha e ambas as contas do lote são sincronizadas com a nuvem Supabase
+    await waitFor(() => {
+      expect(screen.queryByText(/Modo Lote/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/contas salvas com segurança na nuvem Supabase/i)).toBeInTheDocument();
     });
   });
 });
