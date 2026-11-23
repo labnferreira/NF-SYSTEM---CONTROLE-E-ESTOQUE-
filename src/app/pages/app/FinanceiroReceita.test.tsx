@@ -1850,4 +1850,34 @@ describe('FinanceiroReceita', () => {
     const ocorrenciasResp = screen.getAllByText('Operador AntiDuplicacao');
     expect(ocorrenciasResp.length).toBe(1);
   });
+
+  it('permite abrir o Rastreamento de Envio de Caixas diretamente pelo cabeçalho ou aba pendentes', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-1', name: 'Brejinho', code: 'BR' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-1',
+        unit_id: 'u-1',
+        unit_name: 'Brejinho',
+        send_date: '2026-11-23',
+        event_type: 'sent',
+        box_status: 'sent|boxes:1|ref:2026-11-23',
+        event_timestamp: '2026-11-23T10:00:00Z',
+        barcode: '__BOX__',
+      },
+    ]);
+
+    renderWithPeriod();
+
+    const btnsRastrear = screen.getAllByRole('button', { name: /Rastrear Envio de Caixas/i });
+    expect(btnsRastrear.length).toBeGreaterThan(0);
+
+    // Clica no botão de rastreamento do cabeçalho
+    fireEvent.click(btnsRastrear[0]);
+
+    // O modal de rastreamento deve abrir
+    expect(await screen.findByText('Rastreamento de Envio de Caixas')).toBeInTheDocument();
+    expect(screen.getByText(/Acompanhe em tempo real o despacho, transporte e conferência física/i)).toBeInTheDocument();
+  });
 });

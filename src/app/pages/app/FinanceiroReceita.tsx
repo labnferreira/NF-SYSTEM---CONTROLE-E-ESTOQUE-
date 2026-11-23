@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import FinanceiroReceitaDashboard from '../../components/FinanceiroReceitaDashboard';
 import ControleCaixasDevidosView from '../../components/ControleCaixasDevidosView';
+import ModalRastreamentoEnvioCaixas from '../../components/ModalRastreamentoEnvioCaixas';
 import {
   conciliarFaturamentoComCaixas,
   RelatorioCaixasDevidosGeral,
@@ -358,6 +359,15 @@ export default function FinanceiroReceita() {
   const dataFimRef = useRef(dataFimFiltro);
   dataInicioRef.current = dataInicioFiltro;
   dataFimRef.current = dataFimFiltro;
+
+  const [modalRastreamentoAberto, setModalRastreamentoAberto] = useState(() => {
+    try {
+      const search = new URLSearchParams(window.location.search);
+      return search.get('rastrear') === '1' || search.get('rastreamento') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const [modalNovoAberto, setModalNovoAberto] = useState(false);
   const [salvandoCaixa, setSalvandoCaixa] = useState(false);
@@ -1918,7 +1928,16 @@ export default function FinanceiroReceita() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalRastreamentoAberto(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-sm font-semibold transition shadow-2xs cursor-pointer"
+            title="Rastrear envio e status de caixas térmicas das filiais em tempo real"
+          >
+            <Truck className="w-4 h-4 text-indigo-600" />
+            <span>Rastrear Envio de Caixas</span>
+          </button>
           <button
             type="button"
             onClick={handleAbrirNovoCaixa}
@@ -2578,6 +2597,16 @@ export default function FinanceiroReceita() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalRastreamentoAberto(true)}
+                className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-bold shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+                title="Rastrear envio e status de caixas térmicas das filiais em tempo real"
+              >
+                <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Rastrear Envio de Caixas</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => void carregarCaixasPendentes()}
@@ -3764,6 +3793,17 @@ export default function FinanceiroReceita() {
           </div>
         </div>
       ) : null}
+
+      {/* Modal de Rastreamento de Envio de Caixas das Filiais */}
+      <ModalRastreamentoEnvioCaixas
+        open={modalRastreamentoAberto}
+        onOpenChange={setModalRastreamentoAberto}
+        dataReferenciaIso={dataInicioFiltro || new Date().toISOString().split('T')[0]}
+        onAbrirConferenciaUnidade={(_unidadeId, _dataIso) => {
+          setModalRastreamentoAberto(false);
+          setAbaAtiva('caixas_pendentes');
+        }}
+      />
     </div>
   );
 }
