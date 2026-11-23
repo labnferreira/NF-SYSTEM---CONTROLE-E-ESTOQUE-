@@ -1350,15 +1350,26 @@ export const financeiroListarCaixasDiarios = async (startDate?: string, endDate?
     return filtrados;
   };
 
+  const purgarWorklab = (itens: CaixaDiarioItem[]): CaixaDiarioItem[] =>
+    itens.filter((c) => {
+      const resp = (c?.responsavel || '').trim();
+      return resp !== 'Central Worklab (8188)' && resp !== 'Lançamento Oficial Worklab';
+    });
+
   if (serverResult !== null) {
     let deduplicados: CaixaDiarioItem[];
     if (startDate || endDate) {
-      // Quando a busca for filtrada por período, mesclamos com os caixas prévios do cache local
-      // para não apagar do armazenamento global os caixas de outras datas
-      const itensAnteriores = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
-      deduplicados = deduplicarCaixas([...itensAnteriores, ...serverResult.items]);
+      // Quando a busca for filtrada por período, preservamos apenas os caixas prévios de FORA do período
+      // e mesclamos com os que vieram do servidor, garantindo que itens excluídos no servidor não sejam ressuscitados pelo cache
+      const itensAnteriores = purgarWorklab(readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []));
+      const itensForaDoPeriodo = itensAnteriores.filter((c) => {
+        if (startDate && (!c.dataCaixa || c.dataCaixa < startDate)) return true;
+        if (endDate && (!c.dataCaixa || c.dataCaixa > endDate)) return true;
+        return false;
+      });
+      deduplicados = deduplicarCaixas([...itensForaDoPeriodo, ...purgarWorklab(serverResult.items)]);
     } else {
-      deduplicados = deduplicarCaixas(serverResult.items);
+      deduplicados = deduplicarCaixas(purgarWorklab(serverResult.items));
     }
     writeLocalJson(FINANCEIRO_LOCAL_CAIXAS_KEY, deduplicados);
     writeLocalJson(FINANCEIRO_LOCAL_EXCLUIDOS_KEY, serverResult.excluidos || []);
@@ -1370,11 +1381,11 @@ export const financeiroListarCaixasDiarios = async (startDate?: string, endDate?
     return { items: filtrarPorData(deduplicados), excluidos: serverResult.excluidos || [] };
   }
 
-  let localItems = readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []);
+  let localItems = purgarWorklab(readLocalJson<CaixaDiarioItem[]>(FINANCEIRO_LOCAL_CAIXAS_KEY, []));
   if (!localItems.length) {
     try {
       const raw = localStorage.getItem(FINANCEIRO_LOCAL_CAIXAS_KEY) || localStorage.getItem('caixas_diarios_financeiro_cache');
-      if (raw) localItems = JSON.parse(raw);
+      if (raw) localItems = purgarWorklab(JSON.parse(raw));
     } catch {}
   }
   localItems = deduplicarCaixas(localItems);

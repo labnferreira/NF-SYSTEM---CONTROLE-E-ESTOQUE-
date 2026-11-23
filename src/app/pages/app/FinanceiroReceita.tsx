@@ -158,6 +158,10 @@ export const isCaixaValidoVinculo = (
   usuariosCadastrados: EquipeUsuarioResumo[]
 ): boolean => {
   if (!c) return false;
+  const resp = (c.responsavel || '').trim();
+  if (resp === 'Central Worklab (8188)' || resp === 'Lançamento Oficial Worklab') {
+    return false;
+  }
   return true;
 };
 
