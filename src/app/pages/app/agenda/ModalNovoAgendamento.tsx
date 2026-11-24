@@ -34,6 +34,7 @@ import {
   extrairArquivoOuTextoDoClipboard,
   extrairDadosTextoWorklab,
 } from '../../../services/agendaWorklabOcrService';
+import { TelaCarregandoLeituraWorklab } from './TelaCarregandoLeituraWorklab';
 
 interface ModalNovoAgendamentoProps {
   aberto: boolean;
@@ -983,6 +984,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Tela de Carregamento Scanner IA para Leitura de Print colado via Ctrl+V */}
+      <TelaCarregandoLeituraWorklab
+        visivel={carregandoOcr}
+        imagemPreviewUrl={imagemPreviewUrl}
+        nomeArquivo={arquivoAtual instanceof File ? arquivoAtual.name : 'print_worklab_ctrl_v.png'}
+      />
     </div>
   );
 };
