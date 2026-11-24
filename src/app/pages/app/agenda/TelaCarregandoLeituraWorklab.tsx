@@ -29,18 +29,24 @@ export const TelaCarregandoLeituraWorklab: React.FC<TelaCarregandoLeituraWorklab
       return;
     }
 
+    let montado = true;
     // Simula etapas dinâmicas de feedback visual em tempo real para o operador
     const timer1 = setTimeout(() => {
-      setEtapaAtual(2);
-      setProgresso(60);
+      if (montado && typeof window !== 'undefined') {
+        setEtapaAtual(2);
+        setProgresso(60);
+      }
     }, 600);
 
     const timer2 = setTimeout(() => {
-      setEtapaAtual(3);
-      setProgresso(90);
+      if (montado && typeof window !== 'undefined') {
+        setEtapaAtual(3);
+        setProgresso(90);
+      }
     }, 1400);
 
     return () => {
+      montado = false;
       clearTimeout(timer1);
       clearTimeout(timer2);
     };

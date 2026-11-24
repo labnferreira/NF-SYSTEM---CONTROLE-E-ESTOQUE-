@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from '../utils/session';
+import { listarUsuariosEquipe } from '../utils/equipeApi';
 import type {
   AgendamentoColetaDomiciliar,
   SlotHorarioDia,
@@ -41,38 +42,177 @@ export const obterTodosEscoposAgenda = (): string[] => {
 };
 
 /**
- * Lista de coletadores e técnicos cadastrados como padrão caso a equipe não esteja disponível
+ * Normaliza string removendo acentuação e espaços extras
+ */
+const normalizarTexto = (valor: string) =>
+  String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
+/**
+ * Valida se o cargo é elegível para Coleta Domiciliar na Matriz.
+ * Regra estrita: apenas usuários dos perfis:
+ * 1. "Técnico de Lab / Aux. Laboratório"
+ * 2. "Analista de Nível Superior"
+ */
+export const isCargoAptoColetaDomiciliar = (cargoOuNivel?: string | null): boolean => {
+  const c = normalizarTexto(cargoOuNivel || '');
+  if (!c) return false;
+
+  // Técnico de Unidade nunca entra na coleta domiciliar
+  if (c.includes('tecnico de unidade')) return false;
+
+  const isTecnicoLabOuAux =
+    c.includes('tecnico de lab') ||
+    c.includes('tecnico de analises clinicas') ||
+    c.includes('aux. laboratorio') ||
+    c.includes('aux. de laboratorio') ||
+    c.includes('auxiliar de laboratorio') ||
+    c.includes('tecnico de laboratorio');
+
+  const isAnalistaSuperior =
+    c.includes('analista de nivel superior') ||
+    c.includes('analista nivel superior') ||
+    c.includes('biomedico') ||
+    c.includes('bioquimico') ||
+    c.includes('farmaceutico bioquimico');
+
+  return isTecnicoLabOuAux || isAnalistaSuperior;
+};
+
+/**
+ * Normaliza o cargo para exibição padronizada
+ */
+export const normalizarCargoExibicao = (cargoOuNivel?: string | null): string => {
+  const c = normalizarTexto(cargoOuNivel || '');
+  if (
+    c.includes('analista de nivel superior') ||
+    c.includes('analista nivel superior') ||
+    c.includes('biomedico') ||
+    c.includes('bioquimico')
+  ) {
+    return 'Analista de Nível Superior';
+  }
+  return 'Técnico de Lab / Aux. Laboratório';
+};
+
+/**
+ * Valida se o usuário pertence à Matriz
+ */
+export const isUsuarioDaMatriz = (unidadeSlug?: string | null, role?: string | null): boolean => {
+  if (
+    !unidadeSlug ||
+    unidadeSlug === '__matriz__' ||
+    unidadeSlug === 'matriz' ||
+    unidadeSlug === 'matriz-padrao' ||
+    unidadeSlug === 'matriz-principal'
+  ) {
+    return true;
+  }
+  const u = normalizarTexto(unidadeSlug);
+  if (u.includes('matriz')) return true;
+  const r = normalizarTexto(role || '');
+  if (r === 'admin' || r === 'matriz') return true;
+  return false;
+};
+
+/**
+ * Lista de coletadores cadastrados na Matriz como padrão (somente Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
  */
 export const COLETADORES_PADRAO: ColetadorResponsavel[] = [
   {
     id: 'col_01',
     nome: 'Ana Paula Medeiros',
     celular: '(83) 98844-1234',
-    cargo: 'Técnica de Enfermagem / Coleta',
-    email: 'anapaula@lab.com',
+    cargo: 'Técnico de Lab / Aux. Laboratório',
+    email: 'anapaula@labmatriz.com',
   },
   {
     id: 'col_02',
     nome: 'Carlos Eduardo Silva',
     celular: '(83) 99122-5678',
-    cargo: 'Biomédico Coletador',
-    email: 'carloseduardo@lab.com',
+    cargo: 'Analista de Nível Superior',
+    email: 'carloseduardo@labmatriz.com',
   },
   {
     id: 'col_03',
-    nome: 'Juliana Torres',
-    celular: '(83) 98733-9012',
-    cargo: 'Enfermeira Coletadora',
-    email: 'juliana@lab.com',
+    nome: 'Marcos Vinicius Lima',
+    celular: '(83) 99655-4321',
+    cargo: 'Técnico de Lab / Aux. Laboratório',
+    email: 'marcos@labmatriz.com',
   },
   {
     id: 'col_04',
-    nome: 'Marcos Vinicius Lima',
-    celular: '(83) 99655-4321',
-    cargo: 'Técnico de Laboratório',
-    email: 'marcos@lab.com',
+    nome: 'Dra. Fernanda Albuquerque',
+    celular: '(83) 98733-9012',
+    cargo: 'Analista de Nível Superior',
+    email: 'fernanda@labmatriz.com',
   },
 ];
+
+/**
+ * Carrega a lista de coletadores diretamente dos usuários cadastrados na Matriz,
+ * filtrando exclusivamente perfis de:
+ * - "Técnico de Lab / Aux. Laboratório"
+ * - "Analista de Nível Superior"
+ */
+export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[]> {
+  try {
+    const usuarios = await listarUsuariosEquipe().catch(() => []);
+    if (Array.isArray(usuarios) && usuarios.length > 0) {
+      const filtrados = usuarios
+        .filter(
+          (u) =>
+            isUsuarioDaMatriz(u.unidadeSlug, u.role) &&
+            isCargoAptoColetaDomiciliar(u.organizationalLevel)
+        )
+        .map((u, idx) => ({
+          id: u.email || `col_matriz_${idx}`,
+          nome: u.nome,
+          cargo: normalizarCargoExibicao(u.organizationalLevel),
+          celular: (u as any).celular || (u as any).telefone || '(83) 98844-1234',
+          email: u.email,
+        }));
+
+      if (filtrados.length > 0) return filtrados;
+    }
+  } catch {
+    // ignora e tenta cache local
+  }
+
+  // Tenta ler do cache de equipe
+  if (typeof window !== 'undefined') {
+    try {
+      const cacheStr =
+        localStorage.getItem('labstock.equipe.usuarios.cache') ||
+        localStorage.getItem('labstock.equipe.cache');
+      if (cacheStr) {
+        const parsed = JSON.parse(cacheStr);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const filtrados = parsed
+            .filter(
+              (u: any) =>
+                isUsuarioDaMatriz(u.unidadeSlug, u.role) &&
+                isCargoAptoColetaDomiciliar(u.organizationalLevel || u.cargo || u.nivel)
+            )
+            .map((u: any, idx: number) => ({
+              id: u.email || `col_matriz_${idx}`,
+              nome: u.nome,
+              cargo: normalizarCargoExibicao(u.organizationalLevel || u.cargo || u.nivel),
+              celular: u.celular || u.telefone || '(83) 98844-1234',
+              email: u.email,
+            }));
+
+          if (filtrados.length > 0) return filtrados;
+        }
+      }
+    } catch {}
+  }
+
+  return COLETADORES_PADRAO;
+}
 
 /**
  * Lista agendamentos do cache local

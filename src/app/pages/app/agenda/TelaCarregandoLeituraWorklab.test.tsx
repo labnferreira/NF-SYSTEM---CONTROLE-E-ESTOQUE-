@@ -1,9 +1,12 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { TelaCarregandoLeituraWorklab } from './TelaCarregandoLeituraWorklab';
 
 describe('TelaCarregandoLeituraWorklab', () => {
+  afterEach(() => {
+    vi.clearAllTimers();
+  });
   it('não renderiza nada quando visivel=false', () => {
     const { container } = render(<TelaCarregandoLeituraWorklab visivel={false} />);
     expect(container.firstChild).toBeNull();

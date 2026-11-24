@@ -597,7 +597,7 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
                               >
                                 {coletadores.map((c) => (
                                   <option key={c.id} value={c.id}>
-                                    {c.nome}
+                                    {c.nome} ({c.cargo})
                                   </option>
                                 ))}
                               </select>

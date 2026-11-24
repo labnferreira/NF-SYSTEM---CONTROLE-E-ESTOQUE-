@@ -65,6 +65,7 @@ vi.mock('../../services/agendaColetaService', async (importOriginal) => {
   return {
     ...actual,
     carregarAgendamentos: vi.fn(),
+    carregarColetadoresMatriz: vi.fn().mockImplementation(() => Promise.resolve(actual.COLETADORES_PADRAO)),
     salvarAgendamento: vi.fn().mockImplementation((ag) => Promise.resolve(ag)),
     excluirAgendamento: vi.fn().mockResolvedValue(true),
     atualizarStatusAgendamento: vi.fn().mockImplementation((id, status) =>
@@ -85,6 +86,9 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
     vi.clearAllMocks();
     vi.mocked(agendaColetaService.carregarAgendamentos).mockImplementation(async () => [
       getMockAgendamento(),
+    ]);
+    vi.mocked(agendaColetaService.carregarColetadoresMatriz).mockImplementation(async () => [
+      getMockAgendamento().coletadorResponsavel,
     ]);
   });
 
@@ -129,11 +133,9 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
   it('permite abrir o modal de novo agendamento a partir de um slot livre', async () => {
     render(<Agenda />);
 
-    await waitFor(() => {
-      const botoesAgendar = screen.getAllByRole('button', { name: /agendar/i });
-      expect(botoesAgendar.length).toBeGreaterThan(0);
-      fireEvent.click(botoesAgendar[0]);
-    });
+    const botoesAgendar = await screen.findAllByRole('button', { name: /agendar/i });
+    expect(botoesAgendar.length).toBeGreaterThan(0);
+    fireEvent.click(botoesAgendar[0]);
 
     await waitFor(() => {
       expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();

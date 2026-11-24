@@ -26,6 +26,7 @@ import {
   atualizarStatusAgendamento,
   gerarSlotsDoDia,
   COLETADORES_PADRAO,
+  carregarColetadoresMatriz,
 } from '../../services/agendaColetaService';
 import {
   lerClipboardDoNavegador,
@@ -73,7 +74,25 @@ export default function Agenda() {
   const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
   const [textoPrintPasted, setTextoPrintPasted] = useState<string | null>(null);
 
-  const coletadores = COLETADORES_PADRAO;
+  const [coletadores, setColetadores] = useState<ColetadorResponsavel[]>(COLETADORES_PADRAO);
+
+  // Carrega perfis elegíveis cadastrados na Matriz (Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
+  useEffect(() => {
+    let ativo = true;
+    const prom = carregarColetadoresMatriz?.();
+    if (prom && typeof prom.then === 'function') {
+      prom
+        .then((lista) => {
+          if (ativo && Array.isArray(lista) && lista.length > 0) {
+            setColetadores(lista);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      ativo = false;
+    };
+  }, []);
 
   // Carrega agendamentos
   const carregarDados = useCallback(async () => {
