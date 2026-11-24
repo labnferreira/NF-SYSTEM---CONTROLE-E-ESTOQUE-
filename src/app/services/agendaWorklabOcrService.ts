@@ -325,3 +325,260 @@ Responda EXCLUSIVAMENTE um JSON estrito, sem markdown ou caracteres adicionais, 
     };
   }
 }
+
+export type ClipboardConteudo =
+  | { tipo: 'imagem'; blob: Blob; nome?: string }
+  | { tipo: 'texto'; texto: string }
+  | null;
+
+/**
+ * Lê diretamente o clipboard do sistema operacional usando a Clipboard API do navegador
+ */
+export async function lerClipboardDoNavegador(): Promise<ClipboardConteudo> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    return null;
+  }
+
+  // 1. Tenta ler itens multimodais (imagem prioritária)
+  if (typeof navigator.clipboard.read === 'function') {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imageType = item.types.find((t) => t.startsWith('image/'));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          return { tipo: 'imagem', blob, nome: 'print_copiado.png' };
+        }
+      }
+    } catch (err) {
+      console.warn('Leitura de imagem via navigator.clipboard.read() indisponível:', err);
+    }
+  }
+
+  // 2. Tenta ler texto plano do clipboard
+  if (typeof navigator.clipboard.readText === 'function') {
+    try {
+      const texto = await navigator.clipboard.readText();
+      if (texto && texto.trim()) {
+        return { tipo: 'texto', texto: texto.trim() };
+      }
+    } catch (err) {
+      console.warn('Leitura de texto via navigator.clipboard.readText() indisponível:', err);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extrai imagem ou texto de um evento nativo de Paste (Ctrl+V)
+ */
+export function extrairArquivoOuTextoDoClipboard(e: ClipboardEvent): ClipboardConteudo {
+  if (!e.clipboardData) return null;
+
+  // 1. Verifica arquivos anexados ou copiados no Windows Explorer
+  if (e.clipboardData.files && e.clipboardData.files.length > 0) {
+    for (let i = 0; i < e.clipboardData.files.length; i++) {
+      const f = e.clipboardData.files[i];
+      if (f && (f.type?.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name))) {
+        return { tipo: 'imagem', blob: f, nome: f.name };
+      }
+    }
+  }
+
+  // 2. Verifica itens da área de transferência (print screen, recorte Win+Shift+S)
+  if (e.clipboardData.items && e.clipboardData.items.length > 0) {
+    for (let i = 0; i < e.clipboardData.items.length; i++) {
+      const it = e.clipboardData.items[i];
+      if (it && (it.type?.startsWith('image/') || it.kind === 'file')) {
+        const b = it.getAsFile();
+        if (b) return { tipo: 'imagem', blob: b, nome: 'print_colado.png' };
+      }
+    }
+  }
+
+  // 3. Verifica se colou TEXTO do Worklab
+  const texto = e.clipboardData.getData('text/plain');
+  if (texto && texto.trim()) {
+    return { tipo: 'texto', texto: texto.trim() };
+  }
+
+  return null;
+}
+
+/**
+ * Extrai dados do paciente, endereço e exames de texto copiado diretamente do Worklab
+ */
+export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
+  if (!texto || !texto.trim()) {
+    return { sucesso: false, mensagem: 'Nenhum texto para analisar.' };
+  }
+
+  const result: any = {
+    paciente: {},
+    endereco: {},
+    exames: [],
+  };
+  const camposIdentificados: string[] = [];
+
+  // CPF
+  const cpfMatch = texto.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/);
+  if (cpfMatch) {
+    result.paciente.cpfOuRg = cpfMatch[1];
+    camposIdentificados.push(`CPF: ${cpfMatch[1]}`);
+  }
+
+  // Data Nascimento (DD/MM/YYYY)
+  const nascMatch = texto.match(/\b(\d{2})[/.-](\d{2})[/.-](\d{4})\b/);
+  if (nascMatch) {
+    const [, d, m, y] = nascMatch;
+    if (Number(y) > 1920 && Number(y) <= new Date().getFullYear()) {
+      result.paciente.dataNascimento = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+      camposIdentificados.push('Data Nasc.');
+    }
+  }
+
+  // Celular (com DDD)
+  const celMatch = texto.match(/(?:Celular|Telefone|WhatsApp)?[:\s]*(\b(?:\(?\d{2}\)?\s*)?9?\d{4}[-\s]?\d{4}\b)/i);
+  if (celMatch) {
+    result.paciente.celular = celMatch[1].trim();
+    camposIdentificados.push(`Contato: ${celMatch[1]}`);
+  }
+
+  // Fichário
+  const fichMatch =
+    texto.match(/(?:Fichário|Fichario|Prontuário|Prontuario)[:\s]*(\b\d{4,7}\b)/i) ||
+    texto.match(/\b(\d{4,6})\s+[A-ZÀ-Ú\s]{5,40}\s+[FM]\b/);
+  if (fichMatch) {
+    result.paciente.fichario = fichMatch[1];
+    camposIdentificados.push(`Fichário: ${fichMatch[1]}`);
+  }
+
+  // Nome do paciente
+  const nomePadraoWorklab = texto.match(/\b\d{4,6}\s+([A-ZÀ-Ú\s]{5,45})\s+[FM]\b/);
+  if (nomePadraoWorklab) {
+    result.paciente.nome = nomePadraoWorklab[1].trim();
+    camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+  } else {
+    const nomeAlt = texto.match(/(?:Nome|Paciente)[:*\s]+([A-ZÀ-Ú\s]{4,40})(?:\n|$|\s+[FM\d])/i);
+    if (nomeAlt && nomeAlt[1].trim().length > 3) {
+      result.paciente.nome = nomeAlt[1].trim();
+      camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+    }
+  }
+
+  // Sexo
+  const sexoMatch = texto.match(/\b(Masculino|Feminino|[MF])\b/i);
+  if (sexoMatch) {
+    const s = sexoMatch[1].toUpperCase();
+    result.paciente.sexo = s.startsWith('M') ? 'M' : 'F';
+  }
+
+  // Convênio
+  const convMatch = texto.match(/(?:Convênio|Convenio)[:\s]*([^\n\r]+)/i);
+  if (convMatch) {
+    result.paciente.convenio = convMatch[1].trim();
+  }
+
+  // Endereço (Rua / Avenida)
+  const endMatch =
+    texto.match(/(?:Endereço|Endereco|Rua|Av\.|Avenida)[:\s]*([^\n\r,]+)(?:,\s*([^\n\r]+))?/i) ||
+    texto.match(/\b(RUA\s+[A-Z0-9À-Ú\s,-]+)\b/i);
+  if (endMatch) {
+    const logrCompleto = endMatch[1].trim();
+    result.endereco.logradouro = logrCompleto;
+    camposIdentificados.push('Endereço');
+
+    const numMatch = logrCompleto.match(/\b(\d{1,5})\b/);
+    if (numMatch) {
+      result.endereco.numero = numMatch[1];
+    }
+  }
+
+  // Cidade
+  const cidadeMatch = texto.match(/\b(PATOS|JOAO PESSOA|CAMPINA GRANDE|SANTA LUZIA|TEIXEIRA|SOUSA|CAJAZEIRAS)\b/i);
+  result.endereco.cidade = cidadeMatch ? cidadeMatch[1].toUpperCase() : 'Patos';
+
+  // Bairro
+  const bairroMatch =
+    texto.match(/(?:Bairro)[:\s]*([^\n\r,]+)/i) ||
+    texto.match(/(?:NOVO HOF|CENTRO|BELO HORIZONTE|BRASILIA|JATOBA|MUTIRAO)/i);
+  if (bairroMatch) {
+    result.endereco.bairro = bairroMatch[1] ? bairroMatch[1].trim() : bairroMatch[0].trim();
+  }
+
+  // Diagnóstico / Ponto de Referência
+  const diagMatch = texto.match(/(?:Diagnóstico|Diagnostico|Ponto de Referência|Referência)[:\s]*([^\n\r]+)/i);
+  if (diagMatch && diagMatch[1].trim().length > 3) {
+    result.endereco.pontoReferencia = diagMatch[1].trim();
+    result.observacoesAcesso = diagMatch[1].trim();
+    camposIdentificados.push('Ponto de Ref.');
+  }
+
+  // Jejum
+  const jejumMatch = texto.match(/Jejum[:\s]*(Sim|Não|Nao)/i);
+  if (jejumMatch) {
+    const exigeJejum = jejumMatch[1].toLowerCase().startsWith('s');
+    result.jejumObrigatorio = exigeJejum;
+    result.instrucoesPreparo = exigeJejum
+      ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
+      : 'Jejum não obrigatório.';
+  }
+
+  // Valores (Total)
+  const totalMatch = texto.match(/TOTAL\s*(?:R\$\s*)?([\d.,]+)/i);
+  if (totalMatch) {
+    const numStr = totalMatch[1].replace(/\./g, '').replace(',', '.');
+    const totalNum = parseFloat(numStr);
+    if (!isNaN(totalNum)) {
+      result.valorTotal = totalNum;
+      camposIdentificados.push(`Total: R$ ${totalNum.toFixed(2)}`);
+    }
+  }
+
+  // Exames
+  const examesExtraidos: ExameItemColeta[] = [];
+  const linhas = texto.split(/\r?\n/);
+  for (const linha of linhas) {
+    const l = linha.trim();
+    if (!l) continue;
+    const linhaExame = l.match(
+      /^\d+\s+([A-Z0-9]{2,8})\s+([A-ZÀ-Ú0-9\s()+-]+?)(?:\s+\d{2}[-/]\d{2}[-/]\d{4})?(?:\s+([\d.,]+))?$/
+    );
+    if (linhaExame) {
+      const codigo = linhaExame[1];
+      const nome = linhaExame[2].trim();
+      let preco = 0;
+      if (linhaExame[3]) {
+        preco = parseFloat(linhaExame[3].replace(/\./g, '').replace(',', '.')) || 0;
+      }
+      examesExtraidos.push({ codigo, nome, preco });
+      if (nome.includes('COLETA DOMICILIAR')) {
+        result.valorTaxaDeslocamento = preco;
+      }
+    }
+  }
+
+  if (examesExtraidos.length > 0) {
+    result.exames = examesExtraidos;
+    camposIdentificados.push(`${examesExtraidos.length} exames`);
+  }
+
+  const { linkGoogleMaps, linkWaze } = gerarLinksGps(result.endereco);
+  result.endereco.linkGoogleMaps = linkGoogleMaps;
+  result.endereco.linkWaze = linkWaze;
+
+  if (camposIdentificados.length === 0) {
+    return {
+      sucesso: false,
+      mensagem: 'Texto colado não continha campos reconhecíveis do Worklab.',
+    };
+  }
+
+  return {
+    sucesso: true,
+    dados: result,
+    camposIdentificados,
+    mensagem: `Dados identificados com sucesso a partir do texto! ${camposIdentificados.join(' • ')}`,
+  };
+}

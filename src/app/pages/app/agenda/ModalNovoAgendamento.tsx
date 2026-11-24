@@ -20,6 +20,7 @@ import {
   Image as ImageIcon,
   CheckCircle2,
   AlertTriangle,
+  Clipboard,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -27,7 +28,12 @@ import type {
   ExameItemColeta,
   TipoColeta,
 } from '../../../types/agendaColeta';
-import { extrairDadosWorklabPrint } from '../../../services/agendaWorklabOcrService';
+import {
+  extrairDadosWorklabPrint,
+  lerClipboardDoNavegador,
+  extrairArquivoOuTextoDoClipboard,
+  extrairDadosTextoWorklab,
+} from '../../../services/agendaWorklabOcrService';
 
 interface ModalNovoAgendamentoProps {
   aberto: boolean;
@@ -37,6 +43,7 @@ interface ModalNovoAgendamentoProps {
   coletadores: ColetadorResponsavel[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
   imagemInicial?: File | Blob | null;
+  textoInicial?: string | null;
   onSalvar: (agendamento: AgendamentoColetaDomiciliar) => Promise<void>;
 }
 
@@ -48,6 +55,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   coletadores,
   agendamentoEdicao,
   imagemInicial,
+  textoInicial,
   onSalvar,
 }) => {
   // Estados do formulário
@@ -94,6 +102,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [imagemPreviewUrl, setImagemPreviewUrl] = useState<string | null>(null);
   const [arquivoAtual, setArquivoAtual] = useState<File | Blob | null>(null);
   const [arrastandoSobre, setArrastandoSobre] = useState(false);
+  const [mostrarAreaTexto, setMostrarAreaTexto] = useState(false);
+  const [textoColadoManual, setTextoColadoManual] = useState('');
   const [salvando, setSalvando] = useState(false);
 
   // Inicializa dados se for edição ou nova
@@ -150,76 +160,136 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setCarregandoOcr(false);
 
     if (resultado.sucesso && resultado.dados) {
-      const d = resultado.dados;
-      if (d.paciente) {
-        if (d.paciente.nome) setPacienteNome(d.paciente.nome);
-        if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
-        if (d.paciente.dataNascimento) setPacienteNasc(d.paciente.dataNascimento);
-        if (d.paciente.sexo) setPacienteSexo(d.paciente.sexo);
-        if (d.paciente.celular) setPacienteCelular(d.paciente.celular);
-        if (d.paciente.fichario) setPacienteFichario(d.paciente.fichario);
-        if (d.paciente.convenio) setPacienteConvenio(d.paciente.convenio);
-      }
-
-      if (d.endereco) {
-        if (d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
-        if (d.endereco.numero) setNumero(d.endereco.numero);
-        if (d.endereco.bairro) setBairro(d.endereco.bairro);
-        if (d.endereco.cidade) setCidade(d.endereco.cidade);
-        if (d.endereco.pontoReferencia) setPontoReferencia(d.endereco.pontoReferencia);
-      }
-
-      if (d.exames && d.exames.length > 0) {
-        setExames(d.exames);
-      }
-
-      if (d.jejumObrigatorio !== undefined) {
-        setJejumObrigatorio(d.jejumObrigatorio);
-        setInstrucoesPreparo(
-          d.jejumObrigatorio
-            ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
-            : 'Jejum não obrigatório.'
-        );
-      }
-
-      if (d.valorTaxaDeslocamento) setValorTaxa(d.valorTaxaDeslocamento);
-      if (d.valorTotal) setValorTotal(d.valorTotal);
-
-      setCamposIdentificados(resultado.camposIdentificados || []);
-      setFeedbackOcr(resultado.mensagem || 'Dados do Worklab extraídos com sucesso!');
+      aplicarDadosExtraidos(resultado.dados, resultado.camposIdentificados || [], resultado.mensagem);
     } else {
       setErroOcr(resultado.mensagem || 'Não foi possível ler os dados do print.');
     }
   };
 
-  // Se o modal abrir com imagemInicial passada externamente (ex: Ctrl+V na página)
+  // Handler para processar texto copiado do Worklab
+  const processarTextoWorklab = (texto: string) => {
+    setCarregandoOcr(false);
+    setErroOcr(null);
+
+    const resultado = extrairDadosTextoWorklab(texto);
+    if (resultado.sucesso && resultado.dados) {
+      aplicarDadosExtraidos(resultado.dados, resultado.camposIdentificados || [], resultado.mensagem);
+    } else {
+      setErroOcr(resultado.mensagem || 'Texto não reconhecido como dados do Worklab.');
+    }
+  };
+
+  // Aplica dados parciais extraídos (seja de imagem ou de texto) no formulário
+  const aplicarDadosExtraidos = (
+    d: Partial<AgendamentoColetaDomiciliar>,
+    campos: string[],
+    mensagem?: string
+  ) => {
+    if (d.paciente) {
+      if (d.paciente.nome) setPacienteNome(d.paciente.nome);
+      if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
+      if (d.paciente.dataNascimento) setPacienteNasc(d.paciente.dataNascimento);
+      if (d.paciente.sexo) setPacienteSexo(d.paciente.sexo);
+      if (d.paciente.celular) setPacienteCelular(d.paciente.celular);
+      if (d.paciente.fichario) setPacienteFichario(d.paciente.fichario);
+      if (d.paciente.convenio) setPacienteConvenio(d.paciente.convenio);
+    }
+
+    if (d.endereco) {
+      if (d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
+      if (d.endereco.numero) setNumero(d.endereco.numero);
+      if (d.endereco.bairro) setBairro(d.endereco.bairro);
+      if (d.endereco.cidade) setCidade(d.endereco.cidade);
+      if (d.endereco.pontoReferencia) setPontoReferencia(d.endereco.pontoReferencia);
+    }
+
+    if (d.exames && d.exames.length > 0) {
+      setExames(d.exames);
+    }
+
+    if (d.jejumObrigatorio !== undefined) {
+      setJejumObrigatorio(d.jejumObrigatorio);
+      setInstrucoesPreparo(
+        d.jejumObrigatorio
+          ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
+          : 'Jejum não obrigatório.'
+      );
+    }
+
+    if (d.valorTaxaDeslocamento) setValorTaxa(d.valorTaxaDeslocamento);
+    if (d.valorTotal) setValorTotal(d.valorTotal);
+
+    setCamposIdentificados(campos);
+    setFeedbackOcr(mensagem || 'Dados do Worklab identificados com sucesso!');
+  };
+
+  // Botão direto para colar da Área de Transferência (Clipboard API)
+  const handleColarDoClipboardClick = async () => {
+    setCarregandoOcr(true);
+    setFeedbackOcr(null);
+    setErroOcr(null);
+
+    const conteudo = await lerClipboardDoNavegador();
+    if (!conteudo) {
+      setCarregandoOcr(false);
+      setErroOcr(
+        'Nenhum print ou texto encontrado no clipboard. Use Win+Shift+S ou Ctrl+C no Worklab e tente novamente.'
+      );
+      return;
+    }
+
+    if (conteudo.tipo === 'imagem') {
+      await processarArquivoImagem(conteudo.blob);
+    } else if (conteudo.tipo === 'texto') {
+      processarTextoWorklab(conteudo.texto);
+    }
+  };
+
+  // Se o modal abrir com imagemInicial ou textoInicial passados externamente (ex: Ctrl+V na página)
   useEffect(() => {
     if (aberto && imagemInicial) {
       processarArquivoImagem(imagemInicial);
+    } else if (aberto && textoInicial) {
+      processarTextoWorklab(textoInicial);
     }
-  }, [aberto, imagemInicial]);
+  }, [aberto, imagemInicial, textoInicial]);
 
-  // Suporte a colar com Ctrl+V diretamente no modal
+  // Suporte global a colar com Ctrl+V diretamente na janela e no modal
   useEffect(() => {
     if (!aberto) return;
 
     const handlePaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
+      const conteudo = extrairArquivoOuTextoDoClipboard(e);
+      if (!conteudo) return;
 
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const blob = items[i].getAsFile();
-          if (blob) {
-            processarArquivoImagem(blob);
-            break;
-          }
+      const target = e.target as HTMLElement;
+      const isInput = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+
+      // Se for imagem, intercepta SEMPRE mesmo se um input estiver focado!
+      if (conteudo.tipo === 'imagem') {
+        e.preventDefault();
+        e.stopPropagation();
+        processarArquivoImagem(conteudo.blob);
+        return;
+      }
+
+      // Se for texto com termos do Worklab ou fora de input
+      if (conteudo.tipo === 'texto') {
+        const t = conteudo.texto.toUpperCase();
+        if (!isInput || t.includes('PACIENTE') || t.includes('FICHÁRIO') || t.includes('ENDEREÇO') || t.includes('DIAGNÓSTICO')) {
+          e.preventDefault();
+          e.stopPropagation();
+          processarTextoWorklab(conteudo.texto);
         }
       }
     };
 
     window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
+    document.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('paste', handlePaste);
+      document.removeEventListener('paste', handlePaste);
+    };
   }, [aberto]);
 
   if (!aberto) return null;
@@ -405,10 +475,21 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
             {/* Preview da Imagem + Ações */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Botão de Colar direto do Clipboard */}
+                <button
+                  type="button"
+                  onClick={handleColarDoClipboardClick}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#2952F3] hover:bg-blue-700 active:scale-98 text-white rounded-xl text-xs font-black transition shadow-xs cursor-pointer"
+                  title="Colar print ou texto da Área de Transferência do Windows (Ctrl+V)"
+                >
+                  <Clipboard className="w-4 h-4" />
+                  <span>Colar do Clipboard (Ctrl+V)</span>
+                </button>
+
+                <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
                   <Camera className="w-4 h-4 text-[#2952F3]" />
-                  <span>{imagemPreviewUrl ? 'Trocar Imagem / Print' : 'Carregar Imagem / Print'}</span>
+                  <span>{imagemPreviewUrl ? 'Trocar Print' : 'Carregar Imagem'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -419,6 +500,16 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                     }}
                   />
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => setMostrarAreaTexto(!mostrarAreaTexto)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
+                  title="Colar texto copiado do Worklab diretamente"
+                >
+                  <FileText className="w-3.5 h-3.5 text-gray-500" />
+                  <span>{mostrarAreaTexto ? 'Ocultar Caixa Texto' : 'Colar Texto'}</span>
+                </button>
 
                 {imagemPreviewUrl && (
                   <button
@@ -433,7 +524,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 {carregandoOcr && (
                   <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs">
                     <Loader2 className="w-4 h-4 animate-spin text-[#2952F3]" />
-                    <span>Lendo dados do prontuário com IA...</span>
+                    <span>Lendo dados com IA...</span>
                   </div>
                 )}
               </div>
@@ -453,6 +544,35 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Caixa de Texto Manual Opcional */}
+            {mostrarAreaTexto && (
+              <div className="p-3 bg-white rounded-xl border border-blue-200 space-y-2 mt-1">
+                <label className="block text-[11px] font-bold text-gray-700">
+                  Cole o texto copiado da tela do Worklab (Ctrl+V ou clique direito &gt; Colar):
+                </label>
+                <textarea
+                  rows={3}
+                  value={textoColadoManual}
+                  onChange={(e) => setTextoColadoManual(e.target.value)}
+                  placeholder="Cole aqui o texto copiado do Worklab..."
+                  className="w-full text-xs font-mono p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#2952F3] focus:outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (textoColadoManual.trim()) {
+                        processarTextoWorklab(textoColadoManual.trim());
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-[#2952F3] hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                  >
+                    Preencher Dados do Texto
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Sucesso: Badges de Campos Detectados */}
             {feedbackOcr && !carregandoOcr && (

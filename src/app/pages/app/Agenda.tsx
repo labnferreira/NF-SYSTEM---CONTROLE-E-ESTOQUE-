@@ -28,6 +28,10 @@ import {
   COLETADORES_PADRAO,
 } from '../../services/agendaColetaService';
 import {
+  lerClipboardDoNavegador,
+  extrairArquivoOuTextoDoClipboard,
+} from '../../services/agendaWorklabOcrService';
+import {
   iniciarMonitoramentoAlarmes,
   solicitarPermissaoNotificacao,
   tocarSomAlarme,
@@ -66,6 +70,7 @@ export default function Agenda() {
   const [agendamentoAlarmeAtivo, setAgendamentoAlarmeAtivo] =
     useState<AgendamentoColetaDomiciliar | null>(null);
   const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
+  const [textoPrintPasted, setTextoPrintPasted] = useState<string | null>(null);
 
   const coletadores = COLETADORES_PADRAO;
 
@@ -102,29 +107,66 @@ export default function Agenda() {
     };
   }, [agendamentos]);
 
-  // Captura global de Ctrl+V na página para abrir o modal direto ao colar um print
+  // Captura global de Ctrl+V na página para abrir o modal direto ao colar print ou texto
   useEffect(() => {
     const handleGlobalPaste = (e: ClipboardEvent) => {
       if (modalAgendamentoAberto) return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
+      const conteudo = extrairArquivoOuTextoDoClipboard(e);
+      if (!conteudo) return;
 
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const blob = items[i].getAsFile();
-          if (blob) {
-            setImagemPrintPasted(blob);
-            setAgendamentoEmEdicao(null);
-            setModalAgendamentoAberto(true);
-            break;
-          }
+      if (conteudo.tipo === 'imagem') {
+        e.preventDefault();
+        setImagemPrintPasted(conteudo.blob);
+        setTextoPrintPasted(null);
+        setAgendamentoEmEdicao(null);
+        setModalAgendamentoAberto(true);
+      } else if (conteudo.tipo === 'texto') {
+        const t = conteudo.texto.toUpperCase();
+        if (
+          t.includes('PACIENTE') ||
+          t.includes('FICHÁRIO') ||
+          t.includes('ENDEREÇO') ||
+          t.includes('CPF') ||
+          t.includes('DIAGNÓSTICO')
+        ) {
+          e.preventDefault();
+          setTextoPrintPasted(conteudo.texto);
+          setImagemPrintPasted(null);
+          setAgendamentoEmEdicao(null);
+          setModalAgendamentoAberto(true);
         }
       }
     };
 
     window.addEventListener('paste', handleGlobalPaste);
-    return () => window.removeEventListener('paste', handleGlobalPaste);
+    document.addEventListener('paste', handleGlobalPaste);
+    return () => {
+      window.removeEventListener('paste', handleGlobalPaste);
+      document.removeEventListener('paste', handleGlobalPaste);
+    };
   }, [modalAgendamentoAberto]);
+
+  // Handler de clique no botão do topo "Colar Print Worklab (Ctrl+V)"
+  const handleColarPrintTopo = async () => {
+    setAgendamentoEmEdicao(null);
+    setSlotHorarioSelecionado('07:30');
+    setModalAgendamentoAberto(true);
+
+    try {
+      const conteudo = await lerClipboardDoNavegador();
+      if (conteudo) {
+        if (conteudo.tipo === 'imagem') {
+          setImagemPrintPasted(conteudo.blob);
+          setTextoPrintPasted(null);
+        } else if (conteudo.tipo === 'texto') {
+          setTextoPrintPasted(conteudo.texto);
+          setImagemPrintPasted(null);
+        }
+      }
+    } catch (e) {
+      console.warn('Erro ao ler clipboard no clique do topo:', e);
+    }
+  };
 
   // Navegação no calendário
   const handleNavegarMes = (delta: number) => {
@@ -242,12 +284,9 @@ export default function Agenda() {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => {
-              setAgendamentoEmEdicao(null);
-              setSlotHorarioSelecionado('07:30');
-              setModalAgendamentoAberto(true);
-            }}
+            onClick={handleColarPrintTopo}
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-50 to-purple-50 hover:from-indigo-100 hover:to-purple-100 text-indigo-900 border border-indigo-200 rounded-2xl text-xs font-bold transition shadow-xs cursor-pointer group"
+            title="Lê o print ou texto da área de transferência do computador e abre o agendamento"
           >
             <Camera className="w-4 h-4 text-indigo-600 group-hover:scale-110 transition" />
             <span>Colar Print Worklab (Ctrl+V)</span>
@@ -379,12 +418,14 @@ export default function Agenda() {
         onFechar={() => {
           setModalAgendamentoAberto(false);
           setImagemPrintPasted(null);
+          setTextoPrintPasted(null);
         }}
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
         coletadores={coletadores}
         agendamentoEdicao={agendamentoEmEdicao}
         imagemInicial={imagemPrintPasted}
+        textoInicial={textoPrintPasted}
         onSalvar={handleSalvarAgendamento}
       />
 

@@ -141,4 +141,55 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
       expect(screen.getByText(/Ctrl \+ V Suportado/i)).toBeInTheDocument();
     });
   });
+
+  it('abre o modal automaticamente quando o usuário cola uma imagem via Ctrl+V', async () => {
+    render(<Agenda />);
+
+    const fakeImageFile = new File(['fake-image'], 'worklab-print.png', { type: 'image/png' });
+    fireEvent.paste(window, {
+      clipboardData: {
+        items: [
+          {
+            type: 'image/png',
+            getAsFile: () => fakeImageFile,
+          },
+        ],
+        files: [fakeImageFile],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText('Preenchimento Inteligente via Print do Worklab')).toBeInTheDocument();
+      expect(screen.getByText('Colar do Clipboard (Ctrl+V)')).toBeInTheDocument();
+    });
+  });
+
+  it('preenche automaticamente os campos ao colar texto copiado do Worklab', async () => {
+    render(<Agenda />);
+
+    const textoWorklab = `
+PACIENTE
+20124 VALQUIRIA ALVES DUARTE F 22/03/1985 050.005.404-50
+ENDEREÇO / CONTATO
+RUA JOSE ARAUJO SOBRINHO 298 - NOVO HOF PATOS 83 9108-4105
+Diagnóstico
+na rua por trás do Arizona Hall subindo a esquerda.
+TOTAL R$ 465.00
+    `;
+
+    fireEvent.paste(window, {
+      clipboardData: {
+        getData: (format: string) => (format === 'text/plain' ? textoWorklab : ''),
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      const inputNome = screen.getByDisplayValue('VALQUIRIA ALVES DUARTE');
+      expect(inputNome).toBeInTheDocument();
+      const inputCpf = screen.getByDisplayValue('050.005.404-50');
+      expect(inputCpf).toBeInTheDocument();
+    });
+  });
 });
