@@ -1,0 +1,144 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Agenda from './Agenda';
+import * as agendaColetaService from '../../services/agendaColetaService';
+import * as agendaAlertasService from '../../services/agendaAlertasService';
+
+const getMockAgendamento = () => {
+  const d = new Date();
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  const hojeStr = `${ano}-${mes}-${dia}`;
+
+  return {
+    id: 'ag_teste_01',
+    protocolo: 'CD-20261124-001',
+    data: hojeStr,
+    horario: '07:30',
+    horarioFim: '08:00',
+    tipoColeta: 'domiciliar' as const,
+    paciente: {
+      nome: 'Valquiria Alves Duarte',
+      cpfOuRg: '050.005.404-50',
+      dataNascimento: '1985-03-22',
+      sexo: 'F' as const,
+      celular: '(83) 99108-4105',
+      fichario: '20124',
+      convenio: 'CUPOM DE DESCONTO',
+    },
+    endereco: {
+      logradouro: 'Rua Jose Araujo Sobrinho',
+      numero: '298',
+      bairro: 'Novo Hof',
+      cidade: 'Patos',
+      pontoReferencia: 'na rua por trás do Arizona Hall subindo a esquerda.',
+      linkGoogleMaps: 'https://maps.google.com',
+      linkWaze: 'https://waze.com',
+    },
+    exames: [
+      { codigo: 'HG', nome: 'Hemograma Completo', preco: 13.65 },
+      { codigo: 'TSHAL', nome: 'TSH Tireoestimulante', preco: 21.84 },
+    ],
+    jejumObrigatorio: false,
+    instrucoesPreparo: 'Jejum não obrigatório.',
+    valorTaxaDeslocamento: 14.33,
+    valorTotalExames: 35.49,
+    valorTotal: 49.82,
+    coletadorResponsavel: {
+      id: 'col_01',
+      nome: 'Ana Paula Medeiros',
+      celular: '(83) 98844-1234',
+      cargo: 'Técnica de Coleta',
+    },
+    status: 'agendado' as const,
+    criadoPor: 'Recepção',
+    criadoEm: '2026-11-24T08:00:00Z',
+    atualizadoEm: '2026-11-24T08:00:00Z',
+  };
+};
+
+// Mock dos serviços
+vi.mock('../../services/agendaColetaService', async (importOriginal) => {
+  const actual = await importOriginal<typeof agendaColetaService>();
+  return {
+    ...actual,
+    carregarAgendamentos: vi.fn(),
+    salvarAgendamento: vi.fn().mockImplementation((ag) => Promise.resolve(ag)),
+    excluirAgendamento: vi.fn().mockResolvedValue(true),
+    atualizarStatusAgendamento: vi.fn().mockImplementation((id, status) =>
+      Promise.resolve({ id, status })
+    ),
+  };
+});
+
+vi.mock('../../services/agendaAlertasService', () => ({
+  iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => {}),
+  solicitarPermissaoNotificacao: vi.fn().mockResolvedValue(true),
+  tocarSomAlarme: vi.fn(),
+  enviarRoteiroVesperaWhatsApp: vi.fn(),
+}));
+
+describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockImplementation(async () => [
+      getMockAgendamento(),
+    ]);
+  });
+
+  it('renderiza o título da página e as métricas principais', async () => {
+    render(<Agenda />);
+
+    expect(screen.getByText('Agenda de Coletas Domiciliares')).toBeInTheDocument();
+    expect(screen.getByText('Módulo Operacional')).toBeInTheDocument();
+    expect(screen.getByText('Leitor OCR Worklab')).toBeInTheDocument();
+  });
+
+  it('renderiza a cartela de calendário e a grade de horários de 30 minutos', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Cartela de Calendário')).toBeInTheDocument();
+      expect(screen.getByText('Horários de 30 minutos')).toBeInTheDocument();
+    });
+  });
+
+  it('exibe agendamento ocupado com dados do paciente e botão de Print', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+      expect(screen.getByText(/Novo Hof/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Ana Paula Medeiros/i).length).toBeGreaterThan(0);
+    });
+
+    const botaoPrint = screen.getByTitle('Emitir Print / Comprovante do Agendamento');
+    expect(botaoPrint).toBeInTheDocument();
+
+    // Clica no botão Print para abrir o comprovante
+    fireEvent.click(botaoPrint);
+
+    await waitFor(() => {
+      expect(screen.getByText('Print / Comprovante do Agendamento')).toBeInTheDocument();
+      expect(screen.getAllByText(/Comprovante de Agendamento/i).length).toBeGreaterThan(0);
+    });
+  });
+
+  it('permite abrir o modal de novo agendamento a partir de um slot livre', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      const botoesAgendar = screen.getAllByRole('button', { name: /agendar/i });
+      expect(botoesAgendar.length).toBeGreaterThan(0);
+      fireEvent.click(botoesAgendar[0]);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText('Preenchimento Inteligente via Print do Worklab')).toBeInTheDocument();
+      expect(screen.getByText(/Ctrl \+ V Suportado/i)).toBeInTheDocument();
+    });
+  });
+});

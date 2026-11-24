@@ -1,0 +1,332 @@
+import React from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Calendar as CalendarIcon,
+  Filter,
+  CheckCircle2,
+  Clock,
+  UserCheck,
+} from 'lucide-react';
+import type { AgendamentoColetaDomiciliar, ColetadorResponsavel } from '../../../types/agendaColeta';
+
+interface AgendaCalendarioProps {
+  dataSelecionada: string; // YYYY-MM-DD
+  onSelecionarData: (data: string) => void;
+  agendamentos: AgendamentoColetaDomiciliar[];
+  coletadores: ColetadorResponsavel[];
+  coletadorFiltroId: string;
+  onMudarColetadorFiltro: (id: string) => void;
+  anoMesAtual: { ano: number; mes: number }; // mes: 1-12
+  onNavegarMes: (delta: number) => void;
+  onIrParaHoje: () => void;
+}
+
+const NOMES_MESES = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
+  dataSelecionada,
+  onSelecionarData,
+  agendamentos,
+  coletadores,
+  coletadorFiltroId,
+  onMudarColetadorFiltro,
+  anoMesAtual,
+  onNavegarMes,
+  onIrParaHoje,
+}) => {
+  const { ano, mes } = anoMesAtual;
+  const hoje = new Date();
+  const hojeAno = hoje.getFullYear();
+  const hojeMes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const hojeDia = String(hoje.getDate()).padStart(2, '0');
+  const hojeYMD = `${hojeAno}-${hojeMes}-${hojeDia}`;
+
+  // Calcula dias do mês
+  const primeiroDiaSemana = new Date(ano, mes - 1, 1).getDay(); // 0 = Domingo
+  const totalDiasMes = new Date(ano, mes, 0).getDate();
+  const totalDiasMesAnterior = new Date(ano, mes - 1, 0).getDate();
+
+  // Mapeia coletas por data
+  const contagemPorData = React.useMemo(() => {
+    const mapa = new Map<string, number>();
+    const lista = Array.isArray(agendamentos) ? agendamentos : [];
+    lista.forEach((ag) => {
+      if (!ag || ag.status === 'cancelado') return;
+      if (coletadorFiltroId && ag.coletadorResponsavel?.id !== coletadorFiltroId) return;
+      mapa.set(ag.data, (mapa.get(ag.data) || 0) + 1);
+    });
+    return mapa;
+  }, [agendamentos, coletadorFiltroId]);
+
+  // Cria a grade de células (42 células - 6 semanas)
+  const celulas = React.useMemo(() => {
+    const lista: Array<{
+      dia: number;
+      mes: number;
+      ano: number;
+      isoDate: string;
+      mesAtual: boolean;
+      totalColetas: number;
+    }> = [];
+
+    // Dias do mês anterior
+    for (let i = primeiroDiaSemana - 1; i >= 0; i--) {
+      const d = totalDiasMesAnterior - i;
+      const m = mes === 1 ? 12 : mes - 1;
+      const a = mes === 1 ? ano - 1 : ano;
+      const iso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      lista.push({
+        dia: d,
+        mes: m,
+        ano: a,
+        isoDate: iso,
+        mesAtual: false,
+        totalColetas: contagemPorData.get(iso) || 0,
+      });
+    }
+
+    // Dias do mês atual
+    for (let d = 1; d <= totalDiasMes; d++) {
+      const iso = `${ano}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      lista.push({
+        dia: d,
+        mes,
+        ano,
+        isoDate: iso,
+        mesAtual: true,
+        totalColetas: contagemPorData.get(iso) || 0,
+      });
+    }
+
+    // Dias do mês seguinte
+    const restantes = 42 - lista.length;
+    for (let d = 1; d <= restantes; d++) {
+      const m = mes === 12 ? 1 : mes + 1;
+      const a = mes === 12 ? ano + 1 : ano;
+      const iso = `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      lista.push({
+        dia: d,
+        mes: m,
+        ano: a,
+        isoDate: iso,
+        mesAtual: false,
+        totalColetas: contagemPorData.get(iso) || 0,
+      });
+    }
+
+    return lista;
+  }, [ano, mes, primeiroDiaSemana, totalDiasMes, totalDiasMesAnterior, contagemPorData]);
+
+  return (
+    <div className="bg-white rounded-3xl border border-gray-200 shadow-xs p-5 md:p-6 flex flex-col gap-5">
+      {/* Barra de Título e Navegação */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
+        <div>
+          <span className="text-xs font-bold uppercase tracking-wider text-[#2952F3] bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
+            Cartela de Calendário
+          </span>
+          <h2 className="text-xl font-black text-gray-900 mt-1.5 flex items-center gap-2">
+            <CalendarIcon className="w-5 h-5 text-[#2952F3]" />
+            {NOMES_MESES[mes - 1]} de {ano}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onIrParaHoje}
+            className="px-3 py-1.5 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer shadow-xs"
+          >
+            Hoje
+          </button>
+          <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-0.5">
+            <button
+              type="button"
+              onClick={() => onNavegarMes(-1)}
+              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              title="Mês Anterior"
+              aria-label="Mês Anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavegarMes(1)}
+              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              title="Próximo Mês"
+              aria-label="Próximo Mês"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Seletor de Coletador Responsável (Filtro) */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-gray-50/80 p-3 rounded-2xl border border-gray-200/70">
+        <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+          <Filter className="w-4 h-4 text-[#2952F3]" />
+          <span>Filtrar Agenda por Coletador:</span>
+        </div>
+        <select
+          value={coletadorFiltroId}
+          onChange={(e) => onMudarColetadorFiltro(e.target.value)}
+          className="text-xs font-semibold text-gray-800 bg-white border border-gray-300 rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] shadow-xs cursor-pointer"
+        >
+          <option value="">Todos os Coletadores (Visão Geral)</option>
+          {coletadores.map((col) => (
+            <option key={col.id} value={col.id}>
+              {col.nome} - {col.cargo || 'Coletador'}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Cabeçalho dos Dias da Semana */}
+      <div className="grid grid-cols-7 gap-1 text-center font-bold text-xs text-gray-500 uppercase tracking-wider">
+        {DIAS_SEMANA.map((diaNome, idx) => (
+          <div
+            key={diaNome}
+            className={`py-1.5 ${idx === 0 || idx === 6 ? 'text-amber-600/80' : ''}`}
+          >
+            {diaNome}
+          </div>
+        ))}
+      </div>
+
+      {/* Grade dos Dias */}
+      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+        {celulas.map((c) => {
+          const isSelecionado = c.isoDate === dataSelecionada;
+          const isHoje = c.isoDate === hojeYMD;
+          const temColetas = c.totalColetas > 0;
+
+          // Capacidade (24 slots de 30 min por dia)
+          const lotado = c.totalColetas >= 20;
+          const parcial = c.totalColetas >= 5 && c.totalColetas < 20;
+
+          return (
+            <button
+              key={c.isoDate}
+              type="button"
+              onClick={() => onSelecionarData(c.isoDate)}
+              className={`
+                relative flex flex-col items-center justify-between p-2 min-h-[64px] sm:min-h-[78px] rounded-2xl transition-all cursor-pointer text-left
+                ${
+                  isSelecionado
+                    ? 'bg-[#2952F3] text-white ring-3 ring-blue-300 shadow-md scale-[1.02]'
+                    : isHoje
+                    ? 'bg-blue-50/70 border-2 border-[#2952F3] text-gray-900'
+                    : c.mesAtual
+                    ? 'bg-gray-50/80 hover:bg-gray-100/90 text-gray-800 border border-gray-200/60'
+                    : 'bg-white/40 text-gray-400 border border-dashed border-gray-200/50'
+                }
+              `}
+            >
+              {/* Número do Dia */}
+              <div className="w-full flex items-center justify-between">
+                <span
+                  className={`text-xs sm:text-sm font-extrabold ${
+                    isSelecionado ? 'text-white' : isHoje ? 'text-[#2952F3]' : ''
+                  }`}
+                >
+                  {c.dia}
+                </span>
+
+                {isHoje && !isSelecionado && (
+                  <span className="text-[9px] font-black uppercase text-[#2952F3] bg-white px-1 rounded-sm shadow-2xs">
+                    Hoje
+                  </span>
+                )}
+              </div>
+
+              {/* Indicador de Coletas Agendadas */}
+              <div className="w-full flex items-center justify-center mt-1">
+                {temColetas ? (
+                  <span
+                    className={`
+                      inline-flex items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-full shadow-xs
+                      ${
+                        isSelecionado
+                          ? 'bg-white text-[#2952F3]'
+                          : lotado
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                          : parcial
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      }
+                    `}
+                  >
+                    {c.totalColetas} {c.totalColetas === 1 ? 'coleta' : 'coletas'}
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      isSelecionado ? 'text-blue-100' : 'text-gray-400'
+                    }`}
+                  >
+                    Livre
+                  </span>
+                )}
+              </div>
+
+              {/* Bolinhas de Status de Ocupação */}
+              <div className="w-full flex items-center justify-center gap-1 mt-1">
+                {temColetas && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isSelecionado
+                        ? 'bg-white'
+                        : lotado
+                        ? 'bg-rose-500'
+                        : parcial
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                    }`}
+                  />
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Legenda de Ocupação */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500 pt-3 border-t border-gray-100">
+        <div className="flex items-center gap-4">
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+            Vagas Abertas
+          </span>
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+            Parcialmente Ocupado
+          </span>
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+            Dia Lotado
+          </span>
+        </div>
+        <div className="text-[11px] text-gray-400 italic">
+          * Horários com intervalo de 30 minutos (06:00 às 18:00)
+        </div>
+      </div>
+    </div>
+  );
+};
