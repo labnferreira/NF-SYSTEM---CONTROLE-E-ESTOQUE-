@@ -112,7 +112,7 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
 
     // 4 Cards de Métricas
     expect(screen.getByText('Total Previsto')).toBeInTheDocument();
-    expect(screen.getAllByText(/Cadastrado \(Em Contas a Pagar\)/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Cadastrado$/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Pendente \(Data Não Passou\)/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Atrasada \(Data Já Passou\)/i).length).toBeGreaterThan(0);
   });

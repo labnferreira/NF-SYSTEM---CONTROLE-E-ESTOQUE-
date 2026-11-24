@@ -29,10 +29,6 @@ import {
 } from '../utils/contasPagarIndexedDb';
 import { normalizarNomeUnidade, detectarUnidadeDeTexto } from '../utils/unidadesOficiais';
 import { buildAuthHeaders } from '../utils/requestAuth';
-import {
-  vincularContaPagarEmContasReceber,
-  desvincularContaPagarDeContasReceber,
-} from './contasReceberService';
 
 const BUCKET_NAME = 'financeiro-documentos';
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -82,7 +78,7 @@ export const obterExcluidosLocais = (): Set<string> => {
         if (Array.isArray(arr)) return new Set(arr.map(String));
       }
     }
-  } catch {}
+  } catch { }
   return new Set();
 };
 
@@ -93,7 +89,7 @@ export const adicionarExcluidoLocal = (contaId: string): void => {
       set.add(contaId);
       localStorage.setItem(STORAGE_KEY_EXCLUIDOS_LOCAL, JSON.stringify(Array.from(set)));
     }
-  } catch {}
+  } catch { }
 };
 
 export const removerExcluidoLocal = (contaId: string): void => {
@@ -105,7 +101,7 @@ export const removerExcluidoLocal = (contaId: string): void => {
         localStorage.setItem(STORAGE_KEY_EXCLUIDOS_LOCAL, JSON.stringify(Array.from(set)));
       }
     }
-  } catch {}
+  } catch { }
 };
 
 export const consultarExcluidosSupabase = async (escopos: string[]): Promise<Set<string>> => {
@@ -135,7 +131,7 @@ export const consultarExcluidosSupabase = async (escopos: string[]): Promise<Set
         });
       }
     }
-  } catch {}
+  } catch { }
   return excluidos;
 };
 
@@ -182,7 +178,7 @@ export const uploadArquivoParaSupabaseNuvem = async (
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => {
-          try { controller.abort(); } catch {}
+          try { controller.abort(); } catch { }
         }, 4000);
         fetchOptions.signal = controller.signal;
         const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, fetchOptions);
@@ -230,7 +226,7 @@ export const uploadArquivoParaSupabaseNuvem = async (
       const blobUrl = URL.createObjectURL(arquivo);
       return { url: blobUrl, tamanhoBytes };
     }
-  } catch {}
+  } catch { }
 
   return { url: '#', tamanhoBytes };
 };
@@ -252,7 +248,7 @@ export const salvarContaPagarNoSupabase = async (
   // 1. Persiste imediatamente no IndexedDB permanente para garantir retenção no F5 sem limite de 5MB
   if (arquivoReal) {
     const nomeArquivo = contaAtualizada.arquivoConta?.nome || (arquivoReal instanceof File ? arquivoReal.name : 'conta.pdf');
-    void salvarArquivoIndexedDb(contaAtualizada.id, 'conta', arquivoReal, nomeArquivo).catch(() => {});
+    void salvarArquivoIndexedDb(contaAtualizada.id, 'conta', arquivoReal, nomeArquivo).catch(() => { });
   }
 
   // 2. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
@@ -302,7 +298,7 @@ export const salvarContaPagarNoSupabase = async (
           Authorization: `Bearer ${publicAnonKey}`,
           ...buildAuthHeaders(),
         },
-      }).catch(() => {});
+      }).catch(() => { });
     });
 
     // Salva nos escopos conhecidos para sincronização instantânea com todos os PCs
@@ -337,11 +333,7 @@ export const salvarContaPagarNoSupabase = async (
     });
   }
 
-  // 5. Se houver conta prevista correspondente em /app/financeiro/contas-a-receber,
-  // atualiza automaticamente seu status para CADASTRADO (verde)
-  void vincularContaPagarEmContasReceber(contaAtualizada).catch((err) => {
-    console.warn('Falha ao vincular conta a pagar em contas a receber:', err);
-  });
+  // 5. Desvinculado temporariamente de contas a receber
 
   return contaAtualizada;
 };
@@ -396,7 +388,7 @@ export const liquidarContaPagarNoSupabase = async (
 
   // 1. Salva IMEDIATAMENTE o comprovante no IndexedDB para garantia permanente contra reload/perda
   if (arquivoParaLiquidar) {
-    void salvarArquivoIndexedDb(params.contaId, 'comprovante', arquivoParaLiquidar, nomeComprovantePadrao, true).catch(() => {});
+    void salvarArquivoIndexedDb(params.contaId, 'comprovante', arquivoParaLiquidar, nomeComprovantePadrao, true).catch(() => { });
     // ARQUIVAMENTO NO COFRE PERMANENTE DO BANCO DE DADOS (IMUTÁVEL E BLINDADO CONTRA PERDAS)
     void arquivarNoCofrePermanenteBd(
       {
@@ -435,7 +427,7 @@ export const liquidarContaPagarNoSupabase = async (
         anoCompetencia: conta.anoCompetencia,
       },
       arquivoContaOriginal
-    ).catch(() => {});
+    ).catch(() => { });
   }
 
   let urlComprovante = '#';
@@ -449,7 +441,7 @@ export const liquidarContaPagarNoSupabase = async (
       }
       registrarArquivoNoCacheMemoria(params.contaId, 'comprovante', urlComprovante, arquivoParaLiquidar);
       registrarArquivoNoCacheMemoria(nomeComprovantePadrao, 'comprovante', urlComprovante, arquivoParaLiquidar);
-    } catch {}
+    } catch { }
   }
 
   const arquivoComprovante: ContaPagarArquivo = {
@@ -592,7 +584,7 @@ export const sincronizarComprovanteComDespesas = async (
   };
 
   // Garante que o tipo esteja registrado no catálogo oficial de tipos de despesas
-  void financeiroAdicionarTipoCatalogo(tipoFinal).catch(() => {});
+  void financeiroAdicionarTipoCatalogo(tipoFinal).catch(() => { });
 
   // 4. ATUALIZAÇÃO INTELIGENTE: Se a conta já possui despesaId vinculado, atualiza sem duplicar!
   let despesaIdFinal = conta.despesaId;
@@ -896,11 +888,11 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
               body: JSON.stringify({ key: chaveSupabase, value: item }),
             });
           })
-        ).catch(() => {});
+        ).catch(() => { });
 
         try {
           salvarContasPagar(listaMesclada);
-        } catch {}
+        } catch { }
         return await hidratarUrlsContasComIndexedDb(listaMesclada);
       }
 
@@ -908,7 +900,7 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
       // A nuvem é a autoridade máxima. Limpa cache local e retorna vazio!
       if (algumaConsultaOk) {
         salvarContasPagar([]);
-        void limparTodosArquivosIndexedDb().catch(() => {});
+        void limparTodosArquivosIndexedDb().catch(() => { });
         return [];
       }
 
@@ -949,7 +941,7 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
   adicionarExcluidoLocal(contaId);
 
   // 2. Remove os arquivos binários permanentes do IndexedDB
-  void removerArquivosIndexedDb(contaId).catch(() => {});
+  void removerArquivosIndexedDb(contaId).catch(() => { });
 
   // 3. Se a conta liquidada estava sincronizada com /app/financeiro/despesas, remove a despesa correspondente
   if (contaParaExcluir?.despesaId) {
@@ -1001,10 +993,7 @@ export const excluirContaPagarDoSupabase = async (contaId: string): Promise<void
     console.warn('Falha ao remover item do Supabase:', err);
   }
 
-  // 6. Se havia conta a receber vinculada a este contas a pagar, desvincula e reverte o status
-  void desvincularContaPagarDeContasReceber(contaId).catch((err) => {
-    console.warn('Falha ao desvincular conta de contas a receber:', err);
-  });
+  // 6. Desvinculado temporariamente de contas a receber
 };
 
 /**
@@ -1255,7 +1244,7 @@ export const arquivarNoCofrePermanenteBd = async (
     // 1. Salva no IndexedDB local também como protegido permanente
     const blobLocal = typeof arquivo !== 'string' ? arquivo : dataUrlParaBlob(dataUrl);
     if (blobLocal) {
-      void salvarArquivoIndexedDb(params.contaId, params.tipo, blobLocal, params.nomeArquivo, true).catch(() => {});
+      void salvarArquivoIndexedDb(params.contaId, params.tipo, blobLocal, params.nomeArquivo, true).catch(() => { });
     }
 
     // 2. Salva no Supabase KV Store com a chave global e do tenant
@@ -1280,7 +1269,7 @@ export const arquivarNoCofrePermanenteBd = async (
     );
 
     // 3. Atualiza o catálogo leve do cofre
-    void atualizarCatalogoCofrePermanente(registro).catch(() => {});
+    void atualizarCatalogoCofrePermanente(registro).catch(() => { });
 
     return registro;
   } catch (err) {
@@ -1325,7 +1314,7 @@ export const atualizarCatalogoCofrePermanente = async (registro: RegistroCofrePe
           lista = data[0].value;
         }
       }
-    } catch {}
+    } catch { }
 
     const index = lista.findIndex((it) => it.contaId === itemCatalogo.contaId && it.tipo === itemCatalogo.tipo);
     if (index !== -1) {
@@ -1348,7 +1337,7 @@ export const atualizarCatalogoCofrePermanente = async (registro: RegistroCofrePe
         value: lista,
       }),
     });
-  } catch {}
+  } catch { }
 };
 
 /**
@@ -1387,9 +1376,9 @@ export const obterDoCofrePermanenteBd = async (
           try {
             const blob = dataUrlParaBlob(reg.conteudoDataUrl);
             if (blob) {
-              void salvarArquivoIndexedDb(contaId, tipo, blob, reg.nomeArquivo, true).catch(() => {});
+              void salvarArquivoIndexedDb(contaId, tipo, blob, reg.nomeArquivo, true).catch(() => { });
             }
-          } catch {}
+          } catch { }
 
           return reg;
         }
@@ -1416,7 +1405,7 @@ export const listarCofrePermanenteBd = async (): Promise<ItemCatalogoCofre[]> =>
         return data[0].value as ItemCatalogoCofre[];
       }
     }
-  } catch {}
+  } catch { }
   return [];
 };
 

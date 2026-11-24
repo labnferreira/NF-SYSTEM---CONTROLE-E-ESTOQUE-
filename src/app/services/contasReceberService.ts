@@ -1041,199 +1041,33 @@ export function verificarCorrespondenciaContaPagarEReceber(
 }
 
 /**
- * Vincula uma Conta a Pagar adicionada ou atualizada em Contas a Receber,
- * mudando o status automaticamente para CADASTRADO
+ * Vincula uma Conta a Pagar adicionada ou atualizada em Contas a Receber.
+ * (Desvinculado temporariamente a pedido do usuário)
  */
 export async function vincularContaPagarEmContasReceber(
-  contaPagar: ContaPagarItem
+  _contaPagar: ContaPagarItem
 ): Promise<{ vinculada: boolean; contaReceberId?: string }> {
-  if (!contaPagar || contaPagar.status === 'CANCELADO') return { vinculada: false };
-
-  try {
-    const contasReceber = await carregarContasReceber();
-    const index = contasReceber.findIndex((cr) =>
-      verificarCorrespondenciaContaPagarEReceber(cr, contaPagar)
-    );
-
-    if (index !== -1) {
-      const cr = contasReceber[index];
-      if (cr.status !== 'CADASTRADO' || cr.contaPagarVinculadaId !== contaPagar.id) {
-        const atualizada: ContaReceberItem = {
-          ...cr,
-          status: 'CADASTRADO',
-          contaPagarVinculadaId: contaPagar.id,
-          updatedAt: new Date().toISOString(),
-        };
-        contasReceber[index] = atualizada;
-        salvarContasReceberLocal(contasReceber);
-
-        const tenant = obterEscopoMatrizTenant();
-        const escopos = Array.from(new Set([tenant, 'matriz-padrao', '8188', 'laboratorio-teste']));
-        await Promise.allSettled(
-          escopos.map((esc) => {
-            const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${atualizada.id}`;
-            return fetch(SUPABASE_REST_URL, {
-              method: 'POST',
-              headers: {
-                apikey: publicAnonKey,
-                Authorization: `Bearer ${publicAnonKey}`,
-                'Content-Type': 'application/json',
-                Prefer: 'resolution=merge-duplicates',
-              },
-              body: JSON.stringify({
-                key: chaveSupabase,
-                value: atualizada,
-              }),
-            });
-          })
-        );
-
-        return { vinculada: true, contaReceberId: atualizada.id };
-      }
-      return { vinculada: true, contaReceberId: cr.id };
-    }
-  } catch (err) {
-    console.warn('Erro ao vincular conta a pagar em contas a receber:', err);
-  }
   return { vinculada: false };
 }
 
 /**
- * Desvincula uma Conta a Pagar removida de Contas a Receber,
- * revertendo o status para PENDENTE ou ATRASADO
+ * Desvincula uma Conta a Pagar removida de Contas a Receber.
+ * (Desvinculado temporariamente a pedido do usuário)
  */
 export async function desvincularContaPagarDeContasReceber(
-  contaPagarId: string
+  _contaPagarId: string
 ): Promise<{ desvinculadas: number }> {
-  try {
-    const contasReceber = await carregarContasReceber();
-    let desvinculadas = 0;
-    const tenant = obterEscopoMatrizTenant();
-    const escopos = Array.from(new Set([tenant, 'matriz-padrao', '8188', 'laboratorio-teste']));
-
-    for (let i = 0; i < contasReceber.length; i++) {
-      const cr = contasReceber[i];
-      if (cr.contaPagarVinculadaId === contaPagarId) {
-        const novoStatus = calcularStatusPorDataEmissao(cr.dataEmissao);
-        const atualizada: ContaReceberItem = {
-          ...cr,
-          status: novoStatus,
-          contaPagarVinculadaId: undefined,
-          updatedAt: new Date().toISOString(),
-        };
-        contasReceber[i] = atualizada;
-        desvinculadas++;
-
-        await Promise.allSettled(
-          escopos.map((esc) => {
-            const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${atualizada.id}`;
-            return fetch(SUPABASE_REST_URL, {
-              method: 'POST',
-              headers: {
-                apikey: publicAnonKey,
-                Authorization: `Bearer ${publicAnonKey}`,
-                'Content-Type': 'application/json',
-                Prefer: 'resolution=merge-duplicates',
-              },
-              body: JSON.stringify({
-                key: chaveSupabase,
-                value: atualizada,
-              }),
-            });
-          })
-        );
-      }
-    }
-
-    if (desvinculadas > 0) {
-      salvarContasReceberLocal(contasReceber);
-    }
-    return { desvinculadas };
-  } catch (err) {
-    console.warn('Erro ao desvincular conta a pagar de contas a receber:', err);
-    return { desvinculadas: 0 };
-  }
+  return { desvinculadas: 0 };
 }
 
 /**
- * Sincroniza a lista de Contas a Receber com Contas a Pagar:
- * Qualquer conta a receber que possuir uma conta a pagar correspondente
- * tem seu status automaticamente alterado para CADASTRADO.
+ * Sincroniza a lista de Contas a Receber com Contas a Pagar.
+ * (Desvinculado temporariamente a pedido do usuário - opera de forma independente)
  */
 export async function sincronizarContasReceberComContasPagar(
   contasReceberParam?: ContaReceberItem[],
-  contasPagarParam?: ContaPagarItem[]
+  _contasPagarParam?: ContaPagarItem[]
 ): Promise<{ alteradas: number; contas: ContaReceberItem[] }> {
   const contasReceber = contasReceberParam || (await carregarContasReceber());
-  const contasPagar = (contasPagarParam || listarContasPagar()).filter(
-    (cp) => cp && cp.status !== 'CANCELADO'
-  );
-
-  let alteradas = 0;
-  const listaAtualizada = [...contasReceber];
-  const contasModificadas: ContaReceberItem[] = [];
-
-  for (let i = 0; i < listaAtualizada.length; i++) {
-    const cr = listaAtualizada[i];
-
-    // Procura se existe alguma conta a pagar correspondente
-    const cpCorrespondente = contasPagar.find((cp) =>
-      verificarCorrespondenciaContaPagarEReceber(cr, cp)
-    );
-
-    if (cpCorrespondente) {
-      if (cr.status !== 'CADASTRADO' || cr.contaPagarVinculadaId !== cpCorrespondente.id) {
-        listaAtualizada[i] = {
-          ...cr,
-          status: 'CADASTRADO',
-          contaPagarVinculadaId: cpCorrespondente.id,
-          updatedAt: new Date().toISOString(),
-        };
-        contasModificadas.push(listaAtualizada[i]);
-        alteradas++;
-      }
-    } else if (cr.contaPagarVinculadaId) {
-      // Se tinha um ID vinculado a contas a pagar, mas essa conta a pagar não existe mais
-      const cpExisteAinda = contasPagar.some((cp) => cp.id === cr.contaPagarVinculadaId);
-      if (!cpExisteAinda) {
-        listaAtualizada[i] = {
-          ...cr,
-          status: calcularStatusPorDataEmissao(cr.dataEmissao),
-          contaPagarVinculadaId: undefined,
-          updatedAt: new Date().toISOString(),
-        };
-        contasModificadas.push(listaAtualizada[i]);
-        alteradas++;
-      }
-    }
-  }
-
-  if (alteradas > 0) {
-    salvarContasReceberLocal(listaAtualizada);
-    const tenant = obterEscopoMatrizTenant();
-    const escopos = Array.from(new Set([tenant, 'matriz-padrao', '8188', 'laboratorio-teste']));
-
-    await Promise.allSettled(
-      contasModificadas.flatMap((contaMod) =>
-        escopos.map((esc) => {
-          const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${contaMod.id}`;
-          return fetch(SUPABASE_REST_URL, {
-            method: 'POST',
-            headers: {
-              apikey: publicAnonKey,
-              Authorization: `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=merge-duplicates',
-            },
-            body: JSON.stringify({
-              key: chaveSupabase,
-              value: contaMod,
-            }),
-          });
-        })
-      )
-    );
-  }
-
-  return { alteradas, contas: listaAtualizada };
+  return { alteradas: 0, contas: contasReceber };
 }

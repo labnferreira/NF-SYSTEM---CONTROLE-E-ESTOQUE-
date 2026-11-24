@@ -9,7 +9,6 @@ import {
   Clock,
   Eye,
   FileText,
-  FolderArchive,
   Pencil,
   Plus,
   RefreshCw,
@@ -44,12 +43,8 @@ import {
   obterCompetenciaReferencia,
   calcularDataMesSubsequente,
   ordenarContasReceber,
-  sincronizarContasReceberComContasPagar,
-  verificarCorrespondenciaContaPagarEReceber,
   MESES_NOMES,
 } from '../../services/contasReceberService';
-import { carregarContasPagarDoSupabase } from '../../services/contasPagarSupabaseService';
-import { listarContasPagar } from '../../utils/contasPagarOneDriveApi';
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { UNIDADES_OFICIAIS, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { getSession } from '../../utils/session';
@@ -224,26 +219,12 @@ export default function FinanceiroContasReceber() {
           ? Promise.resolve(listarUnidades()).catch(() => [])
           : Promise.resolve([]);
 
-      const pContasPagar =
-        typeof carregarContasPagarDoSupabase === 'function'
-          ? Promise.resolve()
-              .then(() => carregarContasPagarDoSupabase())
-              .catch(() => listarContasPagar())
-          : Promise.resolve(listarContasPagar());
-
-      const [listaContasBrutas, listaUnidadesBrutas, listaContasPagar] = await Promise.all([
+      const [listaContasBrutas, listaUnidadesBrutas] = await Promise.all([
         carregarContasReceber(),
         pUnidades,
-        pContasPagar,
       ]);
 
-      // Sincroniza automaticamente Contas a Receber com Contas a Pagar:
-      // Se a conta já foi colocada em Contas a Pagar, seu status muda automaticamente para CADASTRADO (verde)
-      const { contas: listaContasSincronizadas } = await sincronizarContasReceberComContasPagar(
-        Array.isArray(listaContasBrutas) ? listaContasBrutas : [],
-        Array.isArray(listaContasPagar) ? listaContasPagar : []
-      );
-      const listaContas = listaContasSincronizadas || listaContasBrutas;
+      const listaContas = Array.isArray(listaContasBrutas) ? listaContasBrutas : [];
 
       const session = getSession();
       const nomeMatrizSessao = session?.matrizNome?.trim() || 'Matriz Central';
@@ -503,29 +484,8 @@ export default function FinanceiroContasReceber() {
     const finalUnidadeId = unidadeEncontrada ? unidadeEncontrada.id : formUnidadeId || `uni-${Date.now()}`;
     const finalUnidadeNome = unidadeEncontrada ? unidadeEncontrada.nome : unidadeNomeLimpo;
 
-    const todasContasPagar = listarContasPagar().filter((cp) => cp && cp.status !== 'CANCELADO');
-    const cpCorrespondente = todasContasPagar.find((cp) =>
-      verificarCorrespondenciaContaPagarEReceber(
-        {
-          id: formId || 'temp-id',
-          matrizId: 'matriz-padrao',
-          unidadeId: finalUnidadeId,
-          unidadeNome: finalUnidadeNome,
-          descricao: formDescricao.trim(),
-          clienteDevedor: formDescricao.trim(),
-          origem: formOrigem.trim() || 'Geral',
-          dataEmissao: formDataEmissao,
-          dataEmissaoOriginal: formDataEmissao,
-          status: 'PENDENTE',
-          createdAt: '',
-          updatedAt: '',
-        },
-        cp
-      )
-    );
-
     const statusFinal: ContaReceberStatus =
-      formStatus === 'CADASTRADO' || Boolean(cpCorrespondente)
+      formStatus === 'CADASTRADO'
         ? 'CADASTRADO'
         : calcularStatusPorDataEmissao(formDataEmissao);
 
@@ -541,7 +501,7 @@ export default function FinanceiroContasReceber() {
       dataEmissao: formDataEmissao,
       dataEmissaoOriginal: formDataEmissao,
       status: statusFinal,
-      contaPagarVinculadaId: cpCorrespondente?.id || undefined,
+      contaPagarVinculadaId: undefined,
       observacoes: formObservacoes.trim() || undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -593,13 +553,13 @@ export default function FinanceiroContasReceber() {
 
     return (
       <div className="flex items-center gap-2.5">
-        {/* Quadrado de Seleção para Marcar se está Cadastrado em Contas a Pagar */}
+        {/* Quadrado de Seleção para Marcar se está Cadastrado */}
         <label
           className="inline-flex items-center gap-1.5 cursor-pointer select-none"
           title={
             estaCadastrado
-              ? 'Conta cadastrada em Contas a Pagar (clique para desmarcar)'
-              : 'Marcar como cadastrada pois já foi colocada em Contas a Pagar'
+              ? 'Conta cadastrada (clique para desmarcar)'
+              : 'Marcar como cadastrada'
           }
         >
           <input
@@ -660,14 +620,6 @@ export default function FinanceiroContasReceber() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <Link
-            to="/app/financeiro/contas-a-pagar"
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs sm:text-sm font-semibold transition shadow-2xs"
-          >
-            <FolderArchive className="w-4 h-4 text-blue-600" />
-            <span>Ir para Contas a Pagar</span>
-          </Link>
-
           <button
             type="button"
             onClick={handleNovoCadastro}
@@ -706,7 +658,7 @@ export default function FinanceiroContasReceber() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              Cadastrado (Em Contas a Pagar)
+              Cadastrado
             </span>
             <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="w-5 h-5" />
@@ -717,7 +669,7 @@ export default function FinanceiroContasReceber() {
               {metricas.qtdCadastrado}
             </span>
             <span className="text-xs text-emerald-700 font-medium mt-1 block">
-              {metricas.qtdCadastrado === 1 ? 'despesa em Contas a Pagar' : 'despesas em Contas a Pagar'}
+              {metricas.qtdCadastrado === 1 ? 'despesa cadastrada' : 'despesas cadastradas'}
             </span>
           </div>
         </div>
@@ -1004,14 +956,12 @@ export default function FinanceiroContasReceber() {
                           <span>Ref: {obterCompetenciaReferencia(item).rotulo} ({obterCompetenciaReferencia(item).nomeMes})</span>
                         </div>
                         {avaliarStatusContaReceber(item) === 'CADASTRADO' ? (
-                          <Link
-                            to="/app/financeiro/contas-a-pagar"
-                            className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline flex items-center gap-1 mt-0.5"
-                            title="Ir para Contas a Pagar"
+                          <span
+                            className="text-[10px] font-semibold text-emerald-700 flex items-center gap-1 mt-0.5"
                           >
                             <Check className="w-3 h-3 text-emerald-600" />
-                            Em Contas a Pagar
-                          </Link>
+                            Cadastrado
+                          </span>
                         ) : (
                           <span
                             className={`text-[10px] font-semibold block mt-0.5 ${
@@ -1234,7 +1184,7 @@ export default function FinanceiroContasReceber() {
                 />
                 <div>
                   <span className="text-xs font-bold text-gray-800 block">
-                    Marcar como cadastrada (já colocada em Contas a Pagar)
+                    Marcar como cadastrada
                   </span>
                   <span className="text-[11px] text-gray-500 block">
                     Se desmarcado: Pendente (se no prazo) ou Atrasada (se a data já passou).
