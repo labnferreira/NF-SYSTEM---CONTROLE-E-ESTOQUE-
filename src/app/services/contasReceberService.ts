@@ -23,6 +23,26 @@ export const obterEscopoMatrizTenant = (): string => {
 };
 
 /**
+ * Retorna todos os escopos possíveis de tenants da matriz para sincronização multi-PC infalível
+ */
+export const obterTodosEscoposContasReceber = (): string[] => {
+  const session = getSession();
+  const tenantPrincipal = obterEscopoMatrizTenant();
+  return Array.from(
+    new Set(
+      [
+        tenantPrincipal,
+        session?.matrizCodigo,
+        session?.matrizSlug,
+        'matriz-padrao',
+        '8188',
+        'laboratorio-teste',
+      ].filter(Boolean) as string[]
+    )
+  );
+};
+
+/**
  * Converte arquivo para data URL
  */
 export const arquivoParaDataUrl = (file: File | Blob): Promise<string> => {
@@ -433,20 +453,7 @@ export function salvarContasReceberLocal(itens: ContaReceberItem[]): void {
  * Carrega a lista completa diretamente do Banco de Dados Supabase
  */
 export async function carregarContasReceber(): Promise<ContaReceberItem[]> {
-  const session = getSession();
-  const tenantAtual = obterEscopoMatrizTenant();
-  const escoposParaConsultar = Array.from(
-    new Set(
-      [
-        session?.matrizSlug,
-        session?.matrizCodigo,
-        tenantAtual,
-        'matriz-padrao',
-        '8188',
-        'laboratorio-teste',
-      ].filter(Boolean) as string[]
-    )
-  );
+  const escoposParaConsultar = obterTodosEscoposContasReceber();
 
   const contasDoBanco = new Map<string, ContaReceberItem>();
   let consultaBancoSucesso = false;
@@ -474,10 +481,22 @@ export async function carregarContasReceber(): Promise<ContaReceberItem[]> {
           data.forEach((item: any) => {
             const val = item?.value;
             if (val && val.id) {
-              contasDoBanco.set(val.id, {
+              const itemProcessado: ContaReceberItem = {
                 ...val,
                 status: avaliarStatusContaReceber(val),
-              });
+              };
+
+              const existente = contasDoBanco.get(val.id);
+              if (!existente) {
+                contasDoBanco.set(val.id, itemProcessado);
+              } else {
+                // Sincronização multi-tenant inteligente: mantém sempre a versão mais recentemente atualizada
+                const timeNovo = val.updatedAt ? new Date(val.updatedAt).getTime() : 0;
+                const timeAntigo = existente.updatedAt ? new Date(existente.updatedAt).getTime() : 0;
+                if (timeNovo >= timeAntigo) {
+                  contasDoBanco.set(val.id, itemProcessado);
+                }
+              }
             }
           });
         }
@@ -499,23 +518,26 @@ export async function carregarContasReceber(): Promise<ContaReceberItem[]> {
     // Se o banco estiver vazio mas houver contas salvas no cache local anterior, migra para o Supabase
     const itensLocais = listarContasReceberLocal();
     if (itensLocais.length > 0) {
+      const escopos = obterTodosEscoposContasReceber();
       await Promise.allSettled(
-        itensLocais.map((it) => {
-          const chaveSupabase = `tenant:${tenantAtual}:financeiro:contas_receber:${it.id}`;
-          return fetch(SUPABASE_REST_URL, {
-            method: 'POST',
-            headers: {
-              apikey: publicAnonKey,
-              Authorization: `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=merge-duplicates',
-            },
-            body: JSON.stringify({
-              key: chaveSupabase,
-              value: it,
-            }),
-          });
-        })
+        itensLocais.flatMap((it) =>
+          escopos.map((esc) => {
+            const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${it.id}`;
+            return fetch(SUPABASE_REST_URL, {
+              method: 'POST',
+              headers: {
+                apikey: publicAnonKey,
+                Authorization: `Bearer ${publicAnonKey}`,
+                'Content-Type': 'application/json',
+                Prefer: 'resolution=merge-duplicates',
+              },
+              body: JSON.stringify({
+                key: chaveSupabase,
+                value: it,
+              }),
+            });
+          })
+        )
       );
       return itensLocais;
     }
@@ -594,17 +616,19 @@ export async function salvarContaReceber(
   conta: ContaReceberItem,
   arquivoFaturaReal?: File | Blob
 ): Promise<ContaReceberItem> {
-  const tenant = obterEscopoMatrizTenant();
+  const escopos = obterTodosEscoposContasReceber();
   const desc = (conta.descricao || conta.clienteDevedor || '').trim();
 
-  // Verifica se é uma edição de ocorrência já existente
+  // Verifica se é uma edição de ocorrência já existente (por id ou busca no cache)
   const listaLocal = listarContasReceberLocal();
   const jaExiste = listaLocal.find((c) => c.id === conta.id);
+  const ehEdicao = Boolean(conta.id);
 
-  if (jaExiste) {
+  if (ehEdicao) {
+    const baseConta = jaExiste || conta;
     // Atualização de registro existente
     const contaAtualizada: ContaReceberItem = {
-      ...jaExiste,
+      ...baseConta,
       ...conta,
       descricao: desc,
       clienteDevedor: desc,
@@ -628,22 +652,26 @@ export async function salvarContaReceber(
       }
     }
 
-    // 1. Persiste no Banco de Dados Supabase
+    // 1. Persiste no Banco de Dados Supabase em todos os escopos da matriz
     try {
-      const chaveSupabase = `tenant:${tenant}:financeiro:contas_receber:${contaAtualizada.id}`;
-      await fetch(SUPABASE_REST_URL, {
-        method: 'POST',
-        headers: {
-          apikey: publicAnonKey,
-          Authorization: `Bearer ${publicAnonKey}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates',
-        },
-        body: JSON.stringify({
-          key: chaveSupabase,
-          value: contaAtualizada,
-        }),
-      });
+      await Promise.allSettled(
+        escopos.map((esc) => {
+          const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${contaAtualizada.id}`;
+          return fetch(SUPABASE_REST_URL, {
+            method: 'POST',
+            headers: {
+              apikey: publicAnonKey,
+              Authorization: `Bearer ${publicAnonKey}`,
+              'Content-Type': 'application/json',
+              Prefer: 'resolution=merge-duplicates',
+            },
+            body: JSON.stringify({
+              key: chaveSupabase,
+              value: contaAtualizada,
+            }),
+          });
+        })
+      );
     } catch (err) {
       console.error('Falha ao atualizar conta no Banco de Dados Supabase:', err);
     }
@@ -653,10 +681,12 @@ export async function salvarContaReceber(
     const idx = lista.findIndex((c) => c.id === contaAtualizada.id);
     if (idx !== -1) {
       lista[idx] = contaAtualizada;
+    } else {
+      lista.unshift(contaAtualizada);
     }
 
     // Se houve alteração na descrição ou unidade e pertence a uma série, sincroniza as instâncias futuras
-    if (contaAtualizada.serieId && conta.descricao && conta.descricao !== jaExiste.descricao) {
+    if (contaAtualizada.serieId && conta.descricao && jaExiste && conta.descricao !== jaExiste.descricao) {
       const corteAnoMes = contaAtualizada.dataEmissao?.slice(0, 7) || '';
       for (let i = 0; i < lista.length; i++) {
         const itemSerie = lista[i];
@@ -673,20 +703,22 @@ export async function salvarContaReceber(
             origem: contaAtualizada.origem,
             updatedAt: new Date().toISOString(),
           };
-          const chaveFutura = `tenant:${tenant}:financeiro:contas_receber:${lista[i].id}`;
-          fetch(SUPABASE_REST_URL, {
-            method: 'POST',
-            headers: {
-              apikey: publicAnonKey,
-              Authorization: `Bearer ${publicAnonKey}`,
-              'Content-Type': 'application/json',
-              Prefer: 'resolution=merge-duplicates',
-            },
-            body: JSON.stringify({
-              key: chaveFutura,
-              value: lista[i],
-            }),
-          }).catch(() => {});
+          escopos.forEach((esc) => {
+            const chaveFutura = `tenant:${esc}:financeiro:contas_receber:${lista[i].id}`;
+            fetch(SUPABASE_REST_URL, {
+              method: 'POST',
+              headers: {
+                apikey: publicAnonKey,
+                Authorization: `Bearer ${publicAnonKey}`,
+                'Content-Type': 'application/json',
+                Prefer: 'resolution=merge-duplicates',
+              },
+              body: JSON.stringify({
+                key: chaveFutura,
+                value: lista[i],
+              }),
+            }).catch(() => {});
+          });
         }
       }
     }
@@ -733,25 +765,27 @@ export async function salvarContaReceber(
     QUANTIDADE_MESES_RECORRENCIA
   );
 
-  // 1. Persiste todas as ocorrências no Banco de Dados Supabase
+  // 1. Persiste todas as ocorrências no Banco de Dados Supabase em todos os escopos
   try {
     await Promise.allSettled(
-      ocorrenciasGeradas.map((item) => {
-        const chaveSupabase = `tenant:${tenant}:financeiro:contas_receber:${item.id}`;
-        return fetch(SUPABASE_REST_URL, {
-          method: 'POST',
-          headers: {
-            apikey: publicAnonKey,
-            Authorization: `Bearer ${publicAnonKey}`,
-            'Content-Type': 'application/json',
-            Prefer: 'resolution=merge-duplicates',
-          },
-          body: JSON.stringify({
-            key: chaveSupabase,
-            value: item,
-          }),
-        });
-      })
+      ocorrenciasGeradas.flatMap((item) =>
+        escopos.map((esc) => {
+          const chaveSupabase = `tenant:${esc}:financeiro:contas_receber:${item.id}`;
+          return fetch(SUPABASE_REST_URL, {
+            method: 'POST',
+            headers: {
+              apikey: publicAnonKey,
+              Authorization: `Bearer ${publicAnonKey}`,
+              'Content-Type': 'application/json',
+              Prefer: 'resolution=merge-duplicates',
+            },
+            body: JSON.stringify({
+              key: chaveSupabase,
+              value: item,
+            }),
+          });
+        })
+      )
     );
   } catch (err) {
     console.error('Falha ao persistir ocorrências recorrentes no Supabase:', err);
@@ -819,8 +853,7 @@ export async function liquidarContaReceber(
  * "E se for deletado do mês 11 os meses seguintes vai apagar também, mas os anteriores não"
  */
 export async function excluirContaReceber(id: string): Promise<boolean> {
-  const tenant = obterEscopoMatrizTenant();
-  const escopos = Array.from(new Set([tenant, 'matriz-padrao', 'laboratorio-teste', '8188']));
+  const escopos = obterTodosEscoposContasReceber();
   const lista = listarContasReceberLocal();
   const contaAlvo = lista.find((c) => c.id === id);
 
