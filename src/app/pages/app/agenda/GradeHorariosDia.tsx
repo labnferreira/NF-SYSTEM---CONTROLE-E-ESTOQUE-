@@ -162,7 +162,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
       </div>
 
       {/* Lista de Slots de 30 Minutos */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[720px] overflow-y-auto pr-1">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 max-h-[740px] overflow-y-auto pr-2 pb-2">
         {slots.map((slot) => {
           const isLivre = slot.disponivel;
           const ag = slot.agendamento;
@@ -214,104 +214,136 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
           return (
             <div
               key={slot.horario}
-              className="flex flex-col justify-between p-4 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition-all shadow-xs gap-3"
+              className="flex flex-col justify-between p-4 sm:p-4.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition-all shadow-xs gap-3"
             >
-              {/* Topo: Horário e Status */}
-              <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 rounded-xl bg-gray-900 text-white font-black text-xs">
-                    {slot.horario} - {slot.horarioFim}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                      statusCores[ag.status] || 'bg-gray-100 text-gray-700'
-                    }`}
-                  >
-                    {ag.status.replace('_', ' ')}
+              {/* Topo: Horário, Status e Valor */}
+              <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-black text-xs tracking-wide shadow-xs">
+                      {slot.horario} - {slot.horarioFim}
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
+                        statusCores[ag.status] || 'bg-gray-100 text-gray-700'
+                      }`}
+                    >
+                      {ag.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-bold text-gray-400 block mt-1">
+                    {ag.protocolo}
                   </span>
                 </div>
 
-                <div className="text-[11px] font-bold text-gray-500">
-                  {ag.protocolo}
-                </div>
+                {ag.valorTotal > 0 && (
+                  <div className="text-right shrink-0">
+                    <span className="inline-block px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200/80 rounded-xl font-black text-xs shadow-2xs">
+                      R$ {ag.valorTotal.toFixed(2)}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Dados do Paciente e Endereço */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-black text-gray-900 truncate">
-                    {ag.paciente.nome}
-                  </h4>
-                  {ag.valorTotal > 0 && (
-                    <span className="text-xs font-black text-emerald-800">
-                      R$ {ag.valorTotal.toFixed(2)}
+              <div className="flex flex-col gap-2">
+                <h4 className="text-sm sm:text-base font-black text-gray-900 leading-snug break-words">
+                  {ag.paciente.nome}
+                </h4>
+
+                <div className="flex items-start gap-2 text-xs text-gray-700 bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
+                  <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="flex-1 min-w-0">
+                    <span className="font-semibold block leading-relaxed text-gray-800 text-xs">
+                      {ag.endereco.logradouro}
+                      {ag.endereco.numero && ag.endereco.numero !== 'S/N' ? `, ${ag.endereco.numero}` : ''}
+                      {ag.endereco.bairro ? ` - ${ag.endereco.bairro}` : ''}
+                      {ag.endereco.cidade ? `, ${ag.endereco.cidade}` : ''}
+                    </span>
+
+                    {ag.endereco.pontoReferencia && (
+                      <div className="text-[11px] font-medium text-amber-900 bg-amber-50 px-2 py-1 rounded-md border border-amber-200/80 mt-1.5 flex items-start gap-1">
+                        <span className="font-bold text-amber-800 shrink-0">Ref:</span>
+                        <span className="leading-tight">{ag.endereco.pontoReferencia}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chips de Informações Rápidas */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {ag.paciente.celular && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50/70 text-[#2952F3] border border-blue-200/60 rounded-lg font-bold text-[11px]">
+                      <Phone className="w-3 h-3 text-[#2952F3]" />
+                      <span>{ag.paciente.celular}</span>
                     </span>
                   )}
-                </div>
 
-                <div className="flex items-start gap-1.5 text-xs text-gray-600">
-                  <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
-                  <span className="truncate">
-                    {ag.endereco.logradouro}, {ag.endereco.numero} - {ag.endereco.bairro}
-                  </span>
-                </div>
-
-                {ag.endereco.pontoReferencia && (
-                  <div className="text-[11px] font-medium text-amber-800 bg-amber-50/70 px-2 py-1 rounded-lg border border-amber-200/60">
-                    <span className="font-bold">Ref:</span> {ag.endereco.pontoReferencia}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-1">
-                  <span className="flex items-center gap-1 font-semibold text-gray-700">
-                    <Phone className="w-3 h-3 text-[#2952F3]" />
-                    {ag.paciente.celular}
-                  </span>
-                  <span>•</span>
-                  <span className="flex items-center gap-1 font-semibold text-gray-700">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200/60 rounded-lg font-bold text-[11px]">
                     <FlaskConical className="w-3 h-3 text-purple-600" />
-                    {ag.exames.length} {ag.exames.length === 1 ? 'exame' : 'exames'}
+                    <span>
+                      {ag.exames.length} {ag.exames.length === 1 ? 'exame' : 'exames'}
+                    </span>
                   </span>
+
                   {ag.jejumObrigatorio && (
-                    <span className="px-1.5 py-0.2 bg-rose-50 text-rose-700 rounded-sm font-bold border border-rose-200 text-[10px]">
+                    <span className="px-2 py-1 bg-rose-50 text-rose-700 rounded-lg font-black border border-rose-200 text-[10px] uppercase tracking-wide">
                       Jejum
                     </span>
                   )}
                 </div>
 
                 {/* Coletador Atribuído */}
-                <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-200/80 mt-1">
-                  <User className="w-3.5 h-3.5 text-[#2952F3]" />
-                  <span>Coletador(a):</span>
-                  <span className="text-[#2952F3]">{ag.coletadorResponsavel.nome}</span>
+                <div className="flex items-center justify-between text-xs font-semibold text-gray-700 bg-gray-50/90 px-3 py-2 rounded-xl border border-gray-200">
+                  <div className="flex items-center gap-2 truncate">
+                    <div className="w-6 h-6 rounded-lg bg-blue-100 text-[#2952F3] flex items-center justify-center shrink-0">
+                      <User className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="truncate">
+                      <span className="text-[10px] text-gray-400 font-bold uppercase block leading-none">
+                        Coletador(a)
+                      </span>
+                      <span className="font-bold text-gray-900 text-xs truncate block mt-0.5">
+                        {ag.coletadorResponsavel.nome}
+                      </span>
+                    </div>
+                  </div>
+                  {ag.coletadorResponsavel.cargo && (
+                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60 shrink-0 hidden sm:inline-block">
+                      {ag.coletadorResponsavel.cargo}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Botões de Ações */}
-              <div className="flex items-center justify-between pt-2 border-t border-gray-100 mt-1">
+              {/* Barra de Ações Inferior com Espaçamento Adequado */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100 mt-1">
                 {/* Status Rápido */}
-                <select
-                  value={ag.status}
-                  onChange={(e) =>
-                    onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
-                  }
-                  className="text-[11px] font-bold text-gray-700 bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 focus:outline-none cursor-pointer"
-                >
-                  <option value="agendado">Agendado</option>
-                  <option value="confirmado">Confirmado</option>
-                  <option value="em_deslocamento">Em Deslocamento</option>
-                  <option value="realizado">Realizado</option>
-                  <option value="cancelado">Cancelado</option>
-                </select>
-
                 <div className="flex items-center gap-1.5">
+                  <select
+                    value={ag.status}
+                    onChange={(e) =>
+                      onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
+                    }
+                    className="text-xs font-bold text-gray-800 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs"
+                  >
+                    <option value="agendado">Agendado</option>
+                    <option value="confirmado">Confirmado</option>
+                    <option value="em_deslocamento">Em Rota</option>
+                    <option value="realizado">Realizado</option>
+                    <option value="cancelado">Cancelado</option>
+                  </select>
+                </div>
+
+                {/* Ações em Grupo */}
+                <div className="flex items-center gap-1.5 shrink-0">
                   {/* GPS Direto */}
                   {ag.endereco.linkGoogleMaps && (
                     <a
                       href={ag.endereco.linkGoogleMaps}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg border border-rose-200 transition"
+                      className="inline-flex items-center justify-center p-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-xl border border-rose-200 transition shadow-2xs cursor-pointer"
                       title="Abrir no Google Maps / Waze"
                     >
                       <Navigation className="w-4 h-4" />
@@ -322,21 +354,21 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                   <button
                     type="button"
                     onClick={() => onVerComprovante(ag)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
                     title="Emitir Print / Comprovante do Agendamento"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    Print
+                    <span>Print</span>
                   </button>
 
                   {/* Editar */}
                   <button
                     type="button"
                     onClick={() => onEditarAgendamento(ag)}
-                    className="p-1.5 text-gray-600 hover:text-[#2952F3] hover:bg-gray-100 rounded-lg border border-gray-200 transition cursor-pointer"
+                    className="p-2 text-gray-600 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl border border-gray-200 hover:border-blue-200 transition shadow-2xs cursor-pointer"
                     title="Editar Agendamento"
                   >
-                    <Edit2 className="w-3.5 h-3.5" />
+                    <Edit2 className="w-4 h-4" />
                   </button>
 
                   {/* Excluir */}
@@ -349,10 +381,10 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                         onExcluirAgendamento(ag.id);
                       }
                     }}
-                    className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg border border-gray-200 transition cursor-pointer"
+                    className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-gray-200 hover:border-rose-200 transition shadow-2xs cursor-pointer"
                     title="Excluir Agendamento"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
