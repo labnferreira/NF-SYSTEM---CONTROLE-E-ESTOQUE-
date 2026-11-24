@@ -65,6 +65,7 @@ export default function Agenda() {
     useState<AgendamentoColetaDomiciliar | null>(null);
   const [agendamentoAlarmeAtivo, setAgendamentoAlarmeAtivo] =
     useState<AgendamentoColetaDomiciliar | null>(null);
+  const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
 
   const coletadores = COLETADORES_PADRAO;
 
@@ -100,6 +101,30 @@ export default function Agenda() {
       }
     };
   }, [agendamentos]);
+
+  // Captura global de Ctrl+V na página para abrir o modal direto ao colar um print
+  useEffect(() => {
+    const handleGlobalPaste = (e: ClipboardEvent) => {
+      if (modalAgendamentoAberto) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const blob = items[i].getAsFile();
+          if (blob) {
+            setImagemPrintPasted(blob);
+            setAgendamentoEmEdicao(null);
+            setModalAgendamentoAberto(true);
+            break;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handleGlobalPaste);
+    return () => window.removeEventListener('paste', handleGlobalPaste);
+  }, [modalAgendamentoAberto]);
 
   // Navegação no calendário
   const handleNavegarMes = (delta: number) => {
@@ -351,11 +376,15 @@ export default function Agenda() {
       {/* Modal de Agendamento (com suporte a Ctrl+V de Print do Worklab) */}
       <ModalNovoAgendamento
         aberto={modalAgendamentoAberto}
-        onFechar={() => setModalAgendamentoAberto(false)}
+        onFechar={() => {
+          setModalAgendamentoAberto(false);
+          setImagemPrintPasted(null);
+        }}
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
         coletadores={coletadores}
         agendamentoEdicao={agendamentoEmEdicao}
+        imagemInicial={imagemPrintPasted}
         onSalvar={handleSalvarAgendamento}
       />
 

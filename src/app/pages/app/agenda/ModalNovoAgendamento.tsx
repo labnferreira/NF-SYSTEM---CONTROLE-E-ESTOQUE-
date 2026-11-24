@@ -16,6 +16,10 @@ import {
   Phone,
   DollarSign,
   Loader2,
+  RefreshCw,
+  Image as ImageIcon,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -32,6 +36,7 @@ interface ModalNovoAgendamentoProps {
   horarioPadrao?: string;
   coletadores: ColetadorResponsavel[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
+  imagemInicial?: File | Blob | null;
   onSalvar: (agendamento: AgendamentoColetaDomiciliar) => Promise<void>;
 }
 
@@ -42,6 +47,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   horarioPadrao = '07:30',
   coletadores,
   agendamentoEdicao,
+  imagemInicial,
   onSalvar,
 }) => {
   // Estados do formulário
@@ -83,6 +89,11 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   // Estado OCR / IA
   const [carregandoOcr, setCarregandoOcr] = useState(false);
   const [feedbackOcr, setFeedbackOcr] = useState<string | null>(null);
+  const [erroOcr, setErroOcr] = useState<string | null>(null);
+  const [camposIdentificados, setCamposIdentificados] = useState<string[]>([]);
+  const [imagemPreviewUrl, setImagemPreviewUrl] = useState<string | null>(null);
+  const [arquivoAtual, setArquivoAtual] = useState<File | Blob | null>(null);
+  const [arrastandoSobre, setArrastandoSobre] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
   // Inicializa dados se for edição ou nova
@@ -125,6 +136,15 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const processarArquivoImagem = async (file: File | Blob) => {
     setCarregandoOcr(true);
     setFeedbackOcr(null);
+    setErroOcr(null);
+    setArquivoAtual(file);
+
+    try {
+      const url = URL.createObjectURL(file);
+      setImagemPreviewUrl(url);
+    } catch {
+      // Ignora erro de createObjectURL em ambientes sem DOM
+    }
 
     const resultado = await extrairDadosWorklabPrint(file);
     setCarregandoOcr(false);
@@ -165,13 +185,21 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       if (d.valorTaxaDeslocamento) setValorTaxa(d.valorTaxaDeslocamento);
       if (d.valorTotal) setValorTotal(d.valorTotal);
 
-      setFeedbackOcr(resultado.mensagem || 'Dados extraídos com sucesso do print!');
+      setCamposIdentificados(resultado.camposIdentificados || []);
+      setFeedbackOcr(resultado.mensagem || 'Dados do Worklab extraídos com sucesso!');
     } else {
-      setFeedbackOcr(resultado.mensagem || 'Falha ao interpretar a imagem do print.');
+      setErroOcr(resultado.mensagem || 'Não foi possível ler os dados do print.');
     }
   };
 
-  // Suporte a colar com Ctrl+V diretamente na janela
+  // Se o modal abrir com imagemInicial passada externamente (ex: Ctrl+V na página)
+  useEffect(() => {
+    if (aberto && imagemInicial) {
+      processarArquivoImagem(imagemInicial);
+    }
+  }, [aberto, imagemInicial]);
+
+  // Suporte a colar com Ctrl+V diretamente no modal
   useEffect(() => {
     if (!aberto) return;
 
@@ -292,6 +320,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setExames(exames.filter((_, idx) => idx !== index));
   };
 
+  const limparPrint = () => {
+    setImagemPreviewUrl(null);
+    setArquivoAtual(null);
+    setFeedbackOcr(null);
+    setErroOcr(null);
+    setCamposIdentificados([]);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
       <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl w-full max-w-3xl overflow-hidden my-auto flex flex-col max-h-[92vh]">
@@ -322,10 +358,36 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
         {/* Corpo com Scroll */}
         <div className="p-6 overflow-y-auto flex flex-col gap-6">
-          {/* BANNER IA: Extração por Print do Worklab com suporte a Ctrl+V */}
-          <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-purple-50/90 border-2 border-dashed border-[#2952F3]/40 rounded-2xl p-4 sm:p-5 flex flex-col gap-3 relative overflow-hidden">
+          {/* BANNER IA & DROPZONE: Extração por Print do Worklab com suporte a Ctrl+V e Drag & Drop */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setArrastandoSobre(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setArrastandoSobre(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setArrastandoSobre(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file && file.type.startsWith('image/')) {
+                processarArquivoImagem(file);
+              }
+            }}
+            className={`border-2 border-dashed rounded-2xl p-4 sm:p-5 flex flex-col gap-3 transition relative overflow-hidden ${
+              arrastandoSobre
+                ? 'bg-blue-100/80 border-[#2952F3] ring-4 ring-blue-300'
+                : feedbackOcr
+                ? 'bg-gradient-to-r from-emerald-50/90 to-teal-50/90 border-emerald-300'
+                : erroOcr
+                ? 'bg-gradient-to-r from-rose-50/90 to-amber-50/90 border-rose-300'
+                : 'bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-purple-50/90 border-[#2952F3]/40'
+            }`}
+          >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs font-black uppercase text-[#2952F3]">
+              <div className="flex items-center gap-2 text-xs font-black uppercase text-[#2952F3]">
                 <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" />
                 <span>Preenchimento Inteligente via Print do Worklab</span>
               </div>
@@ -336,40 +398,105 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
             <p className="text-xs text-gray-600 font-medium">
               Tire um print da tela de atendimento/orçamento do Worklab e{' '}
-              <strong className="text-gray-900">pressione Ctrl + V</strong> aqui, ou clique no
-              botão para anexar a imagem. A IA lerá o nome do paciente, endereço, telefone, exames e
-              valores automaticamente.
+              <strong className="text-gray-900">pressione Ctrl + V</strong> aqui, ou solte o print
+              nesta área. A IA lê nome, CPF, endereço, ponto de referência, telefone, exames e valores
+              automaticamente.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <label className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
-                <Camera className="w-4 h-4 text-[#2952F3]" />
-                <span>Carregar Imagem / Print</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) processarArquivoImagem(file);
-                  }}
-                />
-              </label>
+            {/* Preview da Imagem + Ações */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
+                  <Camera className="w-4 h-4 text-[#2952F3]" />
+                  <span>{imagemPreviewUrl ? 'Trocar Imagem / Print' : 'Carregar Imagem / Print'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) processarArquivoImagem(file);
+                    }}
+                  />
+                </label>
 
-              {carregandoOcr && (
-                <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#2952F3]" />
-                  <span>Extraindo dados do print com IA...</span>
-                </div>
-              )}
+                {imagemPreviewUrl && (
+                  <button
+                    type="button"
+                    onClick={limparPrint}
+                    className="text-xs text-gray-500 hover:text-rose-600 font-bold px-2 py-1 rounded-lg hover:bg-white/80 transition cursor-pointer"
+                  >
+                    Remover Print
+                  </button>
+                )}
 
-              {feedbackOcr && !carregandoOcr && (
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 shadow-2xs">
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{feedbackOcr}</span>
+                {carregandoOcr && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#2952F3]" />
+                    <span>Lendo dados do prontuário com IA...</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Miniatura do print anexado */}
+              {imagemPreviewUrl && (
+                <div className="flex items-center gap-2.5 bg-white/90 p-1.5 rounded-xl border border-gray-200 shadow-xs">
+                  <img
+                    src={imagemPreviewUrl}
+                    alt="Print do Worklab"
+                    className="w-14 h-14 object-cover rounded-lg border border-gray-200"
+                  />
+                  <div className="text-[11px] leading-tight pr-2">
+                    <span className="font-bold text-gray-900 block">Print Anexado</span>
+                    <span className="text-[10px] text-gray-500 block">Worklab Atendimento</span>
+                  </div>
                 </div>
               )}
             </div>
+
+            {/* Sucesso: Badges de Campos Detectados */}
+            {feedbackOcr && !carregandoOcr && (
+              <div className="space-y-2 mt-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-100/80 px-3 py-1.5 rounded-xl border border-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{feedbackOcr}</span>
+                </div>
+
+                {camposIdentificados.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {camposIdentificados.map((campo, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-white text-emerald-800 border border-emerald-200 shadow-2xs"
+                      >
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        {campo}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Erro: Alerta e Botão de Retry */}
+            {erroOcr && !carregandoOcr && (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs font-semibold text-rose-800 bg-rose-50 px-3.5 py-2.5 rounded-xl border border-rose-300 shadow-2xs">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{erroOcr}</span>
+                </div>
+                {arquivoAtual && (
+                  <button
+                    type="button"
+                    onClick={() => processarArquivoImagem(arquivoAtual)}
+                    className="inline-flex items-center gap-1 px-3 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Tentar Novamente
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <form id="form-agendamento" onSubmit={handleSalvar} className="flex flex-col gap-5">
