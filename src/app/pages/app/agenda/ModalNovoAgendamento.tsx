@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   X,
   Upload,
@@ -107,8 +107,51 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [textoColadoManual, setTextoColadoManual] = useState('');
   const [salvando, setSalvando] = useState(false);
 
-  // Inicializa dados se for edição ou nova
+  // Limpa todos os campos do formulário para valores padrão limpos
+  const resetarFormulario = useCallback(() => {
+    setData(dataPadrao);
+    setHorario(horarioPadrao);
+    setTipoColeta('domiciliar');
+    setPacienteNome('');
+    setPacienteCpf('');
+    setPacienteNasc('');
+    setPacienteSexo('F');
+    setPacienteCelular('');
+    setPacienteFichario('');
+    setPacienteConvenio('Particular');
+    setLogradouro('');
+    setNumero('');
+    setComplemento('');
+    setBairro('');
+    setCidade('Patos');
+    setPontoReferencia('');
+    setExames([]);
+    setNovoExameNome('');
+    setJejumObrigatorio(false);
+    setInstrucoesPreparo('Jejum não obrigatório.');
+    setObservacoesAcesso('');
+    setValorTaxa(15.0);
+    setValorTotal(0.0);
+    setColetadorId(coletadores[0]?.id || '');
+    setCarregandoOcr(false);
+    setFeedbackOcr(null);
+    setErroOcr(null);
+    setCamposIdentificados([]);
+    setImagemPreviewUrl(null);
+    setArquivoAtual(null);
+    setArrastandoSobre(false);
+    setMostrarAreaTexto(false);
+    setTextoColadoManual('');
+    setSalvando(false);
+  }, [dataPadrao, horarioPadrao, coletadores]);
+
+  // Inicializa dados se for edição ou reseta para novo agendamento ao abrir/fechar
   useEffect(() => {
+    if (!aberto) {
+      resetarFormulario();
+      return;
+    }
+
     if (agendamentoEdicao) {
       setData(agendamentoEdicao.data);
       setHorario(agendamentoEdicao.horario);
@@ -136,12 +179,18 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       setValorTotal(agendamentoEdicao.valorTotal || 0);
 
       setColetadorId(agendamentoEdicao.coletadorResponsavel.id);
+      setFeedbackOcr(null);
+      setErroOcr(null);
+      setCamposIdentificados([]);
     } else {
-      setData(dataPadrao);
-      setHorario(horarioPadrao);
-      setColetadorId(coletadores[0]?.id || '');
+      resetarFormulario();
+      if (imagemInicial) {
+        processarArquivoImagem(imagemInicial);
+      } else if (textoInicial) {
+        processarTextoWorklab(textoInicial);
+      }
     }
-  }, [agendamentoEdicao, dataPadrao, horarioPadrao, coletadores]);
+  }, [aberto, agendamentoEdicao, resetarFormulario, imagemInicial, textoInicial]);
 
   // Handler para processar imagem do print
   const processarArquivoImagem = async (file: File | Blob) => {
@@ -245,15 +294,6 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       processarTextoWorklab(conteudo.texto);
     }
   };
-
-  // Se o modal abrir com imagemInicial ou textoInicial passados externamente (ex: Ctrl+V na página)
-  useEffect(() => {
-    if (aberto && imagemInicial) {
-      processarArquivoImagem(imagemInicial);
-    } else if (aberto && textoInicial) {
-      processarTextoWorklab(textoInicial);
-    }
-  }, [aberto, imagemInicial, textoInicial]);
 
   // Suporte global a colar com Ctrl+V diretamente na janela e no modal
   useEffect(() => {
@@ -372,6 +412,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setSalvando(true);
     try {
       await onSalvar(novoAgendamento);
+      resetarFormulario();
       onFechar();
     } catch (err) {
       console.error(err);
@@ -379,6 +420,11 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     } finally {
       setSalvando(false);
     }
+  };
+
+  const handleFechar = () => {
+    resetarFormulario();
+    onFechar();
   };
 
   const adicionarExame = () => {
@@ -420,7 +466,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
           <button
             type="button"
-            onClick={onFechar}
+            onClick={handleFechar}
             className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-xl transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -962,7 +1008,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-100 bg-gray-50/80">
           <button
             type="button"
-            onClick={onFechar}
+            onClick={handleFechar}
             disabled={salvando}
             className="px-4 py-2 text-xs font-bold text-gray-600 hover:text-gray-900 hover:bg-gray-200 rounded-xl transition cursor-pointer"
           >

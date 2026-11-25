@@ -210,6 +210,8 @@ export default function Agenda() {
   // Handlers de Agendamento
   const handleAbrirNovoAgendamentoNoSlot = (horario: string) => {
     setAgendamentoEmEdicao(null);
+    setImagemPrintPasted(null);
+    setTextoPrintPasted(null);
     setSlotHorarioSelecionado(horario);
     setModalAgendamentoAberto(true);
   };
@@ -279,6 +281,8 @@ export default function Agenda() {
             type="button"
             onClick={() => {
               setAgendamentoEmEdicao(null);
+              setImagemPrintPasted(null);
+              setTextoPrintPasted(null);
               setSlotHorarioSelecionado('07:30');
               setModalAgendamentoAberto(true);
             }}
@@ -402,6 +406,7 @@ export default function Agenda() {
           setModalAgendamentoAberto(false);
           setImagemPrintPasted(null);
           setTextoPrintPasted(null);
+          setAgendamentoEmEdicao(null);
         }}
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}

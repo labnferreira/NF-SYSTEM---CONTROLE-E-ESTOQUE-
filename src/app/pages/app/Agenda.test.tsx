@@ -194,4 +194,41 @@ TOTAL R$ 465.00
       expect(inputCpf).toBeInTheDocument();
     });
   });
+
+  it('limpa os dados do formulário ao fechar o modal e abrir novamente para Novo Agendamento', async () => {
+    render(<Agenda />);
+
+    // 1. Abre via botão "+ Novo Agendamento"
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+    });
+
+    // 2. Preenche o nome de um paciente
+    const inputNome = screen.getByPlaceholderText('Ex: Valquiria Alves Duarte');
+    fireEvent.change(inputNome, { target: { value: 'Paciente Teste Temporario' } });
+    expect(screen.getByDisplayValue('Paciente Teste Temporario')).toBeInTheDocument();
+
+    // 3. Clica em Cancelar
+    const botaoCancelar = screen.getByRole('button', { name: /cancelar/i });
+    fireEvent.click(botaoCancelar);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Novo Agendamento de Coleta')).not.toBeInTheDocument();
+    });
+
+    // 4. Clica novamente em "+ Novo Agendamento"
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+    });
+
+    // 5. Verifica que o campo foi limpo e não contém mais 'Paciente Teste Temporario'
+    const inputNomeLimpo = screen.getByPlaceholderText('Ex: Valquiria Alves Duarte') as HTMLInputElement;
+    expect(inputNomeLimpo.value).toBe('');
+    expect(screen.queryByDisplayValue('Paciente Teste Temporario')).not.toBeInTheDocument();
+  });
 });
