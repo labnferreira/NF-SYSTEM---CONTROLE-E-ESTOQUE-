@@ -285,6 +285,21 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                     >
                       {ag.status.replace('_', ' ')}
                     </span>
+                    <span
+                      className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
+                        ag.categoria === 'citologia'
+                          ? 'bg-purple-100 text-purple-800 border-purple-300'
+                          : ag.categoria === 'eletrocardiograma'
+                            ? 'bg-rose-100 text-rose-800 border-rose-300'
+                            : 'bg-blue-100 text-blue-800 border-blue-300'
+                      }`}
+                    >
+                      {ag.categoria === 'citologia'
+                        ? '🔬 Citologia'
+                        : ag.categoria === 'eletrocardiograma'
+                          ? '🫀 ECG'
+                          : '🩸 Coleta'}
+                    </span>
                   </div>
                   <span className="text-[10px] font-bold text-gray-400 block mt-1">
                     {ag.protocolo}
@@ -356,7 +371,11 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                     </div>
                     <div className="truncate">
                       <span className="text-[10px] text-gray-400 font-bold uppercase block leading-none">
-                        Coletador(a)
+                        {ag.categoria === 'citologia'
+                          ? 'Responsável'
+                          : ag.categoria === 'eletrocardiograma'
+                            ? 'Responsável'
+                            : 'Coletador(a)'}
                       </span>
                       <span className="font-bold text-gray-900 text-xs truncate block mt-0.5">
                         {ag.coletadorResponsavel.nome}

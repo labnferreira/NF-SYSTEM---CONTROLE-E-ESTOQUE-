@@ -95,7 +95,7 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
   it('renderiza o título da página e as métricas principais', async () => {
     render(<Agenda />);
 
-    expect(screen.getByText('Agenda de Coletas Domiciliares')).toBeInTheDocument();
+    expect(screen.getByText(/Agenda de Coletas, Citologias e ECG/i)).toBeInTheDocument();
     expect(screen.getByText('Módulo Operacional')).toBeInTheDocument();
     expect(screen.getByText('Leitor OCR Worklab')).toBeInTheDocument();
   });
@@ -138,7 +138,7 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
     fireEvent.click(botoesAgendar[0]);
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Novo Agendamento/i })).toBeInTheDocument();
       expect(screen.getByText('Preenchimento Inteligente via Print do Worklab')).toBeInTheDocument();
       expect(screen.getByText(/Ctrl \+ V Suportado/i)).toBeInTheDocument();
     });
@@ -161,7 +161,7 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Novo Agendamento/i })).toBeInTheDocument();
       expect(screen.getByText('Preenchimento Inteligente via Print do Worklab')).toBeInTheDocument();
       expect(screen.getByText('Colar do Clipboard (Ctrl+V)')).toBeInTheDocument();
     });
@@ -187,7 +187,7 @@ TOTAL R$ 465.00
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Novo Agendamento/i })).toBeInTheDocument();
       const inputNome = screen.getByDisplayValue('VALQUIRIA ALVES DUARTE');
       expect(inputNome).toBeInTheDocument();
       const inputCpf = screen.getByDisplayValue('050.005.404-50');
@@ -203,7 +203,7 @@ TOTAL R$ 465.00
     fireEvent.click(botaoNovo);
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
     });
 
     // 2. Preenche o nome de um paciente
@@ -216,14 +216,14 @@ TOTAL R$ 465.00
     fireEvent.click(botaoFechar);
 
     await waitFor(() => {
-      expect(screen.queryByText('Novo Agendamento de Coleta')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Novo Agendamento: Coleta Domiciliar/i)).not.toBeInTheDocument();
     });
 
     // 4. Clica novamente em "+ Novo Agendamento"
     fireEvent.click(botaoNovo);
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
     });
 
     // 5. Verifica que o campo foi limpo e não contém mais 'Paciente Teste Temporario'
@@ -239,7 +239,7 @@ TOTAL R$ 465.00
     fireEvent.click(botaoNovo);
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
     });
 
     // O agendamento mock está ocupando 07:30. Logo, 07:30 não deve estar disponível para novo agendamento.
@@ -273,11 +273,11 @@ TOTAL R$ 465.00
     fireEvent.click(botaoNovo);
 
     await waitFor(() => {
-      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
     });
 
     // O input de data da coleta deve possuir o atributo min definido para hoje (bloqueando datas passadas)
-    const labelData = screen.getByText(/Data da Coleta \*/i);
+    const labelData = screen.getByText(/Data \(Coleta\) \*/i);
     const inputData = labelData.parentElement?.querySelector('input[type="date"]') as HTMLInputElement;
     expect(inputData).toBeInTheDocument();
 
@@ -291,5 +291,59 @@ TOTAL R$ 465.00
     expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('passada'));
     expect(inputData.value).toBe(hojeStr);
     alertMock.mockRestore();
+  });
+
+  it('permite alternar dinamicamente entre Coleta Domiciliar, Citologia e Eletrocardiograma', async () => {
+    render(<Agenda />);
+
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
+    });
+
+    // Clica na opção Citologia (Preventivo) dentro do modal
+    const botoesCitologia = screen.getAllByRole('button', { name: /Citologia \(Preventivo\)/i });
+    fireEvent.click(botoesCitologia[botoesCitologia.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Citologia \(Preventivo\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Citologia Oncótica Cérvico-Vaginal/i)).toBeInTheDocument();
+      expect(screen.getByDisplayValue(/Evitar relações sexuais e duchas\/cremes vaginais 48h antes/i)).toBeInTheDocument();
+    });
+
+    // Clica na opção Eletrocardiograma (ECG) dentro do modal
+    const botoesECG = screen.getAllByRole('button', { name: /Eletrocardiograma \(ECG\)/i });
+    fireEvent.click(botoesECG[botoesECG.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Eletrocardiograma \(ECG\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Eletrocardiograma Convencional \(12 derivações\)/i)).toBeInTheDocument();
+      expect(screen.getByDisplayValue(/Usar roupas confortáveis de duas peças/i)).toBeInTheDocument();
+    });
+  });
+
+  it('filtra agendamentos por modalidade através das abas do topo', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Todos/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Coletas Domiciliares/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Citologias \(Preventivo\)/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Eletrocardiograma \(ECG\)/i })).toBeInTheDocument();
+    });
+
+    // Clica na aba Citologias
+    const abaCitologias = screen.getByRole('button', { name: /Citologias \(Preventivo\)/i });
+    fireEvent.click(abaCitologias);
+
+    // Abre o modal enquanto na aba Citologia -> deve vir pré-selecionado como Citologia
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Citologia \(Preventivo\)/i)).toBeInTheDocument();
+    });
   });
 });

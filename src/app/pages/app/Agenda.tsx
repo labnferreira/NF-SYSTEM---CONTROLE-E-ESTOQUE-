@@ -17,6 +17,7 @@ import type {
   SlotHorarioDia,
   StatusAgendamentoColeta,
   ColetadorResponsavel,
+  CategoriaAgendamento,
 } from '../../types/agendaColeta';
 import {
   carregarAgendamentos,
@@ -53,6 +54,7 @@ export default function Agenda() {
     mes: hoje.getMonth() + 1,
   });
   const [coletadorFiltroId, setColetadorFiltroId] = useState<string>('');
+  const [categoriaFiltro, setCategoriaFiltro] = useState<'todos' | CategoriaAgendamento>('todos');
   const [agendamentos, setAgendamentos] = useState<AgendamentoColetaDomiciliar[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
 
@@ -183,14 +185,20 @@ export default function Agenda() {
     setDataSelecionada(now.toISOString().slice(0, 10));
   };
 
+  // Lista filtrada por modalidade de atendimento (Coleta, Citologia, ECG)
+  const agendamentosFiltrados = useMemo(() => {
+    if (categoriaFiltro === 'todos') return agendamentos;
+    return agendamentos.filter((a) => (a.categoria || 'coleta_domiciliar') === categoriaFiltro);
+  }, [agendamentos, categoriaFiltro]);
+
   // Calcula os slots de 30 minutos do dia selecionado
   const slotsDoDia: SlotHorarioDia[] = useMemo(() => {
-    return gerarSlotsDoDia(dataSelecionada, agendamentos, coletadorFiltroId);
-  }, [dataSelecionada, agendamentos, coletadorFiltroId]);
+    return gerarSlotsDoDia(dataSelecionada, agendamentosFiltrados, coletadorFiltroId);
+  }, [dataSelecionada, agendamentosFiltrados, coletadorFiltroId]);
 
   // Métricas do Topo
   const metricas = useMemo(() => {
-    const lista = Array.isArray(agendamentos) ? agendamentos : [];
+    const lista = Array.isArray(agendamentosFiltrados) ? agendamentosFiltrados : [];
     const coletasHoje = lista.filter((a) => a && a.data === hojeYMD && a.status !== 'cancelado');
     const livresHoje = 24 - coletasHoje.length;
 
@@ -205,7 +213,7 @@ export default function Agenda() {
       hojeLivres: Math.max(0, livresHoje),
       coletadoresAtivos: Array.isArray(coletadores) ? coletadores.length : 0,
     };
-  }, [agendamentos, hojeYMD, anoMesAtual, coletadores]);
+  }, [agendamentosFiltrados, hojeYMD, anoMesAtual, coletadores]);
 
   // Handlers de Agendamento
   const handleAbrirNovoAgendamentoNoSlot = (horario: string) => {
@@ -268,10 +276,10 @@ export default function Agenda() {
 
           <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1.5 flex items-center gap-2.5">
             <CalendarIcon className="w-7 h-7 text-[#2952F3]" />
-            Agenda de Coletas Domiciliares
+            Agenda de Coletas, Citologias e ECG
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 font-medium">
-            Agendamento de rotas e horários com alarme sonoro 30 min antes e notificações no celular do coletador
+            Agendamento de coletas domiciliares, citologias e eletrocardiogramas com horários, alarmes e roteiros
           </p>
         </div>
 
@@ -295,6 +303,91 @@ export default function Agenda() {
             <span>Novo Agendamento</span>
           </button>
         </div>
+      </div>
+
+      {/* 1.1 Seletor de Modalidades (Filtros Rápidos) */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-gray-200 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setCategoriaFiltro('todos')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            categoriaFiltro === 'todos'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <span>Todos</span>
+          <span
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+              categoriaFiltro === 'todos' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
+            }`}
+          >
+            {agendamentos.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCategoriaFiltro('coleta_domiciliar')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            categoriaFiltro === 'coleta_domiciliar'
+              ? 'bg-[#2952F3] text-white shadow-xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <span>🩸 Coletas Domiciliares</span>
+          <span
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+              categoriaFiltro === 'coleta_domiciliar'
+                ? 'bg-white/20 text-white'
+                : 'bg-blue-100 text-blue-800'
+            }`}
+          >
+            {agendamentos.filter((a) => !a.categoria || a.categoria === 'coleta_domiciliar').length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCategoriaFiltro('citologia')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            categoriaFiltro === 'citologia'
+              ? 'bg-purple-600 text-white shadow-xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <span>🔬 Citologias (Preventivo)</span>
+          <span
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+              categoriaFiltro === 'citologia'
+                ? 'bg-white/20 text-white'
+                : 'bg-purple-100 text-purple-800'
+            }`}
+          >
+            {agendamentos.filter((a) => a.categoria === 'citologia').length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCategoriaFiltro('eletrocardiograma')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            categoriaFiltro === 'eletrocardiograma'
+              ? 'bg-rose-600 text-white shadow-xs'
+              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          <span>🫀 Eletrocardiograma (ECG)</span>
+          <span
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+              categoriaFiltro === 'eletrocardiograma'
+                ? 'bg-white/20 text-white'
+                : 'bg-rose-100 text-rose-800'
+            }`}
+          >
+            {agendamentos.filter((a) => a.categoria === 'eletrocardiograma').length}
+          </span>
+        </button>
       </div>
 
       {/* 2. Cards de KPIs e Métricas */}
@@ -375,7 +468,7 @@ export default function Agenda() {
           <AgendaCalendario
             dataSelecionada={dataSelecionada}
             onSelecionarData={setDataSelecionada}
-            agendamentos={agendamentos}
+            agendamentos={agendamentosFiltrados}
             coletadores={coletadores}
             coletadorFiltroId={coletadorFiltroId}
             onMudarColetadorFiltro={setColetadorFiltroId}
@@ -413,6 +506,7 @@ export default function Agenda() {
         }}
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
+        categoriaPadrao={categoriaFiltro !== 'todos' ? categoriaFiltro : 'coleta_domiciliar'}
         coletadores={coletadores}
         agendamentosExistentes={agendamentos}
         agendamentoEdicao={agendamentoEmEdicao}

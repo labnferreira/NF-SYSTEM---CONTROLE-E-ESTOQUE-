@@ -45,18 +45,32 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
   const [ano, mes, dia] = agendamento.data.split('-');
   const dataFormatada = `${dia}/${mes}/${ano}`;
 
+  const tituloModalidade =
+    agendamento.categoria === 'citologia'
+      ? 'CITOLOGIA (PREVENTIVO)'
+      : agendamento.categoria === 'eletrocardiograma'
+        ? 'ELETROCARDIOGRAMA (ECG)'
+        : 'COLETA DOMICILIAR';
+
+  const rotuloProfissional =
+    agendamento.categoria === 'citologia'
+      ? 'Responsável'
+      : agendamento.categoria === 'eletrocardiograma'
+        ? 'Responsável'
+        : 'Coletador(a)';
+
   // Enviar WhatsApp para Paciente
   const handleEnviarWhatsappPaciente = () => {
-    let msg = `🏥 *LABORATÓRIO NF - COMPROVANTE DE COLETA DOMICILIAR*\n`;
-    msg += `Olá, *${agendamento.paciente.nome}*! Sua coleta domiciliar foi confirmada com sucesso:\n\n`;
+    let msg = `🏥 *LABORATÓRIO NF - COMPROVANTE DE ${tituloModalidade}*\n`;
+    msg += `Olá, *${agendamento.paciente.nome}*! Seu agendamento de *${tituloModalidade}* foi confirmado com sucesso:\n\n`;
     msg += `📅 *Data:* ${dataFormatada} às ${agendamento.horario}\n`;
     msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
     if (agendamento.endereco.pontoReferencia) {
       msg += `📌 *Ponto de Ref:* ${agendamento.endereco.pontoReferencia}\n`;
     }
-    msg += `🧪 *Exames:* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
+    msg += `🧪 *Procedimentos/Exames:* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
     msg += `⚠️ *Preparo:* ${agendamento.instrucoesPreparo || 'Orientações padrão'}\n`;
-    msg += `👩‍⚕️ *Coletador(a):* ${agendamento.coletadorResponsavel.nome}\n`;
+    msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `💰 *Valor Total:* R$ ${agendamento.valorTotal.toFixed(2)}\n\n`;
     msg += `Aguarde nosso profissional no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
 
@@ -67,8 +81,8 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
 
   // Enviar WhatsApp para Coletador
   const handleEnviarWhatsappColetador = () => {
-    let msg = `🚨 *NOVA COLETA ATRIBUÍDA A VOCÊ*\n`;
-    msg += `👩‍⚕️ *Coletador(a):* ${agendamento.coletadorResponsavel.nome}\n`;
+    let msg = `🚨 *NOVO AGENDAMENTO ATRIBUÍDO A VOCÊ (${tituloModalidade})*\n`;
+    msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `📅 *Data:* ${dataFormatada} às *${agendamento.horario}*\n`;
     msg += `👤 *Paciente:* ${agendamento.paciente.nome}\n`;
     msg += `📞 *Tel Paciente:* ${agendamento.paciente.celular}\n`;
@@ -76,7 +90,7 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
     if (agendamento.endereco.pontoReferencia) {
       msg += `📌 *Ref:* ${agendamento.endereco.pontoReferencia}\n`;
     }
-    msg += `🧪 *Exames (${agendamento.exames.length}):* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
+    msg += `🧪 *Procedimentos/Exames (${agendamento.exames.length}):* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
     msg += `⚠️ *Jejum:* ${agendamento.jejumObrigatorio ? 'SIM (Jejum obrigatório)' : 'NÃO'}\n`;
     if (agendamento.endereco.linkGoogleMaps) {
       msg += `🗺️ *Link GPS:* ${agendamento.endereco.linkGoogleMaps}\n`;
@@ -167,7 +181,11 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
                   CNPJ: 00.000.000/0001-00 • Patos - PB • Tel: (83) 3421-0000
                 </p>
                 <div className="inline-block px-2 py-0.5 mt-2 bg-gray-900 text-white text-[11px] font-black uppercase rounded-md tracking-wider">
-                  Comprovante de Agendamento Domiciliar
+                  {agendamento.categoria === 'citologia'
+                    ? 'Comprovante de Agendamento - Citologia (Preventivo)'
+                    : agendamento.categoria === 'eletrocardiograma'
+                      ? 'Comprovante de Agendamento - Eletrocardiograma (ECG)'
+                      : 'Comprovante de Agendamento Domiciliar'}
                 </div>
               </div>
 
@@ -275,7 +293,12 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
             <div className="flex flex-col gap-1.5 border-b border-gray-200 pb-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
-                  Exames a Coletar ({agendamento.exames.length})
+                  {agendamento.categoria === 'citologia'
+                    ? 'Procedimento / Citologia'
+                    : agendamento.categoria === 'eletrocardiograma'
+                      ? 'Procedimento / Eletrocardiograma'
+                      : 'Exames a Coletar'}{' '}
+                  ({agendamento.exames.length})
                 </span>
                 {agendamento.jejumObrigatorio ? (
                   <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-black text-[10px] border border-rose-300">

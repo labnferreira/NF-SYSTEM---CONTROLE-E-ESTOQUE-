@@ -27,6 +27,7 @@ import type {
   ColetadorResponsavel,
   ExameItemColeta,
   TipoColeta,
+  CategoriaAgendamento,
   CorrelacaoPacienteResultado,
   WorklabExtracaoPadronizada,
 } from '../../../types/agendaColeta';
@@ -45,6 +46,7 @@ interface ModalNovoAgendamentoProps {
   onFechar: () => void;
   dataPadrao: string;
   horarioPadrao?: string;
+  categoriaPadrao?: CategoriaAgendamento;
   coletadores: ColetadorResponsavel[];
   agendamentosExistentes?: AgendamentoColetaDomiciliar[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
@@ -58,6 +60,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   onFechar,
   dataPadrao,
   horarioPadrao = '07:30',
+  categoriaPadrao = 'coleta_domiciliar',
   coletadores,
   agendamentosExistentes = [],
   agendamentoEdicao,
@@ -71,6 +74,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [data, setData] = useState(!agendamentoEdicao && dataPadrao < hojeYMD ? hojeYMD : dataPadrao);
   const [horario, setHorario] = useState(horarioPadrao);
   const [tipoColeta, setTipoColeta] = useState<TipoColeta>('domiciliar');
+  const [categoria, setCategoria] = useState<CategoriaAgendamento>(categoriaPadrao || 'coleta_domiciliar');
 
   // Paciente
   const [pacienteNome, setPacienteNome] = useState('');
@@ -146,6 +150,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setData(dataInicial);
     setHorario(horarioInicial);
     setTipoColeta('domiciliar');
+    const catInicial = categoriaPadrao || 'coleta_domiciliar';
+    setCategoria(catInicial);
     setPacienteNome('');
     setPacienteCpf('');
     setPacienteNasc('');
@@ -159,10 +165,24 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setBairro('');
     setCidade('Patos');
     setPontoReferencia('');
-    setExames([]);
+    if (catInicial === 'citologia') {
+      setExames([{ codigo: 'CITO', nome: 'Citologia Oncótica Cérvico-Vaginal (Preventivo)' }]);
+      setInstrucoesPreparo(
+        'Evitar relações sexuais e duchas/cremes vaginais 48h antes do exame. Não estar no período menstrual.'
+      );
+      setJejumObrigatorio(false);
+    } else if (catInicial === 'eletrocardiograma') {
+      setExames([{ codigo: 'ECG', nome: 'Eletrocardiograma Convencional (12 derivações) com Laudo' }]);
+      setInstrucoesPreparo(
+        'Usar roupas confortáveis de duas peças. Não utilizar cremes, hidratantes ou pomadas no tórax antes do exame.'
+      );
+      setJejumObrigatorio(false);
+    } else {
+      setExames([]);
+      setInstrucoesPreparo('Jejum não obrigatório.');
+      setJejumObrigatorio(false);
+    }
     setNovoExameNome('');
-    setJejumObrigatorio(false);
-    setInstrucoesPreparo('Jejum não obrigatório.');
     setObservacoesAcesso('');
     setValorTaxa(15.0);
     setValorTotal(0.0);
@@ -179,7 +199,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setSalvando(false);
     setCorrelacaoPaciente(null);
     setExtracaoPadronizada(null);
-  }, [dataPadrao, horarioPadrao, coletadores, agendamentosExistentes]);
+  }, [dataPadrao, horarioPadrao, categoriaPadrao, coletadores, agendamentosExistentes]);
 
   // Garante que o horário selecionado seja sempre um dos horários livres válidos
   useEffect(() => {
@@ -206,6 +226,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       setData(agendamentoEdicao.data);
       setHorario(agendamentoEdicao.horario);
       setTipoColeta(agendamentoEdicao.tipoColeta);
+      setCategoria(agendamentoEdicao.categoria || 'coleta_domiciliar');
       setPacienteNome(agendamentoEdicao.paciente.nome);
       setPacienteCpf(agendamentoEdicao.paciente.cpfOuRg || '');
       setPacienteNasc(agendamentoEdicao.paciente.dataNascimento || '');
@@ -241,6 +262,42 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       }
     }
   }, [aberto, agendamentoEdicao, resetarFormulario, imagemInicial, textoInicial]);
+
+  // Altera categoria do agendamento e ajusta exames/orientações padrão inteligentemente
+  const handleTrocarCategoria = (nova: CategoriaAgendamento) => {
+    setCategoria(nova);
+    if (nova === 'citologia') {
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo(
+        'Evitar relações sexuais e duchas/cremes vaginais 48h antes do exame. Não estar no período menstrual.'
+      );
+      if (
+        exames.length === 0 ||
+        exames.some((e) => e.nome.includes('Eletrocardiograma') || e.nome.includes('Hemograma'))
+      ) {
+        setExames([{ codigo: 'CITO', nome: 'Citologia Oncótica Cérvico-Vaginal (Preventivo)' }]);
+      }
+    } else if (nova === 'eletrocardiograma') {
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo(
+        'Usar roupas confortáveis de duas peças. Não utilizar cremes, hidratantes ou pomadas no tórax antes do exame.'
+      );
+      if (
+        exames.length === 0 ||
+        exames.some((e) => e.nome.includes('Citologia') || e.nome.includes('Hemograma'))
+      ) {
+        setExames([{ codigo: 'ECG', nome: 'Eletrocardiograma Convencional (12 derivações) com Laudo' }]);
+      }
+    } else {
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo('Jejum não obrigatório.');
+      if (
+        exames.some((e) => e.nome.includes('Citologia') || e.nome.includes('Eletrocardiograma'))
+      ) {
+        setExames([]);
+      }
+    }
+  };
 
   // Handler para processar imagem do print
   const processarArquivoImagem = async (file: File | Blob) => {
@@ -495,15 +552,20 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     const mFim = String(totalMin % 60).padStart(2, '0');
     const horarioFim = `${hFim}:${mFim}`;
 
+    // Prefixo dinâmico do protocolo de acordo com a categoria
+    const prefixo =
+      categoria === 'citologia' ? 'CIT' : categoria === 'eletrocardiograma' ? 'ECG' : 'CD';
+
     const novoAgendamento: AgendamentoColetaDomiciliar = {
       id: agendamentoEdicao?.id || `ag_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       protocolo:
         agendamentoEdicao?.protocolo ||
-        `CD-${data.replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`,
+        `${prefixo}-${data.replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`,
       data,
       horario,
       horarioFim,
       tipoColeta,
+      categoria,
       paciente: {
         nome: pacienteNome.trim(),
         cpfOuRg: pacienteCpf.trim() || undefined,
@@ -585,7 +647,9 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black text-gray-900">
-                {agendamentoEdicao ? 'Editar Coleta Domiciliar' : 'Novo Agendamento de Coleta'}
+                {agendamentoEdicao
+                  ? `Editar ${categoria === 'citologia' ? 'Citologia' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma' : 'Coleta Domiciliar'}`
+                  : `Novo Agendamento: ${categoria === 'citologia' ? 'Citologia (Preventivo)' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma (ECG)' : 'Coleta Domiciliar'}`}
               </h3>
               <p className="text-xs text-gray-500 font-medium">
                 {data} às {horario} (Slots de 30 min)
@@ -606,6 +670,46 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
         {/* Corpo com Scroll */}
         <div className="flex-1 min-h-0 p-6 overflow-y-auto flex flex-col gap-6">
+          {/* SELETOR DE MODALIDADE DO AGENDAMENTO (Coleta Domiciliar, Citologia, Eletrocardiograma) */}
+          <div className="shrink-0 bg-slate-100 p-1.5 rounded-2xl flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 border border-slate-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => handleTrocarCategoria('coleta_domiciliar')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                categoria === 'coleta_domiciliar'
+                  ? 'bg-[#2952F3] text-white shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+              }`}
+            >
+              <span className="text-sm">🩸</span>
+              <span>Coleta Domiciliar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTrocarCategoria('citologia')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                categoria === 'citologia'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+              }`}
+            >
+              <span className="text-sm">🔬</span>
+              <span>Citologia (Preventivo)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTrocarCategoria('eletrocardiograma')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                categoria === 'eletrocardiograma'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+              }`}
+            >
+              <span className="text-sm">🫀</span>
+              <span>Eletrocardiograma (ECG)</span>
+            </button>
+          </div>
+
           {/* BANNER IA & DROPZONE: Extração por Print do Worklab com suporte a Ctrl+V e Drag & Drop */}
           <div
             onDragOver={(e) => {
@@ -820,7 +924,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Data da Coleta *
+                  Data ({categoria === 'citologia' ? 'Citologia' : categoria === 'eletrocardiograma' ? 'ECG' : 'Coleta'}) *
                 </label>
                 <input
                   type="date"
@@ -870,7 +974,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Coletador(a) Responsável *
+                  Profissional / Coletador(a) Responsável *
                 </label>
                 <select
                   value={coletadorId}
@@ -1014,7 +1118,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
               <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
                 <MapPin className="w-4 h-4 text-rose-500" />
-                Local da Coleta Domiciliar
+                Local do Atendimento / Coleta
               </span>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -1099,7 +1203,12 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
               <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
                 <FileText className="w-4 h-4 text-purple-600" />
-                Exames Solicitados ({exames.length})
+                {categoria === 'citologia'
+                  ? 'Procedimento / Citologia'
+                  : categoria === 'eletrocardiograma'
+                    ? 'Procedimento / Eletrocardiograma (ECG)'
+                    : 'Exames Solicitados'}{' '}
+                ({exames.length})
               </span>
 
               <div className="flex items-center gap-2">
