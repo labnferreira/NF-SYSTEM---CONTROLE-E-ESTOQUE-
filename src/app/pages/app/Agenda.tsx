@@ -284,6 +284,9 @@ export default function Agenda() {
               setImagemPrintPasted(null);
               setTextoPrintPasted(null);
               setSlotHorarioSelecionado('07:30');
+              if (dataSelecionada < hojeYMD) {
+                setDataSelecionada(hojeYMD);
+              }
               setModalAgendamentoAberto(true);
             }}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#2952F3] hover:bg-blue-700 text-white rounded-2xl text-xs font-black shadow-md transition cursor-pointer"

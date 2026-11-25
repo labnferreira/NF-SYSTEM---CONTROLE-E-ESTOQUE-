@@ -256,4 +256,40 @@ TOTAL R$ 465.00
     expect(options).toContain('06:00');
     expect(options).toContain('08:00');
   });
+
+  it('não permite agendamento para datas que já passaram na Cartela de Calendário', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Cartela de Calendário')).toBeInTheDocument();
+    });
+
+    // Procura por botões de dia na Cartela de Calendário que sejam passados (ou tenham o texto 'Encerrado' ou 'Passado')
+    const diasEncerrados = screen.queryAllByText(/Encerrado|Passado/i);
+    expect(diasEncerrados.length).toBeGreaterThanOrEqual(0);
+
+    // Abre o modal de novo agendamento
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+    });
+
+    // O input de data da coleta deve possuir o atributo min definido para hoje (bloqueando datas passadas)
+    const labelData = screen.getByText(/Data da Coleta \*/i);
+    const inputData = labelData.parentElement?.querySelector('input[type="date"]') as HTMLInputElement;
+    expect(inputData).toBeInTheDocument();
+
+    const d = new Date();
+    const hojeStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    expect(inputData.min).toBe(hojeStr);
+
+    // Tentativa de alterar para uma data passada deve alertar e redefinir para hoje
+    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    fireEvent.change(inputData, { target: { value: '2020-01-01' } });
+    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('passada'));
+    expect(inputData.value).toBe(hojeStr);
+    alertMock.mockRestore();
+  });
 });

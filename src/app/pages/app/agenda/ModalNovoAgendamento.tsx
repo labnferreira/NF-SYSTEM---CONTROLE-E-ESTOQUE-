@@ -66,7 +66,9 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   onSalvar,
 }) => {
   // Estados do formulário
-  const [data, setData] = useState(dataPadrao);
+  const hoje = new Date();
+  const hojeYMD = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+  const [data, setData] = useState(!agendamentoEdicao && dataPadrao < hojeYMD ? hojeYMD : dataPadrao);
   const [horario, setHorario] = useState(horarioPadrao);
   const [tipoColeta, setTipoColeta] = useState<TipoColeta>('domiciliar');
 
@@ -135,12 +137,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
   // Limpa todos os campos do formulário para valores padrão limpos
   const resetarFormulario = useCallback(() => {
-    const todosSlots = gerarSlotsDoDia(dataPadrao, agendamentosExistentes);
+    const dataInicial = !agendamentoEdicao && dataPadrao < hojeYMD ? hojeYMD : dataPadrao;
+    const todosSlots = gerarSlotsDoDia(dataInicial, agendamentosExistentes);
     const livres = todosSlots.filter((s) => s.disponivel);
     const padraoLivre = livres.some((s) => s.horario === horarioPadrao);
     const horarioInicial = padraoLivre ? horarioPadrao : (livres[0]?.horario || '07:30');
 
-    setData(dataPadrao);
+    setData(dataInicial);
     setHorario(horarioInicial);
     setTipoColeta('domiciliar');
     setPacienteNome('');
@@ -304,7 +307,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       }
     }
 
-    if (d.data) setData(d.data);
+    if (d.data) {
+      if (!agendamentoEdicao && d.data < hojeYMD) {
+        setData(hojeYMD);
+      } else {
+        setData(d.data);
+      }
+    }
     if (d.horario) setHorario(d.horario);
 
     if (d.paciente) {
@@ -452,6 +461,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
   const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!agendamentoEdicao && data < hojeYMD) {
+      alert('Não é possível criar agendamentos para datas que já passaram. Por favor, escolha a data de hoje ou uma data futura.');
+      return;
+    }
     if (!pacienteNome.trim()) {
       alert('Informe o nome do paciente.');
       return;
@@ -812,8 +825,16 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 <input
                   type="date"
                   required
+                  min={agendamentoEdicao ? undefined : hojeYMD}
                   value={data}
-                  onChange={(e) => setData(e.target.value)}
+                  onChange={(e) => {
+                    if (!agendamentoEdicao && e.target.value < hojeYMD) {
+                      alert('Não é possível selecionar uma data passada para novo agendamento.');
+                      setData(hojeYMD);
+                      return;
+                    }
+                    setData(e.target.value);
+                  }}
                   className="w-full text-xs font-semibold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white"
                 />
               </div>

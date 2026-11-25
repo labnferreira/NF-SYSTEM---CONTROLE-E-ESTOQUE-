@@ -215,6 +215,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
         {celulas.map((c) => {
           const isSelecionado = c.isoDate === dataSelecionada;
           const isHoje = c.isoDate === hojeYMD;
+          const isPassado = c.isoDate < hojeYMD;
           const temColetas = c.totalColetas > 0;
 
           // Capacidade (24 slots de 30 min por dia)
@@ -226,6 +227,15 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
               key={c.isoDate}
               type="button"
               onClick={() => onSelecionarData(c.isoDate)}
+              title={
+                isPassado
+                  ? temColetas
+                    ? `${c.totalColetas} coletas no histórico (data passada)`
+                    : 'Data passada — novos agendamentos indisponíveis'
+                  : isHoje
+                  ? 'Hoje — clique para ver horários'
+                  : 'Clique para ver ou agendar horários'
+              }
               className={`
                 relative flex flex-col items-center justify-between p-2 min-h-[64px] sm:min-h-[78px] rounded-2xl transition-all cursor-pointer text-left
                 ${
@@ -233,6 +243,10 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                     ? 'bg-[#2952F3] text-white ring-3 ring-blue-300 shadow-md scale-[1.02]'
                     : isHoje
                     ? 'bg-blue-50/70 border-2 border-[#2952F3] text-gray-900'
+                    : isPassado
+                    ? c.mesAtual
+                      ? 'bg-slate-100/70 text-slate-500 border border-slate-200/60 opacity-80 hover:opacity-100 hover:bg-slate-200/60'
+                      : 'bg-gray-100/30 text-gray-400 border border-dashed border-gray-200/40 opacity-50'
                     : c.mesAtual
                     ? 'bg-gray-50/80 hover:bg-gray-100/90 text-gray-800 border border-gray-200/60'
                     : 'bg-white/40 text-gray-400 border border-dashed border-gray-200/50'
@@ -243,7 +257,13 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
               <div className="w-full flex items-center justify-between">
                 <span
                   className={`text-xs sm:text-sm font-extrabold ${
-                    isSelecionado ? 'text-white' : isHoje ? 'text-[#2952F3]' : ''
+                    isSelecionado
+                      ? 'text-white'
+                      : isHoje
+                      ? 'text-[#2952F3]'
+                      : isPassado
+                      ? 'text-gray-500'
+                      : ''
                   }`}
                 >
                   {c.dia}
@@ -252,6 +272,11 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                 {isHoje && !isSelecionado && (
                   <span className="text-[9px] font-black uppercase text-[#2952F3] bg-white px-1 rounded-sm shadow-2xs">
                     Hoje
+                  </span>
+                )}
+                {isPassado && !isHoje && !isSelecionado && (
+                  <span className="text-[8px] font-bold uppercase text-gray-400 bg-gray-200/80 px-1 py-0.2 rounded-xs">
+                    Passado
                   </span>
                 )}
               </div>
@@ -265,6 +290,8 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                       ${
                         isSelecionado
                           ? 'bg-white text-[#2952F3]'
+                          : isPassado
+                          ? 'bg-gray-200 text-gray-700 border border-gray-300'
                           : lotado
                           ? 'bg-rose-100 text-rose-800 border border-rose-300'
                           : parcial
@@ -274,6 +301,14 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                     `}
                   >
                     {c.totalColetas} {c.totalColetas === 1 ? 'coleta' : 'coletas'}
+                  </span>
+                ) : isPassado ? (
+                  <span
+                    className={`text-[10px] font-medium ${
+                      isSelecionado ? 'text-blue-100' : 'text-gray-400 italic'
+                    }`}
+                  >
+                    Encerrado
                   </span>
                 ) : (
                   <span
@@ -293,6 +328,8 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                     className={`w-1.5 h-1.5 rounded-full ${
                       isSelecionado
                         ? 'bg-white'
+                        : isPassado
+                        ? 'bg-gray-400'
                         : lotado
                         ? 'bg-rose-500'
                         : parcial
@@ -309,7 +346,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
 
       {/* Legenda de Ocupação */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500 pt-3 border-t border-gray-100">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <span className="flex items-center gap-1.5 font-medium">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
             Vagas Abertas
@@ -321,6 +358,10 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
           <span className="flex items-center gap-1.5 font-medium">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
             Dia Lotado
+          </span>
+          <span className="flex items-center gap-1.5 font-medium text-gray-400">
+            <span className="w-2.5 h-2.5 rounded-full bg-gray-400" />
+            Data Passada (Bloqueado)
           </span>
         </div>
         <div className="text-[11px] text-gray-400 italic">

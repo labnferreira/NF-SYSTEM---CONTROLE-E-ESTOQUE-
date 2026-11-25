@@ -84,9 +84,13 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
     };
   }, [dataSelecionada]);
 
+  const hoje = new Date();
+  const hojeYMD = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+  const isDataPassada = dataSelecionada < hojeYMD;
+
   const totalSlots = slots.length;
   const slotsOcupados = slots.filter((s) => !s.disponivel).length;
-  const slotsLivres = totalSlots - slotsOcupados;
+  const slotsLivres = isDataPassada ? 0 : totalSlots - slotsOcupados;
 
   // Agendamentos deste dia
   const agendamentosDoDia = React.useMemo(() => {
@@ -137,10 +141,17 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
 
         {/* Estatísticas e Ações Rápidas */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            {slotsLivres} Livres
-          </div>
+          {isDataPassada ? (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 border border-gray-300 rounded-xl text-xs font-bold text-gray-500 shadow-2xs">
+              <span className="w-2 h-2 rounded-full bg-gray-400" />
+              Data Encerrada (Sem agendamentos)
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              {slotsLivres} Livres
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800">
             <span className="w-2 h-2 rounded-full bg-rose-500" />
@@ -161,6 +172,16 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
         </div>
       </div>
 
+      {/* Alerta de Data Passada */}
+      {isDataPassada && (
+        <div className="flex items-center gap-2.5 p-3.5 bg-amber-50/90 border border-amber-300 rounded-2xl text-xs font-semibold text-amber-900 shadow-2xs">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+          <div className="flex-1">
+            <strong className="font-bold">Data Encerrada:</strong> Esta data já passou ({String(dataObj.dia).padStart(2, '0')}/{String(dataObj.mes).padStart(2, '0')}/{dataObj.ano}). Novos agendamentos estão bloqueados para datas anteriores a hoje (apenas consulta de histórico).
+          </div>
+        </div>
+      )}
+
       {/* Lista de Slots de 30 Minutos */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 max-h-[740px] overflow-y-auto pr-2 pb-2">
         {slots.map((slot) => {
@@ -168,6 +189,40 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
           const ag = slot.agendamento;
 
           if (isLivre) {
+            if (isDataPassada) {
+              return (
+                <div
+                  key={slot.horario}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-gray-200 bg-gray-100/60 transition-all shadow-2xs opacity-60"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-gray-200/80 border border-gray-300/80 flex items-center justify-center text-gray-400 shadow-2xs">
+                      <Clock className="w-5 h-5 text-gray-400" />
+                    </div>
+                    <div>
+                      <span className="text-sm font-bold text-gray-500">
+                        {slot.horario} às {slot.horarioFim}
+                      </span>
+                      <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
+                        Horário expirado (Data passada)
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-gray-200 text-gray-400 border border-gray-300/70 rounded-xl text-xs font-bold cursor-not-allowed shadow-2xs"
+                    title="Não é possível realizar agendamentos em datas passadas"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-gray-400" />
+                    Indisponível
+                  </button>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={slot.horario}
