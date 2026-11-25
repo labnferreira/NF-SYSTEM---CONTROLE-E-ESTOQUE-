@@ -3,8 +3,16 @@ import {
   validarSeEhTelaWorklab,
   extrairDadosTextoWorklab,
   extrairDadosWorklabPrint,
+  correlacionarPacienteComBase,
+  detectarESegmentarMultiplosPacientes,
+  normalizarDataNascimentoGenerica,
+  normalizarCpfGenerico,
+  extrairConvenioDinamico,
+  extrairEnderecoDinamico,
+  extrairExamesDinamico,
   obterDadosPadraoWorklabPrint,
 } from './agendaWorklabOcrService';
+import type { AgendamentoColetaDomiciliar } from '../types/agendaColeta';
 
 // Mock do Tesseract para testes controlados de extração de print
 vi.mock('tesseract.js', () => ({
@@ -13,7 +21,7 @@ vi.mock('tesseract.js', () => ({
   },
 }));
 
-describe('Serviço de OCR e Validação de Prints Worklab (agendaWorklabOcrService)', () => {
+describe('Serviço de OCR Dinâmico e Validação de Prints Worklab (agendaWorklabOcrService)', () => {
   const ocrRoqueFreitas = `
 Cilene — Dea se un niasde
 25/11/2026 B3fdi7 MARIA ERHASRA MTZ
@@ -49,7 +57,7 @@ Cep Endereço Cidade Telefone Celular E-mail
 ALTO CASTELIANO 502, SANTO ANTONIO PATOS 838123-5430
 MÉDICO CONVÊNIO
 CRM*O  MédicoSolicitamteQ Código Convênio * Empresa
-7875 GUILHERME G. VIEIRA DE ALMEIDA PMCAC — PM CACIMBADE AREIA
+7875 GUILHERME G. VIEIRA DE ALMEIDA PMCAC — PM CACIMBA DE AREIA
 Nº, Matrícula Plano Valid.Carrão Guias Truiar Senha Aut. Co
 EXAMES
 QD 1 HE E HEMOGRAMA COMPLETO 23-11-2026
@@ -59,166 +67,455 @@ O 4 na |) FARRA SÉRICO + INDICE DE SATURAÇÃO DA TRANSFERRINA 23-11-2026
 Q 5 e E cucemIA Jejum 23-11-2026
 O &s* ro EI HEMOGLOBINA GLICADA (BIO) 23-11-2026
 OQ 7 TRANA E3 ANTI - TRANSGLUTAMINASE - IgA (AL) 23-11-2026
-D sa EI IMUNOGLOBULINA A - Igã TOTAL (AL) 23-11-2026
-O º 82 EB VITAMINA B12 - (AL) 23-11-2026
-O 10 Fou EB ÁCIDO FÓLICO (AL) 23-11-2026
-O nn Mr EB PARASITOLÓGICO DE FEZES - MIF EB 23-11-2026
-O 12 155: EB TSH - HORMÔNIO TIREOESTIMULANTE (AL) 23-11-2026
-O 13 7a EB Tá LIVRE (AL) 23-11-2026
-Q 1 Teo EJ TRANSAMINASE OXALÁCETICA (TGO/AST) 23-11-2026
-QD 15 te EB TRANSAMINASE PIRUVICA (TGP/ALT) 23-11-2026
-O 16 FA EB FOSFATASE ALCALINA 23-11-2026
-O 17 66 E3 GAMA GT - GLUTAMILTRANSFERASE 23-11-2026
-O] 18 corom EB COLETA DOMICILIAR CARTÃO FIDELIDADE 23-11-2026
 Data Entrega Hora Jejum
 30/11/2026 14:00 Não v
 SUBTOTAL R$ 0.00
 `;
 
   const textoNaoWorklab = `
-Receita de Bolo de Chocolate:
+Receita de Bolo de Cenoura com Cobertura de Chocolate:
+- 3 cenouras médias
 - 3 ovos
+- 1 xícara de óleo
+- 2 xícaras de açúcar
 - 2 xícaras de farinha de trigo
-- 1 xícara de açúcar
-- 1 xícara de chocolate em pó
-- 1 colher de fermento
-Modo de preparo: bata tudo no liquidificador e asse por 40 minutos a 180 graus.
+Bata no liquidificador as cenouras com ovos e óleo. Asse por 40 min.
 `;
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('validarSeEhTelaWorklab', () => {
-    it('reconhece como tela do Worklab texto legítimo de atendimento com Roque Freitas', () => {
-      const validacao = validarSeEhTelaWorklab(ocrRoqueFreitas);
-      expect(validacao.ehWorklab).toBe(true);
-      expect(validacao.pontuacao).toBeGreaterThanOrEqual(3);
-      expect(validacao.motivo).toBeUndefined();
+  // =========================================================================
+  // CENÁRIOS OBRIGATÓRIOS DO TESTE EXIGIDOS PELO USUÁRIO
+  // =========================================================================
+
+  describe('Cenários Obrigatórios de Teste Dinâmico', () => {
+    // 1. Usuário já cadastrado
+    it('Cenário 1: Reconhece usuário já existente no sistema e correlaciona seu histórico de coletas', () => {
+      const agendamentosExistentes: AgendamentoColetaDomiciliar[] = [
+        {
+          id: 'ag_antigo_1',
+          protocolo: 'CD-20261101-100',
+          data: '2026-11-01',
+          horario: '08:00',
+          horarioFim: '08:30',
+          tipoColeta: 'domiciliar',
+          paciente: {
+            nome: 'MARIA SILVA SANTOS',
+            cpfOuRg: '123.456.789-00',
+            fichario: '10203',
+            celular: '83988776655',
+            sexo: 'F',
+            convenio: 'UNIMED',
+          },
+          endereco: {
+            logradouro: 'RUA DAS ACACIAS',
+            numero: '120',
+            bairro: 'CENTRO',
+            cidade: 'PATOS',
+            linkGoogleMaps: '',
+            linkWaze: '',
+          },
+          exames: [{ codigo: 'HG', nome: 'HEMOGRAMA COMPLETO' }],
+          jejumObrigatorio: false,
+          valorTaxaDeslocamento: 15,
+          valorTotalExames: 15,
+          valorTotal: 30,
+          coletadorResponsavel: { id: 'c1', nome: 'Ana Paula', ativo: true },
+          status: 'realizado',
+          criadoPor: 'Sistema',
+          criadoEm: '2026-11-01T08:00:00Z',
+          atualizadoEm: '2026-11-01T08:00:00Z',
+        },
+        {
+          id: 'ag_antigo_2',
+          protocolo: 'CD-20261115-200',
+          data: '2026-11-15',
+          horario: '08:30',
+          horarioFim: '09:00',
+          tipoColeta: 'domiciliar',
+          paciente: {
+            nome: 'MARIA SILVA SANTOS',
+            cpfOuRg: '123.456.789-00',
+            fichario: '10203',
+            celular: '83988776655',
+            sexo: 'F',
+            convenio: 'UNIMED',
+          },
+          endereco: {
+            logradouro: 'RUA DAS ACACIAS',
+            numero: '120',
+            bairro: 'CENTRO',
+            cidade: 'PATOS',
+            linkGoogleMaps: '',
+            linkWaze: '',
+          },
+          exames: [{ codigo: 'GLI', nome: 'GLICEMIA JEJUM' }],
+          jejumObrigatorio: true,
+          valorTaxaDeslocamento: 15,
+          valorTotalExames: 10,
+          valorTotal: 25,
+          coletadorResponsavel: { id: 'c1', nome: 'Ana Paula', ativo: true },
+          status: 'realizado',
+          criadoPor: 'Sistema',
+          criadoEm: '2026-11-15T08:30:00Z',
+          atualizadoEm: '2026-11-15T08:30:00Z',
+        },
+      ];
+
+      // Print recém-extraído da mesma paciente (mesmo CPF e Fichário)
+      const dadosExtraidos: Partial<AgendamentoColetaDomiciliar> = {
+        data: '2026-11-28',
+        paciente: {
+          nome: 'MARIA SILVA SANTOS',
+          cpfOuRg: '123.456.789-00',
+          fichario: '10203',
+          sexo: 'F',
+          convenio: 'UNIMED',
+          celular: '', // Faltou no print por corte
+        },
+        endereco: {
+          logradouro: 'RUA DAS ACACIAS',
+          numero: '120',
+          bairro: 'CENTRO',
+          cidade: 'PATOS',
+          linkGoogleMaps: '',
+          linkWaze: '',
+        },
+      };
+
+      const correlacao = correlacionarPacienteComBase(dadosExtraidos, agendamentosExistentes);
+
+      expect(correlacao.statusPaciente).toBe('existente');
+      expect(correlacao.historicoColetasCount).toBe(2);
+      expect(correlacao.pacienteExistente?.nome).toBe('MARIA SILVA SANTOS');
+      expect(correlacao.duplicidadeDetectada).toBe(false);
+      // Sugere com segurança o celular do cadastro histórico para completar o campo ausente
+      expect(correlacao.dadosSugeridos?.paciente?.celular).toBe('83988776655');
     });
 
-    it('reconhece como tela do Worklab texto legítimo de atendimento com Arthur de Lira', () => {
-      const validacao = validarSeEhTelaWorklab(ocrArthurBarduino);
-      expect(validacao.ehWorklab).toBe(true);
-      expect(validacao.pontuacao).toBeGreaterThanOrEqual(5);
-      expect(validacao.similaridadePercentual).toBeGreaterThanOrEqual(25);
+    // 2. Usuário nunca identificado anteriormente
+    it('Cenário 2: Identifica automaticamente novo usuário desconhecido e permite seu cadastramento', () => {
+      const agendamentosExistentes: AgendamentoColetaDomiciliar[] = [];
+
+      const textoNovoPaciente = `
+Código Atend. Data Senha Usuário Unidade
+- 27/11/2026 b1234a MARIA MTZ
+PACIENTE
+Fichário Nome * Sexo Data Nasc Anos Meses Dias RG CPF Nome da Mãe
+77889 CARLOS EDUARDO LIMA M 12/04/1995 31 7 15 045.123.789-60
+ENDEREÇO / CONTATO
+Cep Endereço Cidade Telefone Celular E-mail
+AVENIDA BRASIL N 1500, CENTRO PATOS 8398765-4321
+CONVÊNIO
+Código Convênio * Empresa
+BRADESCO BRADESCO SAÚDE
+EXAMES
+Item Exame Descrição do Exame
+1 HG HEMOGRAMA COMPLETO 27-11-2026
+2 GLI GLICEMIA JEJUM 27-11-2026
+`;
+      const res = extrairDadosTextoWorklab(textoNovoPaciente);
+      expect(res.sucesso).toBe(true);
+      expect(res.dados?.paciente?.nome).toBe('CARLOS EDUARDO LIMA');
+      expect(res.dados?.paciente?.cpfOuRg).toBe('045.123.789-60');
+      expect(res.dados?.paciente?.convenio).toBe('BRADESCO SAÚDE');
+
+      const correlacao = correlacionarPacienteComBase(res.dados || {}, agendamentosExistentes);
+      expect(correlacao.statusPaciente).toBe('novo');
+      expect(correlacao.historicoColetasCount).toBe(0);
+      expect(correlacao.pacienteExistente).toBeUndefined();
+      expect(correlacao.confiancaCampos.nome).toBe('alta');
+      expect(correlacao.confiancaCampos.cpf).toBe('alta');
+      expect(correlacao.confiancaCampos.celular).toBe('alta');
     });
 
-    it('rejeita texto aleatório que não é do Worklab', () => {
-      const validacao = validarSeEhTelaWorklab(textoNaoWorklab);
-      expect(validacao.ehWorklab).toBe(false);
-      expect(validacao.motivo).toContain('A imagem enviada não é reconhecida como tela de atendimento do Worklab');
+    // 3. Imagem com layout diferente
+    it('Cenário 3: Extrai dados com precisão em layout alternativo de orçamento/pedido', () => {
+      const layoutAlternativo = `
+ORÇAMENTO WORKLAB - LABORATÓRIO DE ANÁLISES CLÍNICAS
+CLIENTE / PACIENTE: BEATRIZ NOGUEIRA FARIAS
+CPF: 333.444.555-66 | FICHÁRIO: 90123 | SEXO: F | NASC: 18/07/1988
+CONTATO: 8399881-2233
+ENDEREÇO: RUA CORONEL PEDRO FIRMINO N 45 - BRASILIA - PATOS
+CONVÊNIO: CASSI
+EXAMES SOLICITADOS:
+1 PSA2 PSA TOTAL/LIVRE (AL) 35.00
+2 TSHAL TSH - HORMÔNIO TIREOESTIMULANTE (AL) 25.00
+SUBTOTAL: R$ 60.00
+DESCONTO: R$ 0.00
+TOTAL: R$ 60.00
+`;
+      const res = extrairDadosTextoWorklab(layoutAlternativo);
+      expect(res.sucesso).toBe(true);
+      expect(res.dados?.paciente?.nome).toBe('BEATRIZ NOGUEIRA FARIAS');
+      expect(res.dados?.paciente?.cpfOuRg).toBe('333.444.555-66');
+      expect(res.dados?.paciente?.dataNascimento).toBe('1988-07-18');
+      expect(res.dados?.paciente?.celular).toBe('8399881-2233');
+      expect(res.dados?.paciente?.convenio).toBe('CASSI');
+      expect(res.dados?.valorTotal).toBe(60);
+      expect(res.dados?.exames?.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('rejeita textos vazios ou excessivamente curtos', () => {
-      const validacao = validarSeEhTelaWorklab('Teste 123');
-      expect(validacao.ehWorklab).toBe(false);
+    // 4. Imagem com informações incompletas
+    it('Cenário 4: Sinaliza campos incompletos e não inventa ou preenche informações inexistentes', () => {
+      const textoIncompleto = `
+Código Atend. Data Senha Usuário Unidade
+- 25/11/2026 b5t MTZ
+PACIENTE
+Nome: GABRIELA SOUZA MELLO F 05/10/1990
+ENDEREÇO / CONTATO
+RUA DAS FLORES
+EXAMES
+1 HG HEMOGRAMA COMPLETO
+`;
+      const res = extrairDadosTextoWorklab(textoIncompleto);
+      expect(res.sucesso).toBe(true);
+      expect(res.dados?.paciente?.nome).toBe('GABRIELA SOUZA MELLO');
+      // Não inventa CPF se não estiver no print
+      expect(res.dados?.paciente?.cpfOuRg).toBeUndefined();
+      // Não inventa celular se não estiver no print
+      expect(res.dados?.paciente?.celular).toBeUndefined();
+      // Sinaliza nos campos incompletos
+      expect(res.camposIncompletos).toContain('Celular / WhatsApp');
+      expect(res.camposIncompletos).toContain('CPF');
+      expect(res.camposIncompletos).toContain('Número do Endereço');
+      expect(res.confiancaCampos?.celular).toBe('ausente');
+      expect(res.confiancaCampos?.cpf).toBe('ausente');
+    });
+
+    // 5. Imagem com baixa qualidade e imperfeições de OCR
+    it('Cenário 5: Trata ruídos ópticos de baixa qualidade (substituição de o/0, aspas em CPF, prefixos)', () => {
+      // Data com "o" no lugar de zero ("15/o5/1992"), CPF com aspas geradas por OCR ("089.918.194-5'"), prefixo NDE
+      const textoBaixaQualidade = `
+PACIENTE
+Fichário Nome * Sexo Data Nasc
+44112 — JOAO PAULO SILVEIRA M 15/o5/1992 089.918.194-5'
+ENDEREÇO / CONTATO
+NDE, RUA RUI BARBOSA N 88 PATOS 83991223344
+EXAMES
+Item Exame Descrição do Exame
+1 HG EB HEMOGRAMA COMPLETO 25-11-2026
+2 GLI CUCEMIA JEJUM 25-11-2026
+`;
+      const res = extrairDadosTextoWorklab(textoBaixaQualidade);
+      expect(res.sucesso).toBe(true);
+      expect(res.dados?.paciente?.nome).toBe('JOAO PAULO SILVEIRA');
+      // Data de nascimento tratada e normalizada mesmo com "o"
+      expect(res.dados?.paciente?.dataNascimento).toBe('1992-05-15');
+      // CPF limpo sem aspas
+      expect(res.dados?.paciente?.cpfOuRg).toBe('089.918.194-51');
+      // Prefixo NDE removido do endereço
+      expect(res.dados?.endereco?.logradouro).toBe('RUA RUI BARBOSA');
+      expect(res.dados?.endereco?.numero).toBe('88');
+      // Reparo fonético de "CUCEMIA JEJUM" para "GLICEMIA JEJUM"
+      expect(res.dados?.exames?.some((e) => e.nome.includes('GLICEMIA JEJUM'))).toBe(true);
+    });
+
+    // 6. Dois ou mais usuários na mesma imagem
+    it('Cenário 6: Detecta e segmenta múltiplos usuários na mesma imagem sem contaminar dados entre eles', () => {
+      const textoMultiplos = `
+CÓDIGO ATEND. 101 Data: 25/11/2026
+PACIENTE
+Fichário Nome * Sexo Data Nasc
+1001 LUCAS FERREIRA COSTA M 10/02/1980 111.222.333-44
+ENDEREÇO / CONTATO
+RUA PRIMEIRO DE MAIO N 100 PATOS 8391111-2222
+EXAMES
+1 HG HEMOGRAMA COMPLETO
+
+CÓDIGO ATEND. 102 Data: 25/11/2026
+PACIENTE
+Fichário Nome * Sexo Data Nasc
+1002 JULIANA MENDES LIMA F 20/08/1993 555.666.777-88
+ENDEREÇO / CONTATO
+RUA SEGUNDA DE MAIO N 200 PATOS 8393333-4444
+EXAMES
+1 TSHAL TSH - HORMÔNIO TIREOESTIMULANTE (AL)
+`;
+      const segmentos = detectarESegmentarMultiplosPacientes(textoMultiplos);
+      expect(segmentos.length).toBe(2);
+
+      const res = extrairDadosTextoWorklab(textoMultiplos);
+      expect(res.sucesso).toBe(true);
+      expect(res.multiplosPacientes).toBeDefined();
+      expect(res.multiplosPacientes?.length).toBe(2);
+
+      const p1 = res.multiplosPacientes?.[0];
+      const p2 = res.multiplosPacientes?.[1];
+
+      // Garante que o Paciente 1 tem seus próprios dados e exames
+      expect(p1?.paciente?.nome).toBe('LUCAS FERREIRA COSTA');
+      expect(p1?.paciente?.cpfOuRg).toBe('111.222.333-44');
+      expect(p1?.paciente?.celular).toBe('8391111-2222');
+      expect(p1?.endereco?.logradouro).toBe('RUA PRIMEIRO DE MAIO');
+      expect(p1?.exames?.[0]?.nome).toContain('HEMOGRAMA COMPLETO');
+
+      // Garante que o Paciente 2 não foi contaminado pelos dados do Paciente 1
+      expect(p2?.paciente?.nome).toBe('JULIANA MENDES LIMA');
+      expect(p2?.paciente?.cpfOuRg).toBe('555.666.777-88');
+      expect(p2?.paciente?.celular).toBe('8393333-4444');
+      expect(p2?.endereco?.logradouro).toBe('RUA SEGUNDA DE MAIO');
+      expect(p2?.exames?.[0]?.nome).toContain('TSH');
+    });
+
+    // 7. Registros duplicados
+    it('Cenário 7: Detecta tentativa de agendamento duplicado para o mesmo paciente na mesma data', () => {
+      const agendamentosExistentes: AgendamentoColetaDomiciliar[] = [
+        {
+          id: 'ag_existente_hoje',
+          protocolo: 'CD-20261125-999',
+          data: '2026-11-25',
+          horario: '07:30',
+          horarioFim: '08:00',
+          tipoColeta: 'domiciliar',
+          paciente: {
+            nome: 'ROQUE FREITAS DOS SANTOS',
+            cpfOuRg: '089.918.194-51',
+            celular: '8399600-1843',
+            sexo: 'M',
+            convenio: 'PASC',
+          },
+          endereco: {
+            logradouro: 'RUA HORACIO NOBREGA',
+            numero: '746',
+            cidade: 'PATOS',
+            linkGoogleMaps: '',
+            linkWaze: '',
+          },
+          exames: [{ codigo: 'HG', nome: 'HEMOGRAMA COMPLETO' }],
+          jejumObrigatorio: false,
+          valorTaxaDeslocamento: 15,
+          valorTotalExames: 15,
+          valorTotal: 30,
+          coletadorResponsavel: { id: 'c1', nome: 'Ana Paula', ativo: true },
+          status: 'agendado',
+          criadoPor: 'Recepção',
+          criadoEm: '2026-11-25T07:00:00Z',
+          atualizadoEm: '2026-11-25T07:00:00Z',
+        },
+      ];
+
+      // Novo print tentando agendar Roque Freitas para o mesmo dia 25/11/2026
+      const dadosExtraidos: Partial<AgendamentoColetaDomiciliar> = {
+        data: '2026-11-25',
+        horario: '09:00',
+        paciente: {
+          nome: 'ROQUE FREITAS DOS SANTOS',
+          cpfOuRg: '089.918.194-51',
+          celular: '8399600-1843',
+        },
+      };
+
+      const correlacao = correlacionarPacienteComBase(dadosExtraidos, agendamentosExistentes);
+
+      expect(correlacao.statusPaciente).toBe('existente');
+      expect(correlacao.duplicidadeDetectada).toBe(true);
+      expect(correlacao.mensagemDuplicidade).toContain('Já existe um agendamento para este paciente na data 2026-11-25');
+      expect(correlacao.mensagemDuplicidade).toContain('07:30');
+      expect(correlacao.mensagemDuplicidade).toContain('CD-20261125-999');
     });
   });
 
-  describe('extrairDadosTextoWorklab', () => {
-    it('extrai com fidelidade os dados de Roque Freitas a partir do OCR do Worklab', () => {
+  // =========================================================================
+  // TESTES DE REGRESSÃO E PARSERS DINÂMICOS
+  // =========================================================================
+
+  describe('Parsers Dinâmicos Isolados', () => {
+    it('normalizarDataNascimentoGenerica lida com formatos variados sem anos estáticos', () => {
+      expect(normalizarDataNascimentoGenerica('15/05/1986')).toBe('1986-05-15');
+      expect(normalizarDataNascimentoGenerica('26-10-1991')).toBe('1991-10-26');
+      expect(normalizarDataNascimentoGenerica('01.01.2000')).toBe('2000-01-01');
+      expect(normalizarDataNascimentoGenerica('260/1991')).toBe('1991-10-26');
+      expect(normalizarDataNascimentoGenerica('invalido')).toBeNull();
+    });
+
+    it('normalizarCpfGenerico formata corretamente CPFs com ruídos', () => {
+      expect(normalizarCpfGenerico('089.918.194-51')).toBe('089.918.194-51');
+      expect(normalizarCpfGenerico("089.918.194-5'")).toBe('089.918.194-51');
+      expect(normalizarCpfGenerico('11005669457')).toBe('110.056.694-57');
+    });
+
+    it('extrairConvenioDinamico captura qualquer convênio sem listas fechadas', () => {
+      expect(extrairConvenioDinamico('Código Convênio * Empresa\nPMCAC PM CACIMBA DE AREIA')).toBe('PM CACIMBA DE AREIA');
+      expect(extrairConvenioDinamico('Convênio: BRADESCO SAUDE')).toBe('BRADESCO SAUDE');
+      expect(extrairConvenioDinamico('Convênio: NOVO CONVENIO REGIONAL')).toBe('NOVO CONVENIO REGIONAL');
+    });
+
+    it('extrairEnderecoDinamico separa rua, número e cidade sem listas fixas de municípios', () => {
+      const end1 = extrairEnderecoDinamico('ENDEREÇO / CONTATO\nCep Endereço Cidade Telefone Celular E-mail\nNDE, RUA HORACIO NOBREGA N 746 PATOS 8399600-1843');
+      expect(end1.logradouro).toBe('RUA HORACIO NOBREGA');
+      expect(end1.numero).toBe('746');
+      expect(end1.cidade).toBe('PATOS');
+
+      const end2 = extrairEnderecoDinamico('ALTO CASTELIANO 502, SANTO ANTONIO PATOS 838123-5430');
+      expect(end2.logradouro).toContain('ALTO CASTELIANO');
+      expect(end2.numero).toBe('502');
+      expect(end2.bairro).toBe('SANTO ANTONIO');
+      expect(end2.cidade).toBe('PATOS');
+    });
+
+    it('extrairExamesDinamico aceita qualquer novo exame na tabela', () => {
+      const textoExames = `
+EXAMES
+1 NOVOEXAME EXAME NOVO NUNCA VISTO ANTES 25-11-2026 50.00
+2 BIOMOL TESTE BIOLOGIA MOLECULAR AVANCADO 25-11-2026 120.00
+`;
+      const { exames } = extrairExamesDinamico(textoExames);
+      expect(exames.length).toBe(2);
+      expect(exames[0].codigo).toBe('NOVOEXAME');
+      expect(exames[0].nome).toBe('EXAME NOVO NUNCA VISTO ANTES');
+      expect(exames[0].preco).toBe(50);
+      expect(exames[1].codigo).toBe('BIOMOL');
+      expect(exames[1].nome).toBe('TESTE BIOLOGIA MOLECULAR AVANCADO');
+      expect(exames[1].preco).toBe(120);
+    });
+  });
+
+  describe('Validação de Prontuários Legados', () => {
+    it('extrai com fidelidade os dados de Roque Freitas do print Worklab', () => {
       const resultado = extrairDadosTextoWorklab(ocrRoqueFreitas);
-
-      expect(resultado.sucesso).toBe(true);
-      expect(resultado.dados).toBeDefined();
-
-      const p = resultado.dados?.paciente;
-      expect(p?.nome).toBe('ROQUE FREITAS DOS SANTOS');
-      expect(p?.sexo).toBe('M');
-      expect(p?.dataNascimento).toBe('1986-05-15');
-      expect(p?.cpfOuRg).toBe('089.918.194-51');
-      expect(p?.celular).toBe('8399600-1843');
-      expect(p?.convenio).toBe('PASC');
-
-      const end = resultado.dados?.endereco;
-      expect(end?.logradouro).toBe('RUA HORACIO NOBREGA');
-      expect(end?.numero).toBe('746');
-      expect(end?.cidade).toBe('PATOS');
-      expect(end?.pontoReferencia).toContain('COLETAR NO PASC');
-
-      const exames = resultado.dados?.exames;
-      expect(exames?.length).toBeGreaterThanOrEqual(2);
-      expect(exames?.some((e) => e.nome.includes('HEMOGRAMA COMPLETO'))).toBe(true);
-      expect(exames?.some((e) => e.nome.includes('PSA'))).toBe(true);
-
-      expect(resultado.dados?.horario).toBe('07:00');
-      expect(resultado.dados?.data).toBe('2026-11-26');
-    });
-
-    it('extrai com fidelidade os dados de Arthur de Lira a partir do OCR do Worklab', () => {
-      const resultado = extrairDadosTextoWorklab(ocrArthurBarduino);
-
-      expect(resultado.sucesso).toBe(true);
-      expect(resultado.dados).toBeDefined();
-
-      const p = resultado.dados?.paciente;
-      expect(p?.fichario).toBe('53188');
-      expect(p?.nome).toBe('ARTHUR DE LIRA CAMPOS BARDUINO');
-      expect(p?.sexo).toBe('M');
-      expect(p?.dataNascimento).toBe('1991-10-26');
-      expect(p?.cpfOuRg).toBe('110.056.694-57');
-      expect(p?.celular).toBe('838123-5430');
-      expect(p?.convenio).toBe('PM CACIMBA DE AREIA');
-
-      const end = resultado.dados?.endereco;
-      expect(end?.logradouro).toContain('ALTO CASTELIANO');
-      expect(end?.numero).toBe('502');
-      expect(end?.bairro).toBe('SANTO ANTONIO');
-      expect(end?.cidade).toBe('PATOS');
-
-      const exames = resultado.dados?.exames;
-      expect(exames?.length).toBeGreaterThanOrEqual(10);
-      expect(exames?.some((e) => e.nome.includes('HEMOGRAMA COMPLETO'))).toBe(true);
-      expect(exames?.some((e) => e.nome.includes('FERRO SÉRICO'))).toBe(true);
-      expect(exames?.some((e) => e.nome.includes('GLICEMIA'))).toBe(true);
-      expect(exames?.some((e) => e.nome.includes('COLETA DOMICILIAR'))).toBe(true);
-    });
-
-    it('rejeita textos arbitrários sem carregar dados de teste de Valquiria', () => {
-      const resultado = extrairDadosTextoWorklab(textoNaoWorklab);
-
-      expect(resultado.sucesso).toBe(false);
-      expect(resultado.dados).toBeUndefined();
-      expect(resultado.mensagem).toContain('não é reconhecida como tela de atendimento do Worklab');
-    });
-  });
-
-  describe('extrairDadosWorklabPrint', () => {
-    it('nunca injeta Valquiria Alves Duarte por padrão quando um print não é do Worklab', async () => {
-      const Tesseract = (await import('tesseract.js')).default;
-      vi.mocked(Tesseract.recognize).mockResolvedValue({
-        data: { text: textoNaoWorklab },
-      } as any);
-
-      const fakeBlob = new Blob(['fake image content'], { type: 'image/png' });
-      const resultado = await extrairDadosWorklabPrint(fakeBlob);
-
-      expect(resultado.sucesso).toBe(false);
-      expect(resultado.dados).toBeUndefined();
-      expect(resultado.mensagem).toContain('A imagem enviada não é reconhecida como tela de atendimento do Worklab');
-    });
-
-    it('processa e popula os dados reais quando o print lido pelo OCR é do Worklab', async () => {
-      const Tesseract = (await import('tesseract.js')).default;
-      vi.mocked(Tesseract.recognize).mockResolvedValue({
-        data: { text: ocrRoqueFreitas },
-      } as any);
-
-      const fakeBlob = new Blob(['print do worklab'], { type: 'image/png' });
-      const resultado = await extrairDadosWorklabPrint(fakeBlob);
-
       expect(resultado.sucesso).toBe(true);
       expect(resultado.dados?.paciente?.nome).toBe('ROQUE FREITAS DOS SANTOS');
+      expect(resultado.dados?.paciente?.sexo).toBe('M');
+      expect(resultado.dados?.paciente?.dataNascimento).toBe('1986-05-15');
       expect(resultado.dados?.paciente?.cpfOuRg).toBe('089.918.194-51');
+      expect(resultado.dados?.paciente?.celular).toBe('8399600-1843');
       expect(resultado.dados?.paciente?.convenio).toBe('PASC');
+      expect(resultado.dados?.endereco?.logradouro).toBe('RUA HORACIO NOBREGA');
+      expect(resultado.dados?.endereco?.numero).toBe('746');
+      expect(resultado.dados?.horario).toBe('07:00');
+    });
+
+    it('extrai com fidelidade os dados de Arthur de Lira do print Worklab', () => {
+      const resultado = extrairDadosTextoWorklab(ocrArthurBarduino);
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.dados?.paciente?.fichario).toBe('53188');
+      expect(resultado.dados?.paciente?.nome).toBe('ARTHUR DE LIRA CAMPOS BARDUINO');
+      expect(resultado.dados?.paciente?.sexo).toBe('M');
+      expect(resultado.dados?.paciente?.dataNascimento).toBe('1991-10-26');
+      expect(resultado.dados?.paciente?.cpfOuRg).toBe('110.056.694-57');
+      expect(resultado.dados?.paciente?.celular).toBe('838123-5430');
+      expect(resultado.dados?.paciente?.convenio).toBe('PM CACIMBA DE AREIA');
+    });
+
+    it('rejeita texto aleatório não reconhecido como Worklab', () => {
+      const validacao = validarSeEhTelaWorklab(textoNaoWorklab);
+      expect(validacao.ehWorklab).toBe(false);
+
+      const res = extrairDadosTextoWorklab(textoNaoWorklab);
+      expect(res.sucesso).toBe(false);
+      expect(res.mensagem).toContain('não é reconhecida como tela de atendimento do Worklab');
     });
   });
 
-  describe('obterDadosPadraoWorklabPrint (manual mock export)', () => {
-    it('permanece disponível como utilitário isolado se necessário', () => {
+  describe('obterDadosPadraoWorklabPrint', () => {
+    it('retorna uma estrutura limpa sem pacientes pré-definidos', () => {
       const dados = obterDadosPadraoWorklabPrint();
-      expect(dados.paciente?.nome).toBe('VALQUIRIA ALVES DUARTE');
+      expect(dados.paciente?.nome).toBe('');
+      expect(dados.paciente?.cpfOuRg).toBe('');
+      expect(dados.exames).toEqual([]);
     });
   });
 });

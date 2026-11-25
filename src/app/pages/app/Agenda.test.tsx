@@ -207,7 +207,7 @@ TOTAL R$ 465.00
     });
 
     // 2. Preenche o nome de um paciente
-    const inputNome = screen.getByPlaceholderText('Ex: Valquiria Alves Duarte');
+    const inputNome = screen.getByPlaceholderText('Ex: Nome Completo do Paciente');
     fireEvent.change(inputNome, { target: { value: 'Paciente Teste Temporario' } });
     expect(screen.getByDisplayValue('Paciente Teste Temporario')).toBeInTheDocument();
 
@@ -227,7 +227,7 @@ TOTAL R$ 465.00
     });
 
     // 5. Verifica que o campo foi limpo e não contém mais 'Paciente Teste Temporario'
-    const inputNomeLimpo = screen.getByPlaceholderText('Ex: Valquiria Alves Duarte') as HTMLInputElement;
+    const inputNomeLimpo = screen.getByPlaceholderText('Ex: Nome Completo do Paciente') as HTMLInputElement;
     expect(inputNomeLimpo.value).toBe('');
     expect(screen.queryByDisplayValue('Paciente Teste Temporario')).not.toBeInTheDocument();
   }, 15000);

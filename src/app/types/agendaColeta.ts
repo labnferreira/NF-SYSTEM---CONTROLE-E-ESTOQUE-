@@ -86,4 +86,32 @@ export interface WorklabPrintOcrResult {
   dados?: Partial<AgendamentoColetaDomiciliar>;
   camposIdentificados?: string[];
   mensagem?: string;
+  multiplosPacientes?: Partial<AgendamentoColetaDomiciliar>[];
+  confiancaCampos?: {
+    nome: 'alta' | 'media' | 'baixa';
+    cpf: 'alta' | 'media' | 'baixa' | 'ausente';
+    celular: 'alta' | 'media' | 'baixa' | 'ausente';
+    endereco: 'alta' | 'media' | 'baixa' | 'ausente';
+    exames: 'alta' | 'media' | 'baixa';
+  };
+  camposIncompletos?: string[];
+  alertas?: string[];
+}
+
+export interface CorrelacaoPacienteResultado {
+  statusPaciente: 'novo' | 'existente';
+  pacienteExistente?: PacienteColeta;
+  historicoColetasCount: number;
+  ultimoAgendamento?: AgendamentoColetaDomiciliar;
+  duplicidadeDetectada: boolean;
+  mensagemDuplicidade?: string;
+  confiancaCampos: {
+    nome: 'alta' | 'media' | 'baixa';
+    cpf: 'alta' | 'media' | 'baixa' | 'ausente';
+    celular: 'alta' | 'media' | 'baixa' | 'ausente';
+    endereco: 'alta' | 'media' | 'baixa' | 'ausente';
+    exames: 'alta' | 'media' | 'baixa';
+  };
+  camposIncompletos: string[];
+  dadosSugeridos?: Partial<AgendamentoColetaDomiciliar>;
 }

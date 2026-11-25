@@ -27,6 +27,7 @@ import type {
   ColetadorResponsavel,
   ExameItemColeta,
   TipoColeta,
+  CorrelacaoPacienteResultado,
 } from '../../../types/agendaColeta';
 import { gerarSlotsDoDia } from '../../../services/agendaColetaService';
 import {
@@ -34,6 +35,7 @@ import {
   lerClipboardDoNavegador,
   extrairArquivoOuTextoDoClipboard,
   extrairDadosTextoWorklab,
+  correlacionarPacienteComBase,
 } from '../../../services/agendaWorklabOcrService';
 import { TelaCarregandoLeituraWorklab } from './TelaCarregandoLeituraWorklab';
 
@@ -109,6 +111,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [mostrarAreaTexto, setMostrarAreaTexto] = useState(false);
   const [textoColadoManual, setTextoColadoManual] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [correlacaoPaciente, setCorrelacaoPaciente] = useState<CorrelacaoPacienteResultado | null>(null);
 
   // Calcula os slots de horários de 30 minutos disponíveis na data selecionada
   const slotsDisponiveis = useMemo(() => {
@@ -169,6 +172,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setMostrarAreaTexto(false);
     setTextoColadoManual('');
     setSalvando(false);
+    setCorrelacaoPaciente(null);
   }, [dataPadrao, horarioPadrao, coletadores, agendamentosExistentes]);
 
   // Garante que o horário selecionado seja sempre um dos horários livres válidos
@@ -314,7 +318,50 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
     setCamposIdentificados(campos);
     setFeedbackOcr(mensagem || 'Dados do Worklab identificados com sucesso!');
+
+    const corr = correlacionarPacienteComBase(d, agendamentosExistentes);
+    setCorrelacaoPaciente(corr);
+
+    // Se o paciente já existia e algum dado estava ausente no print, aproveita a sugestão sem sobrescrever dados válidos
+    if (corr.statusPaciente === 'existente' && corr.dadosSugeridos) {
+      if (!d.paciente?.celular && corr.dadosSugeridos.paciente?.celular) {
+        setPacienteCelular(corr.dadosSugeridos.paciente.celular);
+      }
+      if (!d.endereco?.logradouro && corr.dadosSugeridos.endereco?.logradouro) {
+        setLogradouro(corr.dadosSugeridos.endereco.logradouro);
+        if (corr.dadosSugeridos.endereco.numero) setNumero(corr.dadosSugeridos.endereco.numero);
+        if (corr.dadosSugeridos.endereco.bairro) setBairro(corr.dadosSugeridos.endereco.bairro);
+        if (corr.dadosSugeridos.endereco.cidade) setCidade(corr.dadosSugeridos.endereco.cidade);
+      }
+    }
   };
+
+  // Monitora correlação do paciente e duplicidade em tempo real conforme digitação
+  useEffect(() => {
+    if (!aberto || !pacienteNome.trim()) {
+      return;
+    }
+    const dadosAtuais: Partial<AgendamentoColetaDomiciliar> = {
+      data,
+      paciente: {
+        nome: pacienteNome,
+        cpfOuRg: pacienteCpf,
+        fichario: pacienteFichario,
+        celular: pacienteCelular,
+        sexo: pacienteSexo,
+        convenio: pacienteConvenio,
+      },
+      endereco: {
+        logradouro,
+        numero,
+        bairro,
+        cidade,
+      },
+      exames,
+    };
+    const corr = correlacionarPacienteComBase(dadosAtuais, agendamentosExistentes);
+    setCorrelacaoPaciente(corr);
+  }, [aberto, pacienteNome, pacienteCpf, pacienteFichario, pacienteCelular, data, agendamentosExistentes]);
 
   // Botão direto para colar da Área de Transferência (Clipboard API)
   const handleColarDoClipboardClick = async () => {
@@ -775,10 +822,49 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
             {/* 2. Dados do Paciente */}
             <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
-              <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
-                <User className="w-4 h-4 text-[#2952F3]" />
-                Dados do Paciente
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
+                  <User className="w-4 h-4 text-[#2952F3]" />
+                  Dados do Paciente
+                </span>
+
+                {correlacaoPaciente && pacienteNome.trim() && (
+                  <div className="flex items-center gap-2">
+                    {correlacaoPaciente.statusPaciente === 'novo' ? (
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1 shadow-2xs">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        Novo Paciente (Reconhecido)
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1 shadow-2xs">
+                        <Check className="w-3 h-3 text-blue-600" />
+                        Paciente Já Cadastrado ({correlacaoPaciente.historicoColetasCount} {correlacaoPaciente.historicoColetasCount === 1 ? 'coleta' : 'coletas'} no histórico)
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Alerta de Duplicidade */}
+              {correlacaoPaciente?.duplicidadeDetectada && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-semibold flex items-start gap-2.5 shadow-2xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block font-bold text-amber-950">Aviso de Possível Agendamento Duplicado:</strong>
+                    <span>{correlacaoPaciente.mensagemDuplicidade}</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Alerta de Campos Incompletos / Baixa Confiança */}
+              {correlacaoPaciente && correlacaoPaciente.camposIncompletos.length > 0 && pacienteNome.trim() && (
+                <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-800 text-[11px] font-medium flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>
+                    Campos recomendados para conferir ou preencher: <strong>{correlacaoPaciente.camposIncompletos.join(', ')}</strong>
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -790,7 +876,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                     required
                     value={pacienteNome}
                     onChange={(e) => setPacienteNome(e.target.value)}
-                    placeholder="Ex: Valquiria Alves Duarte"
+                    placeholder="Ex: Nome Completo do Paciente"
                     className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3]"
                   />
                 </div>
@@ -804,7 +890,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                     required
                     value={pacienteCelular}
                     onChange={(e) => setPacienteCelular(e.target.value)}
-                    placeholder="Ex: (83) 99108-4105"
+                    placeholder="Ex: (83) 99999-9999"
                     className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3]"
                   />
                 </div>
