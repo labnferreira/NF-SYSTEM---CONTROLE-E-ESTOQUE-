@@ -37,6 +37,44 @@ Medicamentos ToTAL R$00.00
 COLETAS DOMICILIAR AS 7:00 26/11
 `;
 
+  const ocrArthurBarduino = `
+Código Atend. Data Senha Usuário Unidade
+: 21VAS  b5to7a — MARGERUARRA — MTZ
+PACIENTE
+Fichário Nome * Sexo DataNasc Anos MesesDias RG CPF Nome da Mãe
+53188 — ARTHUR DE LIRA CAMPOS BARDUINO M Y 260/1991 35 O 28 110.056.694-5;
+Nome Social Oausizar idade Responsável
+ENDEREÇO / CONTATO
+Cep Endereço Cidade Telefone Celular E-mail
+ALTO CASTELIANO 502, SANTO ANTONIO PATOS 838123-5430
+MÉDICO CONVÊNIO
+CRM*O  MédicoSolicitamteQ Código Convênio * Empresa
+7875 GUILHERME G. VIEIRA DE ALMEIDA PMCAC — PM CACIMBADE AREIA
+Nº, Matrícula Plano Valid.Carrão Guias Truiar Senha Aut. Co
+EXAMES
+QD 1 HE E HEMOGRAMA COMPLETO 23-11-2026
+OQ 2 Fe El FERRO SÉRICO (AL) 23-11-2026
+O 3 Fer EB FERRITINA SÉRICA (AL) . 23-11-2026
+O 4 na |) FARRA SÉRICO + INDICE DE SATURAÇÃO DA TRANSFERRINA 23-11-2026
+Q 5 e E cucemIA Jejum 23-11-2026
+O &s* ro EI HEMOGLOBINA GLICADA (BIO) 23-11-2026
+OQ 7 TRANA E3 ANTI - TRANSGLUTAMINASE - IgA (AL) 23-11-2026
+D sa EI IMUNOGLOBULINA A - Igã TOTAL (AL) 23-11-2026
+O º 82 EB VITAMINA B12 - (AL) 23-11-2026
+O 10 Fou EB ÁCIDO FÓLICO (AL) 23-11-2026
+O nn Mr EB PARASITOLÓGICO DE FEZES - MIF EB 23-11-2026
+O 12 155: EB TSH - HORMÔNIO TIREOESTIMULANTE (AL) 23-11-2026
+O 13 7a EB Tá LIVRE (AL) 23-11-2026
+Q 1 Teo EJ TRANSAMINASE OXALÁCETICA (TGO/AST) 23-11-2026
+QD 15 te EB TRANSAMINASE PIRUVICA (TGP/ALT) 23-11-2026
+O 16 FA EB FOSFATASE ALCALINA 23-11-2026
+O 17 66 E3 GAMA GT - GLUTAMILTRANSFERASE 23-11-2026
+O] 18 corom EB COLETA DOMICILIAR CARTÃO FIDELIDADE 23-11-2026
+Data Entrega Hora Jejum
+30/11/2026 14:00 Não v
+SUBTOTAL R$ 0.00
+`;
+
   const textoNaoWorklab = `
 Receita de Bolo de Chocolate:
 - 3 ovos
@@ -57,6 +95,13 @@ Modo de preparo: bata tudo no liquidificador e asse por 40 minutos a 180 graus.
       expect(validacao.ehWorklab).toBe(true);
       expect(validacao.pontuacao).toBeGreaterThanOrEqual(3);
       expect(validacao.motivo).toBeUndefined();
+    });
+
+    it('reconhece como tela do Worklab texto legítimo de atendimento com Arthur de Lira', () => {
+      const validacao = validarSeEhTelaWorklab(ocrArthurBarduino);
+      expect(validacao.ehWorklab).toBe(true);
+      expect(validacao.pontuacao).toBeGreaterThanOrEqual(5);
+      expect(validacao.similaridadePercentual).toBeGreaterThanOrEqual(25);
     });
 
     it('rejeita texto aleatório que não é do Worklab', () => {
@@ -99,6 +144,35 @@ Modo de preparo: bata tudo no liquidificador e asse por 40 minutos a 180 graus.
 
       expect(resultado.dados?.horario).toBe('07:00');
       expect(resultado.dados?.data).toBe('2026-11-26');
+    });
+
+    it('extrai com fidelidade os dados de Arthur de Lira a partir do OCR do Worklab', () => {
+      const resultado = extrairDadosTextoWorklab(ocrArthurBarduino);
+
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.dados).toBeDefined();
+
+      const p = resultado.dados?.paciente;
+      expect(p?.fichario).toBe('53188');
+      expect(p?.nome).toBe('ARTHUR DE LIRA CAMPOS BARDUINO');
+      expect(p?.sexo).toBe('M');
+      expect(p?.dataNascimento).toBe('1991-10-26');
+      expect(p?.cpfOuRg).toBe('110.056.694-57');
+      expect(p?.celular).toBe('838123-5430');
+      expect(p?.convenio).toBe('PM CACIMBA DE AREIA');
+
+      const end = resultado.dados?.endereco;
+      expect(end?.logradouro).toContain('ALTO CASTELIANO');
+      expect(end?.numero).toBe('502');
+      expect(end?.bairro).toBe('SANTO ANTONIO');
+      expect(end?.cidade).toBe('PATOS');
+
+      const exames = resultado.dados?.exames;
+      expect(exames?.length).toBeGreaterThanOrEqual(10);
+      expect(exames?.some((e) => e.nome.includes('HEMOGRAMA COMPLETO'))).toBe(true);
+      expect(exames?.some((e) => e.nome.includes('FERRO SÉRICO'))).toBe(true);
+      expect(exames?.some((e) => e.nome.includes('GLICEMIA'))).toBe(true);
+      expect(exames?.some((e) => e.nome.includes('COLETA DOMICILIAR'))).toBe(true);
     });
 
     it('rejeita textos arbitrários sem carregar dados de teste de Valquiria', () => {

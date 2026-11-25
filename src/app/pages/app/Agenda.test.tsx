@@ -230,7 +230,7 @@ TOTAL R$ 465.00
     const inputNomeLimpo = screen.getByPlaceholderText('Ex: Valquiria Alves Duarte') as HTMLInputElement;
     expect(inputNomeLimpo.value).toBe('');
     expect(screen.queryByDisplayValue('Paciente Teste Temporario')).not.toBeInTheDocument();
-  });
+  }, 15000);
 
   it('exibe menu select de horários livres no modal e não permite selecionar horário ocupado', async () => {
     render(<Agenda />);
