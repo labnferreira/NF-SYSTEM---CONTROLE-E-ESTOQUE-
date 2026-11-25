@@ -510,6 +510,74 @@ EXAMES
     });
   });
 
+  describe('Formato Padronizado de Extração (WorklabExtracaoPadronizada)', () => {
+    it('retorna a estrutura JSON padronizada exata exigida para Arthur de Lira', () => {
+      const resultado = extrairDadosTextoWorklab(ocrArthurBarduino);
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.extracaoPadronizada).toBeDefined();
+
+      const padrao = resultado.extracaoPadronizada!;
+      // A. Nome Completo
+      expect(padrao.nome_completo).toBe('ARTHUR DE LIRA CAMPOS BARDUINO');
+
+      // B. Celular / WhatsApp com DDD preservado
+      expect(padrao.celular_whatsapp).toBe('838123-5430');
+
+      // C. Local da Coleta Domiciliar (endereco, cidade, endereco_completo)
+      expect(padrao.local_coleta.endereco).toContain('ALTO CASTELIANO');
+      expect(padrao.local_coleta.endereco).toContain('502');
+      expect(padrao.local_coleta.cidade).toBe('PATOS');
+      expect(padrao.local_coleta.endereco_completo).toContain('PATOS');
+
+      // D. Exames Solicitados (quantidade dinâmica exata e lista sem limite fixo)
+      expect(padrao.exames_solicitados.quantidade).toBeGreaterThanOrEqual(7);
+      expect(padrao.exames_solicitados.quantidade).toBe(padrao.exames_solicitados.lista.length);
+      expect(padrao.exames_solicitados.lista).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('HEMOGRAMA COMPLETO'),
+          expect.stringContaining('FERRO SÉRICO'),
+          expect.stringContaining('FERRITINA SÉRICA'),
+        ])
+      );
+    });
+
+    it('retorna a estrutura JSON padronizada exata exigida para Roque Freitas', () => {
+      const resultado = extrairDadosTextoWorklab(ocrRoqueFreitas);
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.extracaoPadronizada).toBeDefined();
+
+      const padrao = resultado.extracaoPadronizada!;
+      expect(padrao.nome_completo).toBe('ROQUE FREITAS DOS SANTOS');
+      expect(padrao.celular_whatsapp).toBe('8399600-1843');
+      expect(padrao.local_coleta.endereco).toContain('RUA HORACIO NOBREGA');
+      expect(padrao.local_coleta.cidade).toBe('PATOS');
+      expect(padrao.exames_solicitados.quantidade).toBe(2);
+      expect(padrao.exames_solicitados.quantidade).toBe(padrao.exames_solicitados.lista.length);
+      expect(padrao.exames_solicitados.lista[0]).toContain('PSA TOTAL');
+      expect(padrao.exames_solicitados.lista[1]).toContain('HEMOGRAMA COMPLETO');
+    });
+
+    it('valida que quantidade informada corresponde rigorosamente ao tamanho da lista', () => {
+      const textoExamesDinamicos = `
+PACIENTE
+Nome: JULIANA MENDES ALBUQUERQUE F 12/03/1990
+ENDEREÇO / CONTATO
+RUA DOS IPES N 400 PATOS 8399888-7766
+EXAMES
+1 VITD VITAMINA D 25 HIDROXI
+2 COLES COLESTEROL TOTAL E FRACOES
+3 TRIG TRIGLICERIDEOS
+4 CREAT CREATININA
+5 UREIA UREIA
+`;
+      const res = extrairDadosTextoWorklab(textoExamesDinamicos);
+      expect(res.sucesso).toBe(true);
+      expect(res.extracaoPadronizada).toBeDefined();
+      expect(res.extracaoPadronizada!.exames_solicitados.quantidade).toBe(5);
+      expect(res.extracaoPadronizada!.exames_solicitados.lista.length).toBe(5);
+    });
+  });
+
   describe('obterDadosPadraoWorklabPrint', () => {
     it('retorna uma estrutura limpa sem pacientes pré-definidos', () => {
       const dados = obterDadosPadraoWorklabPrint();

@@ -81,9 +81,43 @@ export interface SlotHorarioDia {
   agendamento?: AgendamentoColetaDomiciliar;
 }
 
+export interface LocalColetaExtraido {
+  endereco: string;
+  cidade: string;
+  endereco_completo: string;
+}
+
+export interface ExamesSolicitadosExtraidos {
+  quantidade: number;
+  lista: string[];
+}
+
+export interface WorklabExtracaoPadronizada {
+  nome_completo: string;
+  celular_whatsapp: string;
+  local_coleta: LocalColetaExtraido;
+  exames_solicitados: ExamesSolicitadosExtraidos;
+  fichario?: string;
+  cpf?: string;
+  data_nascimento?: string;
+  sexo?: string;
+  convenio?: string;
+  ponto_referencia?: string;
+  valor_total?: number;
+  taxa_deslocamento?: number;
+  confianca?: {
+    nome: 'alta' | 'media' | 'baixa';
+    celular: 'alta' | 'media' | 'baixa' | 'ausente';
+    endereco: 'alta' | 'media' | 'baixa' | 'ausente';
+    exames: 'alta' | 'media' | 'baixa';
+  };
+  campos_pendentes?: string[];
+}
+
 export interface WorklabPrintOcrResult {
   sucesso: boolean;
   dados?: Partial<AgendamentoColetaDomiciliar>;
+  extracaoPadronizada?: WorklabExtracaoPadronizada;
   camposIdentificados?: string[];
   mensagem?: string;
   multiplosPacientes?: Partial<AgendamentoColetaDomiciliar>[];

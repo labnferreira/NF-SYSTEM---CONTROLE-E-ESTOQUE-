@@ -28,6 +28,7 @@ import type {
   ExameItemColeta,
   TipoColeta,
   CorrelacaoPacienteResultado,
+  WorklabExtracaoPadronizada,
 } from '../../../types/agendaColeta';
 import { gerarSlotsDoDia } from '../../../services/agendaColetaService';
 import {
@@ -112,6 +113,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [textoColadoManual, setTextoColadoManual] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [correlacaoPaciente, setCorrelacaoPaciente] = useState<CorrelacaoPacienteResultado | null>(null);
+  const [extracaoPadronizada, setExtracaoPadronizada] = useState<WorklabExtracaoPadronizada | null>(null);
 
   // Calcula os slots de horários de 30 minutos disponíveis na data selecionada
   const slotsDisponiveis = useMemo(() => {
@@ -173,6 +175,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setTextoColadoManual('');
     setSalvando(false);
     setCorrelacaoPaciente(null);
+    setExtracaoPadronizada(null);
   }, [dataPadrao, horarioPadrao, coletadores, agendamentosExistentes]);
 
   // Garante que o horário selecionado seja sempre um dos horários livres válidos
@@ -254,7 +257,12 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setCarregandoOcr(false);
 
     if (resultado.sucesso && resultado.dados) {
-      aplicarDadosExtraidos(resultado.dados, resultado.camposIdentificados || [], resultado.mensagem);
+      aplicarDadosExtraidos(
+        resultado.dados,
+        resultado.camposIdentificados || [],
+        resultado.mensagem,
+        resultado.extracaoPadronizada
+      );
     } else {
       setErroOcr(resultado.mensagem || 'Não foi possível ler os dados do print.');
     }
@@ -267,7 +275,12 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
     const resultado = extrairDadosTextoWorklab(texto);
     if (resultado.sucesso && resultado.dados) {
-      aplicarDadosExtraidos(resultado.dados, resultado.camposIdentificados || [], resultado.mensagem);
+      aplicarDadosExtraidos(
+        resultado.dados,
+        resultado.camposIdentificados || [],
+        resultado.mensagem,
+        resultado.extracaoPadronizada
+      );
     } else {
       setErroOcr(resultado.mensagem || 'Texto não reconhecido como dados do Worklab.');
     }
@@ -277,30 +290,42 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const aplicarDadosExtraidos = (
     d: Partial<AgendamentoColetaDomiciliar>,
     campos: string[],
-    mensagem?: string
+    mensagem?: string,
+    padronizada?: WorklabExtracaoPadronizada
   ) => {
+    if (padronizada) {
+      setExtracaoPadronizada(padronizada);
+      if (padronizada.nome_completo) setPacienteNome(padronizada.nome_completo);
+      if (padronizada.celular_whatsapp) setPacienteCelular(padronizada.celular_whatsapp);
+      if (padronizada.local_coleta?.endereco) setLogradouro(padronizada.local_coleta.endereco);
+      if (padronizada.local_coleta?.cidade) setCidade(padronizada.local_coleta.cidade);
+      if (padronizada.exames_solicitados?.lista && padronizada.exames_solicitados.lista.length > 0) {
+        setExames(padronizada.exames_solicitados.lista.map((nome) => ({ nome })));
+      }
+    }
+
     if (d.data) setData(d.data);
     if (d.horario) setHorario(d.horario);
 
     if (d.paciente) {
-      if (d.paciente.nome) setPacienteNome(d.paciente.nome);
+      if (!padronizada?.nome_completo && d.paciente.nome) setPacienteNome(d.paciente.nome);
       if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
       if (d.paciente.dataNascimento) setPacienteNasc(d.paciente.dataNascimento);
       if (d.paciente.sexo) setPacienteSexo(d.paciente.sexo);
-      if (d.paciente.celular) setPacienteCelular(d.paciente.celular);
+      if (!padronizada?.celular_whatsapp && d.paciente.celular) setPacienteCelular(d.paciente.celular);
       if (d.paciente.fichario) setPacienteFichario(d.paciente.fichario);
       if (d.paciente.convenio) setPacienteConvenio(d.paciente.convenio);
     }
 
     if (d.endereco) {
-      if (d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
+      if (!padronizada?.local_coleta?.endereco && d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
       if (d.endereco.numero) setNumero(d.endereco.numero);
       if (d.endereco.bairro) setBairro(d.endereco.bairro);
-      if (d.endereco.cidade) setCidade(d.endereco.cidade);
+      if (!padronizada?.local_coleta?.cidade && d.endereco.cidade) setCidade(d.endereco.cidade);
       if (d.endereco.pontoReferencia) setPontoReferencia(d.endereco.pontoReferencia);
     }
 
-    if (d.exames && d.exames.length > 0) {
+    if (!padronizada?.exames_solicitados?.lista && d.exames && d.exames.length > 0) {
       setExames(d.exames);
     }
 
@@ -533,6 +558,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setFeedbackOcr(null);
     setErroOcr(null);
     setCamposIdentificados([]);
+    setExtracaoPadronizada(null);
   };
 
   return (
@@ -712,13 +738,32 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
               </div>
             )}
 
-            {/* Sucesso: Badges de Campos Detectados */}
+            {/* Sucesso: Badges de Campos Detectados e Resumo Padronizado */}
             {feedbackOcr && !carregandoOcr && (
-              <div className="space-y-2 mt-1">
+              <div className="space-y-2.5 mt-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-100/80 px-3 py-1.5 rounded-xl border border-emerald-300">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>{feedbackOcr}</span>
                 </div>
+
+                {extracaoPadronizada && (
+                  <div className="p-3 bg-white/90 rounded-xl border border-emerald-200 text-xs text-gray-800 shadow-2xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-gray-900 border-b border-gray-100 pb-1.5">
+                      <span>👤 {extracaoPadronizada.nome_completo || 'Paciente identificado'}</span>
+                      <span className="text-emerald-700 font-mono text-[11px]">
+                        📱 {extracaoPadronizada.celular_whatsapp || 'Sem celular'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-gray-600 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                      <span>{extracaoPadronizada.local_coleta.endereco_completo || extracaoPadronizada.local_coleta.endereco}</span>
+                    </div>
+                    <div className="text-[11px] font-semibold text-indigo-700 flex items-center justify-between pt-0.5">
+                      <span>🧪 {extracaoPadronizada.exames_solicitados.quantidade} exames identificados na tabela</span>
+                      <span className="text-[10px] text-gray-500 font-normal">Preenchimento automático</span>
+                    </div>
+                  </div>
+                )}
 
                 {camposIdentificados.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
