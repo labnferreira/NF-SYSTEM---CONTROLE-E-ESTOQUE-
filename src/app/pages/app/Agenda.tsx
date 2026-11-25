@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Calendar as CalendarIcon,
   Plus,
-  Camera,
   Clock,
   Sparkles,
   Users,
@@ -28,10 +27,7 @@ import {
   COLETADORES_PADRAO,
   carregarColetadoresMatriz,
 } from '../../services/agendaColetaService';
-import {
-  lerClipboardDoNavegador,
-  extrairArquivoOuTextoDoClipboard,
-} from '../../services/agendaWorklabOcrService';
+import { extrairArquivoOuTextoDoClipboard } from '../../services/agendaWorklabOcrService';
 import {
   iniciarMonitoramentoAlarmes,
   solicitarPermissaoNotificacao,
@@ -39,7 +35,6 @@ import {
 } from '../../services/agendaAlertasService';
 import { AgendaCalendario } from './agenda/AgendaCalendario';
 import { GradeHorariosDia } from './agenda/GradeHorariosDia';
-import { AgendaChatCopilot } from './agenda/AgendaChatCopilot';
 import { ModalNovoAgendamento } from './agenda/ModalNovoAgendamento';
 import { ComprovanteAgendamento } from './agenda/ComprovanteAgendamento';
 import { ModalAlarmeColeta } from './agenda/ModalAlarmeColeta';
@@ -166,28 +161,6 @@ export default function Agenda() {
     };
   }, [modalAgendamentoAberto]);
 
-  // Handler de clique no botão do topo "Colar Print Worklab (Ctrl+V)"
-  const handleColarPrintTopo = async () => {
-    setAgendamentoEmEdicao(null);
-    setSlotHorarioSelecionado('07:30');
-    setModalAgendamentoAberto(true);
-
-    try {
-      const conteudo = await lerClipboardDoNavegador();
-      if (conteudo) {
-        if (conteudo.tipo === 'imagem') {
-          setImagemPrintPasted(conteudo.blob);
-          setTextoPrintPasted(null);
-        } else if (conteudo.tipo === 'texto') {
-          setTextoPrintPasted(conteudo.texto);
-          setImagemPrintPasted(null);
-        }
-      }
-    } catch (e) {
-      console.warn('Erro ao ler clipboard no clique do topo:', e);
-    }
-  };
-
   // Navegação no calendário
   const handleNavegarMes = (delta: number) => {
     setAnoMesAtual((prev) => {
@@ -304,16 +277,6 @@ export default function Agenda() {
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleColarPrintTopo}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-50 to-purple-50 hover:from-indigo-100 hover:to-purple-100 text-indigo-900 border border-indigo-200 rounded-2xl text-xs font-bold transition shadow-xs cursor-pointer group"
-            title="Lê o print ou texto da área de transferência do computador e abre o agendamento"
-          >
-            <Camera className="w-4 h-4 text-indigo-600 group-hover:scale-110 transition" />
-            <span>Colar Print Worklab (Ctrl+V)</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
               setAgendamentoEmEdicao(null);
               setSlotHorarioSelecionado('07:30');
@@ -398,61 +361,7 @@ export default function Agenda() {
         </div>
       </div>
 
-      {/* 3. Assistente IA de Agendamento Worklab estilo Chat do Antigravity (com suporte a envio e visualização de prints) */}
-      <AgendaChatCopilot
-        dataPadrao={dataSelecionada}
-        coletadores={coletadores}
-        onAgendamentoCriado={handleSalvarAgendamento}
-        onAbrirModalEdicao={(dadosIniciais, imagem) => {
-          if (dadosIniciais) {
-            setAgendamentoEmEdicao({
-              id: '',
-              protocolo: '',
-              data: dataSelecionada,
-              horario: slotHorarioSelecionado,
-              horarioFim: '08:00',
-              tipoColeta: 'domiciliar',
-              paciente: {
-                nome: dadosIniciais.paciente?.nome || '',
-                cpfOuRg: dadosIniciais.paciente?.cpfOuRg,
-                dataNascimento: dadosIniciais.paciente?.dataNascimento,
-                sexo: dadosIniciais.paciente?.sexo || 'F',
-                celular: dadosIniciais.paciente?.celular || '',
-                fichario: dadosIniciais.paciente?.fichario,
-                convenio: dadosIniciais.paciente?.convenio || 'Particular',
-              },
-              endereco: {
-                logradouro: dadosIniciais.endereco?.logradouro || '',
-                numero: dadosIniciais.endereco?.numero || 'S/N',
-                bairro: dadosIniciais.endereco?.bairro || '',
-                cidade: dadosIniciais.endereco?.cidade || 'Patos',
-                pontoReferencia: dadosIniciais.endereco?.pontoReferencia || '',
-                linkGoogleMaps: dadosIniciais.endereco?.linkGoogleMaps || '',
-                linkWaze: dadosIniciais.endereco?.linkWaze || '',
-              },
-              exames: dadosIniciais.exames || [],
-              jejumObrigatorio: dadosIniciais.jejumObrigatorio || false,
-              instrucoesPreparo: dadosIniciais.instrucoesPreparo || '',
-              observacoesAcesso: dadosIniciais.observacoesAcesso || '',
-              valorTaxaDeslocamento: dadosIniciais.valorTaxaDeslocamento || 15,
-              valorTotalExames: dadosIniciais.valorTotalExames || 0,
-              valorTotal: dadosIniciais.valorTotal || 0,
-              coletadorResponsavel: coletadores[0],
-              status: 'agendado',
-              criadoPor: 'Copilot Chat IA',
-              criadoEm: new Date().toISOString(),
-              atualizadoEm: new Date().toISOString(),
-            });
-          }
-          if (imagem) {
-            setImagemPrintPasted(imagem);
-          }
-          setModalAgendamentoAberto(true);
-        }}
-        onEmitirComprovante={(ag) => setAgendamentoParaComprovante(ag)}
-      />
-
-      {/* 4. Layout Principal: Calendário (Esquerda) + Grade de 30 Minutos (Direita) */}
+      {/* 3. Layout Principal: Calendário (Esquerda) + Grade de 30 Minutos (Direita) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Coluna Esquerda: Cartela de Calendário Mensal */}
         <div className="lg:col-span-5 w-full">

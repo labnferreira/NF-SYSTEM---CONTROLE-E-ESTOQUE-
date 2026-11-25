@@ -210,14 +210,14 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
           prev.map((m) =>
             m.id === msgIaId
               ? {
-                  ...m,
-                  carregando: false,
-                  dadosExtraidos: resultadoOcr.dados,
-                  camposIdentificados: resultadoOcr.camposIdentificados,
-                  horarioSugerido: '07:30',
-                  dataSugerida: dataPadrao,
-                  coletadorId: coletadores[0]?.id || '',
-                }
+                ...m,
+                carregando: false,
+                dadosExtraidos: resultadoOcr.dados,
+                camposIdentificados: resultadoOcr.camposIdentificados,
+                horarioSugerido: '07:30',
+                dataSugerida: dataPadrao,
+                coletadorId: coletadores[0]?.id || '',
+              }
               : m
           )
         );
@@ -226,10 +226,10 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
           prev.map((m) =>
             m.id === msgIaId
               ? {
-                  ...m,
-                  carregando: false,
-                  erro: resultadoOcr?.mensagem || 'Não foi possível extrair dados do print.',
-                }
+                ...m,
+                carregando: false,
+                erro: resultadoOcr?.mensagem || 'Não foi possível extrair dados do print.',
+              }
               : m
           )
         );
@@ -239,10 +239,10 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
         prev.map((m) =>
           m.id === msgIaId
             ? {
-                ...m,
-                carregando: false,
-                erro: `Erro no processamento: ${err.message}`,
-              }
+              ...m,
+              carregando: false,
+              erro: `Erro no processamento: ${err.message}`,
+            }
             : m
         )
       );
@@ -381,9 +381,8 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
             {mensagens.map((msg) => (
               <div
                 key={msg.id}
-                className={`flex gap-3 ${
-                  msg.remetente === 'usuario' ? 'justify-end' : 'justify-start'
-                }`}
+                className={`flex gap-3 ${msg.remetente === 'usuario' ? 'justify-end' : 'justify-start'
+                  }`}
               >
                 {/* Avatar da IA */}
                 {msg.remetente === 'ia' && (
@@ -393,11 +392,10 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
                 )}
 
                 <div
-                  className={`max-w-2xl rounded-2xl p-4 transition shadow-xs ${
-                    msg.remetente === 'usuario'
-                      ? 'bg-[#2952F3] text-white rounded-br-xs'
-                      : 'bg-white text-gray-800 border border-gray-200 rounded-bl-xs'
-                  }`}
+                  className={`max-w-2xl rounded-2xl p-4 transition shadow-xs ${msg.remetente === 'usuario'
+                    ? 'bg-[#2952F3] text-white rounded-br-xs'
+                    : 'bg-white text-gray-800 border border-gray-200 rounded-bl-xs'
+                    }`}
                 >
                   {/* Texto da Mensagem */}
                   {msg.texto && (
@@ -696,9 +694,8 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
                 }
               }
             }}
-            className={`p-3 sm:p-4 bg-white border-t border-gray-200 transition ${
-              arrastandoSobre ? 'bg-blue-50 ring-2 ring-indigo-400' : ''
-            }`}
+            className={`p-3 sm:p-4 bg-white border-t border-gray-200 transition ${arrastandoSobre ? 'bg-blue-50 ring-2 ring-indigo-400' : ''
+              }`}
           >
             {/* Bandeja de Anexos Pendentes (Cartões com Miniatura e Botão X) */}
             {anexosPendentes.length > 0 && (
