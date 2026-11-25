@@ -211,9 +211,9 @@ TOTAL R$ 465.00
     fireEvent.change(inputNome, { target: { value: 'Paciente Teste Temporario' } });
     expect(screen.getByDisplayValue('Paciente Teste Temporario')).toBeInTheDocument();
 
-    // 3. Clica em Cancelar
-    const botaoCancelar = screen.getByRole('button', { name: /cancelar/i });
-    fireEvent.click(botaoCancelar);
+    // 3. Clica no botão Fechar (X)
+    const botaoFechar = screen.getByRole('button', { name: /fechar/i });
+    fireEvent.click(botaoFechar);
 
     await waitFor(() => {
       expect(screen.queryByText('Novo Agendamento de Coleta')).not.toBeInTheDocument();
