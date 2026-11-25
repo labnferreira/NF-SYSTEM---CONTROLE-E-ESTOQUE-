@@ -428,7 +428,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         </div>
 
         {/* Corpo com Scroll */}
-        <div className="p-6 overflow-y-auto flex flex-col gap-6">
+        <div className="flex-1 min-h-0 p-6 overflow-y-auto flex flex-col gap-6">
           {/* BANNER IA & DROPZONE: Extração por Print do Worklab com suporte a Ctrl+V e Drag & Drop */}
           <div
             onDragOver={(e) => {
@@ -447,7 +447,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 processarArquivoImagem(file);
               }
             }}
-            className={`border-2 border-dashed rounded-2xl p-4 sm:p-5 flex flex-col gap-3 transition relative overflow-hidden ${
+            className={`shrink-0 border-2 border-dashed rounded-2xl p-5 sm:p-6 flex flex-col gap-3.5 transition relative ${
               arrastandoSobre
                 ? 'bg-blue-100/80 border-[#2952F3] ring-4 ring-blue-300'
                 : feedbackOcr
@@ -457,38 +457,38 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 : 'bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-purple-50/90 border-[#2952F3]/40'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-black uppercase text-[#2952F3]">
-                <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" />
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-[#2952F3]">
+                <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse shrink-0" />
                 <span>Preenchimento Inteligente via Print do Worklab</span>
               </div>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-indigo-600 border border-indigo-200 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white text-indigo-700 border border-indigo-200 shadow-2xs shrink-0">
                 Ctrl + V Suportado
               </span>
             </div>
 
-            <p className="text-xs text-gray-600 font-medium">
+            <p className="text-xs text-gray-600 font-medium leading-relaxed">
               Tire um print da tela de atendimento/orçamento do Worklab e{' '}
-              <strong className="text-gray-900">pressione Ctrl + V</strong> aqui, ou solte o print
+              <strong className="text-gray-900 font-bold">pressione Ctrl + V</strong> aqui, ou solte o print
               nesta área. A IA lê nome, CPF, endereço, ponto de referência, telefone, exames e valores
               automaticamente.
             </p>
 
             {/* Preview da Imagem + Ações */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Botão de Colar direto do Clipboard */}
                 <button
                   type="button"
                   onClick={handleColarDoClipboardClick}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#2952F3] hover:bg-blue-700 active:scale-98 text-white rounded-xl text-xs font-black transition shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#2952F3] hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
                   title="Colar print ou texto da Área de Transferência do Windows (Ctrl+V)"
                 >
                   <Clipboard className="w-4 h-4" />
                   <span>Colar do Clipboard (Ctrl+V)</span>
                 </button>
 
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
+                <label className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white hover:bg-indigo-50/50 text-[#2952F3] border border-blue-300 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer">
                   <Camera className="w-4 h-4 text-[#2952F3]" />
                   <span>{imagemPreviewUrl ? 'Trocar Print' : 'Carregar Imagem'}</span>
                   <input
@@ -505,7 +505,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 <button
                   type="button"
                   onClick={() => setMostrarAreaTexto(!mostrarAreaTexto)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
                   title="Colar texto copiado do Worklab diretamente"
                 >
                   <FileText className="w-3.5 h-3.5 text-gray-500" />
@@ -516,7 +516,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                   <button
                     type="button"
                     onClick={limparPrint}
-                    className="text-xs text-gray-500 hover:text-rose-600 font-bold px-2 py-1 rounded-lg hover:bg-white/80 transition cursor-pointer"
+                    className="text-xs text-gray-500 hover:text-rose-600 font-bold px-2 py-1.5 rounded-lg hover:bg-white/80 transition cursor-pointer"
                   >
                     Remover Print
                   </button>
@@ -532,11 +532,11 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
               {/* Miniatura do print anexado */}
               {imagemPreviewUrl && (
-                <div className="flex items-center gap-2.5 bg-white/90 p-1.5 rounded-xl border border-gray-200 shadow-xs">
+                <div className="flex items-center gap-2.5 bg-white/95 p-1.5 rounded-xl border border-gray-200 shadow-xs shrink-0">
                   <img
                     src={imagemPreviewUrl}
                     alt="Print do Worklab"
-                    className="w-14 h-14 object-cover rounded-lg border border-gray-200"
+                    className="w-12 h-12 object-cover rounded-lg border border-gray-200"
                   />
                   <div className="text-[11px] leading-tight pr-2">
                     <span className="font-bold text-gray-900 block">Print Anexado</span>
@@ -548,7 +548,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
             {/* Caixa de Texto Manual Opcional */}
             {mostrarAreaTexto && (
-              <div className="p-3 bg-white rounded-xl border border-blue-200 space-y-2 mt-1">
+              <div className="p-3.5 bg-white rounded-xl border border-blue-200 space-y-2 mt-1 shadow-2xs">
                 <label className="block text-[11px] font-bold text-gray-700">
                   Cole o texto copiado da tela do Worklab (Ctrl+V ou clique direito &gt; Colar):
                 </label>
@@ -620,7 +620,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             )}
           </div>
 
-          <form id="form-agendamento" onSubmit={handleSalvar} className="flex flex-col gap-5">
+          <form id="form-agendamento" onSubmit={handleSalvar} className="shrink-0 flex flex-col gap-6">
             {/* 1. Data, Horário e Coletador Responsável */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
