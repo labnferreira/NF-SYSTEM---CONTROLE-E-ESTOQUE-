@@ -310,11 +310,10 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                 return (
                   <div
                     key={ag.id}
-                    className={`flex flex-col justify-between p-4 sm:p-4.5 rounded-2xl border transition-all shadow-xs gap-3 ${
-                      isCancelado
-                        ? 'bg-slate-50/90 border-slate-300 opacity-85 ring-1 ring-slate-200'
-                        : 'bg-white border-gray-200 hover:border-[#2952F3]/40'
-                    }`}
+                    className={`flex flex-col justify-between p-4 sm:p-4.5 rounded-2xl border transition-all shadow-xs gap-3 ${isCancelado
+                      ? 'bg-slate-50/90 border-slate-300 opacity-85 ring-1 ring-slate-200'
+                      : 'bg-white border-gray-200 hover:border-[#2952F3]/40'
+                      }`}
                   >
                     {/* Topo: Horário, Status e Valor */}
                     <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
@@ -324,20 +323,18 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                             {slot.horario} - {slot.horarioFim}
                           </span>
                           <span
-                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
-                              statusCores[ag.status] || 'bg-gray-100 text-gray-700'
-                            }`}
+                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${statusCores[ag.status] || 'bg-gray-100 text-gray-700'
+                              }`}
                           >
                             {ag.status.replace('_', ' ')}
                           </span>
                           <span
-                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
-                              ag.categoria === 'citologia'
-                                ? 'bg-purple-100 text-purple-800 border-purple-300'
-                                : ag.categoria === 'eletrocardiograma'
-                                  ? 'bg-rose-100 text-rose-800 border-rose-300'
-                                  : 'bg-blue-100 text-blue-800 border-blue-300'
-                            }`}
+                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${ag.categoria === 'citologia'
+                              ? 'bg-purple-100 text-purple-800 border-purple-300'
+                              : ag.categoria === 'eletrocardiograma'
+                                ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                : 'bg-blue-100 text-blue-800 border-blue-300'
+                              }`}
                           >
                             {ag.categoria === 'citologia'
                               ? '🔬 Citologia'
@@ -364,9 +361,8 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                     <div className="flex flex-col gap-2">
                       <div className="flex items-center gap-2">
                         <h4
-                          className={`text-sm sm:text-base font-black leading-snug break-words ${
-                            isCancelado ? 'text-gray-500 line-through' : 'text-gray-900'
-                          }`}
+                          className={`text-sm sm:text-base font-black leading-snug break-words ${isCancelado ? 'text-gray-500 line-through' : 'text-gray-900'
+                            }`}
                         >
                           {ag.paciente.nome}
                         </h4>
@@ -469,11 +465,10 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                           onChange={(e) =>
                             onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
                           }
-                          className={`text-xs font-bold border rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs ${
-                            isCancelado
-                              ? 'bg-slate-200 text-slate-800 border-slate-400'
-                              : 'bg-gray-50 hover:bg-gray-100 text-gray-800 border-gray-300'
-                          }`}
+                          className={`text-xs font-bold border rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs ${isCancelado
+                            ? 'bg-slate-200 text-slate-800 border-slate-400'
+                            : 'bg-gray-50 hover:bg-gray-100 text-gray-800 border-gray-300'
+                            }`}
                         >
                           <option value="agendado">Agendado</option>
                           <option value="confirmado">Confirmado</option>

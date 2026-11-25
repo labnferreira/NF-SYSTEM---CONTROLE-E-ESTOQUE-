@@ -94,7 +94,7 @@ vi.mock('../../services/agendaWorklabOcrService', async (importOriginal) => {
 });
 
 vi.mock('../../services/agendaAlertasService', () => ({
-  iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => {}),
+  iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => { }),
   solicitarPermissaoNotificacao: vi.fn().mockResolvedValue(true),
   tocarSomAlarme: vi.fn(),
   enviarRoteiroVesperaWhatsApp: vi.fn(),
@@ -321,7 +321,7 @@ TOTAL R$ 465.00
     expect(inputData.min).toBe(hojeStr);
 
     // Tentativa de alterar para uma data passada deve alertar e redefinir para hoje
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => { });
     fireEvent.change(inputData, { target: { value: '2020-01-01' } });
     expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('passada'));
     expect(inputData.value).toBe(hojeStr);

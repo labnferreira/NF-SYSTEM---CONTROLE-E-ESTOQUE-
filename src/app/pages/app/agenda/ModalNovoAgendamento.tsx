@@ -704,11 +704,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <button
               type="button"
               onClick={() => handleTrocarCategoria('coleta_domiciliar')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                categoria === 'coleta_domiciliar'
-                  ? 'bg-[#2952F3] text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
-              }`}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${categoria === 'coleta_domiciliar'
+                ? 'bg-[#2952F3] text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+                }`}
             >
               <span className="text-sm">🩸</span>
               <span>Coleta Domiciliar</span>
@@ -716,11 +715,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <button
               type="button"
               onClick={() => handleTrocarCategoria('citologia')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                categoria === 'citologia'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
-              }`}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${categoria === 'citologia'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+                }`}
             >
               <span className="text-sm">🔬</span>
               <span>Citologia (Preventivo)</span>
@@ -728,11 +726,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <button
               type="button"
               onClick={() => handleTrocarCategoria('eletrocardiograma')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                categoria === 'eletrocardiograma'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
-              }`}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${categoria === 'eletrocardiograma'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+                }`}
             >
               <span className="text-sm">🫀</span>
               <span>Eletrocardiograma (ECG)</span>
