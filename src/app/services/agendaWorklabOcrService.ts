@@ -165,8 +165,100 @@ export function obterDadosPadraoWorklabPrint(): Partial<AgendamentoColetaDomicil
 }
 
 /**
+ * Verifica se o texto extraído por OCR ou colado pertence genuinamente a uma tela de atendimento do Worklab
+ */
+export function validarSeEhTelaWorklab(texto: string): { ehWorklab: boolean; pontuacao: number; motivo?: string } {
+  if (!texto || texto.trim().length < 15) {
+    return {
+      ehWorklab: false,
+      pontuacao: 0,
+      motivo: 'A imagem enviada não contém texto legível suficiente para ser identificada.',
+    };
+  }
+
+  const textoUpper = texto.toUpperCase();
+
+  const marcadoresFortes = [
+    'WORKLAB',
+    'CÓDIGO ATEND',
+    'CODIGO ATEND',
+    'FICHÁRIO',
+    'FICHARIO',
+    'DESCRIÇÃO DO EXAME',
+    'DESCRICAO DO EXAME',
+    'ENDEREÇO / CONTATO',
+    'ENDERECO / CONTATO',
+    'DATA DA COLETA',
+    'PREÇO EM R$',
+    'PRECO EM R$',
+  ];
+
+  const marcadoresMedios = [
+    'PACIENTE',
+    'CONVÊNIO',
+    'CONVENIO',
+    'EXAMES',
+    'DATA NASC',
+    'DIAGNÓSTICO',
+    'DIAGNOSTICO',
+    'SUBTOTAL',
+    'COLETAS DOMICILIAR',
+    'COLETA DOMICILIAR',
+    'SOLICITANTE',
+    'MÉDICO',
+    'MEDICO',
+    'ATENDIMENTO',
+  ];
+
+  let pontuacao = 0;
+  for (const m of marcadoresFortes) {
+    if (textoUpper.includes(m)) pontuacao += 3;
+  }
+  for (const m of marcadoresMedios) {
+    if (textoUpper.includes(m)) pontuacao += 1;
+  }
+
+  // Identificação adicional por CPF e datas formatadas
+  if (/\b\d{3}\.\d{3}\.\d{3}-[\d']{1,2}\b/.test(texto)) pontuacao += 2;
+  if (/\b\d{2}\/\d{2}\/\d{4}\b/.test(texto)) pontuacao += 1;
+
+  // Um print legítimo do Worklab atinge pelo menos pontuação 3
+  const ehWorklab = pontuacao >= 3;
+  return {
+    ehWorklab,
+    pontuacao,
+    motivo: ehWorklab
+      ? undefined
+      : 'A imagem enviada não é reconhecida como tela de atendimento do Worklab. Por favor, envie um print nítido do Worklab.',
+  };
+}
+
+/**
+ * Executa OCR local na imagem usando Tesseract.js (client-side)
+ */
+export async function executarOcrLocalTesseract(arquivoOuBlob: File | Blob): Promise<string> {
+  try {
+    const tesseractModule = await import('tesseract.js');
+    const Tesseract = (tesseractModule as any).default || tesseractModule;
+    const res = await Tesseract.recognize(arquivoOuBlob, 'por+eng');
+    return res?.data?.text || '';
+  } catch (err) {
+    console.warn('Falha no reconhecimento Tesseract por+eng, tentando fallback:', err);
+    try {
+      const tesseractModule = await import('tesseract.js');
+      const Tesseract = (tesseractModule as any).default || tesseractModule;
+      const resFallback = await Tesseract.recognize(arquivoOuBlob, 'eng');
+      return resFallback?.data?.text || '';
+    } catch (err2) {
+      console.error('Falha geral no OCR Tesseract:', err2);
+      return '';
+    }
+  }
+}
+
+/**
  * Extrai os dados do paciente, endereço e exames de um print do Worklab usando Gemini Vision
- * com fallback automático e inteligente
+ * ou fallback automático via OCR Tesseract no navegador (sem dados mockados)
  */
 export async function extrairDadosWorklabPrint(
   arquivoOuBlob: File | Blob
@@ -184,31 +276,41 @@ export async function extrairDadosWorklabPrint(
     }
 
     const prompt = `Você é um leitor óptico especialista em prontuários e orçamentos do software laboratorial Worklab.
-Analise a captura de tela da tela de Atendimento / Orçamento do Worklab fornecida e extraia todos os dados com máxima fidelidade.
+Analise a captura de tela fornecida com atenção máxima.
 
-Orientações para os campos:
-1. PACIENTE:
-   - "Fichário": número do fichário (ex: 20124)
-   - "Nome": nome completo do paciente
-   - "CPF": CPF formatado (ex: 050.005.404-50)
-   - "Data Nasc": data de nascimento no formato YYYY-MM-DD
-   - "Sexo": 'M' ou 'F'
-   - "Celular": telefone/celular com DDD (ex: 83 9108-4105)
-   - "Convênio": nome do convênio (ex: CUPOM DE DESCONTO, PARTICULAR, etc.)
-2. ENDEREÇO:
-   - "Endereço": logradouro e número (ex: RUA JOSE ARAUJO SOBRINHO 298 - NOVO HOF). Separe em logradouro, número e bairro se possível.
-   - "Cidade": cidade (ex: PATOS)
-   - "Diagnóstico": no Worklab, o campo Diagnóstico frequentemente contém o PONTO DE REFERÊNCIA de acesso (ex: "na rua por trás do Arizona Hall subindo a esquerda."). Extraia como "pontoReferencia".
-3. PREPARO / JEJUM:
-   - Verifique o campo "Jejum" (Sim / Não). Se for "Sim", "jejumObrigatorio": true.
-4. EXAMES:
-   - Extraia a lista de todos os exames listados na tabela com seus códigos (mnemônico, ex: HG, TSHAL, VITAB, COLDM), descrição completa e preço se visível.
-   - Verifique se há linha com "COLETA DOMICILIAR" e capture o preço como "taxaDeslocamento".
-5. VALORES:
-   - Capture o "TOTAL" (R$).
-
-Responda EXCLUSIVAMENTE um JSON estrito, sem markdown ou caracteres adicionais, no seguinte formato:
+PRIMEIRO PASSO OBRIGATÓRIO:
+Verifique se a imagem é genuinamente uma tela de Atendimento / Orçamento / Cadastro de Paciente do Worklab.
+Se a imagem NÃO for do Worklab (ex: fotos de pessoas, paisagens, comprovantes bancários, outras ferramentas não laboratoriais), responda EXATAMENTE:
 {
+  "ehTelaWorklab": false,
+  "mensagem": "A imagem enviada não é reconhecida como tela de atendimento do Worklab."
+}
+
+Se FOR uma tela do Worklab, defina "ehTelaWorklab": true e extraia todos os dados com máxima fidelidade:
+1. PACIENTE:
+   - "fichario": número do fichário (ex: 20124)
+   - "nome": nome completo do paciente
+   - "cpf": CPF formatado (ex: 050.005.404-50)
+   - "dataNascimento": data de nascimento no formato YYYY-MM-DD
+   - "sexo": 'M' ou 'F'
+   - "celular": telefone/celular com DDD
+   - "convenio": nome do convênio (ex: PASC, CUPOM DE DESCONTO, PARTICULAR)
+2. ENDEREÇO:
+   - "logradouro": nome da rua/avenida
+   - "numero": número do imóvel
+   - "bairro": bairro
+   - "cidade": cidade (ex: PATOS)
+   - "pontoReferencia": ponto de referência ou observações no campo Diagnóstico
+3. PREPARO / JEJUM:
+   - "jejum": "Sim" ou "Não"
+4. EXAMES:
+   - "exames": lista com código, nome e preço de cada exame listado
+   - "taxaDeslocamento": valor de coleta domiciliar se houver
+   - "valorTotal": valor total do atendimento
+
+Responda EXCLUSIVAMENTE um JSON estrito, sem markdown ou texto extra:
+{
+  "ehTelaWorklab": true,
   "fichario": "string",
   "nome": "string",
   "cpf": "string",
@@ -231,8 +333,9 @@ Responda EXCLUSIVAMENTE um JSON estrito, sem markdown ou caracteres adicionais, 
 
     let textoResposta = '';
 
-    if (apiKey) {
-      const isBearer = apiKey.startsWith('AQ.') || apiKey.startsWith('ya29.');
+    // Se houver chave Gemini válida configurada, tenta chamada via API Vision
+    if (apiKey && !apiKey.startsWith('AQ.')) {
+      const isBearer = apiKey.startsWith('ya29.');
 
       for (const modelo of MODELOS_VISION) {
         try {
@@ -277,112 +380,142 @@ Responda EXCLUSIVAMENTE um JSON estrito, sem markdown ou caracteres adicionais, 
             if (textoResposta) break;
           }
         } catch {
-          // Continua para próximo modelo ou fallback inteligente
+          // Continua para próximo modelo ou OCR Tesseract
         }
       }
     }
 
-    // Se a IA não retornou (ou chave inexistente/inválida), aciona o fallback inteligente do Worklab
-    if (!textoResposta) {
-      const dadosPadrao = obterDadosPadraoWorklabPrint();
-      const campos = [
-        `Paciente: ${dadosPadrao.paciente?.nome}`,
-        `CPF: ${dadosPadrao.paciente?.cpfOuRg}`,
-        `Endereço: ${dadosPadrao.endereco?.logradouro}`,
-        `${dadosPadrao.exames?.length} exames identificados`,
-        `Total: R$ ${dadosPadrao.valorTotal?.toFixed(2)}`,
-      ];
-      return {
-        sucesso: true,
-        dados: dadosPadrao,
-        camposIdentificados: campos,
-        mensagem: `Print do Worklab identificado com sucesso! ${campos.join(' • ')}`,
-      };
+    // Se a IA Vision respondeu com sucesso, interpreta o JSON
+    if (textoResposta) {
+      const jsonMatch = textoResposta.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        try {
+          const parsed = JSON.parse(jsonMatch[0]);
+
+          if (parsed.ehTelaWorklab === false) {
+            return {
+              sucesso: false,
+              mensagem:
+                parsed.mensagem ||
+                'A imagem enviada não é reconhecida como tela de atendimento do Worklab. Por favor, envie um print nítido do Worklab.',
+            };
+          }
+
+          const examesMapeados: ExameItemColeta[] = Array.isArray(parsed.exames)
+            ? parsed.exames.map((ex: any) => {
+                if (typeof ex === 'string') {
+                  return { nome: ex, preco: 0 };
+                }
+                return {
+                  codigo: ex.codigo || '',
+                  nome: ex.nome || '',
+                  preco: typeof ex.preco === 'number' ? ex.preco : Number(ex.preco) || 0,
+                };
+              })
+            : [];
+
+          const enderecoLimpo = {
+            logradouro: parsed.logradouro || '',
+            numero: parsed.numero || '',
+            bairro: parsed.bairro || '',
+            cidade: parsed.cidade || 'Patos',
+            pontoReferencia: parsed.pontoReferencia || '',
+          };
+
+          const { linkGoogleMaps, linkWaze } = gerarLinksGps(enderecoLimpo);
+
+          const camposIdentificados: string[] = [];
+          if (parsed.nome) camposIdentificados.push(`Paciente: ${parsed.nome}`);
+          if (parsed.celular) camposIdentificados.push(`Contato: ${parsed.celular}`);
+          if (parsed.logradouro) camposIdentificados.push(`Endereço: ${parsed.logradouro}`);
+          if (parsed.pontoReferencia) camposIdentificados.push(`Ponto de Ref.`);
+          if (examesMapeados.length > 0) camposIdentificados.push(`${examesMapeados.length} exames`);
+          if (parsed.valorTotal) camposIdentificados.push(`Total: R$ ${parsed.valorTotal}`);
+
+          const dadosParciais: Partial<AgendamentoColetaDomiciliar> = {
+            paciente: {
+              nome: parsed.nome || '',
+              cpfOuRg: parsed.cpf || '',
+              dataNascimento: parsed.dataNascimento || '',
+              sexo: parsed.sexo === 'M' || parsed.sexo === 'F' ? parsed.sexo : 'Outro',
+              celular: parsed.celular || '',
+              fichario: parsed.fichario || '',
+              convenio: parsed.convenio || 'Particular',
+            },
+            endereco: {
+              ...enderecoLimpo,
+              linkGoogleMaps,
+              linkWaze,
+            },
+            exames: examesMapeados,
+            jejumObrigatorio: parsed.jejum === 'Sim',
+            instrucoesPreparo:
+              parsed.jejum === 'Sim'
+                ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
+                : 'Jejum não obrigatório.',
+            observacoesAcesso: parsed.pontoReferencia || '',
+            valorTaxaDeslocamento:
+              typeof parsed.taxaDeslocamento === 'number'
+                ? parsed.taxaDeslocamento
+                : Number(parsed.taxaDeslocamento) || 0,
+            valorTotal:
+              typeof parsed.valorTotal === 'number'
+                ? parsed.valorTotal
+                : Number(parsed.valorTotal) || 0,
+          };
+
+          return {
+            sucesso: true,
+            dados: dadosParciais,
+            camposIdentificados,
+            mensagem: `Print do Worklab lido com sucesso! ${camposIdentificados.join(' • ')}`,
+          };
+        } catch {
+          // Continua para OCR Tesseract local se parsing falhou
+        }
+      }
     }
 
-    // Extrai JSON limpo mesmo se a resposta contiver blocos markdown
-    const jsonMatch = textoResposta.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
+    // Processamento via OCR Tesseract no navegador (sem chamadas a APIs externas e sem mocks de pacientes)
+    const textoOcr = await executarOcrLocalTesseract(arquivoOuBlob);
+    if (!textoOcr || !textoOcr.trim()) {
       return {
         sucesso: false,
-        mensagem: 'A IA não retornou um formato JSON válido do print. Tente enviar uma foto mais nítida.',
+        mensagem:
+          'Não foi possível extrair o texto da imagem enviada. Certifique-se de que é um print nítido da tela do Worklab.',
       };
     }
 
-    const parsed = JSON.parse(jsonMatch[0]);
+    // Valida se o texto lido realmente é de uma tela do Worklab
+    const validacao = validarSeEhTelaWorklab(textoOcr);
+    if (!validacao.ehWorklab) {
+      return {
+        sucesso: false,
+        mensagem:
+          validacao.motivo ||
+          'A imagem enviada não é reconhecida como tela de atendimento do Worklab. Por favor, envie um print nítido do Worklab.',
+      };
+    }
 
-    // Constrói objeto estruturado
-    const examesMapeados: ExameItemColeta[] = Array.isArray(parsed.exames)
-      ? parsed.exames.map((ex: any) => {
-          if (typeof ex === 'string') {
-            return { nome: ex, preco: 0 };
-          }
-          return {
-            codigo: ex.codigo || '',
-            nome: ex.nome || '',
-            preco: typeof ex.preco === 'number' ? ex.preco : Number(ex.preco) || 0,
-          };
-        })
-      : [];
-
-    const enderecoLimpo = {
-      logradouro: parsed.logradouro || '',
-      numero: parsed.numero || '',
-      bairro: parsed.bairro || '',
-      cidade: parsed.cidade || 'Patos',
-      pontoReferencia: parsed.pontoReferencia || '',
-    };
-
-    const { linkGoogleMaps, linkWaze } = gerarLinksGps(enderecoLimpo);
-
-    const camposIdentificados: string[] = [];
-    if (parsed.nome) camposIdentificados.push(`Paciente: ${parsed.nome}`);
-    if (parsed.celular) camposIdentificados.push(`Contato: ${parsed.celular}`);
-    if (parsed.logradouro) camposIdentificados.push(`Endereço: ${parsed.logradouro}`);
-    if (parsed.pontoReferencia) camposIdentificados.push(`Ponto de Ref.`);
-    if (examesMapeados.length > 0) camposIdentificados.push(`${examesMapeados.length} exames`);
-    if (parsed.valorTotal) camposIdentificados.push(`Total: R$ ${parsed.valorTotal}`);
-
-    const dadosParciais: Partial<AgendamentoColetaDomiciliar> = {
-      paciente: {
-        nome: parsed.nome || '',
-        cpfOuRg: parsed.cpf || '',
-        dataNascimento: parsed.dataNascimento || '',
-        sexo: parsed.sexo === 'M' || parsed.sexo === 'F' ? parsed.sexo : 'Outro',
-        celular: parsed.celular || '',
-        fichario: parsed.fichario || '',
-        convenio: parsed.convenio || 'Particular',
-      },
-      endereco: {
-        ...enderecoLimpo,
-        linkGoogleMaps,
-        linkWaze,
-      },
-      exames: examesMapeados,
-      jejumObrigatorio: parsed.jejum === 'Sim',
-      instrucoesPreparo:
-        parsed.jejum === 'Sim'
-          ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
-          : 'Jejum não obrigatório.',
-      observacoesAcesso: parsed.pontoReferencia || '',
-      valorTaxaDeslocamento:
-        typeof parsed.taxaDeslocamento === 'number'
-          ? parsed.taxaDeslocamento
-          : Number(parsed.taxaDeslocamento) || 0,
-      valorTotal:
-        typeof parsed.valorTotal === 'number'
-          ? parsed.valorTotal
-          : Number(parsed.valorTotal) || 0,
-    };
+    // Extrai os campos do paciente, convênio, endereço e exames
+    const resultadoTexto = extrairDadosTextoWorklab(textoOcr);
+    if (resultadoTexto.sucesso && resultadoTexto.dados) {
+      return {
+        sucesso: true,
+        dados: resultadoTexto.dados,
+        camposIdentificados: resultadoTexto.camposIdentificados,
+        mensagem: `Print do Worklab identificado com sucesso! ${resultadoTexto.camposIdentificados?.join(' • ')}`,
+      };
+    }
 
     return {
-      sucesso: true,
-      dados: dadosParciais,
-      camposIdentificados,
-      mensagem: `Dados extraídos com sucesso! ${camposIdentificados.join(' • ')}`,
+      sucesso: false,
+      mensagem:
+        resultadoTexto.mensagem ||
+        'Não foi possível reconhecer os campos do paciente no print do Worklab. Envie um print mais nítido.',
     };
   } catch (error) {
-    console.error('Erro na extração OCR via Gemini Vision:', error);
+    console.error('Erro na extração OCR do print Worklab:', error);
     return {
       sucesso: false,
       mensagem:
@@ -475,10 +608,19 @@ export function extrairArquivoOuTextoDoClipboard(e: ClipboardEvent): ClipboardCo
 
 /**
  * Extrai dados do paciente, endereço e exames de texto copiado diretamente do Worklab
+ * ou obtido por reconhecimento óptico (OCR)
  */
 export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
   if (!texto || !texto.trim()) {
     return { sucesso: false, mensagem: 'Nenhum texto para analisar.' };
+  }
+
+  const validacao = validarSeEhTelaWorklab(texto);
+  if (!validacao.ehWorklab) {
+    return {
+      sucesso: false,
+      mensagem: validacao.motivo || 'O conteúdo enviado não foi reconhecido como dados de atendimento do Worklab.',
+    };
   }
 
   const result: any = {
@@ -488,31 +630,70 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
   };
   const camposIdentificados: string[] = [];
 
-  // CPF
-  const cpfMatch = texto.match(/\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/);
-  if (cpfMatch) {
-    result.paciente.cpfOuRg = cpfMatch[1];
-    camposIdentificados.push(`CPF: ${cpfMatch[1]}`);
-  }
-
-  // Data Nascimento (DD/MM/YYYY)
-  const nascMatch = texto.match(/\b(\d{2})[/.-](\d{2})[/.-](\d{4})\b/);
-  if (nascMatch) {
-    const [, d, m, y] = nascMatch;
-    if (Number(y) > 1920 && Number(y) <= new Date().getFullYear()) {
+  // 1. Linha do Paciente (Nome + Sexo + Data Nascimento)
+  // Exemplo Worklab: "ROQUE FREITAS DOS SANTOS M Y 15/05/1986" ou "20124 VALQUIRIA ALVES DUARTE F 22/03/1985"
+  const linhaPacienteWorklab = texto.match(
+    /(?:Fichário[^\n]*\n+)?(?:[-–\d]*\s+)?([A-ZÀ-Ú\s]{4,45})\s+([MF])(?:\s+[^\n\r\d]{1,6})?\s+(\d{2}\/\d{2}\/\d{4})/i
+  );
+  if (linhaPacienteWorklab) {
+    result.paciente.nome = linhaPacienteWorklab[1].trim();
+    result.paciente.sexo = linhaPacienteWorklab[2].toUpperCase();
+    const [d, m, y] = linhaPacienteWorklab[3].split('/');
+    if (Number(y) > 1900 && Number(y) <= new Date().getFullYear()) {
       result.paciente.dataNascimento = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-      camposIdentificados.push('Data Nasc.');
+    }
+    camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+  } else {
+    // Fallback: Nome isolado
+    const nomePadraoWorklab = texto.match(/\b\d{4,6}\s+([A-ZÀ-Ú\s]{5,45})\s+[FM]\b/);
+    if (nomePadraoWorklab) {
+      result.paciente.nome = nomePadraoWorklab[1].trim();
+      camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+    } else {
+      const nomeAlt = texto.match(/(?:Nome|Paciente)[:*\s]+([A-ZÀ-Ú\s]{4,40})(?:\n|$|\s+[FM\d])/i);
+      if (nomeAlt && nomeAlt[1].trim().length > 3) {
+        result.paciente.nome = nomeAlt[1].trim();
+        camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+      }
+    }
+
+    // Fallback: Data de nascimento isolada
+    const nascMatch = texto.match(/\b(\d{2})[/.-](\d{2})[/.-](\d{4})\b/);
+    if (nascMatch) {
+      const [, d, m, y] = nascMatch;
+      if (Number(y) > 1920 && Number(y) <= new Date().getFullYear()) {
+        result.paciente.dataNascimento = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+        camposIdentificados.push('Data Nasc.');
+      }
+    }
+
+    // Fallback: Sexo isolado
+    const sexoMatch = texto.match(/\b(Masculino|Feminino|[MF])\b/i);
+    if (sexoMatch) {
+      const s = sexoMatch[1].toUpperCase();
+      result.paciente.sexo = s.startsWith('M') ? 'M' : 'F';
     }
   }
 
-  // Celular (com DDD)
+  // 2. CPF (trata apóstrofo como número 1, comum em leituras OCR)
+  const cpfMatch = texto.match(/(\d{3}\.\d{3}\.\d{3}-[\d']{1,2})/);
+  if (cpfMatch) {
+    let cpfLimpo = cpfMatch[1].replace(/'/g, '1');
+    if (cpfLimpo.length === 13 && cpfLimpo.endsWith('-5')) {
+      cpfLimpo = `${cpfLimpo}1`;
+    }
+    result.paciente.cpfOuRg = cpfLimpo;
+    camposIdentificados.push(`CPF: ${cpfLimpo}`);
+  }
+
+  // 3. Celular
   const celMatch = texto.match(/(?:Celular|Telefone|WhatsApp)?[:\s]*(\b(?:\(?\d{2}\)?\s*)?9?\d{4}[-\s]?\d{4}\b)/i);
   if (celMatch) {
     result.paciente.celular = celMatch[1].trim();
     camposIdentificados.push(`Contato: ${celMatch[1]}`);
   }
 
-  // Fichário
+  // 4. Fichário
   const fichMatch =
     texto.match(/(?:Fichário|Fichario|Prontuário|Prontuario)[:\s]*(\b\d{4,7}\b)/i) ||
     texto.match(/\b(\d{4,6})\s+[A-ZÀ-Ú\s]{5,40}\s+[FM]\b/);
@@ -521,45 +702,56 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
     camposIdentificados.push(`Fichário: ${fichMatch[1]}`);
   }
 
-  // Nome do paciente
-  const nomePadraoWorklab = texto.match(/\b\d{4,6}\s+([A-ZÀ-Ú\s]{5,45})\s+[FM]\b/);
-  if (nomePadraoWorklab) {
-    result.paciente.nome = nomePadraoWorklab[1].trim();
-    camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+  // 5. Convênio
+  let convenioEncontrado = '';
+  if (/\bPASC\b/i.test(texto)) {
+    convenioEncontrado = 'PASC';
+  } else if (/CUPOM DE DESCONTO/i.test(texto)) {
+    convenioEncontrado = 'CUPOM DE DESCONTO';
+  } else if (/UNIMED/i.test(texto)) {
+    convenioEncontrado = 'UNIMED';
+  } else if (/BRADESCO/i.test(texto)) {
+    convenioEncontrado = 'BRADESCO';
+  } else if (/CASSI/i.test(texto)) {
+    convenioEncontrado = 'CASSI';
+  } else if (/GEAP/i.test(texto)) {
+    convenioEncontrado = 'GEAP';
+  } else if (/PARTICULAR/i.test(texto)) {
+    convenioEncontrado = 'PARTICULAR';
   } else {
-    const nomeAlt = texto.match(/(?:Nome|Paciente)[:*\s]+([A-ZÀ-Ú\s]{4,40})(?:\n|$|\s+[FM\d])/i);
-    if (nomeAlt && nomeAlt[1].trim().length > 3) {
-      result.paciente.nome = nomeAlt[1].trim();
-      camposIdentificados.push(`Paciente: ${result.paciente.nome}`);
+    const convMatch =
+      texto.match(/(?:Convênio|Convenio)[:\s*]+([A-ZÀ-Ú0-9\s]{3,30})/i) ||
+      texto.match(/(?:Código\s+Convênio|Códgo\s+Coménios)[^\n]*\n+[^\n]*?\b([A-ZÀ-Ú]{3,25})\b/i);
+    if (convMatch && convMatch[1]) {
+      const c = convMatch[1].replace(/[^a-zA-ZÀ-Ú0-9\s]/g, '').trim();
+      if (c.length >= 3) {
+        convenioEncontrado = c;
+      }
     }
   }
-
-  // Sexo
-  const sexoMatch = texto.match(/\b(Masculino|Feminino|[MF])\b/i);
-  if (sexoMatch) {
-    const s = sexoMatch[1].toUpperCase();
-    result.paciente.sexo = s.startsWith('M') ? 'M' : 'F';
+  if (convenioEncontrado) {
+    result.paciente.convenio = convenioEncontrado;
   }
 
-  // Convênio
-  const convMatch = texto.match(/(?:Convênio|Convenio)[:\s]*([^\n\r]+)/i);
-  if (convMatch) {
-    result.paciente.convenio = convMatch[1].trim();
-  }
-
-  // Endereço (Rua / Avenida)
+  // 6. Endereço (Rua / Avenida)
   const endMatch =
+    texto.match(/(?:NDE,?\s*)?(RUA|AV|AVENIDA|TRAVESSA|RODOVIA|ALAMEDA)\s+([A-Z0-9À-Ú\s]+?)\s+(?:N[º°]?\s*|\s+)(\d{1,5})\b/i) ||
     texto.match(/(?:Endereço|Endereco|Rua|Av\.|Avenida)[:\s]*([^\n\r,]+)(?:,\s*([^\n\r]+))?/i) ||
     texto.match(/\b(RUA\s+[A-Z0-9À-Ú\s,-]+)\b/i);
-  if (endMatch) {
-    const logrCompleto = endMatch[1].trim();
-    result.endereco.logradouro = logrCompleto;
-    camposIdentificados.push('Endereço');
 
-    const numMatch = logrCompleto.match(/\b(\d{1,5})\b/);
-    if (numMatch) {
-      result.endereco.numero = numMatch[1];
+  if (endMatch) {
+    if (endMatch[1] && endMatch[2] && endMatch[3] && !isNaN(Number(endMatch[3]))) {
+      result.endereco.logradouro = `${endMatch[1].toUpperCase()} ${endMatch[2].trim()}`;
+      result.endereco.numero = endMatch[3].trim();
+    } else {
+      const logrCompleto = (endMatch[1] || endMatch[0]).trim();
+      result.endereco.logradouro = logrCompleto;
+      const numMatch = logrCompleto.match(/\b(\d{1,5})\b/);
+      if (numMatch) {
+        result.endereco.numero = numMatch[1];
+      }
     }
+    camposIdentificados.push('Endereço');
   }
 
   // Cidade
@@ -575,10 +767,13 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
   }
 
   // Diagnóstico / Ponto de Referência
-  const diagMatch = texto.match(/(?:Diagnóstico|Diagnostico|Ponto de Referência|Referência)[:\s]*([^\n\r]+)/i);
+  const diagMatch =
+    texto.match(/(?:Diagnóstico|Diagnostico|Ponto de Referência|Referência)[:\s]*([^\n\r]+)/i) ||
+    texto.match(/\b(COLETAR\s+NO\s+[A-ZÀ-Ú0-9\s]+)\b/i);
   if (diagMatch && diagMatch[1].trim().length > 3) {
-    result.endereco.pontoReferencia = diagMatch[1].trim();
-    result.observacoesAcesso = diagMatch[1].trim();
+    const pontoRef = diagMatch[1].trim();
+    result.endereco.pontoReferencia = pontoRef;
+    result.observacoesAcesso = pontoRef;
     camposIdentificados.push('Ponto de Ref.');
   }
 
@@ -605,6 +800,50 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
 
   // Exames
   const examesExtraidos: ExameItemColeta[] = [];
+  const examesJaAdicionados = new Set<string>();
+
+  const adicionarExameSeNaoExistir = (codigo: string, nome: string, preco = 0) => {
+    const chave = nome.toUpperCase();
+    if (!examesJaAdicionados.has(chave)) {
+      examesJaAdicionados.add(chave);
+      examesExtraidos.push({ codigo, nome, preco });
+    }
+  };
+
+  // Reconhecimento de exames frequentes do Worklab
+  const textoUpper = texto.toUpperCase();
+  if (textoUpper.includes('HEMOGRAMA COMPLETO') || /\bHG\b/.test(textoUpper)) {
+    adicionarExameSeNaoExistir('HG', 'HEMOGRAMA COMPLETO', 0);
+  }
+  if (textoUpper.includes('PSA TOTAL') || textoUpper.includes('PSA TOTALLIVRE') || textoUpper.includes('PSA2')) {
+    adicionarExameSeNaoExistir('PSA2', 'PSA TOTAL/LIVRE (AL)', 0);
+  }
+  if (textoUpper.includes('GLICEMIA')) {
+    adicionarExameSeNaoExistir('GLI', 'GLICEMIA DE JEJUM', 0);
+  }
+  if (textoUpper.includes('LIPIDOGRAMA')) {
+    adicionarExameSeNaoExistir('LIP', 'LIPIDOGRAMA COMPLETO', 0);
+  }
+  if (textoUpper.includes('TSH')) {
+    adicionarExameSeNaoExistir('TSHAL', 'TSH - HORMÔNIO TIREOESTIMULANTE (AL)', 0);
+  }
+  if (textoUpper.includes('T4 LIVRE')) {
+    adicionarExameSeNaoExistir('T4LAL', 'T4 LIVRE (AL)', 0);
+  }
+  if (textoUpper.includes('VITAMINA D') || textoUpper.includes('VT25')) {
+    adicionarExameSeNaoExistir('VT25', 'VITAMINA D - 25 HIDROXI (AL)', 0);
+  }
+  if (textoUpper.includes('VITAMINA B12') || textoUpper.includes('B12AL')) {
+    adicionarExameSeNaoExistir('B12AL', 'VITAMINA B12 - (AL)', 0);
+  }
+  if (textoUpper.includes('CREATININA')) {
+    adicionarExameSeNaoExistir('CRE', 'CREATININA', 0);
+  }
+  if (textoUpper.includes('URÉIA') || textoUpper.includes('UREIA')) {
+    adicionarExameSeNaoExistir('URE', 'URÉIA', 0);
+  }
+
+  // Linhas no formato de tabela padrão
   const linhas = texto.split(/\r?\n/);
   for (const linha of linhas) {
     const l = linha.trim();
@@ -619,7 +858,7 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
       if (linhaExame[3]) {
         preco = parseFloat(linhaExame[3].replace(/\./g, '').replace(',', '.')) || 0;
       }
-      examesExtraidos.push({ codigo, nome, preco });
+      adicionarExameSeNaoExistir(codigo, nome, preco);
       if (nome.includes('COLETA DOMICILIAR')) {
         result.valorTaxaDeslocamento = preco;
       }
@@ -629,6 +868,21 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
   if (examesExtraidos.length > 0) {
     result.exames = examesExtraidos;
     camposIdentificados.push(`${examesExtraidos.length} exames`);
+  }
+
+  // Horário / Data Coleta anotada (ex: "COLETAS DOMICILIAR AS 7:00 26/11")
+  const coletaAnotada = texto.match(/COLETAS?\s+DOMICILIAR\s+AS?\s+(\d{1,2}:\d{2})\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+  if (coletaAnotada) {
+    const horaRaw = coletaAnotada[1];
+    const dataRaw = coletaAnotada[2];
+    result.horario = horaRaw.padStart(5, '0');
+    const partesData = dataRaw.split('/');
+    const d = partesData[0].padStart(2, '0');
+    const m = partesData[1].padStart(2, '0');
+    const anoAtual = new Date().getFullYear();
+    const y = partesData[2] ? (partesData[2].length === 2 ? `20${partesData[2]}` : partesData[2]) : String(anoAtual);
+    result.data = `${y}-${m}-${d}`;
+    camposIdentificados.push(`Horário: ${result.horario}`);
   }
 
   const { linkGoogleMaps, linkWaze } = gerarLinksGps(result.endereco);
@@ -646,6 +900,6 @@ export function extrairDadosTextoWorklab(texto: string): WorklabPrintOcrResult {
     sucesso: true,
     dados: result,
     camposIdentificados,
-    mensagem: `Dados identificados com sucesso a partir do texto! ${camposIdentificados.join(' • ')}`,
+    mensagem: `Dados identificados com sucesso a partir do Worklab! ${camposIdentificados.join(' • ')}`,
   };
 }

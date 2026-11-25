@@ -275,6 +275,9 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     campos: string[],
     mensagem?: string
   ) => {
+    if (d.data) setData(d.data);
+    if (d.horario) setHorario(d.horario);
+
     if (d.paciente) {
       if (d.paciente.nome) setPacienteNome(d.paciente.nome);
       if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
