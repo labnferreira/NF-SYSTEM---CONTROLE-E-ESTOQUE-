@@ -411,6 +411,7 @@ export default function Agenda() {
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
         coletadores={coletadores}
+        agendamentosExistentes={agendamentos}
         agendamentoEdicao={agendamentoEmEdicao}
         imagemInicial={imagemPrintPasted}
         textoInicial={textoPrintPasted}

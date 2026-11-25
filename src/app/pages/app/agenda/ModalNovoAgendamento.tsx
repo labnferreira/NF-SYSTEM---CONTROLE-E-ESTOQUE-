@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   X,
   Upload,
@@ -28,6 +28,7 @@ import type {
   ExameItemColeta,
   TipoColeta,
 } from '../../../types/agendaColeta';
+import { gerarSlotsDoDia } from '../../../services/agendaColetaService';
 import {
   extrairDadosWorklabPrint,
   lerClipboardDoNavegador,
@@ -42,6 +43,7 @@ interface ModalNovoAgendamentoProps {
   dataPadrao: string;
   horarioPadrao?: string;
   coletadores: ColetadorResponsavel[];
+  agendamentosExistentes?: AgendamentoColetaDomiciliar[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
   imagemInicial?: File | Blob | null;
   textoInicial?: string | null;
@@ -54,6 +56,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   dataPadrao,
   horarioPadrao = '07:30',
   coletadores,
+  agendamentosExistentes = [],
   agendamentoEdicao,
   imagemInicial,
   textoInicial,
@@ -107,10 +110,33 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [textoColadoManual, setTextoColadoManual] = useState('');
   const [salvando, setSalvando] = useState(false);
 
+  // Calcula os slots de horários de 30 minutos disponíveis na data selecionada
+  const slotsDisponiveis = useMemo(() => {
+    const todosSlots = gerarSlotsDoDia(data, agendamentosExistentes);
+    return todosSlots.filter((slot) => {
+      // Se o slot estiver livre, permite
+      if (slot.disponivel) return true;
+      // Se for o horário do próprio agendamento sendo editado, permite
+      if (
+        agendamentoEdicao &&
+        agendamentoEdicao.id &&
+        slot.agendamento?.id === agendamentoEdicao.id
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [data, agendamentosExistentes, agendamentoEdicao]);
+
   // Limpa todos os campos do formulário para valores padrão limpos
   const resetarFormulario = useCallback(() => {
+    const todosSlots = gerarSlotsDoDia(dataPadrao, agendamentosExistentes);
+    const livres = todosSlots.filter((s) => s.disponivel);
+    const padraoLivre = livres.some((s) => s.horario === horarioPadrao);
+    const horarioInicial = padraoLivre ? horarioPadrao : (livres[0]?.horario || '07:30');
+
     setData(dataPadrao);
-    setHorario(horarioPadrao);
+    setHorario(horarioInicial);
     setTipoColeta('domiciliar');
     setPacienteNome('');
     setPacienteCpf('');
@@ -143,7 +169,21 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setMostrarAreaTexto(false);
     setTextoColadoManual('');
     setSalvando(false);
-  }, [dataPadrao, horarioPadrao, coletadores]);
+  }, [dataPadrao, horarioPadrao, coletadores, agendamentosExistentes]);
+
+  // Garante que o horário selecionado seja sempre um dos horários livres válidos
+  useEffect(() => {
+    if (!aberto) return;
+    if (slotsDisponiveis.length === 0) {
+      setHorario('');
+      return;
+    }
+    const horarioValido = slotsDisponiveis.some((s) => s.horario === horario);
+    if (!horarioValido) {
+      const padraoDisponivel = slotsDisponiveis.some((s) => s.horario === horarioPadrao);
+      setHorario(padraoDisponivel && horarioPadrao ? horarioPadrao : slotsDisponiveis[0].horario);
+    }
+  }, [aberto, slotsDisponiveis, horario, horarioPadrao]);
 
   // Inicializa dados se for edição ou reseta para novo agendamento ao abrir/fechar
   useEffect(() => {
@@ -495,15 +535,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 processarArquivoImagem(file);
               }
             }}
-            className={`shrink-0 border-2 border-dashed rounded-2xl p-5 sm:p-6 flex flex-col gap-3.5 transition relative ${
-              arrastandoSobre
-                ? 'bg-blue-100/80 border-[#2952F3] ring-4 ring-blue-300'
-                : feedbackOcr
+            className={`shrink-0 border-2 border-dashed rounded-2xl p-5 sm:p-6 flex flex-col gap-3.5 transition relative ${arrastandoSobre
+              ? 'bg-blue-100/80 border-[#2952F3] ring-4 ring-blue-300'
+              : feedbackOcr
                 ? 'bg-gradient-to-r from-emerald-50/90 to-teal-50/90 border-emerald-300'
                 : erroOcr
-                ? 'bg-gradient-to-r from-rose-50/90 to-amber-50/90 border-rose-300'
-                : 'bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-purple-50/90 border-[#2952F3]/40'
-            }`}
+                  ? 'bg-gradient-to-r from-rose-50/90 to-amber-50/90 border-rose-300'
+                  : 'bg-gradient-to-r from-blue-50/90 via-indigo-50/80 to-purple-50/90 border-[#2952F3]/40'
+              }`}
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-[#2952F3]">
@@ -688,14 +727,29 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 <label className="block text-xs font-bold text-gray-700 mb-1">
                   Horário (Início) *
                 </label>
-                <input
-                  type="time"
+                <select
                   required
-                  step="1800"
                   value={horario}
                   onChange={(e) => setHorario(e.target.value)}
-                  className="w-full text-xs font-semibold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white"
-                />
+                  className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2.5 focus:ring-2 focus:ring-[#2952F3] focus:bg-white cursor-pointer"
+                >
+                  {slotsDisponiveis.length === 0 ? (
+                    <option value="" disabled>
+                      Nenhum horário livre nesta data
+                    </option>
+                  ) : (
+                    slotsDisponiveis.map((slot) => (
+                      <option key={slot.horario} value={slot.horario}>
+                        {slot.horario} às {slot.horarioFim} (Livre)
+                      </option>
+                    ))
+                  )}
+                </select>
+                {slotsDisponiveis.length === 0 && (
+                  <p className="text-[10px] text-rose-600 font-bold mt-1">
+                    Todos os horários desta data estão ocupados. Escolha outra data.
+                  </p>
+                )}
               </div>
 
               <div>

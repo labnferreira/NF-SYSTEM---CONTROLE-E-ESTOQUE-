@@ -231,4 +231,29 @@ TOTAL R$ 465.00
     expect(inputNomeLimpo.value).toBe('');
     expect(screen.queryByDisplayValue('Paciente Teste Temporario')).not.toBeInTheDocument();
   });
+
+  it('exibe menu select de horários livres no modal e não permite selecionar horário ocupado', async () => {
+    render(<Agenda />);
+
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText('Novo Agendamento de Coleta')).toBeInTheDocument();
+    });
+
+    // O agendamento mock está ocupando 07:30. Logo, 07:30 não deve estar disponível para novo agendamento.
+    const selects = screen.getAllByRole('combobox');
+    // O primeiro combobox de horário (ou pelo label Horário)
+    const labelHorario = screen.getByText(/Horário \(Início\) \*/i);
+    const selectHorario = labelHorario.parentElement?.querySelector('select');
+    expect(selectHorario).toBeInTheDocument();
+
+    const options = Array.from((selectHorario as HTMLSelectElement).options).map((o) => o.value);
+    // 07:30 está ocupado por Valquiria Alves Duarte, não deve estar entre as opções livres
+    expect(options).not.toContain('07:30');
+    // Horários livres como 06:00, 08:00 devem estar presentes
+    expect(options).toContain('06:00');
+    expect(options).toContain('08:00');
+  });
 });
