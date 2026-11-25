@@ -336,6 +336,8 @@ TOTAL R$ 465.00
 
     await waitFor(() => {
       expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
+      expect(screen.getByText('Local do Atendimento / Coleta Domiciliar')).toBeInTheDocument();
+      expect(screen.getByText('Taxa de Deslocamento (R$)')).toBeInTheDocument();
     });
 
     // Clica na opção Citologia (Preventivo) dentro do modal
@@ -346,6 +348,10 @@ TOTAL R$ 465.00
       expect(screen.getByText(/Novo Agendamento: Citologia \(Preventivo\)/i)).toBeInTheDocument();
       expect(screen.getByText(/Citologia Oncótica Cérvico-Vaginal/i)).toBeInTheDocument();
       expect(screen.getByDisplayValue(/Evitar relações sexuais e duchas\/cremes vaginais 48h antes/i)).toBeInTheDocument();
+      // Não exibe campos de endereço domiciliar nem taxa de deslocamento para Citologia (realizado na Matriz)
+      expect(screen.getByText('Realização na Matriz (Atendimento Presencial)')).toBeInTheDocument();
+      expect(screen.queryByText('Local do Atendimento / Coleta Domiciliar')).not.toBeInTheDocument();
+      expect(screen.queryByText('Taxa de Deslocamento (R$)')).not.toBeInTheDocument();
     });
 
     // Clica na opção Eletrocardiograma (ECG) dentro do modal
@@ -356,6 +362,10 @@ TOTAL R$ 465.00
       expect(screen.getByText(/Novo Agendamento: Eletrocardiograma \(ECG\)/i)).toBeInTheDocument();
       expect(screen.getByText(/Eletrocardiograma Convencional \(12 derivações\)/i)).toBeInTheDocument();
       expect(screen.getByDisplayValue(/Usar roupas confortáveis de duas peças/i)).toBeInTheDocument();
+      // Não exibe campos de endereço domiciliar nem taxa de deslocamento para Eletro (realizado na Matriz)
+      expect(screen.getByText('Realização na Matriz (Atendimento Presencial)')).toBeInTheDocument();
+      expect(screen.queryByText('Local do Atendimento / Coleta Domiciliar')).not.toBeInTheDocument();
+      expect(screen.queryByText('Taxa de Deslocamento (R$)')).not.toBeInTheDocument();
     });
   });
 

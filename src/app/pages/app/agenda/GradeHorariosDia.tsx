@@ -14,6 +14,7 @@ import {
   Send,
   User,
   FlaskConical,
+  Building2,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -376,24 +377,38 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-start gap-2 text-xs text-gray-700 bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
-                        <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                        <div className="flex-1 min-w-0">
-                          <span className="font-semibold block leading-relaxed text-gray-800 text-xs">
-                            {ag.endereco.logradouro}
-                            {ag.endereco.numero && ag.endereco.numero !== 'S/N' ? `, ${ag.endereco.numero}` : ''}
-                            {ag.endereco.bairro ? ` - ${ag.endereco.bairro}` : ''}
-                            {ag.endereco.cidade ? `, ${ag.endereco.cidade}` : ''}
-                          </span>
-
-                          {ag.endereco.pontoReferencia && (
-                            <div className="text-[11px] font-medium text-amber-900 bg-amber-50 px-2 py-1 rounded-md border border-amber-200/80 mt-1.5 flex items-start gap-1">
-                              <span className="font-bold text-amber-800 shrink-0">Ref:</span>
-                              <span className="leading-tight">{ag.endereco.pontoReferencia}</span>
-                            </div>
-                          )}
+                      {ag.categoria === 'citologia' || ag.categoria === 'eletrocardiograma' ? (
+                        <div className="flex items-start gap-2 text-xs text-purple-900 bg-purple-50/80 p-2.5 rounded-xl border border-purple-200/80">
+                          <Building2 className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
+                          <div className="flex-1 min-w-0">
+                            <span className="font-bold block leading-relaxed text-purple-950 text-xs">
+                              Atendimento Presencial — Laboratório Matriz
+                            </span>
+                            <span className="text-[11px] text-purple-700 font-medium">
+                              Realizado na sede ({ag.categoria === 'citologia' ? 'Citologia / Preventivo' : 'Eletrocardiograma / ECG'})
+                            </span>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="flex items-start gap-2 text-xs text-gray-700 bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
+                          <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                          <div className="flex-1 min-w-0">
+                            <span className="font-semibold block leading-relaxed text-gray-800 text-xs">
+                              {ag.endereco.logradouro}
+                              {ag.endereco.numero && ag.endereco.numero !== 'S/N' ? `, ${ag.endereco.numero}` : ''}
+                              {ag.endereco.bairro ? ` - ${ag.endereco.bairro}` : ''}
+                              {ag.endereco.cidade ? `, ${ag.endereco.cidade}` : ''}
+                            </span>
+
+                            {ag.endereco.pontoReferencia && (
+                              <div className="text-[11px] font-medium text-amber-900 bg-amber-50 px-2 py-1 rounded-md border border-amber-200/80 mt-1.5 flex items-start gap-1">
+                                <span className="font-bold text-amber-800 shrink-0">Ref:</span>
+                                <span className="leading-tight">{ag.endereco.pontoReferencia}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Chips de Informações Rápidas */}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -470,8 +485,8 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
 
                       {/* Ações em Grupo */}
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {/* GPS Direto */}
-                        {ag.endereco.linkGoogleMaps && (
+                        {/* GPS Direto (Apenas Coletas Domiciliares com Link) */}
+                        {ag.categoria === 'coleta_domiciliar' && ag.endereco.linkGoogleMaps && (
                           <a
                             href={ag.endereco.linkGoogleMaps}
                             target="_blank"

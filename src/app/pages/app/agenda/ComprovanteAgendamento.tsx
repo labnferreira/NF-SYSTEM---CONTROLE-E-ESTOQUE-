@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   QrCode,
   CheckCircle,
+  Building2,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import type { AgendamentoColetaDomiciliar } from '../../../types/agendaColeta';
@@ -64,37 +65,49 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
     let msg = `🏥 *LABORATÓRIO NF - COMPROVANTE DE ${tituloModalidade}*\n`;
     msg += `Olá, *${agendamento.paciente.nome}*! Seu agendamento de *${tituloModalidade}* foi confirmado com sucesso:\n\n`;
     msg += `📅 *Data:* ${dataFormatada} às ${agendamento.horario}\n`;
-    msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
-    if (agendamento.endereco.pontoReferencia) {
-      msg += `📌 *Ponto de Ref:* ${agendamento.endereco.pontoReferencia}\n`;
+    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
+      msg += `📍 *Local:* Atendimento Presencial — Laboratório Matriz (Sede)\n`;
+    } else {
+      msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
+      if (agendamento.endereco.pontoReferencia) {
+        msg += `📌 *Ponto de Ref:* ${agendamento.endereco.pontoReferencia}\n`;
+      }
     }
     msg += `🧪 *Procedimentos/Exames:* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
     msg += `⚠️ *Preparo:* ${agendamento.instrucoesPreparo || 'Orientações padrão'}\n`;
     msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `💰 *Valor Total:* R$ ${agendamento.valorTotal.toFixed(2)}\n\n`;
-    msg += `Aguarde nosso profissional no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
+    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
+      msg += `Aguardamos você na Matriz no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
+    } else {
+      msg += `Aguarde nosso profissional no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
+    }
 
     const foneLimpo = agendamento.paciente.celular.replace(/\D/g, '');
     const foneCompleto = foneLimpo.startsWith('55') ? foneLimpo : `55${foneLimpo}`;
     window.open(`https://api.whatsapp.com/send?phone=${foneCompleto}&text=${encodeURIComponent(msg)}`, '_blank');
   };
 
-  // Enviar WhatsApp para Coletador
+  // Enviar WhatsApp para Coletador / Responsável
   const handleEnviarWhatsappColetador = () => {
     let msg = `🚨 *NOVO AGENDAMENTO ATRIBUÍDO A VOCÊ (${tituloModalidade})*\n`;
     msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `📅 *Data:* ${dataFormatada} às *${agendamento.horario}*\n`;
     msg += `👤 *Paciente:* ${agendamento.paciente.nome}\n`;
     msg += `📞 *Tel Paciente:* ${agendamento.paciente.celular}\n`;
-    msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
-    if (agendamento.endereco.pontoReferencia) {
-      msg += `📌 *Ref:* ${agendamento.endereco.pontoReferencia}\n`;
+    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
+      msg += `📍 *Local:* Atendimento Presencial — Laboratório Matriz (Sede)\n`;
+    } else {
+      msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
+      if (agendamento.endereco.pontoReferencia) {
+        msg += `📌 *Ref:* ${agendamento.endereco.pontoReferencia}\n`;
+      }
+      if (agendamento.endereco.linkGoogleMaps) {
+        msg += `🗺️ *Link GPS:* ${agendamento.endereco.linkGoogleMaps}\n`;
+      }
     }
     msg += `🧪 *Procedimentos/Exames (${agendamento.exames.length}):* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
     msg += `⚠️ *Jejum:* ${agendamento.jejumObrigatorio ? 'SIM (Jejum obrigatório)' : 'NÃO'}\n`;
-    if (agendamento.endereco.linkGoogleMaps) {
-      msg += `🗺️ *Link GPS:* ${agendamento.endereco.linkGoogleMaps}\n`;
-    }
 
     const foneLimpo = agendamento.coletadorResponsavel.celular.replace(/\D/g, '');
     const foneCompleto = foneLimpo.startsWith('55') ? foneLimpo : `55${foneLimpo}`;
@@ -268,26 +281,41 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
               </div>
             </div>
 
-            {/* Local da Coleta e Referência */}
-            <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs">
-              <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
-                Endereço de Atendimento Domiciliar
-              </span>
-              <p className="font-black text-gray-900 text-sm">
-                {agendamento.endereco.logradouro}, Nº {agendamento.endereco.numero}
-                {agendamento.endereco.complemento ? ` (${agendamento.endereco.complemento})` : ''} -{' '}
-                {agendamento.endereco.bairro}, {agendamento.endereco.cidade}
-              </p>
+            {/* Local da Coleta / Atendimento Presencial */}
+            {agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma' ? (
+              <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs bg-purple-50/70 p-3 rounded-xl border border-purple-200/70">
+                <span className="text-[10px] font-black uppercase text-purple-900 tracking-wider flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-purple-700" />
+                  Local de Atendimento Presencial
+                </span>
+                <p className="font-black text-purple-950 text-sm">
+                  Laboratório Matriz (Sede)
+                </p>
+                <p className="text-[11px] text-purple-800 font-medium">
+                  Procedimento realizado presencialmente nas instalações da Matriz.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs">
+                <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
+                  Endereço de Atendimento Domiciliar
+                </span>
+                <p className="font-black text-gray-900 text-sm">
+                  {agendamento.endereco.logradouro}, Nº {agendamento.endereco.numero}
+                  {agendamento.endereco.complemento ? ` (${agendamento.endereco.complemento})` : ''} -{' '}
+                  {agendamento.endereco.bairro}, {agendamento.endereco.cidade}
+                </p>
 
-              {agendamento.endereco.pontoReferencia && (
-                <div className="mt-1 p-2 bg-amber-50 rounded-lg border border-amber-300 text-xs font-bold text-amber-900">
-                  <span className="uppercase text-[10px] text-amber-700 block">
-                    Ponto de Referência / Instruções de Acesso:
-                  </span>
-                  {agendamento.endereco.pontoReferencia}
-                </div>
-              )}
-            </div>
+                {agendamento.endereco.pontoReferencia && (
+                  <div className="mt-1 p-2 bg-amber-50 rounded-lg border border-amber-300 text-xs font-bold text-amber-900">
+                    <span className="uppercase text-[10px] text-amber-700 block">
+                      Ponto de Referência / Instruções de Acesso:
+                    </span>
+                    {agendamento.endereco.pontoReferencia}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Exames Solicitados */}
             <div className="flex flex-col gap-1.5 border-b border-gray-200 pb-3 text-xs">
@@ -355,7 +383,9 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
                   R$ {agendamento.valorTotal.toFixed(2)}
                 </span>
                 <span className="text-gray-500 block text-[10px]">
-                  (Taxa de deslocamento inclusa)
+                  {agendamento.categoria === 'coleta_domiciliar'
+                    ? '(Taxa de deslocamento inclusa)'
+                    : '(Atendimento Presencial na Matriz)'}
                 </span>
               </div>
             </div>

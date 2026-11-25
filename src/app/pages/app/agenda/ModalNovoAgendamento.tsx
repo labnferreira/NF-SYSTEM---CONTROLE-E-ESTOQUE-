@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clipboard,
+  Building2,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -166,25 +167,27 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setCidade('Patos');
     setPontoReferencia('');
     if (catInicial === 'citologia') {
+      setValorTaxa(0);
       setExames([{ codigo: 'CITO', nome: 'Citologia Oncótica Cérvico-Vaginal (Preventivo)' }]);
       setInstrucoesPreparo(
         'Evitar relações sexuais e duchas/cremes vaginais 48h antes do exame. Não estar no período menstrual.'
       );
       setJejumObrigatorio(false);
     } else if (catInicial === 'eletrocardiograma') {
+      setValorTaxa(0);
       setExames([{ codigo: 'ECG', nome: 'Eletrocardiograma Convencional (12 derivações) com Laudo' }]);
       setInstrucoesPreparo(
         'Usar roupas confortáveis de duas peças. Não utilizar cremes, hidratantes ou pomadas no tórax antes do exame.'
       );
       setJejumObrigatorio(false);
     } else {
+      setValorTaxa(15.0);
       setExames([]);
       setInstrucoesPreparo('Jejum não obrigatório.');
       setJejumObrigatorio(false);
     }
     setNovoExameNome('');
     setObservacoesAcesso('');
-    setValorTaxa(15.0);
     setValorTotal(0.0);
     setColetadorId(coletadores[0]?.id || '');
     setCarregandoOcr(false);
@@ -267,6 +270,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const handleTrocarCategoria = (nova: CategoriaAgendamento) => {
     setCategoria(nova);
     if (nova === 'citologia') {
+      setValorTaxa(0);
       setJejumObrigatorio(false);
       setInstrucoesPreparo(
         'Evitar relações sexuais e duchas/cremes vaginais 48h antes do exame. Não estar no período menstrual.'
@@ -278,6 +282,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         setExames([{ codigo: 'CITO', nome: 'Citologia Oncótica Cérvico-Vaginal (Preventivo)' }]);
       }
     } else if (nova === 'eletrocardiograma') {
+      setValorTaxa(0);
       setJejumObrigatorio(false);
       setInstrucoesPreparo(
         'Usar roupas confortáveis de duas peças. Não utilizar cremes, hidratantes ou pomadas no tórax antes do exame.'
@@ -289,6 +294,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         setExames([{ codigo: 'ECG', nome: 'Eletrocardiograma Convencional (12 derivações) com Laudo' }]);
       }
     } else {
+      setValorTaxa(15.0);
       setJejumObrigatorio(false);
       setInstrucoesPreparo('Jejum não obrigatório.');
       if (
@@ -534,7 +540,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       alert('Informe o celular/WhatsApp do paciente para contato.');
       return;
     }
-    if (!logradouro.trim()) {
+    if (categoria === 'coleta_domiciliar' && !logradouro.trim()) {
       alert('Informe o endereço da coleta.');
       return;
     }
@@ -544,10 +550,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
     const partesEndereco = [logradouro, numero, bairro, cidade, 'PB'].filter(Boolean);
     const queryGps = partesEndereco.join(', ');
-    const linkGoogleMaps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      queryGps
-    )}`;
-    const linkWaze = `https://waze.com/ul?q=${encodeURIComponent(queryGps)}&navigate=yes`;
+    const linkGoogleMaps =
+      categoria === 'coleta_domiciliar' && queryGps
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryGps)}`
+        : '';
+    const linkWaze =
+      categoria === 'coleta_domiciliar' && queryGps
+        ? `https://waze.com/ul?q=${encodeURIComponent(queryGps)}&navigate=yes`
+        : '';
 
     // Calcula horário fim (30 minutos depois)
     const [h, m] = horario.split(':').map(Number);
@@ -579,23 +589,38 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         fichario: pacienteFichario.trim() || undefined,
         convenio: pacienteConvenio.trim() || 'Particular',
       },
-      endereco: {
-        logradouro: logradouro.trim(),
-        numero: numero.trim() || 'S/N',
-        complemento: complemento.trim() || undefined,
-        bairro: bairro.trim(),
-        cidade: cidade.trim() || 'Patos',
-        pontoReferencia: pontoReferencia.trim() || undefined,
-        linkGoogleMaps,
-        linkWaze,
-      },
+      endereco:
+        categoria === 'coleta_domiciliar'
+          ? {
+              logradouro: logradouro.trim(),
+              numero: numero.trim() || 'S/N',
+              complemento: complemento.trim() || undefined,
+              bairro: bairro.trim(),
+              cidade: cidade.trim() || 'Patos',
+              pontoReferencia: pontoReferencia.trim() || undefined,
+              linkGoogleMaps,
+              linkWaze,
+            }
+          : {
+              logradouro: 'Laboratório Matriz',
+              numero: 'Sede',
+              complemento: undefined,
+              bairro: 'Centro',
+              cidade: 'Patos',
+              pontoReferencia: 'Atendimento presencial na Matriz',
+              linkGoogleMaps: '',
+              linkWaze: '',
+            },
       exames,
       jejumObrigatorio,
       instrucoesPreparo,
       observacoesAcesso: observacoesAcesso.trim() || undefined,
-      valorTaxaDeslocamento: valorTaxa,
+      valorTaxaDeslocamento: categoria === 'coleta_domiciliar' ? valorTaxa : 0,
       valorTotalExames: exames.reduce((acc, it) => acc + (it.preco || 0), 0),
-      valorTotal: valorTotal || valorTaxa + exames.reduce((acc, it) => acc + (it.preco || 0), 0),
+      valorTotal:
+        valorTotal ||
+        (categoria === 'coleta_domiciliar' ? valorTaxa : 0) +
+          exames.reduce((acc, it) => acc + (it.preco || 0), 0),
       coletadorResponsavel: coletadorEscolhido,
       status: agendamentoEdicao?.status || 'agendado',
       criadoPor: agendamentoEdicao?.criadoPor || 'Recepção Matriz',
@@ -1118,90 +1143,106 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
               </div>
             </div>
 
-            {/* 3. Endereço e Ponto de Referência */}
-            <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
-              <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
-                <MapPin className="w-4 h-4 text-rose-500" />
-                Local do Atendimento / Coleta
-              </span>
+            {/* 3. Endereço / Local do Atendimento */}
+            {categoria === 'coleta_domiciliar' ? (
+              <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
+                <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
+                  <MapPin className="w-4 h-4 text-rose-500" />
+                  Local do Atendimento / Coleta Domiciliar
+                </span>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                    Rua / Avenida *
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      Rua / Avenida *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={logradouro}
+                      onChange={(e) => setLogradouro(e.target.value)}
+                      placeholder="Ex: Rua Jose Araujo Sobrinho"
+                      className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">Número</label>
+                    <input
+                      type="text"
+                      value={numero}
+                      onChange={(e) => setNumero(e.target.value)}
+                      placeholder="Ex: 298 ou S/N"
+                      className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">Bairro</label>
+                    <input
+                      type="text"
+                      value={bairro}
+                      onChange={(e) => setBairro(e.target.value)}
+                      placeholder="Ex: Novo Hof / Centro"
+                      className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">Cidade</label>
+                    <input
+                      type="text"
+                      value={cidade}
+                      onChange={(e) => setCidade(e.target.value)}
+                      placeholder="Ex: Patos"
+                      className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                      Complemento
+                    </label>
+                    <input
+                      type="text"
+                      value={complemento}
+                      onChange={(e) => setComplemento(e.target.value)}
+                      placeholder="Apto 102, Bloco B..."
+                      className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-800 mb-1">
+                    Ponto de Referência (Crucial para o Coletador no GPS)
                   </label>
                   <input
                     type="text"
-                    required
-                    value={logradouro}
-                    onChange={(e) => setLogradouro(e.target.value)}
-                    placeholder="Ex: Rua Jose Araujo Sobrinho"
-                    className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Número</label>
-                  <input
-                    type="text"
-                    value={numero}
-                    onChange={(e) => setNumero(e.target.value)}
-                    placeholder="Ex: 298 ou S/N"
-                    className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
+                    value={pontoReferencia}
+                    onChange={(e) => setPontoReferencia(e.target.value)}
+                    placeholder="Ex: na rua por trás do Arizona Hall subindo a esquerda."
+                    className="w-full text-xs font-bold text-gray-900 bg-amber-50/60 border border-amber-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Bairro</label>
-                  <input
-                    type="text"
-                    value={bairro}
-                    onChange={(e) => setBairro(e.target.value)}
-                    placeholder="Ex: Novo Hof / Centro"
-                    className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
-                  />
+            ) : (
+              <div className="border border-purple-200 bg-purple-50/80 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs">
+                <div className="w-10 h-10 rounded-xl bg-purple-100 border border-purple-200 flex items-center justify-center text-purple-700 shrink-0">
+                  <Building2 className="w-5 h-5" />
                 </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Cidade</label>
-                  <input
-                    type="text"
-                    value={cidade}
-                    onChange={(e) => setCidade(e.target.value)}
-                    placeholder="Ex: Patos"
-                    className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                    Complemento
-                  </label>
-                  <input
-                    type="text"
-                    value={complemento}
-                    onChange={(e) => setComplemento(e.target.value)}
-                    placeholder="Apto 102, Bloco B..."
-                    className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
-                  />
+                <div className="flex-1">
+                  <span className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                    Realização na Matriz (Atendimento Presencial)
+                  </span>
+                  <p className="text-[11px] font-medium text-purple-800 mt-0.5 leading-relaxed">
+                    Exames de {categoria === 'citologia' ? 'Citologia (Preventivo)' : 'Eletrocardiograma (ECG)'} são realizados exclusivamente na sede do laboratório (Matriz). Não é necessário preencher endereço residencial e não há taxa de deslocamento.
+                  </p>
                 </div>
               </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-amber-800 mb-1">
-                  Ponto de Referência (Crucial para o Coletador no GPS)
-                </label>
-                <input
-                  type="text"
-                  value={pontoReferencia}
-                  onChange={(e) => setPontoReferencia(e.target.value)}
-                  placeholder="Ex: na rua por trás do Arizona Hall subindo a esquerda."
-                  className="w-full text-xs font-bold text-gray-900 bg-amber-50/60 border border-amber-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-            </div>
+            )}
 
             {/* 4. Exames & Jejum */}
             <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
@@ -1298,23 +1339,25 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             </div>
 
             {/* 5. Valores */}
-            <div className="grid grid-cols-2 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Taxa de Deslocamento (R$)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={valorTaxa}
-                  onChange={(e) => setValorTaxa(Number(e.target.value) || 0)}
-                  className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2"
-                />
-              </div>
+            <div className={categoria === 'coleta_domiciliar' ? 'grid grid-cols-2 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
+              {categoria === 'coleta_domiciliar' && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Taxa de Deslocamento (R$)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={valorTaxa}
+                    onChange={(e) => setValorTaxa(Number(e.target.value) || 0)}
+                    className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Valor Total Geral (R$)
+                  {categoria === 'coleta_domiciliar' ? 'Valor Total Geral (R$)' : 'Valor do Procedimento (R$)'}
                 </label>
                 <input
                   type="number"
