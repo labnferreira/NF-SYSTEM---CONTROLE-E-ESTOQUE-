@@ -38,6 +38,7 @@ import {
   gerarLinksGps,
 } from '../../../services/agendaWorklabOcrService';
 import { TelaCarregandoLeituraWorklab } from './TelaCarregandoLeituraWorklab';
+import { isHorarioPassado } from '../../../services/agendaColetaService';
 
 export interface AnexoPrintChat {
   id: string;
@@ -259,6 +260,11 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
     const d = msg.dadosExtraidos;
     const dataAg = msg.dataSugerida || dataPadrao;
     const horarioAg = msg.horarioSugerido || '07:30';
+
+    if (isHorarioPassado(dataAg, horarioAg)) {
+      alert('Não é possível criar agendamento para um horário que já passou hoje. Por favor, ajuste o horário ou a data.');
+      return;
+    }
     const coletadorEscolhido =
       coletadores.find((c) => c.id === msg.coletadorId) || coletadores[0];
 

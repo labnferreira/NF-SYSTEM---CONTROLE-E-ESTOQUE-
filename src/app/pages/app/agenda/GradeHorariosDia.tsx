@@ -86,7 +86,9 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
 
   const hoje = new Date();
   const hojeYMD = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+  const horaAtual = `${String(hoje.getHours()).padStart(2, '0')}:${String(hoje.getMinutes()).padStart(2, '0')}`;
   const isDataPassada = dataSelecionada < hojeYMD;
+  const isHoje = dataSelecionada === hojeYMD;
 
   // Agendamentos deste dia (incluindo ativos e cancelados)
   const agendamentosDoDia = React.useMemo(() => {
@@ -108,7 +110,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
   const totalSlots = slots.length;
   const slotsOcupados = agendamentosAtivosDoDia.length;
   const totalCancelados = agendamentosDoDia.filter((ag) => ag.status === 'cancelado').length;
-  const slotsLivres = isDataPassada ? 0 : Math.max(0, totalSlots - slotsOcupados);
+  const slotsLivres = slots.filter((s) => s.disponivel).length;
 
   // Handler para envio do roteiro D-1 via WhatsApp (apenas agendamentos ativos)
   const handleDispararRoteiroVespera = () => {
@@ -200,6 +202,16 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
         </div>
       )}
 
+      {/* Alerta de Horários Encerrados Hoje */}
+      {isHoje && slotsLivres === 0 && (
+        <div className="flex items-center gap-2.5 p-3.5 bg-gray-100 border border-gray-300 rounded-2xl text-xs font-semibold text-gray-700 shadow-2xs">
+          <AlertCircle className="w-4 h-4 text-gray-500 shrink-0" />
+          <div className="flex-1">
+            <strong className="font-bold">Horários de Hoje Encerrados:</strong> Não há mais horários disponíveis para agendamento hoje (horários encerrados ou ocupados). Selecione uma data futura no calendário.
+          </div>
+        </div>
+      )}
+
       {/* Lista de Slots de 30 Minutos */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 max-h-[740px] overflow-y-auto pr-2 pb-2">
         {slots.map((slot) => {
@@ -212,9 +224,10 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
 
           const temAgendamentos = agendamentosNoSlot.length > 0;
           const temAgendamentoAtivo = agendamentosNoSlot.some((a) => a.status !== 'cancelado');
+          const isSlotPassado = slot.isPassado ?? (isDataPassada || (isHoje && slot.horario <= horaAtual));
 
           if (!temAgendamentos) {
-            if (isDataPassada) {
+            if (isSlotPassado) {
               return (
                 <div
                   key={slot.horario}
@@ -230,7 +243,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                       </span>
                       <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
-                        Horário expirado (Data passada)
+                        {isDataPassada ? 'Horário expirado (Data passada)' : 'Horário encerrado (Já passou)'}
                       </div>
                     </div>
                   </div>
@@ -239,7 +252,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                     type="button"
                     disabled
                     className="inline-flex items-center gap-1 px-3 py-1.5 bg-gray-200 text-gray-400 border border-gray-300/70 rounded-xl text-xs font-bold cursor-not-allowed shadow-2xs"
-                    title="Não é possível realizar agendamentos em datas passadas"
+                    title={isDataPassada ? 'Não é possível realizar agendamentos em datas passadas' : 'Não é possível realizar agendamentos para horários que já passaram hoje'}
                   >
                     <Clock className="w-3.5 h-3.5 text-gray-400" />
                     Indisponível
@@ -512,8 +525,8 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                 );
               })}
 
-              {/* Botão para agendar novo paciente se o horário ficou livre devido ao cancelamento */}
-              {!temAgendamentoAtivo && !isDataPassada && (
+              {/* Botão para agendar novo paciente se o horário ficou livre devido ao cancelamento e não expirou */}
+              {!temAgendamentoAtivo && !isSlotPassado && (
                 <div className="flex items-center justify-between p-2.5 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 text-xs shadow-2xs">
                   <span className="text-[11px] font-bold text-emerald-800 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" />

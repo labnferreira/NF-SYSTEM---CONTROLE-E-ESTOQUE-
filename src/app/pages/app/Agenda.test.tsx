@@ -1,9 +1,10 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Agenda from './Agenda';
 import * as agendaColetaService from '../../services/agendaColetaService';
 import * as agendaAlertasService from '../../services/agendaAlertasService';
+import * as agendaWorklabOcrService from '../../services/agendaWorklabOcrService';
 
 const getMockAgendamento = () => {
   const d = new Date();
@@ -60,6 +61,12 @@ const getMockAgendamento = () => {
 };
 
 // Mock dos serviços
+vi.mock('tesseract.js', () => ({
+  default: {
+    recognize: vi.fn(),
+  },
+}));
+
 vi.mock('../../services/agendaColetaService', async (importOriginal) => {
   const actual = await importOriginal<typeof agendaColetaService>();
   return {
@@ -74,6 +81,18 @@ vi.mock('../../services/agendaColetaService', async (importOriginal) => {
   };
 });
 
+vi.mock('../../services/agendaWorklabOcrService', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    extrairDadosWorklabPrint: vi.fn().mockResolvedValue({
+      sucesso: true,
+      dados: { paciente: { nome: 'Paciente Teste Print' } },
+      mensagem: 'Print reconhecido com sucesso',
+    }),
+  };
+});
+
 vi.mock('../../services/agendaAlertasService', () => ({
   iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => {}),
   solicitarPermissaoNotificacao: vi.fn().mockResolvedValue(true),
@@ -84,17 +103,28 @@ vi.mock('../../services/agendaAlertasService', () => ({
 describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 10, 25, 5, 0, 0)); // 05:00 da manhã (todos os slots futuros)
     vi.mocked(agendaColetaService.carregarAgendamentos).mockImplementation(async () => [
       getMockAgendamento(),
     ]);
     vi.mocked(agendaColetaService.carregarColetadoresMatriz).mockImplementation(async () => [
       getMockAgendamento().coletadorResponsavel,
     ]);
+    vi.mocked(agendaWorklabOcrService.extrairDadosWorklabPrint).mockResolvedValue({
+      sucesso: true,
+      dados: { paciente: { nome: 'Paciente Teste Print' } },
+      mensagem: 'Print reconhecido com sucesso',
+    } as any);
     vi.mocked(agendaColetaService.atualizarStatusAgendamento).mockImplementation(async (id, status) => ({
       ...getMockAgendamento(),
       id,
       status,
     }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renderiza o título da página e as métricas principais', async () => {
@@ -379,4 +409,55 @@ TOTAL R$ 465.00
     );
     expect(agendaColetaService.excluirAgendamento).not.toHaveBeenCalled();
   }, 10000);
+
+  it('não permite agendamento para horários que já passaram no dia de hoje (apenas horários futuros)', async () => {
+    // Simula que agora são 14:15 da tarde no dia 25/11/2026
+    vi.setSystemTime(new Date(2026, 10, 25, 14, 15, 0));
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Horários de 30 minutos')).toBeInTheDocument();
+    });
+
+    // Slots das 06:00 às 14:00 já passaram hoje. Deve haver slots com indicação "Horário encerrado (Já passou)"
+    const slotsPassados = await screen.findAllByText(/Horário encerrado \(Já passou\)/i);
+    expect(slotsPassados.length).toBeGreaterThanOrEqual(10);
+
+    // Abre o modal de novo agendamento
+    const botaoNovo = screen.getByRole('button', { name: /novo agendamento/i });
+    fireEvent.click(botaoNovo);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
+    });
+
+    const labelHorario = screen.getByText(/Horário \(Início\) \*/i);
+    const selectHorario = labelHorario.parentElement?.querySelector('select') as HTMLSelectElement;
+    expect(selectHorario).toBeInTheDocument();
+
+    const options = Array.from(selectHorario.options).map((o) => o.value);
+
+    // Horários passados (como 06:00, 08:00, 10:00, 14:00) NÃO podem estar disponíveis hoje
+    expect(options).not.toContain('06:00');
+    expect(options).not.toContain('08:00');
+    expect(options).not.toContain('10:00');
+    expect(options).not.toContain('14:00');
+
+    // Horários futuros de hoje (como 14:30, 15:00, 17:00) devem estar disponíveis
+    expect(options).toContain('14:30');
+    expect(options).toContain('15:00');
+    expect(options).toContain('17:00');
+
+    // Ao mudar para amanhã, os horários matutinos como 06:00 voltam a ficar disponíveis
+    const labelData = screen.getByText(/Data \(Coleta\) \*/i);
+    const inputData = labelData.parentElement?.querySelector('input[type="date"]') as HTMLInputElement;
+    fireEvent.change(inputData, { target: { value: '2026-11-26' } });
+
+    await waitFor(() => {
+      const optionsAmanha = Array.from(selectHorario.options).map((o) => o.value);
+      expect(optionsAmanha).toContain('06:00');
+      expect(optionsAmanha).toContain('08:00');
+    });
+  });
 });

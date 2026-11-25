@@ -80,9 +80,10 @@ export interface SlotHorarioDia {
   horario: string; // "06:00", "06:30", "07:00"...
   horarioFim: string; // "06:30", "07:00", "07:30"...
   disponivel: boolean;
-  motivoIndisponibilidade?: 'agendado' | 'bloqueado' | 'fora_expediente';
+  motivoIndisponibilidade?: 'agendado' | 'bloqueado' | 'fora_expediente' | 'horario_passado';
   agendamento?: AgendamentoColetaDomiciliar;
   agendamentos?: AgendamentoColetaDomiciliar[];
+  isPassado?: boolean;
 }
 
 export interface LocalColetaExtraido {

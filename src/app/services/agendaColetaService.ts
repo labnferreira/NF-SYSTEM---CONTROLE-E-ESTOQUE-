@@ -421,14 +421,46 @@ export async function atualizarStatusAgendamento(
 }
 
 /**
- * Calcula os slots de 30 minutos das 06:00 às 18:00 para uma data específica
+ * Retorna a data (YYYY-MM-DD) e hora (HH:mm) locais atuais
+ */
+export function obterDataEHoraAtual(): { hojeYMD: string; horaAtual: string } {
+  const agora = new Date();
+  const hojeYMD = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+  const horaAtual = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+  return { hojeYMD, horaAtual };
+}
+
+/**
+ * Valida se uma combinação de data e horário já expirou (está no passado)
+ */
+export function isHorarioPassado(data: string, horario: string, horaReferencia?: string): boolean {
+  if (!data || !horario) return false;
+  const { hojeYMD, horaAtual } = obterDataEHoraAtual();
+  const horaCorte = horaReferencia || horaAtual;
+
+  if (data < hojeYMD) return true;
+  if (data === hojeYMD) {
+    const h = horario.slice(0, 5);
+    return h <= horaCorte;
+  }
+  return false;
+}
+
+/**
+ * Calcula os slots de 30 minutos das 06:00 às 18:00 para uma data específica,
+ * identificando agendamentos existentes e bloqueando horários passados no dia de hoje.
  */
 export function gerarSlotsDoDia(
   data: string,
   agendamentos: AgendamentoColetaDomiciliar[] = [],
-  coletadorFiltroId?: string
+  coletadorFiltroId?: string,
+  horaReferencia?: string
 ): SlotHorarioDia[] {
   const listaAgendamentos = Array.isArray(agendamentos) ? agendamentos : [];
+  const { hojeYMD, horaAtual } = obterDataEHoraAtual();
+  const horaCorte = horaReferencia || horaAtual;
+  const isDataPassada = data < hojeYMD;
+  const isHoje = data === hojeYMD;
 
   // Lista de horários de 30 em 30 minutos das 06:00 até 18:00
   const horarios: Array<{ inicio: string; fim: string }> = [
@@ -476,16 +508,27 @@ export function gerarSlotsDoDia(
     const agendadoAtivo = agendadosNesseHorario.find((ag) => ag.status !== 'cancelado');
     const primeiroAgendamento = agendadosNesseHorario[0];
 
-    // O horário só é considerado indisponível para novos agendamentos se houver agendamento ATIVO
+    // O horário só é considerado indisponível para novos agendamentos se houver agendamento ATIVO ou se já passou
     const estaOcupadoAtivo = Boolean(agendadoAtivo);
+    const jaPassou = isDataPassada || (isHoje && inicio <= horaCorte);
+
+    let motivo: SlotHorarioDia['motivoIndisponibilidade'];
+    if (estaOcupadoAtivo) {
+      motivo = 'agendado';
+    } else if (jaPassou) {
+      motivo = 'horario_passado';
+    }
+
+    const disponivel = !estaOcupadoAtivo && !jaPassou;
 
     return {
       horario: inicio,
       horarioFim: fim,
-      disponivel: !estaOcupadoAtivo,
-      motivoIndisponibilidade: estaOcupadoAtivo ? 'agendado' : undefined,
+      disponivel,
+      motivoIndisponibilidade: motivo,
       agendamento: agendadoAtivo || primeiroAgendamento,
       agendamentos: agendadosNesseHorario,
+      isPassado: jaPassou,
     };
   });
 }

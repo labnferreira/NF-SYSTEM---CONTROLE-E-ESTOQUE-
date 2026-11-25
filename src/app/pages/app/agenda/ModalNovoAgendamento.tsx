@@ -31,7 +31,7 @@ import type {
   CorrelacaoPacienteResultado,
   WorklabExtracaoPadronizada,
 } from '../../../types/agendaColeta';
-import { gerarSlotsDoDia } from '../../../services/agendaColetaService';
+import { gerarSlotsDoDia, isHorarioPassado } from '../../../services/agendaColetaService';
 import {
   extrairDadosWorklabPrint,
   lerClipboardDoNavegador,
@@ -145,7 +145,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     const todosSlots = gerarSlotsDoDia(dataInicial, agendamentosExistentes);
     const livres = todosSlots.filter((s) => s.disponivel);
     const padraoLivre = livres.some((s) => s.horario === horarioPadrao);
-    const horarioInicial = padraoLivre ? horarioPadrao : (livres[0]?.horario || '07:30');
+    const horarioInicial = padraoLivre ? horarioPadrao : (livres[0]?.horario || '');
 
     setData(dataInicial);
     setHorario(horarioInicial);
@@ -316,7 +316,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     const resultado = await extrairDadosWorklabPrint(file);
     setCarregandoOcr(false);
 
-    if (resultado.sucesso && resultado.dados) {
+    if (resultado?.sucesso && resultado.dados) {
       aplicarDadosExtraidos(
         resultado.dados,
         resultado.camposIdentificados || [],
@@ -324,7 +324,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         resultado.extracaoPadronizada
       );
     } else {
-      setErroOcr(resultado.mensagem || 'Não foi possível ler os dados do print.');
+      setErroOcr(resultado?.mensagem || 'Não foi possível ler os dados do print.');
     }
   };
 
@@ -520,6 +520,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     e.preventDefault();
     if (!agendamentoEdicao && data < hojeYMD) {
       alert('Não é possível criar agendamentos para datas que já passaram. Por favor, escolha a data de hoje ou uma data futura.');
+      return;
+    }
+    if (!agendamentoEdicao && isHorarioPassado(data, horario)) {
+      alert('Não é possível realizar agendamentos para horários que já passaram hoje. Por favor, selecione um horário futuro.');
       return;
     }
     if (!pacienteNome.trim()) {
@@ -967,7 +971,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 </select>
                 {slotsDisponiveis.length === 0 && (
                   <p className="text-[10px] text-rose-600 font-bold mt-1">
-                    Todos os horários desta data estão ocupados. Escolha outra data.
+                    Não há horários disponíveis para agendamento nesta data (horários já encerrados ou ocupados). Escolha outra data.
                   </p>
                 )}
               </div>

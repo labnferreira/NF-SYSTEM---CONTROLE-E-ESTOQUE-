@@ -25,6 +25,7 @@ import {
   excluirAgendamento,
   atualizarStatusAgendamento,
   gerarSlotsDoDia,
+  isHorarioPassado,
   COLETADORES_PADRAO,
   carregarColetadoresMatriz,
 } from '../../services/agendaColetaService';
@@ -217,6 +218,10 @@ export default function Agenda() {
 
   // Handlers de Agendamento
   const handleAbrirNovoAgendamentoNoSlot = (horario: string) => {
+    if (isHorarioPassado(dataSelecionada, horario)) {
+      alert('Não é possível realizar agendamentos para horários que já passaram hoje.');
+      return;
+    }
     setAgendamentoEmEdicao(null);
     setImagemPrintPasted(null);
     setTextoPrintPasted(null);
