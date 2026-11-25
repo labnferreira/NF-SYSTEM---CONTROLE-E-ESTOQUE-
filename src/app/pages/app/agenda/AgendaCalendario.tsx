@@ -274,11 +274,6 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                     Hoje
                   </span>
                 )}
-                {isPassado && !isHoje && !isSelecionado && (
-                  <span className="text-[8px] font-bold uppercase text-gray-400 bg-gray-200/80 px-1 py-0.2 rounded-xs">
-                    Passado
-                  </span>
-                )}
               </div>
 
               {/* Indicador de Coletas Agendadas */}
