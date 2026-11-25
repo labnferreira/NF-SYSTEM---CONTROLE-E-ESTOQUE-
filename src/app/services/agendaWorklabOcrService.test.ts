@@ -86,9 +86,71 @@ Bata no liquidificador as cenouras com ovos e óleo. Asse por 40 min.
     vi.clearAllMocks();
   });
 
-  // =========================================================================
-  // CENÁRIOS OBRIGATÓRIOS DO TESTE EXIGIDOS PELO USUÁRIO
-  // =========================================================================
+  const ocrRealImage2 = `cup ão ..
+- anvAS boa  MARREQUARA  MTZ
+Fenário None * Sec DmaNasc Aros Meses Das RG e Nome da Mãe
+53188 ARTRURDELIRACAVPOS BARDUINO | 1 [a6manesi [35 | o [2 TonS6 nas:
+dna Se e
+da
+E dede Tao Cade Ema
+ATOCASTELANO SO2 SANTOANTONIO — | paTOS mas
+MIO  MédcolscicaneO p——— =
+75 || GUILHERME G VIRA DEALVEDA PMCAC || PACACIMEADE AREA
+Núventods Plano vendendo — Gus Te: sema — oo
+: FE O
+e SORWIL1>
+DAE ER HEVOSRAMA COMPLETO ENE
+O 2 Bros 2172006
+O 3 mo BRANCA, : Boracs
+O à ma — E mRANCO: NOCEDESATURAÇÃO DA TRANSFERRINA so
+OQ 5 e E cucema eum E 2311-2006
+O s neo ER HEMOGLOBINA GLICADA (BIO) 2311-2026
+D 7 Ao Bam TaNSeLTAANSE (AL Bie0s
+ENC E) IMUNOGLOBULINA A - Igá TOTAL (AL) B1T2006
+O e 8X BVAMNABIZZA) 2117-2006
+À o fouc — E ADOFÓLCOIAL 21206
+O nv em E) paRASITOLÓGICO DE FEZES - MIFÊR| 2311-2006
+DO mao e Th HORNÓNO MREOESTIMUUANTE (AU Braco
+O va — BnUEA Bir20s
+À 1 o EB TRANSAMINASE OXALÁCETICA (TGO/AST), 3112006
+À um E TRANSAMINASEPRIVCA TORA 21206
+À 16 ER FOSFATASE ALCALINA 2311-2006
+O 66 GAVAGT- GUTAVILTRANSFEAE BiT206
+À) 6 couom — E coLTA DOMICIAR CARTÃO FOEUIDADE BiTa0S
+DesEmes Has ne
+ATA ramo ão :
+suerora nom
+tio Obarena Oo peste`;
+
+  it('extrai com fidelidade paciente, endereço e todos os 18 exames a partir do OCR real de Arthur de Lira', () => {
+    const val = validarSeEhTelaWorklab(ocrRealImage2);
+    expect(val.ehWorklab).toBe(true);
+
+    const extracaoArthur = extrairDadosTextoWorklab(ocrRealImage2);
+    expect(extracaoArthur.sucesso).toBe(true);
+    expect(extracaoArthur.extracaoPadronizada.nome_completo).toBe('ARTHUR DE LIRA CAMPOS BARDUINO');
+    expect(extracaoArthur.extracaoPadronizada.local_coleta.cidade).toBe('PATOS');
+    expect(extracaoArthur.extracaoPadronizada.local_coleta.endereco).toContain('ALTO CASTELIANO');
+    expect(extracaoArthur.extracaoPadronizada.local_coleta.endereco).toContain('502');
+    expect(extracaoArthur.extracaoPadronizada.exames_solicitados.quantidade).toBe(18);
+    expect(extracaoArthur.extracaoPadronizada.exames_solicitados.lista.length).toBe(18);
+    expect(extracaoArthur.extracaoPadronizada.exames_solicitados.lista[0]).toBe('HEMOGRAMA COMPLETO');
+  });
+
+  it('extrai com fidelidade paciente, celular, horário de coleta domiciliar e exames do OCR real de Roque Freitas', () => {
+    const val = validarSeEhTelaWorklab(ocrRoqueFreitas);
+    expect(val.ehWorklab).toBe(true);
+
+    const extracaoRoque = extrairDadosTextoWorklab(ocrRoqueFreitas);
+    expect(extracaoRoque.sucesso).toBe(true);
+    expect(extracaoRoque.extracaoPadronizada.nome_completo).toBe('ROQUE FREITAS DOS SANTOS');
+    expect(extracaoRoque.extracaoPadronizada.celular_whatsapp).toBe('8399600-1843');
+    expect(extracaoRoque.extracaoPadronizada.local_coleta.cidade).toBe('PATOS');
+    expect(extracaoRoque.extracaoPadronizada.exames_solicitados.quantidade).toBe(2);
+    expect(extracaoRoque.dados?.horario).toBe('07:00');
+    expect(extracaoRoque.dados?.data).toBe('2026-11-26');
+    expect(extracaoRoque.extracaoPadronizada.convenio).toBe('PASC');
+  });
 
   describe('Cenários Obrigatórios de Teste Dinâmico', () => {
     // 1. Usuário já cadastrado

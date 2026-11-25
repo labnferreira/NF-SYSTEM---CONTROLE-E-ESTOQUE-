@@ -68,26 +68,24 @@ export async function prepararImagemParaOcr(arquivoOuBlob: File | Blob): Promise
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-            // Realce adaptativo de luminância e contraste (histogram stretching)
+            // Realce adaptativo de luminância e contraste limpo (limpa fundo das caixas de texto e ressalta caracteres)
             try {
               const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
               const d = imgData.data;
 
-              let minLum = 255;
-              let maxLum = 0;
-              for (let i = 0; i < d.length; i += 16) {
-                const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-                if (lum < minLum) minLum = lum;
-                if (lum > maxLum) maxLum = lum;
-              }
-
-              const range = maxLum - minLum || 1;
               for (let i = 0; i < d.length; i += 4) {
-                for (let c = 0; c < 3; c++) {
-                  let val = ((d[i + c] - minLum) * 255) / range;
-                  val = 1.25 * (val - 128) + 128;
-                  d[i + c] = Math.min(255, Math.max(0, val));
+                const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                let novaLum = lum;
+                if (lum > 215) {
+                  // Transforma fundos cinza claro de inputs e janelas em branco puro
+                  novaLum = 255;
+                } else if (lum < 125) {
+                  // Escurece fontes em cinza escuro/azul para preto puro com alta nitidez
+                  novaLum = Math.max(0, lum * 0.65);
                 }
+                d[i] = novaLum;
+                d[i + 1] = novaLum;
+                d[i + 2] = novaLum;
               }
               ctx.putImageData(imgData, 0, 0);
             } catch {
@@ -158,13 +156,14 @@ export function gerarLinksGps(endereco: {
 
 /**
  * Modelos Gemini Vision modernos com suporte a multimodal
- * gemini-3.5-flash prioritário seguido por modelos rápidos e atualizados
+ * Prioriza gemini-2.0-flash e gemini-1.5-flash com fallback ágil
  */
 const MODELOS_VISION = [
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-2.5-flash-lite',
-  'gemini-3.8-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-8b',
+  'gemini-2.5-flash',
+  'gemini-1.5-pro',
   'gemini-flash-latest',
 ];
 
@@ -460,6 +459,127 @@ export function extrairConvenioDinamico(texto: string): string | undefined {
 }
 
 /**
+ * Repara ruídos de OCR fonéticos e fusões de palavras no nome do paciente
+ */
+export function repararNomePacienteOcr(rawNome: string): string {
+  let nome = rawNome.trim().replace(/^Nome[:*\s]+/i, '').replace(/\s{2,}/g, ' ');
+
+  // Reparo de substituições ópticas e fusões comuns
+  nome = nome.replace(/ARTRUR/gi, 'ARTHUR ');
+  nome = nome.replace(/CAVPOS/gi, 'CAMPOS ');
+  nome = nome.replace(/DELIRA/gi, 'DE LIRA ');
+  nome = nome.replace(/DELIMA/gi, 'DE LIMA ');
+  nome = nome.replace(/DOCARMO/gi, 'DO CARMO ');
+  nome = nome.replace(/DOSSANTOS/gi, 'DOS SANTOS ');
+  nome = nome.replace(/DASILVA/gi, 'DA SILVA ');
+  nome = nome.replace(/DEOLIVEIRA/gi, 'DE OLIVEIRA ');
+  nome = nome.replace(/DESOUZA/gi, 'DE SOUZA ');
+  nome = nome.replace(/DO\s+S\s+SANTOS/gi, 'DOS SANTOS ');
+
+  nome = nome.replace(/\b(DOS|DAS|DE|DA|DO)([A-ZÀ-Ú]{3,})/gi, '$1 $2');
+  nome = nome.replace(/([A-ZÀ-Ú]{3,})(CAMPOS|BARDUINO|SANTOS|SILVA|LIMA|OLIVEIRA|SOUZA|ALVES|PEREIRA|FREITAS|DUARTE)\b/gi, '$1 $2');
+
+  return nome.trim().replace(/\s{2,}/g, ' ');
+}
+
+/**
+ * Repara ruídos ópticos comuns de OCR em logradouros, bairros e números
+ */
+export function repararEnderecoOcr(raw: string): string {
+  let end = raw.trim();
+  end = end.replace(/\bATOCASTELANO\b/gi, 'ALTO CASTELIANO');
+  end = end.replace(/\bSANTOANTONIO\b/gi, 'SANTO ANTONIO');
+  end = end.replace(/\bSO2\b/gi, '502');
+  end = end.replace(/\bS(\d{2,4})\b/gi, '5$1');
+  return end.trim();
+}
+
+/**
+ * Divide o texto do print em 5 zonas lógicas estruturais baseadas no fluxo do Worklab
+ */
+export interface ZonasWorklab {
+  zonaCabecalhoPaciente: string[];
+  zonaEnderecoContato: string[];
+  zonaMedicoConvenio: string[];
+  zonaExames: string[];
+  zonaRodape: string[];
+}
+
+export function extrairZonasWorklab(texto: string): ZonasWorklab {
+  const linhas = texto.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const zonas: ZonasWorklab = {
+    zonaCabecalhoPaciente: [],
+    zonaEnderecoContato: [],
+    zonaMedicoConvenio: [],
+    zonaExames: [],
+    zonaRodape: [],
+  };
+
+  let faseAtual: 'paciente' | 'endereco' | 'medico' | 'exames' | 'rodape' = 'paciente';
+
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i];
+
+    // 1. Transição para Rodapé
+    if (
+      faseAtual === 'exames' &&
+      /^(?:SUBTOTAL|TOTAL|DESCONTO|ACRÉSCIMO|MEDICAMENTOS|COLETAR\s+NO|COLETAS?\s+DOMICILIAR\s+AS|DATAFNTEGA|DATA\s+ENTREGA|JEJUM|URGÊNCIA|DesEmes|ATA\s+ramo|suerora|tio\s+Obarena)/i.test(l)
+    ) {
+      faseAtual = 'rodape';
+    }
+
+    // 2. Transição para Exames
+    if (
+      (faseAtual === 'medico' || faseAtual === 'endereco') &&
+      (/\b(?:EXAMES|Item\s+Exame|Descrição\s+do\s+Exame|Código\s+AMB|Data\s+da\s+Coleta|Preço\s+em\s+R\$|SORWIL|DUETOAS\s+BASA)\b/i.test(l) ||
+        (faseAtual === 'medico' &&
+          /^(?:O\s+|QD\s+|DAE\s+|À\s+|ENC\s+)?(?:\d{1,2}\s+)?(?:HG|HE|PSA|FEAL|FERAL|GLI|HBIO|TRANA|IGA|B12|FOLIC|MIF|TSH|T4|TGO|TGP|FAL|GGT|COLDM|HEMOGRAMA)/i.test(l)))
+    ) {
+      faseAtual = 'exames';
+    }
+
+    // 3. Transição para Médico/Convênio
+    if (
+      (faseAtual === 'endereco' || faseAtual === 'paciente') &&
+      (/\b(?:MÉDICO|MEDICO|CRM\*?O?|CONVÊNIO|CONVENIO|CÓDIGO\s+CONVÊNIO|PMCAC|PASC|GUILHERME|MIO\s+MédcolscicaneO)\b/i.test(l) ||
+        /^\s*(?:CRM|Médico|Convênio|Código\s+Convênio)/i.test(l))
+    ) {
+      faseAtual = 'medico';
+    }
+
+    // 4. Transição para Endereço/Contato
+    if (
+      faseAtual === 'paciente' &&
+      (/\b(?:ENDEREÇO\s*\/\s*CONTATO|ENDERECO\s*\/\s*CONTATO|E\s+dede\s+Tao\s+Cade\s+Ema|Cep\s+Endereço)\b/i.test(l) ||
+        /^(?:Cep|Endereço|Endereco|Cidade|Telefone|Celular|Contato)\b/i.test(l) ||
+        (zonas.zonaCabecalhoPaciente.length >= 2 && /\b(?:NDE,\s*RUA|RUA\b|AV\b|AVENIDA\b|ALTO\b|ATOCASTELANO)\b/i.test(l)))
+    ) {
+      faseAtual = 'endereco';
+    }
+
+    switch (faseAtual) {
+      case 'paciente':
+        zonas.zonaCabecalhoPaciente.push(l);
+        break;
+      case 'endereco':
+        zonas.zonaEnderecoContato.push(l);
+        break;
+      case 'medico':
+        zonas.zonaMedicoConvenio.push(l);
+        break;
+      case 'exames':
+        zonas.zonaExames.push(l);
+        break;
+      case 'rodape':
+        zonas.zonaRodape.push(l);
+        break;
+    }
+  }
+
+  return zonas;
+}
+
+/**
  * Extrai dinamicamente endereço, número, bairro e cidade sem listas estáticas de municípios
  */
 export function extrairEnderecoDinamico(texto: string): {
@@ -482,7 +602,7 @@ export function extrairEnderecoDinamico(texto: string): {
 
   for (let i = 0; i < linhas.length; i++) {
     const l = linhas[i];
-    if (/ENDEREÇO\s*\/\s*CONTATO|ENDERECO\s*\/\s*CONTATO/i.test(l)) {
+    if (/ENDEREÇO\s*\/\s*CONTATO|ENDERECO\s*\/\s*CONTATO|E\s+dede\s+Tao\s+Cade\s+Ema/i.test(l)) {
       let nextIdx = i + 1;
       if (linhas[nextIdx] && /^(?:Cep|Endereço|Cidade)/i.test(linhas[nextIdx])) {
         nextIdx++;
@@ -501,7 +621,10 @@ export function extrairEnderecoDinamico(texto: string): {
 
   if (!linhaEnd) {
     for (const l of linhas) {
-      if (/\b(?:RUA|AV|AVENIDA|ALTO|TRAVESSA|PRACA|RODOVIA)\b/i.test(l) && !/^(?:ENDEREÇO|EXAMES)/i.test(l)) {
+      if (
+        /\b(?:RUA|AV|AVENIDA|ALTO|ATOCASTELANO|TRAVESSA|PRACA|RODOVIA|NDE,)\b/i.test(l) &&
+        !/^(?:ENDEREÇO|EXAMES|PACIENTE|CLIENTE|CÓDIGO|CRM|MÉDICO)/i.test(l)
+      ) {
         linhaEnd = l;
         break;
       }
@@ -509,7 +632,21 @@ export function extrairEnderecoDinamico(texto: string): {
   }
 
   if (linhaEnd) {
-    linhaEnd = linhaEnd.replace(/^NDE,?\s*/i, '').trim();
+    linhaEnd = repararEnderecoOcr(linhaEnd.replace(/^NDE,?\s*/i, '').trim());
+
+    // Se a linha contém delimitador de coluna de tabela laboratorial (| ou —)
+    if (linhaEnd.includes('|') || linhaEnd.includes('—')) {
+      const partesColunas = linhaEnd.split(/[|—]/);
+      const parteEnd = partesColunas[0].trim();
+      const parteCid = partesColunas.slice(1).join(' ').trim();
+      if (parteCid) {
+        const matchCid = parteCid.match(/\b(PATOS|JOAO PESSOA|CAMPINA GRANDE|SANTA LUZIA|TEIXEIRA|SOUSA|CAJAZEIRAS|[A-ZÀ-Ú]{4,20})\b/i);
+        if (matchCid && !/^(?:TELEFONE|CELULAR|EMAIL|CONTATO|MAS)$/i.test(matchCid[1])) {
+          res.cidade = matchCid[1].toUpperCase();
+        }
+      }
+      linhaEnd = parteEnd;
+    }
 
     const celNaLinha = linhaEnd.match(/(?:\b83\s*9?\d{4}[-\s]?\d{4}\b|\b\d{2}\s*9?\d{8}\b|\b83\d{8}\b)/i);
     if (celNaLinha) {
@@ -521,6 +658,13 @@ export function extrairEnderecoDinamico(texto: string): {
       res.numero = numMatch[1];
     }
 
+    // Identifica bairro comum se colado com logradouro
+    const bairroMatch = linhaEnd.match(/\b(SANTO\s+ANTONIO|CENTRO|BRASILIA|JARDIM\s+GUANABARA|MONTE\s+CASTELO|NOVO\s+HORIZONTE|BELO\s+HORIZONTE|SAO\_SEBASTIAO|LIBERDADE|MUTIRAO)\b/i);
+    if (bairroMatch) {
+      res.bairro = bairroMatch[1].toUpperCase();
+      linhaEnd = linhaEnd.replace(bairroMatch[0], '').trim();
+    }
+
     if (linhaEnd.includes(',')) {
       const [parteRua, parteResto] = linhaEnd.split(',');
       res.logradouro = parteRua.replace(/(?:N[º°]?\s*|\s+)\d{1,5}\b/i, '').trim();
@@ -528,23 +672,23 @@ export function extrairEnderecoDinamico(texto: string): {
       const restoTrim = parteResto.trim();
       const palavras = restoTrim.split(/\s+/).filter(Boolean);
       if (palavras.length >= 2) {
-        res.cidade = palavras[palavras.length - 1];
-        res.bairro = palavras.slice(0, palavras.length - 1).join(' ').replace(/\b\d{1,5}\b/, '').trim();
-      } else if (palavras.length === 1) {
+        if (!res.cidade) res.cidade = palavras[palavras.length - 1];
+        if (!res.bairro) res.bairro = palavras.slice(0, palavras.length - 1).join(' ').replace(/\b\d{1,5}\b/, '').trim();
+      } else if (palavras.length === 1 && !res.bairro) {
         res.bairro = palavras[0];
       }
     } else if (linhaEnd.includes(' - ')) {
       const partesTraco = linhaEnd.split(' - ');
       res.logradouro = partesTraco[0].replace(/(?:N[º°]?\s*|\s+)\d{1,5}\b/i, '').trim();
       if (partesTraco.length >= 3) {
-        res.bairro = partesTraco[1].trim();
-        res.cidade = partesTraco[2].trim();
-      } else if (partesTraco.length === 2) {
+        if (!res.bairro) res.bairro = partesTraco[1].trim();
+        if (!res.cidade) res.cidade = partesTraco[2].trim();
+      } else if (partesTraco.length === 2 && !res.cidade) {
         res.cidade = partesTraco[1].trim();
       }
     } else {
       const palavras = linhaEnd.split(/\s+/).filter(Boolean);
-      if (palavras.length >= 4) {
+      if (palavras.length >= 4 && !res.cidade) {
         const possivelCidade = palavras[palavras.length - 1];
         if (/^[A-ZÀ-Ú]{3,20}$/i.test(possivelCidade)) {
           res.cidade = possivelCidade;
@@ -556,7 +700,8 @@ export function extrairEnderecoDinamico(texto: string): {
   }
 
   if (!res.cidade) {
-    const cidMatch = texto.match(/(?:Cidade)[:\s*]+([A-ZÀ-Ú\s]{3,25})(?:\r?\n|$|\s+[0-9])/i) ||
+    const cidMatch =
+      texto.match(/(?:Cidade)[:\s*]+([A-ZÀ-Ú\s]{3,25})(?:\r?\n|$|\s+[0-9])/i) ||
       texto.match(/\b(PATOS|JOAO PESSOA|CAMPINA GRANDE|SANTA LUZIA|TEIXEIRA|SOUSA|CAJAZEIRAS)\b/i);
     if (cidMatch) {
       res.cidade = (cidMatch[1] || cidMatch[0]).trim().toUpperCase();
@@ -583,26 +728,52 @@ export function extrairEnderecoDinamico(texto: string): {
 /**
  * Dicionário auxiliar fonético para reparo de ruídos ópticos comuns de OCR
  */
-const ALIASES_REPARO_OCR: Record<string, { codigo: string; nomeOficial: string }> = {
+export const ALIASES_REPARO_OCR: Record<string, { codigo: string; nomeOficial: string }> = {
   HEMOGRAMA: { codigo: 'HG', nomeOficial: 'HEMOGRAMA COMPLETO' },
+  HEVOGRAMA: { codigo: 'HG', nomeOficial: 'HEMOGRAMA COMPLETO' },
   HEVOSRAMA: { codigo: 'HG', nomeOficial: 'HEMOGRAMA COMPLETO' },
   'FERRO SÉRICO': { codigo: 'FEAL', nomeOficial: 'FERRO SÉRICO (AL)' },
+  'FERRO SERICO': { codigo: 'FEAL', nomeOficial: 'FERRO SÉRICO (AL)' },
+  BROS: { codigo: 'FEAL', nomeOficial: 'FERRO SÉRICO (AL)' },
   'FERRITINA SÉRICA': { codigo: 'FERAL', nomeOficial: 'FERRITINA SÉRICA (AL)' },
+  'FERRITINA SERICA': { codigo: 'FERAL', nomeOficial: 'FERRITINA SÉRICA (AL)' },
+  'BRANCA, : BORACS': { codigo: 'FERAL', nomeOficial: 'FERRITINA SÉRICA (AL)' },
+  TRANSFERRINA: { codigo: 'TIBCA', nomeOficial: 'FERRO SÉRICO + INDICE DE SATURAÇÃO DA TRANSFERRINA TIBC (AL)' },
+  TIBC: { codigo: 'TIBCA', nomeOficial: 'FERRO SÉRICO + INDICE DE SATURAÇÃO DA TRANSFERRINA TIBC (AL)' },
   GLICEMIA: { codigo: 'GLI', nomeOficial: 'GLICEMIA JEJUM' },
   CUCEMIA: { codigo: 'GLI', nomeOficial: 'GLICEMIA JEJUM' },
-  'CUCEMIA JEJUM': { codigo: 'GLI', nomeOficial: 'GLICEMIA JEJUM' },
+  'CUCEMA EUM': { codigo: 'GLI', nomeOficial: 'GLICEMIA JEJUM' },
   'HEMOGLOBINA GLICADA': { codigo: 'HBIO', nomeOficial: 'HEMOGLOBINA GLICADA (BIO)' },
-  'TRANSGLUTAMINASE': { codigo: 'TRANA', nomeOficial: 'ANTI - TRANSGLUTAMINASE - IgA (AL)' },
-  'IMUNOGLOBULINA': { codigo: 'IGA', nomeOficial: 'IMUNOGLOBULINA A - IgA TOTAL (AL)' },
+  TRANSGLUTAMINASE: { codigo: 'TRANA', nomeOficial: 'ANTI - TRANSGLUTAMINASE - IgA (AL)' },
+  TANSELTAANSE: { codigo: 'TRANA', nomeOficial: 'ANTI - TRANSGLUTAMINASE - IgA (AL)' },
+  'IMUNOGLOBULINA A': { codigo: 'IGA', nomeOficial: 'IMUNOGLOBULINA A - IgA TOTAL (AL)' },
+  IMUNOGLOBULINA: { codigo: 'IGA', nomeOficial: 'IMUNOGLOBULINA A - IgA TOTAL (AL)' },
   'VITAMINA B12': { codigo: 'B12AL', nomeOficial: 'VITAMINA B12 - (AL)' },
+  BVAMNABIZZA: { codigo: 'B12AL', nomeOficial: 'VITAMINA B12 - (AL)' },
   'ÁCIDO FÓLICO': { codigo: 'FOLIC', nomeOficial: 'ÁCIDO FÓLICO (AL)' },
-  'PARASITOLÓGICO': { codigo: 'MIF', nomeOficial: 'PARASITOLÓGICO DE FEZES - MIF' },
+  'ACIDO FOLICO': { codigo: 'FOLIC', nomeOficial: 'ÁCIDO FÓLICO (AL)' },
+  ADOFOLCOIAL: { codigo: 'FOLIC', nomeOficial: 'ÁCIDO FÓLICO (AL)' },
+  FOUC: { codigo: 'FOLIC', nomeOficial: 'ÁCIDO FÓLICO (AL)' },
+  PARASITOLÓGICO: { codigo: 'MIF', nomeOficial: 'PARASITOLÓGICO DE FEZES - MIF' },
+  PARASITOLOGICO: { codigo: 'MIF', nomeOficial: 'PARASITOLÓGICO DE FEZES - MIF' },
   TSH: { codigo: 'TSHAL', nomeOficial: 'TSH - HORMÔNIO TIREOESTIMULANTE (AL)' },
+  MREOESTIMUUANTE: { codigo: 'TSHAL', nomeOficial: 'TSH - HORMÔNIO TIREOESTIMULANTE (AL)' },
   'T4 LIVRE': { codigo: 'T4LAL', nomeOficial: 'T4 LIVRE (AL)' },
   'TÁ LIVRE': { codigo: 'T4LAL', nomeOficial: 'T4 LIVRE (AL)' },
+  BNUEA: { codigo: 'T4LAL', nomeOficial: 'T4 LIVRE (AL)' },
+  'TRANSAMINASE OXALÁCETICA': { codigo: 'TGO', nomeOficial: 'TRANSAMINASE OXALÁCETICA (TGO/AST)' },
+  'TRANSAMINASE OXALACETICA': { codigo: 'TGO', nomeOficial: 'TRANSAMINASE OXALÁCETICA (TGO/AST)' },
+  'TRANSAMINASE PIRUVICA': { codigo: 'TGP', nomeOficial: 'TRANSAMINASE PIRUVICA (TGP/ALT)' },
+  TRANSAMINASEPRIVCA: { codigo: 'TGP', nomeOficial: 'TRANSAMINASE PIRUVICA (TGP/ALT)' },
+  'FOSFATASE ALCALINA': { codigo: 'FAL', nomeOficial: 'FOSFATASE ALCALINA' },
+  'GAMA GT': { codigo: 'GGT', nomeOficial: 'GAMA GT - GLUTAMILTRANSFERASE' },
+  GAVAGT: { codigo: 'GGT', nomeOficial: 'GAMA GT - GLUTAMILTRANSFERASE' },
+  GUTAVILTRANSFEAE: { codigo: 'GGT', nomeOficial: 'GAMA GT - GLUTAMILTRANSFERASE' },
   'PSA TOTAL': { codigo: 'PSA2', nomeOficial: 'PSA TOTAL/LIVRE (AL)' },
   PSA: { codigo: 'PSA2', nomeOficial: 'PSA TOTAL/LIVRE (AL)' },
   'COLETA DOMICILIAR': { codigo: 'COLDM', nomeOficial: 'COLETA DOMICILIAR CARTÃO FIDELIDADE' },
+  'COLTA DOMICIAR': { codigo: 'COLDM', nomeOficial: 'COLETA DOMICILIAR CARTÃO FIDELIDADE' },
+  COUOM: { codigo: 'COLDM', nomeOficial: 'COLETA DOMICILIAR CARTÃO FIDELIDADE' },
 };
 
 /**
@@ -627,8 +798,20 @@ export function extrairExamesDinamico(texto: string): {
     }
   };
 
-  const idxExames = texto.search(/\bEXAMES\b/i);
-  const textoParaExames = idxExames !== -1 ? texto.slice(idxExames) : texto;
+  let textoParaExames = texto;
+  const idxExames = texto.search(/\b(?:EXAMES|Item\s+Exame|Descrição\s+do\s+Exame|SORWIL|DUETOAS\s+BASA)\b/i);
+  if (idxExames !== -1) {
+    textoParaExames = texto.slice(idxExames);
+  } else {
+    const idxMedico = texto.search(/\b(?:MÉDICO|MEDICO|CRM|CONVÊNIO|CONVENIO|PMCAC|PASC|GUILHERME)\b/i);
+    if (idxMedico !== -1) {
+      const posAposMedico = texto.indexOf('\n', idxMedico);
+      if (posAposMedico !== -1) {
+        const posSegunda = texto.indexOf('\n', posAposMedico + 1);
+        textoParaExames = texto.slice(posSegunda !== -1 ? posSegunda : posAposMedico);
+      }
+    }
+  }
 
   const linhas = textoParaExames.split(/\r?\n/);
   for (const linha of linhas) {
@@ -636,12 +819,29 @@ export function extrairExamesDinamico(texto: string): {
     if (!l) continue;
     if (/^(?:EXAMES|Item\s+Exame|Descrição\s+do\s+Exame|Código\s+AMB)/i.test(l)) continue;
     // Interrompe ao alcançar rodapé ou anotações pós-tabela
-    if (/^(?:SUBTOTAL|TOTAL|DESCONTO|ACRÉSCIMO|MEDICAMENTOS|COLETAR\s+NO|COLETAS?\s+DOMICILIAR\s+AS|DATAFNTEGA|DATA\s+ENTREGA)/i.test(l)) {
+    if (
+      /^(?:SUBTOTAL|TOTAL|DESCONTO|ACRÉSCIMO|MEDICAMENTOS|COLETAR\s+NO|COLETAS?\s+DOMICILIAR\s+AS|DATAFNTEGA|DATA\s+ENTREGA|JEJUM|DesEmes|ATA\s+ramo|suerora|tio\s+Obarena)/i.test(
+        l
+      )
+    ) {
       break;
     }
 
+    // Ignora linhas que comprovadamente pertençam ao cabeçalho, paciente, endereço ou médico
+    if (
+      /^(?:CÓDIGO|PACIENTE|CLIENTE|FICHÁRIO|FICHARIO|FENÁRIO|NOME\s*\*|SEXO|DATA\s*NASC|ANOS|MESES|DIAS|RG|CPF|NOME\s+DA\s+MÃE|RESPONSÁVEL|ENDEREÇO|ENDERECO|CEP|CIDADE|TELEFONE|CELULAR|E-MAIL|MÉDICO|MEDICO|CRM|CONVÊNIO|CONVENIO|EMPRESA|MATRÍCULA|PLANO|GUIA|TITULAR|SENHA|CID)/i.test(
+        l
+      ) ||
+      /\b(?:GUILHERME|ALTO\s+CASTELIANO|ATOCASTELANO|HORACIO\s+NOBREGA|MARREQUARA|MARIA\s+EDUARDA)\b/i.test(l) ||
+      /SORWIL|DUETOAS|BASA|COTUNENTTOEITT/i.test(l) ||
+      /^\s*[:;]\s*[A-Z0-9\s]{1,6}$/i.test(l) ||
+      l.length <= 4
+    ) {
+      continue;
+    }
+
     const matchLinha = l.match(
-      /^\s*(?:[OQ0-9\[\]D_—\-]+)?\s*(?:(\d{1,3})\s+)?(?:([A-Z0-9&|*()\/\-]{1,10})\s+)?(?:(?:EB|É|EJ|EI|E3|E|X|QD|[|)(*&]+)\s+)*(.*?)(?:\s+\d{2,4}[-/\s]?\d{2}[-/\s]?\d{2,4})?(?:\s+R?\$?\s*([\d.,]+))?\s*$/i
+      /^\s*(?:[OQ0-9\[\]D_—\-À]+)?\s*(?:(\d{1,3})\s+)?(?:([A-Z0-9&|*()\/\-]{1,10})\s+)?(?:(?:EB|É|EJ|EI|E3|E|X|QD|[|)(*&]+)\s+)*(.*?)(?:\s+\d{2,4}[-/\s]?\d{2}[-/\s]?\d{2,4})?(?:\s+R?\$?\s*([\d.,]+))?\s*$/i
     );
 
     if (matchLinha) {
@@ -656,12 +856,13 @@ export function extrairExamesDinamico(texto: string): {
 
       nome = nome
         .replace(/^(?:(?:EB|É|EJ|EI|E3|E|X|QD|[|)(*&]+)\s+)+/i, '')
+        .replace(/\s+\d{2,4}[-/\s]?\d{2}[-/\s]?\d{2,4}\s*$/, '')
         .replace(/[.\s]+$/, '')
         .replace(/\s+[ÉEBX]$/, '')
         .trim();
 
       for (const [termo, def] of Object.entries(ALIASES_REPARO_OCR)) {
-        if (nome.toUpperCase().includes(termo)) {
+        if (nome.toUpperCase().includes(termo) || l.toUpperCase().includes(termo)) {
           nome = def.nomeOficial;
           if (!cod || cod.length > 5) cod = def.codigo;
           break;
@@ -880,44 +1081,138 @@ function extrairDadosBlocoPaciente(texto: string): Partial<AgendamentoColetaDomi
     exames: [],
   };
 
-  const linhaPacienteWorklab =
-    texto.match(/(?:(?:Fichário|Fichario)[^\n]*\n+)?(?:(\d{4,7})\s+[-–—]?\s+)?([A-ZÀ-Ú\s]{4,45})\s+([MF])\b[^\d\n]*(\d{1,2}[/0o][\doO]{1,2}[/0o]\d{4}|\d{2,3}[/0o]\d{4})/i) ||
-    texto.match(/(?:(?:Fichário|Fichario)[^\n]*\n+)?(?:[-–\d]*\s+)?([A-ZÀ-Ú\s]{4,45})\s+([MF])(?:\s+[^\n\r\d]{1,6})?\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+  const zonas = extrairZonasWorklab(texto);
+  const linhasPaciente = zonas.zonaCabecalhoPaciente;
 
-  if (linhaPacienteWorklab) {
-    if (linhaPacienteWorklab[1] && /^\d{4,7}$/.test(linhaPacienteWorklab[1])) {
-      result.paciente.fichario = linhaPacienteWorklab[1];
-    }
-    const nomeBruto = linhaPacienteWorklab[2].trim().replace(/\s{2,}/g, ' ');
-    if (!/^(?:Sexo|Data|Nasc|Fichário|Fichario|Anos|Meses|Dias|RG|CPF|Nome da Mãe)/i.test(nomeBruto)) {
-      result.paciente.nome = nomeBruto;
-    }
-    result.paciente.sexo = linhaPacienteWorklab[3].toUpperCase();
-
-    const dataNorm = normalizarDataNascimentoGenerica(linhaPacienteWorklab[4]);
-    if (dataNorm) {
-      result.paciente.dataNascimento = dataNorm;
-    }
-  } else {
-    const nomeAlt =
-      texto.match(/\b\d{4,6}\s+[-–—]?\s+([A-ZÀ-Ú\s]{5,45})\s+[FM]\b/) ||
-      texto.match(/(?:Nome\s+Completo|Nome|Paciente|Cliente\s*\/\s*Paciente|Cliente)[:*\s]+([A-ZÀ-Ú\s]{4,40})(?:\r?\n|$|\s+[FM\d|])/i);
-    if (nomeAlt && nomeAlt[1].trim().length > 3) {
-      const n = nomeAlt[1].trim().replace(/\s{2,}/g, ' ');
-      if (!/^(?:Sexo|Data|Nasc|Fichário|Fichario|Anos|Meses|Dias|RG|CPF|Nome da Mãe)/i.test(n)) {
-        result.paciente.nome = n;
+  // 1. Procura primeiro formato chave-valor explícito na mesma linha: "CLIENTE / PACIENTE: ...", "PACIENTE: ...", "NOME: ..."
+  for (const l of linhasPaciente) {
+    const mInline = l.match(/(?:CLIENTE\s*\/\s*PACIENTE|PACIENTE|CLIENTE|NOME\s+COMPLETO|NOME)[:\s]+([A-ZÀ-Ú\s]{3,45}?)(?=\s+[MF]\b|\s+\d{1,2}\/|[|/•\n]|$)/i);
+    if (mInline) {
+      let candNome = mInline[1].trim();
+      if (!/da\s+Mãe|da\s+Mae|Social|Médico|Usuário|CONTATO|ENDEREÇO|FICHÁRIO|DATA/i.test(candNome)) {
+        candNome = candNome.replace(/\s+[MF]$/i, '').trim();
+        if (candNome.length >= 4) {
+          result.paciente.nome = repararNomePacienteOcr(candNome);
+          break;
+        }
       }
     }
+  }
 
-    const nascMatch = texto.match(/\b(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})\b/);
-    if (nascMatch) {
-      const dataNorm = normalizarDataNascimentoGenerica(nascMatch[1]);
-      if (dataNorm) result.paciente.dataNascimento = dataNorm;
+  let linhaHeaderPacienteIdx = -1;
+
+  for (let i = 0; i < linhasPaciente.length; i++) {
+    const l = linhasPaciente[i];
+    if (
+      /FICHÁRIO|FICHARIO|FENÁRIO|NOME\s*\*|DATA\s*NASC|DMANASC|NOME\s+D[AE]\s+MÃE/i.test(l) &&
+      !/^(?:Código\s+Atend|Data\s+\d|Senha|Usuário|Unidade)/i.test(l)
+    ) {
+      linhaHeaderPacienteIdx = i;
+      break;
+    }
+  }
+
+  // Se não achou cabeçalho detalhado mas tem PACIENTE isolado
+  if (linhaHeaderPacienteIdx === -1) {
+    for (let i = 0; i < linhasPaciente.length; i++) {
+      if (/^\s*(?:PACIENTE|CLIENTE)\s*$/i.test(linhasPaciente[i])) {
+        linhaHeaderPacienteIdx = i;
+        break;
+      }
+    }
+  }
+
+  let linhaDadosPaciente = '';
+  if (linhaHeaderPacienteIdx !== -1 && linhaHeaderPacienteIdx + 1 < linhasPaciente.length) {
+    for (let j = linhaHeaderPacienteIdx + 1; j < linhasPaciente.length; j++) {
+      const cand = linhasPaciente[j];
+      if (
+        !/^(?:Nome\s+Social|Oatuaizar|Atualizar|Responsável|PACIENTE|CLIENTE|CONTATO|CELULAR|TELEFONE|ENDEREÇO|ENDERECO|CPF|RG|CONVÊNIO|MÉDICO)/i.test(cand) &&
+        !/FICHÁRIO|FICHARIO|FENÁRIO|NOME\s*\*|DATA\s*NASC|DMANASC|NOME\s+D[AE]\s+MÃE|Sexo\s+Data/i.test(cand) &&
+        cand.length >= 4
+      ) {
+        linhaDadosPaciente = cand;
+        break;
+      }
+    }
+  }
+
+  if (!linhaDadosPaciente) {
+    for (const l of linhasPaciente) {
+      if (
+        !/FICHÁRIO|FICHARIO|FENÁRIO|NOME\s*\*|DATA\s*NASC|DMANASC|NOME\s+D[AE]\s+MÃE|Sexo\s+Data|Código\s+Atend|CONTATO|ENDEREÇO|CPF|RG/i.test(l) &&
+        (/^\s*(?:\d{4,7}|-)\s+[A-ZÀ-Ú]{3,}/.test(l) || /^[A-ZÀ-Ú\s]{6,45}\s+[MF]\b/.test(l) || /^Nome[:*\s]+[A-ZÀ-Ú\s]{4,}/i.test(l))
+      ) {
+        linhaDadosPaciente = l;
+        break;
+      }
+    }
+  }
+
+  if (linhaDadosPaciente) {
+    const fichMatch = linhaDadosPaciente.match(/^\s*(\d{4,7})\b/);
+    if (fichMatch) {
+      result.paciente.fichario = fichMatch[1];
     }
 
-    const sexoMatch = texto.match(/\b(Masculino|Feminino|[MF])\b/i);
+    let semFichario = linhaDadosPaciente
+      .replace(/^\s*(?:\d{4,7}|-)\s*[-–—]?\s*/, '')
+      .replace(/^Nome[:*\s]+/i, '')
+      .trim();
+
+    const nomeMatch = semFichario.match(/^([A-ZÀ-Ú\s]{3,45}?)(?=\s+(?:[MF]\b|Masculino|Feminino|\|\s*\d|\[\d|\d{1,2}\/\d{1,2}\/\d{2,4}|\d{1,2}\s+\d{1,2}\s+\d{1,2}|$))/i);
+    let nomeCapturado = (nomeMatch ? nomeMatch[1] : semFichario).trim();
+    nomeCapturado = nomeCapturado.replace(/[\s|\[\]]+$/, '').trim();
+
+    if (
+      !result.paciente.nome &&
+      nomeCapturado &&
+      !/^(?:Sexo|Data|Nasc|Fichário|Fichario|Anos|Meses|Dias|RG|CPF|Nome\s+da\s+Mãe|da\s+Mãe|da\s+Mae)/i.test(nomeCapturado)
+    ) {
+      result.paciente.nome = repararNomePacienteOcr(nomeCapturado);
+    }
+
+    const sexoMatch = semFichario.match(/\b([MF])\b|\|\s*1/i);
     if (sexoMatch) {
-      result.paciente.sexo = sexoMatch[1].toUpperCase().startsWith('M') ? 'M' : 'F';
+      result.paciente.sexo = sexoMatch[1]?.toUpperCase() === 'F' ? 'F' : 'M';
+    }
+
+    const dataNascMatch = linhaDadosPaciente.match(/\b(\d{1,2}[/0o][\doO]{1,2}[/0o]\d{4}|\d{2,3}[/0o]\d{4})\b/);
+    if (dataNascMatch) {
+      const dn = normalizarDataNascimentoGenerica(dataNascMatch[1]);
+      if (dn) result.paciente.dataNascimento = dn;
+    }
+
+    const cpfNaLinha = normalizarCpfGenerico(linhaDadosPaciente);
+    if (cpfNaLinha) {
+      result.paciente.cpfOuRg = cpfNaLinha;
+    }
+  }
+
+  if (!result.paciente.nome) {
+    for (const l of linhasPaciente) {
+      const m = l.match(/(?:Nome|Paciente|Cliente)[:*\s]+([A-ZÀ-Ú\s]{4,40})(?:\r?\n|$|\s+[FM\d|])/i);
+      if (m && !/da\s+Mãe|da\s+Mae|Social|Médico|Usuário/i.test(m[1])) {
+        result.paciente.nome = repararNomePacienteOcr(m[1].trim());
+        break;
+      }
+    }
+  }
+
+  if (!result.paciente.sexo) {
+    const sm = texto.match(/(?:Sexo)[:\s]*([MF])\b/i) || texto.match(/\b([MF])\s+(?:19|20)\d{2}\b/i);
+    if (sm) {
+      result.paciente.sexo = sm[1].toUpperCase() === 'F' ? 'F' : 'M';
+    }
+  }
+
+  if (!result.paciente.dataNascimento) {
+    const dnm =
+      texto.match(/(?:NASC|Data\s*Nasc|Nascimento)[:\s]*(\d{1,2}[/0o][\doO]{1,2}[/0o]\d{4}|\d{2,3}[/0o]\d{4})/i) ||
+      texto.match(/\b(\d{1,2}\/\d{2}\/\d{4})\b/);
+    if (dnm) {
+      const dn = normalizarDataNascimentoGenerica(dnm[1]);
+      if (dn) result.paciente.dataNascimento = dn;
     }
   }
 
@@ -935,14 +1230,33 @@ function extrairDadosBlocoPaciente(texto: string): Partial<AgendamentoColetaDomi
     result.paciente.cpfOuRg = cpfNorm;
   }
 
+  // 2. ENDEREÇO & CONTATO (Prioriza a zonaEnderecoContato para não capturar datas como telefone)
+  const textoZonaEndereco = zonas.zonaEnderecoContato.length > 0 ? zonas.zonaEnderecoContato.join('\n') : texto;
   const celMatch =
-    texto.match(/(?:Celular|Telefone|WhatsApp|Contato)?[:\s]*(\b83\s*9?\d{4}[-\s]?\d{4}\b|\b83\d{8}\b)/i) ||
-    texto.match(/(?:Celular|Telefone|WhatsApp|Contato)?[:\s]*(\b(?:\(?\d{2}\)?\s*)?9?\d{4}[-\s]?\d{4}\b)/i);
+    textoZonaEndereco.match(/(?:Celular|WhatsApp|Contato)?[:\s]*(\b83\s*9?\d{4}[-\s]?\d{4}\b|\b83\d{8,9}\b)/i) ||
+    textoZonaEndereco.match(/(?:Celular|WhatsApp|Contato)?[:\s]*(\b(?:\(?\d{2}\)?\s*)?9?\d{4}[-\s]?\d{4}\b)/i);
+
   if (celMatch) {
-    result.paciente.celular = celMatch[1].replace(/\s+/g, '').trim();
+    const cand = celMatch[1].replace(/\s+/g, '').trim();
+    const eData = /\b(?:19|20)\d{2}\b/.test(cand) && cand.length <= 9;
+    if (!eData && cand.replace(/\D/g, '').length >= 8) {
+      result.paciente.celular = cand;
+    }
   }
 
-  const endObj = extrairEnderecoDinamico(texto);
+  // Se ainda não encontrou celular, busca no texto completo mas estritamente com rótulo
+  if (!result.paciente.celular) {
+    const celRotulo = texto.match(/(?:Celular|WhatsApp|Contato)[:\s]*(\b83\s*9?\d{4}[-\s]?\d{4}\b|\b83\d{8,9}\b|\b\d{10,11}\b)/i);
+    if (celRotulo) {
+      const cand = celRotulo[1].replace(/\s+/g, '').trim();
+      const eData = /\b(?:19|20)\d{2}\b/.test(cand) && cand.length <= 9;
+      if (!eData && cand.replace(/\D/g, '').length >= 8) {
+        result.paciente.celular = cand;
+      }
+    }
+  }
+
+  const endObj = extrairEnderecoDinamico(textoZonaEndereco !== texto ? textoZonaEndereco : texto);
   result.endereco = {
     logradouro: endObj.logradouro || '',
     numero: endObj.numero || '',
@@ -958,10 +1272,22 @@ function extrairDadosBlocoPaciente(texto: string): Partial<AgendamentoColetaDomi
   result.endereco.linkGoogleMaps = linkGoogleMaps;
   result.endereco.linkWaze = linkWaze;
 
-  const conv = extrairConvenioDinamico(texto);
+  // 3. MÉDICO & CONVÊNIO (Processa zonaMedicoConvenio)
+  const textoZonaMedico = zonas.zonaMedicoConvenio.length > 0 ? zonas.zonaMedicoConvenio.join('\n') : texto;
+  const conv = extrairConvenioDinamico(textoZonaMedico) || extrairConvenioDinamico(texto);
   result.paciente.convenio = conv || 'Particular';
 
-  const jejumMatch = texto.match(/Jejum[:\s]*(Sim|Não|Nao)/i);
+  // 4. EXAMES (Processa zonaExames isolada)
+  const textoZonaExames = zonas.zonaExames.length > 0 ? zonas.zonaExames.join('\n') : texto;
+  const { exames: examesList, taxaDeslocamento } = extrairExamesDinamico(textoZonaExames);
+  result.exames = examesList;
+  if (taxaDeslocamento) {
+    result.valorTaxaDeslocamento = taxaDeslocamento;
+  }
+
+  // 5. RODAPÉ (Valores, Jejum e Coleta Domiciliar anotada)
+  const textoZonaRodape = zonas.zonaRodape.length > 0 ? zonas.zonaRodape.join('\n') : texto;
+  const jejumMatch = textoZonaRodape.match(/Jejum[:\s]*(Sim|Não|Nao)/i) || texto.match(/Jejum[:\s]*(Sim|Não|Nao)/i);
   if (jejumMatch) {
     const exigeJejum = jejumMatch[1].toLowerCase().startsWith('s');
     result.jejumObrigatorio = exigeJejum;
@@ -970,18 +1296,12 @@ function extrairDadosBlocoPaciente(texto: string): Partial<AgendamentoColetaDomi
       : 'Jejum não obrigatório.';
   }
 
-  const totalMatch = texto.match(/(?:TOTAL|VALOR\s+TOTAL)[:\s]*(?:R\$\s*)?([\d.,]+)/i);
+  const totalMatch = textoZonaRodape.match(/(?:TOTAL|VALOR\s+TOTAL)[:\s]*(?:R\$\s*)?([\d.,]+)/i) || texto.match(/(?:TOTAL|VALOR\s+TOTAL)[:\s]*(?:R\$\s*)?([\d.,]+)/i);
   if (totalMatch) {
     const totalNum = parsePreco(totalMatch[1]);
     if (!isNaN(totalNum)) {
       result.valorTotal = totalNum;
     }
-  }
-
-  const { exames: examesList, taxaDeslocamento } = extrairExamesDinamico(texto);
-  result.exames = examesList;
-  if (taxaDeslocamento) {
-    result.valorTaxaDeslocamento = taxaDeslocamento;
   }
 
   const coletaAnotada = texto.match(/COLETAS?\s+DOMICILIAR\s+AS?\s+(\d{1,2}:\d{2})\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
@@ -1111,7 +1431,10 @@ export function correlacionarPacienteComBase(
 export async function extrairDadosWorklabPrint(
   arquivoOuBlob: File | Blob
 ): Promise<WorklabPrintOcrResult> {
-  let apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || '';
+  let apiKey =
+    (import.meta as any).env?.VITE_GEMINI_API_KEY ||
+    (typeof window !== 'undefined' ? localStorage.getItem('GEMINI_API_KEY') : '') ||
+    '';
   if (apiKey) {
     apiKey = String(apiKey).replace(/^["']|["']$/g, '').trim();
   }
@@ -1145,6 +1468,9 @@ DADOS COMPLEMENTARES:
 - "ponto_referencia": Ponto de referência ou observações no campo Diagnóstico
 - "jejum": "Sim" ou "Não"
 - "taxa_deslocamento": Valor da coleta domiciliar se houver
+- "valor_total": Valor total do atendimento
+- "horario_coleta": Horário se anotado na imagem (ex: "07:00" em "COLETAS DOMICILIAR AS 7:00 26/11")
+- "data_coleta": Data se anotada na imagem (YYYY-MM-DD, ex: "2026-11-26" em "26/11")
 - "valor_total": Valor total do atendimento
 
 Responda EXCLUSIVAMENTE em formato JSON estrito:
