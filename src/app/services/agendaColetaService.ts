@@ -461,25 +461,31 @@ export function gerarSlotsDoDia(
   // Filtra agendamentos do dia selecionado
   const agendamentosDoDia = listaAgendamentos.filter((ag) => {
     if (!ag || ag.data !== data) return false;
-    if (ag.status === 'cancelado') return false;
+    // NÃO descarta cancelados: o agendamento cancelado deve continuar visível como cancelado sem ser excluído
     if (coletadorFiltroId && ag.coletadorResponsavel?.id !== coletadorFiltroId) return false;
     return true;
   });
 
   return horarios.map(({ inicio, fim }) => {
-    // Procura agendamento que colida com esse horário
-    const agendado = agendamentosDoDia.find((ag) => {
-      // Normaliza strings de horário
+    // Todos os agendamentos que colidem com esse horário
+    const agendadosNesseHorario = agendamentosDoDia.filter((ag) => {
       const agInicio = ag.horario.slice(0, 5);
       return agInicio === inicio;
     });
 
+    const agendadoAtivo = agendadosNesseHorario.find((ag) => ag.status !== 'cancelado');
+    const primeiroAgendamento = agendadosNesseHorario[0];
+
+    // O horário só é considerado indisponível para novos agendamentos se houver agendamento ATIVO
+    const estaOcupadoAtivo = Boolean(agendadoAtivo);
+
     return {
       horario: inicio,
       horarioFim: fim,
-      disponivel: !agendado,
-      motivoIndisponibilidade: agendado ? 'agendado' : undefined,
-      agendamento: agendado,
+      disponivel: !estaOcupadoAtivo,
+      motivoIndisponibilidade: estaOcupadoAtivo ? 'agendado' : undefined,
+      agendamento: agendadoAtivo || primeiroAgendamento,
+      agendamentos: agendadosNesseHorario,
     };
   });
 }

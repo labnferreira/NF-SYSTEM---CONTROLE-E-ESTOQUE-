@@ -88,28 +88,39 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
   const hojeYMD = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
   const isDataPassada = dataSelecionada < hojeYMD;
 
-  const totalSlots = slots.length;
-  const slotsOcupados = slots.filter((s) => !s.disponivel).length;
-  const slotsLivres = isDataPassada ? 0 : totalSlots - slotsOcupados;
-
-  // Agendamentos deste dia
+  // Agendamentos deste dia (incluindo ativos e cancelados)
   const agendamentosDoDia = React.useMemo(() => {
     return slots
-      .map((s) => s.agendamento)
+      .flatMap((s) =>
+        s.agendamentos && s.agendamentos.length > 0
+          ? s.agendamentos
+          : s.agendamento
+            ? [s.agendamento]
+            : []
+      )
       .filter((ag): agendamento is AgendamentoColetaDomiciliar => Boolean(ag));
   }, [slots]);
 
-  // Handler para envio do roteiro D-1 via WhatsApp
+  const agendamentosAtivosDoDia = React.useMemo(() => {
+    return agendamentosDoDia.filter((ag) => ag.status !== 'cancelado');
+  }, [agendamentosDoDia]);
+
+  const totalSlots = slots.length;
+  const slotsOcupados = agendamentosAtivosDoDia.length;
+  const totalCancelados = agendamentosDoDia.filter((ag) => ag.status === 'cancelado').length;
+  const slotsLivres = isDataPassada ? 0 : Math.max(0, totalSlots - slotsOcupados);
+
+  // Handler para envio do roteiro D-1 via WhatsApp (apenas agendamentos ativos)
   const handleDispararRoteiroVespera = () => {
-    if (agendamentosDoDia.length === 0) {
-      alert('Não há coletas agendadas para esta data.');
+    if (agendamentosAtivosDoDia.length === 0) {
+      alert('Não há coletas ativas agendadas para esta data.');
       return;
     }
 
     // Coletador selecionado ou o primeiro encontrado
     const coletadorAlvo =
       coletadores.find((c) => c.id === coletadorFiltroId) ||
-      agendamentosDoDia[0]?.coletadorResponsavel ||
+      agendamentosAtivosDoDia[0]?.coletadorResponsavel ||
       coletadores[0];
 
     if (!coletadorAlvo?.celular) {
@@ -121,7 +132,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
       coletadorAlvo.celular,
       dataSelecionada,
       coletadorAlvo.nome,
-      agendamentosDoDia
+      agendamentosAtivosDoDia
     );
   };
 
@@ -155,10 +166,17 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
 
           <div className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800">
             <span className="w-2 h-2 rounded-full bg-rose-500" />
-            {slotsOcupados} Ocupados
+            {slotsOcupados} Ativos
           </div>
 
-          {agendamentosDoDia.length > 0 && (
+          {totalCancelados > 0 && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 border border-slate-300 rounded-xl text-xs font-bold text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-slate-500" />
+              {totalCancelados} Cancelado{totalCancelados > 1 ? 's' : ''}
+            </div>
+          )}
+
+          {agendamentosAtivosDoDia.length > 0 && (
             <button
               type="button"
               onClick={handleDispararRoteiroVespera}
@@ -166,7 +184,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
               title="Disparar Roteiro Completo para o WhatsApp do Coletador"
             >
               <Send className="w-3.5 h-3.5" />
-              Enviar Roteiro (WhatsApp)
+              Enviar Roteiro ({agendamentosAtivosDoDia.length})
             </button>
           )}
         </div>
@@ -185,10 +203,17 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
       {/* Lista de Slots de 30 Minutos */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 max-h-[740px] overflow-y-auto pr-2 pb-2">
         {slots.map((slot) => {
-          const isLivre = slot.disponivel;
-          const ag = slot.agendamento;
+          const agendamentosNoSlot =
+            slot.agendamentos && slot.agendamentos.length > 0
+              ? slot.agendamentos
+              : slot.agendamento
+                ? [slot.agendamento]
+                : [];
 
-          if (isLivre) {
+          const temAgendamentos = agendamentosNoSlot.length > 0;
+          const temAgendamentoAtivo = agendamentosNoSlot.some((a) => a.status !== 'cancelado');
+
+          if (!temAgendamentos) {
             if (isDataPassada) {
               return (
                 <div
@@ -255,213 +280,255 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
             );
           }
 
-          if (!ag) return null;
-
-          // Slot Ocupado
+          // Slot com Agendamento(s) Ativo(s) ou Cancelado(s)
           const statusCores = {
             agendado: 'bg-blue-50 text-blue-700 border-blue-200',
             confirmado: 'bg-emerald-50 text-emerald-800 border-emerald-200',
             em_deslocamento: 'bg-amber-50 text-amber-800 border-amber-200',
             realizado: 'bg-purple-50 text-purple-700 border-purple-200',
-            cancelado: 'bg-gray-100 text-gray-600 border-gray-300',
+            cancelado: 'bg-slate-200 text-slate-800 border-slate-300 font-extrabold',
           };
 
           return (
-            <div
-              key={slot.horario}
-              className="flex flex-col justify-between p-4 sm:p-4.5 rounded-2xl border border-gray-200 bg-white hover:border-[#2952F3]/40 transition-all shadow-xs gap-3"
-            >
-              {/* Topo: Horário, Status e Valor */}
-              <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-black text-xs tracking-wide shadow-xs">
-                      {slot.horario} - {slot.horarioFim}
-                    </span>
-                    <span
-                      className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
-                        statusCores[ag.status] || 'bg-gray-100 text-gray-700'
-                      }`}
-                    >
-                      {ag.status.replace('_', ' ')}
-                    </span>
-                    <span
-                      className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
-                        ag.categoria === 'citologia'
-                          ? 'bg-purple-100 text-purple-800 border-purple-300'
-                          : ag.categoria === 'eletrocardiograma'
-                            ? 'bg-rose-100 text-rose-800 border-rose-300'
-                            : 'bg-blue-100 text-blue-800 border-blue-300'
-                      }`}
-                    >
-                      {ag.categoria === 'citologia'
-                        ? '🔬 Citologia'
-                        : ag.categoria === 'eletrocardiograma'
-                          ? '🫀 ECG'
-                          : '🩸 Coleta'}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-bold text-gray-400 block mt-1">
-                    {ag.protocolo}
-                  </span>
-                </div>
-
-                {ag.valorTotal > 0 && (
-                  <div className="text-right shrink-0">
-                    <span className="inline-block px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200/80 rounded-xl font-black text-xs shadow-2xs">
-                      R$ {ag.valorTotal.toFixed(2)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Dados do Paciente e Endereço */}
-              <div className="flex flex-col gap-2">
-                <h4 className="text-sm sm:text-base font-black text-gray-900 leading-snug break-words">
-                  {ag.paciente.nome}
-                </h4>
-
-                <div className="flex items-start gap-2 text-xs text-gray-700 bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
-                  <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                  <div className="flex-1 min-w-0">
-                    <span className="font-semibold block leading-relaxed text-gray-800 text-xs">
-                      {ag.endereco.logradouro}
-                      {ag.endereco.numero && ag.endereco.numero !== 'S/N' ? `, ${ag.endereco.numero}` : ''}
-                      {ag.endereco.bairro ? ` - ${ag.endereco.bairro}` : ''}
-                      {ag.endereco.cidade ? `, ${ag.endereco.cidade}` : ''}
-                    </span>
-
-                    {ag.endereco.pontoReferencia && (
-                      <div className="text-[11px] font-medium text-amber-900 bg-amber-50 px-2 py-1 rounded-md border border-amber-200/80 mt-1.5 flex items-start gap-1">
-                        <span className="font-bold text-amber-800 shrink-0">Ref:</span>
-                        <span className="leading-tight">{ag.endereco.pontoReferencia}</span>
+            <div key={slot.horario} className="flex flex-col gap-2">
+              {agendamentosNoSlot.map((ag) => {
+                const isCancelado = ag.status === 'cancelado';
+                return (
+                  <div
+                    key={ag.id}
+                    className={`flex flex-col justify-between p-4 sm:p-4.5 rounded-2xl border transition-all shadow-xs gap-3 ${
+                      isCancelado
+                        ? 'bg-slate-50/90 border-slate-300 opacity-85 ring-1 ring-slate-200'
+                        : 'bg-white border-gray-200 hover:border-[#2952F3]/40'
+                    }`}
+                  >
+                    {/* Topo: Horário, Status e Valor */}
+                    <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-2.5">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-black text-xs tracking-wide shadow-xs">
+                            {slot.horario} - {slot.horarioFim}
+                          </span>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
+                              statusCores[ag.status] || 'bg-gray-100 text-gray-700'
+                            }`}
+                          >
+                            {ag.status.replace('_', ' ')}
+                          </span>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border ${
+                              ag.categoria === 'citologia'
+                                ? 'bg-purple-100 text-purple-800 border-purple-300'
+                                : ag.categoria === 'eletrocardiograma'
+                                  ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                  : 'bg-blue-100 text-blue-800 border-blue-300'
+                            }`}
+                          >
+                            {ag.categoria === 'citologia'
+                              ? '🔬 Citologia'
+                              : ag.categoria === 'eletrocardiograma'
+                                ? '🫀 ECG'
+                                : '🩸 Coleta'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold text-gray-400 block mt-1">
+                          {ag.protocolo}
+                        </span>
                       </div>
-                    )}
+
+                      {ag.valorTotal > 0 && (
+                        <div className="text-right shrink-0">
+                          <span className="inline-block px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200/80 rounded-xl font-black text-xs shadow-2xs">
+                            R$ {ag.valorTotal.toFixed(2)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Dados do Paciente e Endereço */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-2">
+                        <h4
+                          className={`text-sm sm:text-base font-black leading-snug break-words ${
+                            isCancelado ? 'text-gray-500 line-through' : 'text-gray-900'
+                          }`}
+                        >
+                          {ag.paciente.nome}
+                        </h4>
+                        {isCancelado && (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black uppercase tracking-wider shrink-0">
+                            Cancelado
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-start gap-2 text-xs text-gray-700 bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/60">
+                        <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0">
+                          <span className="font-semibold block leading-relaxed text-gray-800 text-xs">
+                            {ag.endereco.logradouro}
+                            {ag.endereco.numero && ag.endereco.numero !== 'S/N' ? `, ${ag.endereco.numero}` : ''}
+                            {ag.endereco.bairro ? ` - ${ag.endereco.bairro}` : ''}
+                            {ag.endereco.cidade ? `, ${ag.endereco.cidade}` : ''}
+                          </span>
+
+                          {ag.endereco.pontoReferencia && (
+                            <div className="text-[11px] font-medium text-amber-900 bg-amber-50 px-2 py-1 rounded-md border border-amber-200/80 mt-1.5 flex items-start gap-1">
+                              <span className="font-bold text-amber-800 shrink-0">Ref:</span>
+                              <span className="leading-tight">{ag.endereco.pontoReferencia}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Chips de Informações Rápidas */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {ag.paciente.celular && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50/70 text-[#2952F3] border border-blue-200/60 rounded-lg font-bold text-[11px]">
+                            <Phone className="w-3 h-3 text-[#2952F3]" />
+                            <span>{ag.paciente.celular}</span>
+                          </span>
+                        )}
+
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200/60 rounded-lg font-bold text-[11px]">
+                          <FlaskConical className="w-3 h-3 text-purple-600" />
+                          <span>
+                            {ag.exames.length} {ag.exames.length === 1 ? 'exame' : 'exames'}
+                          </span>
+                        </span>
+
+                        {ag.jejumObrigatorio && (
+                          <span className="px-2 py-1 bg-rose-50 text-rose-700 rounded-lg font-black border border-rose-200 text-[10px] uppercase tracking-wide">
+                            Jejum
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Coletador Atribuído */}
+                      <div className="flex items-center justify-between text-xs font-semibold text-gray-700 bg-gray-50/90 px-3 py-2 rounded-xl border border-gray-200">
+                        <div className="flex items-center gap-2 truncate">
+                          <div className="w-6 h-6 rounded-lg bg-blue-100 text-[#2952F3] flex items-center justify-center shrink-0">
+                            <User className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="truncate">
+                            <span className="text-[10px] text-gray-400 font-bold uppercase block leading-none">
+                              {ag.categoria === 'citologia'
+                                ? 'Responsável'
+                                : ag.categoria === 'eletrocardiograma'
+                                  ? 'Responsável'
+                                  : 'Coletador(a)'}
+                            </span>
+                            <span className="font-bold text-gray-900 text-xs truncate block mt-0.5">
+                              {ag.coletadorResponsavel.nome}
+                            </span>
+                          </div>
+                        </div>
+                        {ag.coletadorResponsavel.cargo && (
+                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60 shrink-0 hidden sm:inline-block">
+                            {ag.coletadorResponsavel.cargo}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Barra de Ações Inferior com Espaçamento Adequado */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100 mt-1">
+                      {/* Status Rápido */}
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={ag.status}
+                          onChange={(e) =>
+                            onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
+                          }
+                          className={`text-xs font-bold border rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs ${
+                            isCancelado
+                              ? 'bg-slate-200 text-slate-800 border-slate-400'
+                              : 'bg-gray-50 hover:bg-gray-100 text-gray-800 border-gray-300'
+                          }`}
+                        >
+                          <option value="agendado">Agendado</option>
+                          <option value="confirmado">Confirmado</option>
+                          <option value="em_deslocamento">Em Rota</option>
+                          <option value="realizado">Realizado</option>
+                          <option value="cancelado">Cancelado</option>
+                        </select>
+                      </div>
+
+                      {/* Ações em Grupo */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {/* GPS Direto */}
+                        {ag.endereco.linkGoogleMaps && (
+                          <a
+                            href={ag.endereco.linkGoogleMaps}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center p-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-xl border border-rose-200 transition shadow-2xs cursor-pointer"
+                            title="Abrir no Google Maps / Waze"
+                          >
+                            <Navigation className="w-4 h-4" />
+                          </a>
+                        )}
+
+                        {/* Print / Comprovante */}
+                        <button
+                          type="button"
+                          onClick={() => onVerComprovante(ag)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
+                          title="Emitir Print / Comprovante do Agendamento"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Print</span>
+                        </button>
+
+                        {/* Editar */}
+                        <button
+                          type="button"
+                          onClick={() => onEditarAgendamento(ag)}
+                          className="p-2 text-gray-600 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl border border-gray-200 hover:border-blue-200 transition shadow-2xs cursor-pointer"
+                          title="Editar Agendamento"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+
+                        {/* Excluir */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              confirm(`Deseja excluir o agendamento de ${ag.paciente.nome}?`)
+                            ) {
+                              onExcluirAgendamento(ag.id);
+                            }
+                          }}
+                          className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-gray-200 hover:border-rose-200 transition shadow-2xs cursor-pointer"
+                          title="Excluir Agendamento"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                );
+              })}
 
-                {/* Chips de Informações Rápidas */}
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  {ag.paciente.celular && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50/70 text-[#2952F3] border border-blue-200/60 rounded-lg font-bold text-[11px]">
-                      <Phone className="w-3 h-3 text-[#2952F3]" />
-                      <span>{ag.paciente.celular}</span>
-                    </span>
-                  )}
-
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200/60 rounded-lg font-bold text-[11px]">
-                    <FlaskConical className="w-3 h-3 text-purple-600" />
-                    <span>
-                      {ag.exames.length} {ag.exames.length === 1 ? 'exame' : 'exames'}
-                    </span>
+              {/* Botão para agendar novo paciente se o horário ficou livre devido ao cancelamento */}
+              {!temAgendamentoAtivo && !isDataPassada && (
+                <div className="flex items-center justify-between p-2.5 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 text-xs shadow-2xs">
+                  <span className="text-[11px] font-bold text-emerald-800 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    Horário liberado ({slot.horario}) por cancelamento
                   </span>
-
-                  {ag.jejumObrigatorio && (
-                    <span className="px-2 py-1 bg-rose-50 text-rose-700 rounded-lg font-black border border-rose-200 text-[10px] uppercase tracking-wide">
-                      Jejum
-                    </span>
-                  )}
-                </div>
-
-                {/* Coletador Atribuído */}
-                <div className="flex items-center justify-between text-xs font-semibold text-gray-700 bg-gray-50/90 px-3 py-2 rounded-xl border border-gray-200">
-                  <div className="flex items-center gap-2 truncate">
-                    <div className="w-6 h-6 rounded-lg bg-blue-100 text-[#2952F3] flex items-center justify-center shrink-0">
-                      <User className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="truncate">
-                      <span className="text-[10px] text-gray-400 font-bold uppercase block leading-none">
-                        {ag.categoria === 'citologia'
-                          ? 'Responsável'
-                          : ag.categoria === 'eletrocardiograma'
-                            ? 'Responsável'
-                            : 'Coletador(a)'}
-                      </span>
-                      <span className="font-bold text-gray-900 text-xs truncate block mt-0.5">
-                        {ag.coletadorResponsavel.nome}
-                      </span>
-                    </div>
-                  </div>
-                  {ag.coletadorResponsavel.cargo && (
-                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60 shrink-0 hidden sm:inline-block">
-                      {ag.coletadorResponsavel.cargo}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Barra de Ações Inferior com Espaçamento Adequado */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100 mt-1">
-                {/* Status Rápido */}
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={ag.status}
-                    onChange={(e) =>
-                      onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
-                    }
-                    className="text-xs font-bold text-gray-800 bg-gray-50 hover:bg-gray-100 border border-gray-300 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs"
-                  >
-                    <option value="agendado">Agendado</option>
-                    <option value="confirmado">Confirmado</option>
-                    <option value="em_deslocamento">Em Rota</option>
-                    <option value="realizado">Realizado</option>
-                    <option value="cancelado">Cancelado</option>
-                  </select>
-                </div>
-
-                {/* Ações em Grupo */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {/* GPS Direto */}
-                  {ag.endereco.linkGoogleMaps && (
-                    <a
-                      href={ag.endereco.linkGoogleMaps}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center p-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-xl border border-rose-200 transition shadow-2xs cursor-pointer"
-                      title="Abrir no Google Maps / Waze"
-                    >
-                      <Navigation className="w-4 h-4" />
-                    </a>
-                  )}
-
-                  {/* Print / Comprovante */}
                   <button
                     type="button"
-                    onClick={() => onVerComprovante(ag)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
-                    title="Emitir Print / Comprovante do Agendamento"
+                    onClick={() => onAgendarNoSlot(slot.horario)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Print</span>
-                  </button>
-
-                  {/* Editar */}
-                  <button
-                    type="button"
-                    onClick={() => onEditarAgendamento(ag)}
-                    className="p-2 text-gray-600 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl border border-gray-200 hover:border-blue-200 transition shadow-2xs cursor-pointer"
-                    title="Editar Agendamento"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-
-                  {/* Excluir */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (
-                        confirm(`Deseja excluir o agendamento de ${ag.paciente.nome}?`)
-                      ) {
-                        onExcluirAgendamento(ag.id);
-                      }
-                    }}
-                    className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-gray-200 hover:border-rose-200 transition shadow-2xs cursor-pointer"
-                    title="Excluir Agendamento"
-                  >
-                    <Trash2 className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    Agendar novo
                   </button>
                 </div>
-              </div>
+              )}
             </div>
           );
         })}

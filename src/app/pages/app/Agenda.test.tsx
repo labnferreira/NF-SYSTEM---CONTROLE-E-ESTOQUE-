@@ -90,6 +90,11 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
     vi.mocked(agendaColetaService.carregarColetadoresMatriz).mockImplementation(async () => [
       getMockAgendamento().coletadorResponsavel,
     ]);
+    vi.mocked(agendaColetaService.atualizarStatusAgendamento).mockImplementation(async (id, status) => ({
+      ...getMockAgendamento(),
+      id,
+      status,
+    }));
   });
 
   it('renderiza o título da página e as métricas principais', async () => {
@@ -346,4 +351,32 @@ TOTAL R$ 465.00
       expect(screen.getByText(/Novo Agendamento: Citologia \(Preventivo\)/i)).toBeInTheDocument();
     });
   });
+
+  it('ao mudar o agendamento para cancelado o agendamento continua visível com status Cancelado sem ser excluído', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+
+    // Localiza o select de status do agendamento
+    const selectStatus = screen.getByDisplayValue('Agendado');
+    expect(selectStatus).toBeInTheDocument();
+
+    // Altera o status para cancelado
+    fireEvent.change(selectStatus, { target: { value: 'cancelado' } });
+
+    // Verifica que o agendamento NÃO foi excluído e continua presente na tela com status cancelado
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+      expect(selectStatus).toHaveValue('cancelado');
+    });
+
+    // O serviço de atualização deve ter sido chamado com 'cancelado' e o de exclusão NÃO deve ter sido chamado
+    expect(agendaColetaService.atualizarStatusAgendamento).toHaveBeenCalledWith(
+      'ag_teste_01',
+      'cancelado'
+    );
+    expect(agendaColetaService.excluirAgendamento).not.toHaveBeenCalled();
+  }, 10000);
 });

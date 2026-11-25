@@ -82,6 +82,7 @@ export interface SlotHorarioDia {
   disponivel: boolean;
   motivoIndisponibilidade?: 'agendado' | 'bloqueado' | 'fora_expediente';
   agendamento?: AgendamentoColetaDomiciliar;
+  agendamentos?: AgendamentoColetaDomiciliar[];
 }
 
 export interface LocalColetaExtraido {
