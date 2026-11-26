@@ -61,7 +61,7 @@ export default function FinanceiroHome() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       {moduloEmBreve ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 flex items-center justify-between shadow-sm animate-in fade-in duration-200">
           <div className="flex items-center gap-3">

@@ -2479,7 +2479,7 @@ export default function FinanceiroContasPagar() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       {/* CABEÇALHO */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
@@ -3239,7 +3239,7 @@ export default function FinanceiroContasPagar() {
           }
         }}
       >
-        <DialogContent className={arquivosLote.length > 1 ? "sm:max-w-3xl max-h-[90vh] overflow-y-auto" : "sm:max-w-lg"}>
+        <DialogContent className={arquivosLote.length > 1 ? "sm:max-w-3xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6" : "sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6"}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
               <Receipt className="w-5 h-5 text-[#2952F3]" />
@@ -3827,7 +3827,7 @@ export default function FinanceiroContasPagar() {
 
       {/* MODAL: EDITAR CONTA A PAGAR */}
       <Dialog open={modalEditarContaAberto} onOpenChange={setModalEditarContaAberto}>
-        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
               <Pencil className="w-5 h-5 text-[#2952F3]" />
@@ -4180,7 +4180,7 @@ export default function FinanceiroContasPagar() {
 
       {/* MODAL: CADASTRAR NOVO TIPO DE CONTA */}
       <Dialog open={modalNovoTipoAberto} onOpenChange={setModalNovoTipoAberto}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
               <Plus className="w-5 h-5 text-[#2952F3]" />
@@ -4258,7 +4258,7 @@ export default function FinanceiroContasPagar() {
 
       {/* MODAL 2: DAR BAIXA / ANEXAR COMPROVANTE */}
       <Dialog open={modalBaixaAberto} onOpenChange={setModalBaixaAberto}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-emerald-800 font-bold">
               <CheckCircle2 className="w-5 h-5 text-emerald-600" />

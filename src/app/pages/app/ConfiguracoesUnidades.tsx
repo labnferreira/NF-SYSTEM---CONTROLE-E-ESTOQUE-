@@ -9,7 +9,7 @@ export default function ConfiguracoesUnidades() {
   const canAccess = hasModuleAccess(session, 'configuracoes', 'read');
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-2">
           <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Configurações</div>

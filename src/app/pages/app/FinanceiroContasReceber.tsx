@@ -6,9 +6,11 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Eye,
   FileText,
+  Filter,
   Pencil,
   Plus,
   RefreshCw,
@@ -18,6 +20,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useIsMobile } from '../../components/ui/use-mobile';
 import {
   Dialog,
   DialogContent,
@@ -100,6 +103,8 @@ export default function FinanceiroContasReceber() {
   const dataHojeStr = dataAtual.toISOString().slice(0, 10);
   const mesAtualPadrao = String(dataAtual.getMonth() + 1).padStart(2, '0');
   const anoAtualPadrao = String(dataAtual.getFullYear());
+  const isMobile = useIsMobile();
+  const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
 
   // Filtros de busca (Tabela de conferência e acompanhamento)
   const [filtroUnidade, setFiltroUnidade] = useState<string>(() => {
@@ -598,7 +603,7 @@ export default function FinanceiroContasReceber() {
   };
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       {/* 1. CABEÇALHO */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-100 pb-4">
         <div className="flex items-center gap-3">
@@ -719,7 +724,23 @@ export default function FinanceiroContasReceber() {
 
       {/* 3. BARRA DE FILTROS */}
       <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-2xs space-y-3">
-        <div className="flex flex-wrap items-center gap-3">
+        {/* Toggle para mobile */}
+        <div className="flex sm:hidden items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setFiltrosAbertosMobile((prev) => !prev)}
+            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs flex items-center justify-between cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-blue-600" />
+              <span>Filtros ({filtroStatus !== 'todos' || filtroUnidade !== 'todas' || filtroMes !== mesAtualPadrao ? 'Ativos' : 'Padrão'})</span>
+            </span>
+            <ChevronDown className={`w-4 h-4 transition-transform ${filtrosAbertosMobile ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+
+        <div className={`space-y-3 ${filtrosAbertosMobile ? 'block' : 'hidden sm:block'}`}>
+          <div className="flex flex-wrap items-center gap-3">
           {/* Unidade (Todas as unidades vinculadas, incluindo a matriz) */}
           <div className="flex items-center gap-2">
             <label className="text-xs font-bold text-gray-500">Unidade:</label>
@@ -886,6 +907,7 @@ export default function FinanceiroContasReceber() {
             </button>
           </div>
         </div>
+        </div>
       </div>
 
       {/* 4. TABELA DE CONFERÊNCIA E ACOMPANHAMENTO */}
@@ -914,6 +936,71 @@ export default function FinanceiroContasReceber() {
               <Plus className="w-4 h-4" />
               Cadastrar Primeira Despesa Prevista
             </button>
+          </div>
+        ) : isMobile ? (
+          /* Modo Mobile: Cards Estruturados Touch-Friendly */
+          <div className="divide-y divide-gray-100 p-3 space-y-2">
+            {contasFiltradas.map((item) => {
+              const infoEmissao = calcularDiasEmissao(item.dataEmissao);
+              const textoDescricao = item.descricao || item.clienteDevedor || 'Sem descrição';
+              return (
+                <div key={item.id} className="bg-white border border-gray-100 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    {renderBadgeStatus(item)}
+                    <span className="text-[10px] text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200">
+                      Ref: {obterCompetenciaReferencia(item).rotulo}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="font-bold text-gray-900 text-sm leading-snug line-clamp-1">{textoDescricao}</div>
+                    <div className="text-xs text-gray-500 flex items-center gap-2 mt-0.5">
+                      <span>{item.unidadeNome}</span>
+                      {item.origem && <span className="bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded text-[10px]">{item.origem}</span>}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-gray-600 bg-slate-50/70 p-2 rounded-lg border border-gray-100">
+                    <span>Emissão: <strong>{formatarData(item.dataEmissao)}</strong></span>
+                    {item.arquivoFatura?.url && item.arquivoFatura.url !== '#' ? (
+                      <a href={item.arquivoFatura.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 font-semibold inline-flex items-center gap-1">
+                        <FileText className="w-3.5 h-3.5" /> Anexo
+                      </a>
+                    ) : (
+                      <span className="text-gray-400 text-[11px]">Sem anexo</span>
+                    )}
+                  </div>
+
+                  {/* Ações Mobile touch-friendly (>= 44px) */}
+                  <div className="pt-1 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setContaSelecionada(item); setModalDetalhesAberto(true); }}
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 flex items-center justify-center gap-1 text-xs font-semibold transition cursor-pointer"
+                      title="Ver Detalhes"
+                    >
+                      <Eye className="w-4 h-4" /> Detalhes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleEditar(item)}
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 flex items-center justify-center gap-1 text-xs font-semibold transition cursor-pointer"
+                      title="Editar"
+                    >
+                      <Pencil className="w-4 h-4" /> Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setContaSelecionada(item); setModalExcluirAberto(true); }}
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 flex items-center justify-center text-xs font-semibold transition cursor-pointer"
+                      title="Excluir"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1060,7 +1147,7 @@ export default function FinanceiroContasReceber() {
 
       {/* 5. MODAL DE CADASTRO / EDIÇÃO */}
       <Dialog open={modalCadastroAberto} onOpenChange={setModalCadastroAberto}>
-        <DialogContent className="max-w-lg p-6 bg-white rounded-3xl">
+        <DialogContent className="max-w-lg p-5 sm:p-6 bg-white rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-gray-900">
               {formId ? 'Editar Despesa Prevista' : 'Nova Despesa Prevista'}
@@ -1236,7 +1323,7 @@ export default function FinanceiroContasReceber() {
 
       {/* 6. MODAL DE DETALHES DA CONTA */}
       <Dialog open={modalDetalhesAberto} onOpenChange={setModalDetalhesAberto}>
-        <DialogContent className="max-w-md p-6 bg-white rounded-3xl">
+        <DialogContent className="max-w-md p-5 sm:p-6 bg-white rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-gray-900">
               Detalhes da Despesa Prevista
@@ -1317,7 +1404,7 @@ export default function FinanceiroContasReceber() {
 
       {/* 7. MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
       <Dialog open={modalExcluirAberto} onOpenChange={setModalExcluirAberto}>
-        <DialogContent className="max-w-sm p-6 bg-white rounded-3xl">
+        <DialogContent className="max-w-sm p-5 sm:p-6 bg-white rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-gray-900">
               Excluir Despesa Prevista?

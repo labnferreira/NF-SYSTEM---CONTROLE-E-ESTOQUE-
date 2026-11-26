@@ -25,14 +25,14 @@ export default function ConfiguracoesTabsNav({ value }: ConfiguracoesTabsNavProp
 
   return (
     <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
-      <nav className="flex flex-wrap gap-2" aria-label="Navegação de configurações">
+      <nav className="flex flex-nowrap sm:flex-wrap gap-2 overflow-x-auto no-scrollbar" aria-label="Navegação de configurações">
         {visibleTabs.map((tab) => {
           const active = tab.value === value;
           return (
             <Link
               key={tab.value}
               to={tab.to}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
+              className={`rounded-xl px-4 py-2.5 min-h-[44px] flex items-center justify-center whitespace-nowrap text-xs sm:text-sm font-semibold transition ${
                 active
                   ? 'bg-[#2952F3] text-white shadow-sm'
                   : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'

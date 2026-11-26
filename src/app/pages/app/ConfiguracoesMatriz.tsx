@@ -22,7 +22,7 @@ import {
 } from '../../utils/organizationalLevels';
 
 const inputClassName =
-  'mt-1 w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2.5 text-sm text-[#101828] outline-none transition focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20';
+  'mt-1 w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2.5 min-h-[44px] text-sm text-[#101828] outline-none transition focus:border-[#2952F3] focus:ring-2 focus:ring-[#2952F3]/20';
 
 const IconEye = ({ open }: { open: boolean }) =>
   open ? (
@@ -512,7 +512,7 @@ export default function ConfiguracoesMatriz() {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-2">
           <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Configurações da matriz</div>
@@ -525,9 +525,9 @@ export default function ConfiguracoesMatriz() {
 
       <ConfiguracoesTabsNav value="matriz" />
       <Tabs value={abaInterna} onValueChange={(value) => setAbaInterna(value as 'dados' | 'senha')} className="space-y-4">
-        <TabsList className="h-auto flex-wrap justify-start rounded-2xl border border-[#E5E8F0] bg-white p-2">
-          <TabsTrigger value="dados" className="rounded-xl px-4 py-2 text-sm">Dados da matriz</TabsTrigger>
-          <TabsTrigger value="senha" className="rounded-xl px-4 py-2 text-sm">Minha senha</TabsTrigger>
+        <TabsList className="h-auto flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar justify-start rounded-2xl border border-[#E5E8F0] bg-white p-2">
+          <TabsTrigger value="dados" className="rounded-xl px-4 py-2.5 min-h-[40px] text-xs sm:text-sm font-semibold">Dados da matriz</TabsTrigger>
+          <TabsTrigger value="senha" className="rounded-xl px-4 py-2.5 min-h-[40px] text-xs sm:text-sm font-semibold">Minha senha</TabsTrigger>
         </TabsList>
 
         <TabsContent value="dados" className="space-y-4">
@@ -904,7 +904,7 @@ export default function ConfiguracoesMatriz() {
       </Tabs>
 
       <Dialog open={Boolean(nivelExcluir)} onOpenChange={(open) => (!open ? fecharExcluirNivel() : null)}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle>Excluir nível organizacional</DialogTitle>
             <DialogDescription>
@@ -943,7 +943,7 @@ export default function ConfiguracoesMatriz() {
 
       {/* Modal de Permissões da Classificação Organizacional */}
       <Dialog open={modalNivelAberto} onOpenChange={setModalNivelAberto}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
           <DialogHeader>
             <DialogTitle>Permissões da Classificação Organizacional</DialogTitle>
             <DialogDescription>
