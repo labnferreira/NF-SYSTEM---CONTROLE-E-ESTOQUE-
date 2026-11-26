@@ -266,7 +266,7 @@ export default function Agenda() {
   return (
     <div className="flex flex-col gap-6 p-4 md:p-8 max-w-7xl mx-auto w-full">
       {/* 1. Header Principal */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-gray-200 shadow-xs">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs">
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2952F3] border border-blue-200 text-[11px] font-bold uppercase tracking-wider">
@@ -302,7 +302,7 @@ export default function Agenda() {
               }
               setModalAgendamentoAberto(true);
             }}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#2952F3] hover:bg-blue-700 text-white rounded-2xl text-xs font-black shadow-md transition cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-[#2952F3] hover:bg-blue-700 text-white rounded-2xl text-xs font-black shadow-md transition cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Novo Agendamento</span>
@@ -310,12 +310,12 @@ export default function Agenda() {
         </div>
       </div>
 
-      {/* 1.1 Seletor de Modalidades (Filtros Rápidos) */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-2xl border border-gray-200 shadow-xs">
+      {/* 1.1 Seletor de Modalidades (Filtros Rápidos com Scroll Fluído Mobile) */}
+      <div className="flex items-center gap-2 bg-white p-2 sm:p-2.5 rounded-2xl border border-gray-200 shadow-xs overflow-x-auto no-scrollbar pb-2 sm:pb-2.5">
         <button
           type="button"
           onClick={() => setCategoriaFiltro('todos')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'todos'
+          className={`shrink-0 flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'todos'
             ? 'bg-slate-900 text-white shadow-xs'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
             }`}
@@ -332,7 +332,7 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('coleta_domiciliar')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'coleta_domiciliar'
+          className={`shrink-0 flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'coleta_domiciliar'
             ? 'bg-[#2952F3] text-white shadow-xs'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
             }`}
@@ -351,7 +351,7 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('citologia')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'citologia'
+          className={`shrink-0 flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'citologia'
             ? 'bg-purple-600 text-white shadow-xs'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
             }`}
@@ -370,7 +370,7 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('eletrocardiograma')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'eletrocardiograma'
+          className={`shrink-0 flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'eletrocardiograma'
             ? 'bg-rose-600 text-white shadow-xs'
             : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
             }`}

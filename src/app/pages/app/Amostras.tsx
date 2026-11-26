@@ -24,6 +24,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { setSession } from '../../utils/session';
 import { getSession } from '../../utils/session';
 import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
+import { useIsMobile } from '../../components/ui/use-mobile';
 
 const isoToday = () => new Date().toISOString().slice(0, 10);
 
@@ -130,6 +131,7 @@ export default function Amostras() {
   const [boxRefDates, setBoxRefDates] = useState<string[]>([]);
   const [inputRefDate, setInputRefDate] = useState<string>(isoToday());
   const [barcodesText, setBarcodesText] = useState('');
+  const isMobile = useIsMobile();
 
   const podeEnviarMesmoDia = useMemo(() => {
     const roleSessao = String(session?.role || '').toLowerCase();
@@ -804,7 +806,7 @@ export default function Amostras() {
               type="button"
               onClick={handleAbrirConfirmacao}
               disabled={registering || !registerUnitId || jaEnviouLoteHoje || temDataCaixaJaEnviada || (parsedBarcodes.length === 0 && !boxStatusEnvio)}
-              className="w-full sm:w-auto min-w-[220px] flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-xs cursor-pointer"
+              className="w-full sm:w-auto min-w-[220px] min-h-[44px] flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-xs cursor-pointer"
             >
               {registering ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
               Registrar Envios
@@ -818,7 +820,8 @@ export default function Amostras() {
           <div className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-900">Últimos registros</div>
         </div>
         <div className="overflow-x-auto">
-          <table className="min-w-full">
+          {!isMobile ? (
+            <table className="min-w-full">
             <thead className="bg-[#E8E8E8]">
               <tr>
                 <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280]">Código</th>
@@ -856,6 +859,51 @@ export default function Amostras() {
               )}
             </tbody>
           </table>
+          ) : (
+          /* Versão em Cards para Mobile (< 768px) */
+          <div className="divide-y divide-zinc-200 p-3 space-y-3">
+            {lastEvents.length === 0 ? (
+              <div className="py-8 text-center text-sm text-zinc-500">
+                Nenhum registro encontrado.
+              </div>
+            ) : (
+              lastEvents.map((e) => {
+                const tipoMeta = obterMetaTipoRegistro(e.event_type);
+
+                return (
+                  <div
+                    key={`mobile-${e.id}`}
+                    className="bg-white border border-zinc-200 rounded-xl p-3.5 shadow-2xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold font-mono text-zinc-900 bg-zinc-100 border border-zinc-200 px-2 py-0.5 rounded">
+                        {e.barcode}
+                      </span>
+                      <span className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${tipoMeta.className}`}>
+                        {tipoMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-zinc-50 p-2 rounded-lg border border-zinc-100">
+                      <div>
+                        <span className="text-[10px] font-bold text-zinc-400 uppercase block">Unidade</span>
+                        <span className="font-semibold text-zinc-700 truncate block">{e.unit_name || '-'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-zinc-400 uppercase block">Usuário</span>
+                        <span className="font-medium text-zinc-700 truncate block">{e.user_name || '-'}</span>
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-zinc-400 text-right">
+                      {formatarDataHoraRegistro(e.event_timestamp)}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          )}
         </div>
       </div>
 

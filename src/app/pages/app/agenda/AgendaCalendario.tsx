@@ -134,7 +134,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
   }, [ano, mes, primeiroDiaSemana, totalDiasMes, totalDiasMesAnterior, contagemPorData]);
 
   return (
-    <div className="bg-white rounded-3xl border border-gray-200 shadow-xs p-5 md:p-6 flex flex-col gap-5">
+    <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs p-4 sm:p-6 flex flex-col gap-4 sm:gap-5">
       {/* Barra de Título e Navegação */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
         <div>
@@ -151,7 +151,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
           <button
             type="button"
             onClick={onIrParaHoje}
-            className="px-3 py-1.5 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer shadow-xs"
+            className="px-3.5 py-2 min-h-[40px] text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer shadow-xs"
           >
             Hoje
           </button>
@@ -159,7 +159,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
             <button
               type="button"
               onClick={() => onNavegarMes(-1)}
-              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
               title="Mês Anterior"
               aria-label="Mês Anterior"
             >
@@ -168,7 +168,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
             <button
               type="button"
               onClick={() => onNavegarMes(1)}
-              className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
               title="Próximo Mês"
               aria-label="Próximo Mês"
             >
@@ -237,7 +237,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                   : 'Clique para ver ou agendar horários'
               }
               className={`
-                relative flex flex-col items-center justify-between p-2 min-h-[64px] sm:min-h-[78px] rounded-2xl transition-all cursor-pointer text-left
+                relative flex flex-col items-center justify-between p-1 sm:p-2 min-h-[54px] sm:min-h-[78px] rounded-xl sm:rounded-2xl transition-all cursor-pointer text-left
                 ${
                   isSelecionado
                     ? 'bg-[#2952F3] text-white ring-3 ring-blue-300 shadow-md scale-[1.02]'

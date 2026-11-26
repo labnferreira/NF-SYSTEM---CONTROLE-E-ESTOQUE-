@@ -22,6 +22,7 @@ import {
   ChevronUp,
   Cloud,
   Package,
+  Camera,
 } from 'lucide-react';
 import {
   ColetaAtendimento,
@@ -44,6 +45,8 @@ import { getSession } from '../../utils/session';
 import ModalConfirmarColeta from '../../components/ModalConfirmarColeta';
 import ModalDetalheColeta from '../../components/ModalDetalheColeta';
 import ModalConferenciaRecebimentoCaixas from '../../components/ModalConferenciaRecebimentoCaixas';
+import ModalLeitorCameraColeta from '../../components/ModalLeitorCameraColeta';
+import { useIsMobile } from '../../components/ui/use-mobile';
 
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
 type DirecaoOrdenacao = 'asc' | 'desc';
@@ -131,8 +134,10 @@ export default function Coleta() {
   const [modalDetalheAberto, setModalDetalheAberto] = useState(false);
   const [coletaParaDetalhe, setColetaParaDetalhe] = useState<ColetaAtendimento | null>(null);
   const [modalCaixasAberto, setModalCaixasAberto] = useState(() => caixasParam === '1');
+  const [modalCameraAberto, setModalCameraAberto] = useState(false);
   const [unidadeConferenciaPreselecionada, setUnidadeConferenciaPreselecionada] = useState<string>('');
   const [dataConferenciaPreselecionada, setDataConferenciaPreselecionada] = useState<string>('');
+  const isMobile = useIsMobile();
 
   // Leitor Rápido Global (Barra superior - Múltiplas etiquetas de uma vez)
   const [bipRapidoTexto, setBipRapidoTexto] = useState('');
@@ -712,8 +717,18 @@ export default function Coleta() {
                 </div>
 
                 <button
+                  type="button"
+                  onClick={() => setModalCameraAberto(true)}
+                  className="px-3.5 py-2.5 bg-slate-700 hover:bg-slate-600 active:scale-98 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer min-h-[44px]"
+                  title="Ler código de barras pela câmera do celular"
+                >
+                  <Camera className="w-4 h-4 text-indigo-400" />
+                  <span className="hidden sm:inline">Câmera</span>
+                </button>
+
+                <button
                   type="submit"
-                  className="px-5 py-2.5 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 active:scale-98 text-white text-xs font-bold rounded-xl transition shadow-md shadow-indigo-900/40 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                  className="px-5 py-2.5 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 active:scale-98 text-white text-xs font-bold rounded-xl transition shadow-md shadow-indigo-900/40 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer min-h-[44px]"
                 >
                   <Scan className="w-4 h-4" />
                   Bipar
@@ -876,9 +891,10 @@ export default function Coleta() {
           </div>
         </div>
 
-        {/* Tabela Principal com Cabeçalho Fixo para Alto Volume */}
+        {/* Tabela Principal Desktop vs Lista em Cards Mobile */}
         <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
-          <table className="w-full text-left border-collapse">
+          {!isMobile ? (
+            <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 shadow-2xs">
               {/* Linha 1: Títulos das Colunas com Ícone de Ordenação ⇅ */}
               <tr className="bg-slate-100 text-slate-700 text-xs font-semibold border-b border-slate-200 select-none">
@@ -1258,6 +1274,146 @@ export default function Coleta() {
               )}
             </tbody>
           </table>
+          ) : (
+          /* Lista em Cards para Mobile (< 768px) */
+          <div className="divide-y divide-slate-100 p-2 sm:p-3 space-y-3">
+            {coletasFiltradasEOrdenadas.length === 0 ? (
+              <div className="py-10 text-center text-slate-400">
+                <Scan className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                <p className="font-semibold text-sm text-slate-600">Nenhum registro encontrado</p>
+                <p className="text-xs text-slate-400 mt-1">Ajuste os filtros ou a data selecionada</p>
+              </div>
+            ) : (
+              coletasFiltradasEOrdenadas.map((item) => {
+                const isExpandida =
+                  Boolean(comandasExpandidas[item.id]) ||
+                  filtros.etiquetas.trim() !== '' ||
+                  buscaGlobal.trim() !== '';
+                const amostrasVisiveis = isExpandida
+                  ? item.amostras
+                  : item.amostras.slice(0, LIMITE_ETIQUETAS_RESUMO);
+                const qtdOcultas = Math.max(0, item.amostras.length - amostrasVisiveis.length);
+                const pctConcluido =
+                  item.totalAmostras > 0
+                    ? Math.min(100, Math.round((item.amostrasConfirmadas / item.totalAmostras) * 100))
+                    : 0;
+
+                return (
+                  <div
+                    key={`mobile-${item.id}`}
+                    className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs space-y-3"
+                  >
+                    {/* Header do Card: Código + Status + Data */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black text-xs text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                          {item.codigo}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            item.status === 'confirmado'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {item.data}
+                      </span>
+                    </div>
+
+                    {/* Origem e Coletador */}
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/70 p-2.5 rounded-xl border border-slate-100">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Unidade</span>
+                        <span className="font-semibold text-slate-700 truncate block">{item.unidade}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Coletadora</span>
+                        <span className="font-medium text-slate-700 truncate block">{item.coletadora || 'Não informado'}</span>
+                      </div>
+                    </div>
+
+                    {/* Resumo de Etiquetas com Progresso */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-700">
+                          {item.amostrasConfirmadas}/{item.totalAmostras} etiquetas bipadas
+                        </span>
+                        <span className="text-[11px] font-extrabold text-slate-500">
+                          {pctConcluido}%
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            pctConcluido === 100 ? 'bg-emerald-500' : 'bg-amber-500'
+                          }`}
+                          style={{ width: `${pctConcluido}%` }}
+                        />
+                      </div>
+
+                      {/* Tags de amostras */}
+                      <div className="flex flex-wrap items-center gap-1 pt-1">
+                        {amostrasVisiveis.map((a) => {
+                          const info = obterInfoEtiquetaAmostra(a);
+                          const naoColetadoOrigem =
+                            a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
+                          return (
+                            <span
+                              key={a.id}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                                a.conferido
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                  : naoColetadoOrigem
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {info.etiquetaCompleta}
+                              {a.conferido && <CheckCircle2 className="w-3 h-3 text-emerald-600 inline" />}
+                            </span>
+                          );
+                        })}
+                        {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandirComanda(item.id)}
+                            className="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full"
+                          >
+                            {isExpandida ? 'Recolher' : `+${qtdOcultas}`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Botões de Ação Mobile (>= 44px) */}
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirDetalhe(item)}
+                        className="min-h-[44px] flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition cursor-pointer"
+                      >
+                        <Eye className="w-4 h-4 text-slate-500" />
+                        Detalhes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirConferencia(item)}
+                        className="min-h-[44px] flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
+                      >
+                        <Scan className="w-4 h-4" />
+                        Conferir
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          )}
         </div>
       </div>
 
@@ -1472,6 +1628,18 @@ export default function Coleta() {
         onConfirmado={(msg) => {
           setBipRapidoFeedback({ tipo: 'sucesso', mensagem: msg });
           setTimeout(() => setBipRapidoFeedback(null), 6000);
+        }}
+      />
+
+      {/* Leitor de Código de Barras via Câmera do Celular */}
+      <ModalLeitorCameraColeta
+        aberto={modalCameraAberto}
+        onFechar={() => setModalCameraAberto(false)}
+        onDetectarCodigo={(cod) => {
+          setBipRapidoTexto(cod);
+          setTimeout(() => {
+            processarBipRapido();
+          }, 80);
         }}
       />
     </div>

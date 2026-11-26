@@ -34,6 +34,7 @@ import {
 } from '../../utils/amostrasApi';
 import { getSession } from '../../utils/session';
 import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
+import { useIsMobile } from '../../components/ui/use-mobile';
 
 type LinhaConferencia = {
   unitId: string;
@@ -255,6 +256,7 @@ export default function AmostrasHistorico() {
   const [unidadesComModalVisto, setUnidadesComModalVisto] = useState<Record<string, boolean>>({});
   const [quantidadeCaixasRecebidas, setQuantidadeCaixasRecebidas] = useState<number>(1);
   const [submittingCaixaRecebimento, setSubmittingCaixaRecebimento] = useState(false);
+  const isMobile = useIsMobile();
 
   // Estados para edição do lote e adição de novas amostras
   const [modalEditarLoteAberto, setModalEditarLoteAberto] = useState(false);
@@ -1167,7 +1169,8 @@ export default function AmostrasHistorico() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="min-w-full">
+          {!isMobile ? (
+            <table className="min-w-full">
             <thead className="bg-[#F3F4F6]">
               <tr>
                 <th className="px-5 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500">Unidade</th>
@@ -1284,6 +1287,100 @@ export default function AmostrasHistorico() {
               )}
             </tbody>
           </table>
+          ) : (
+          /* Cards de Conferência para Mobile (< 768px) */
+          <div className="divide-y divide-gray-100 p-3 space-y-3">
+            {linhasConferencia.length === 0 ? (
+              <div className="py-8 text-center text-xs text-gray-500">
+                {statusCaixa.envio === 'sent' || (unidadeSelecionadaComStatus && unidadeSelecionadaComStatus.caixaEnviada)
+                  ? `Envio de Caixa(s) Físico(s) (${totalCaixasEnviadas} cx) sem códigos de barras.`
+                  : 'Nenhum registro de amostra encontrado.'}
+              </div>
+            ) : (
+              linhasConferencia.map((linha) => {
+                const metaLinha = obterMetaLinha(linha.status, linha.diferenca);
+
+                return (
+                  <div
+                    key={`mobile-conf-${linha.unitId}-${linha.barcode}`}
+                    className={`rounded-2xl border p-3.5 shadow-2xs space-y-3 ${metaLinha.rowClassName || 'bg-white border-gray-200'}`}
+                  >
+                    {/* Header do Card */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-xs text-gray-900 bg-white border border-gray-200 px-2 py-0.5 rounded-md shadow-2xs">
+                        {linha.barcode}
+                      </span>
+                      <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${metaLinha.badgeClassName}`}>
+                        {metaLinha.label}
+                      </span>
+                    </div>
+
+                    {/* Unidade e Responsável */}
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-xl border border-gray-100">
+                      <div>
+                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Unidade</span>
+                        <span className="font-semibold text-gray-700 truncate block">{linha.unitName}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-gray-400 uppercase block">Responsável</span>
+                        <span className="font-medium text-gray-700 truncate block">{linha.responsavel || '-'}</span>
+                      </div>
+                    </div>
+
+                    {/* Quantidades e Ações */}
+                    <div className="flex items-center justify-between pt-1">
+                      <div className="flex items-center gap-3 text-xs">
+                        <div>
+                          <span className="text-[10px] text-gray-400 font-bold block">Env.</span>
+                          <span className="font-bold text-gray-800">{linha.sentCount}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-gray-400 font-bold block">Rec.</span>
+                          <span className="font-bold text-gray-800">{linha.receivedCount}</span>
+                        </div>
+                        {linha.diferenca !== 0 && (
+                          <div>
+                            <span className="text-[10px] text-gray-400 font-bold block">Dif.</span>
+                            <span className="font-bold text-rose-600">{linha.diferenca}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {capacidades.podeControlarRecebimento ? (
+                          <button
+                            type="button"
+                            onClick={() => adicionarCodigoAoRascunho(linha.barcode)}
+                            className="min-h-[44px] px-3 py-2 rounded-xl border border-[#D1D5DB] bg-white text-xs font-bold text-zinc-700 hover:border-[#6366F1] hover:text-[#4F46E5] active:scale-95 transition cursor-pointer shadow-2xs flex items-center gap-1"
+                          >
+                            + Recebido
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSamplePendingDelete({
+                              unitId: linha.unitId,
+                              unitName: linha.unitName,
+                              barcode: linha.barcode,
+                              sendDate: conferenceDate || isoToday(),
+                            })
+                          }
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] active:scale-95 transition shadow-2xs"
+                          title="Excluir amostra"
+                          aria-label={`Excluir amostra ${linha.barcode}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          )}
         </div>
       </section>
 

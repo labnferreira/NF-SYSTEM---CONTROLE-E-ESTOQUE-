@@ -666,10 +666,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-      <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl w-full max-w-3xl overflow-hidden my-auto flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-gray-200 shadow-2xl w-full max-w-3xl overflow-hidden my-0 sm:my-auto flex flex-col h-[95dvh] sm:h-auto sm:max-h-[92vh]">
         {/* Topo do Modal */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gray-50/80">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-gray-100 bg-gray-50/80">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#2952F3] text-white flex items-center justify-center shadow-xs">
               <Calendar className="w-5 h-5" />
@@ -691,7 +691,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             onClick={handleFechar}
             aria-label="Fechar"
             title="Fechar"
-            className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-xl transition cursor-pointer"
+            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-xl transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -1369,12 +1369,12 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         </div>
 
         {/* Rodapé do Modal */}
-        <div className="flex items-center justify-end px-6 py-4 border-t border-gray-100 bg-gray-50/80">
+        <div className="flex items-center justify-end px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-100 bg-gray-50/80 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-4">
           <button
             type="submit"
             form="form-agendamento"
             disabled={salvando}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#2952F3] hover:bg-blue-700 text-white rounded-xl text-xs font-black shadow-md transition cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-6 py-3 min-h-[44px] bg-[#2952F3] hover:bg-blue-700 active:scale-98 text-white rounded-xl text-sm sm:text-xs font-black shadow-md transition cursor-pointer"
           >
             {salvando ? (
               <Loader2 className="w-4 h-4 animate-spin" />

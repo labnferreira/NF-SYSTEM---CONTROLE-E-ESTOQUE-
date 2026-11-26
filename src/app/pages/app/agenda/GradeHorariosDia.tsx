@@ -285,7 +285,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                 <button
                   type="button"
                   onClick={() => onAgendarNoSlot(slot.horario)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-[#2952F3] text-gray-700 hover:text-white border border-gray-300 hover:border-[#2952F3] rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] bg-white hover:bg-[#2952F3] text-gray-700 hover:text-white border border-gray-300 hover:border-[#2952F3] rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Agendar
@@ -465,7 +465,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                           onChange={(e) =>
                             onAtualizarStatus(ag.id, e.target.value as StatusAgendamentoColeta)
                           }
-                          className={`text-xs font-bold border rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs ${isCancelado
+                          className={`text-xs font-bold border rounded-xl px-2.5 py-2 min-h-[40px] focus:outline-none focus:ring-2 focus:ring-[#2952F3] cursor-pointer transition shadow-2xs ${isCancelado
                             ? 'bg-slate-200 text-slate-800 border-slate-400'
                             : 'bg-gray-50 hover:bg-gray-100 text-gray-800 border-gray-300'
                             }`}
@@ -486,7 +486,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                             href={ag.endereco.linkGoogleMaps}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center p-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-xl border border-rose-200 transition shadow-2xs cursor-pointer"
+                            className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] p-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 rounded-xl border border-rose-200 transition shadow-2xs cursor-pointer"
                             title="Abrir no Google Maps / Waze"
                           >
                             <Navigation className="w-4 h-4" />
@@ -497,7 +497,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                         <button
                           type="button"
                           onClick={() => onVerComprovante(ag)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] bg-blue-50 hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
                           title="Emitir Print / Comprovante do Agendamento"
                         >
                           <Printer className="w-3.5 h-3.5" />
@@ -508,7 +508,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                         <button
                           type="button"
                           onClick={() => onEditarAgendamento(ag)}
-                          className="p-2 text-gray-600 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl border border-gray-200 hover:border-blue-200 transition shadow-2xs cursor-pointer"
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center p-2 text-gray-600 hover:text-[#2952F3] hover:bg-blue-50 rounded-xl border border-gray-200 hover:border-blue-200 transition shadow-2xs cursor-pointer"
                           title="Editar Agendamento"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -524,7 +524,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                               onExcluirAgendamento(ag.id);
                             }
                           }}
-                          className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-gray-200 hover:border-rose-200 transition shadow-2xs cursor-pointer"
+                          className="min-w-[40px] min-h-[40px] flex items-center justify-center p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl border border-gray-200 hover:border-rose-200 transition shadow-2xs cursor-pointer"
                           title="Excluir Agendamento"
                         >
                           <Trash2 className="w-4 h-4" />

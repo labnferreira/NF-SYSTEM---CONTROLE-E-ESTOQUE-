@@ -88,21 +88,24 @@ const renderLink = (
 const MaisVisitadoCard = ({ item }: { item: AtalhoOperacional }) =>
   renderLink(
     item,
-    'group relative overflow-hidden rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#4169E1]/30 hover:shadow-md',
+    'group relative overflow-hidden rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-[#4169E1]/30 hover:shadow-md min-h-[140px] flex flex-col justify-between',
     <>
       <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${item.accent}`} />
-      <div className="flex items-start gap-3">
-        <span className={`flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br ${item.accent} text-white`}>
-          <Icon path={item.iconPath} />
-        </span>
+      <div>
+        <div className="flex items-start gap-3">
+          <span className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.accent} text-white shrink-0 shadow-xs`}>
+            <Icon path={item.iconPath} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-sm sm:text-base font-bold text-gray-900 truncate">{item.label}</div>
+            <div className="text-[11px] sm:text-xs text-gray-500 font-medium">Acesso frequente</div>
+          </div>
+        </div>
+        <div className="mt-3 text-xs sm:text-sm leading-relaxed text-gray-600 line-clamp-2">{item.subtitle}</div>
       </div>
-      <div className="mt-4">
-        <div className="text-base font-semibold text-gray-900">{item.label}</div>
-        <div className="mt-2 text-sm leading-6 text-gray-600">{item.subtitle}</div>
-      </div>
-      <div className="mt-5 flex items-center justify-between text-sm">
-        <span className="font-medium text-[#3558C8]">Abrir módulo</span>
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#EEF2FF] text-[#3558C8] transition group-hover:bg-[#3558C8] group-hover:text-white">
+      <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-xs sm:text-sm">
+        <span className="font-bold text-[#3558C8]">Abrir módulo</span>
+        <span className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EEF2FF] text-[#3558C8] transition group-hover:bg-[#3558C8] group-hover:text-white">
           <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           </svg>
@@ -114,14 +117,14 @@ const MaisVisitadoCard = ({ item }: { item: AtalhoOperacional }) =>
 const AcessoRapidoCard = ({ item }: { item: AtalhoOperacional }) =>
   renderLink(
     item,
-    'group flex items-start gap-3 rounded-2xl border border-[#E5E8F0] bg-white px-4 py-4 shadow-sm transition hover:border-[#4169E1]/30 hover:shadow-md',
+    'group flex items-start gap-3 rounded-2xl border border-[#E5E8F0] bg-white px-3.5 py-3 sm:px-4 sm:py-4 shadow-xs transition hover:border-[#4169E1]/30 hover:shadow-md min-h-[52px]',
     <>
-      <span className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${item.accent} text-white`}>
+      <span className={`mt-0.5 flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.accent} text-white shadow-2xs`}>
         <Icon path={item.iconPath} className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-gray-900">{item.label}</span>
-        <span className="mt-1 block text-xs leading-5 text-gray-500">{item.subtitle}</span>
+        <span className="block truncate text-xs sm:text-sm font-bold text-gray-900">{item.label}</span>
+        <span className="mt-0.5 block text-[11px] sm:text-xs leading-tight text-gray-500 truncate">{item.subtitle}</span>
       </span>
     </>,
   );
@@ -274,17 +277,17 @@ export default function AppHome() {
   }, [acessosRapidos, atalhosDisponiveis]);
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-[28px] border border-[#DCE5FF] bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+    <div className="space-y-4 sm:space-y-5">
+      <section className="rounded-2xl sm:rounded-[28px] border border-[#DCE5FF] bg-white p-4 sm:p-6 shadow-xs">
+        <div className="flex flex-col gap-3 sm:gap-5 xl:flex-row xl:items-start xl:justify-between">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]">
+            <div className="inline-flex items-center rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-semibold text-[#3558C8]">
               Perfil ativo: {perfilAtual}
             </div>
-            <h1 className="mt-3 text-2xl font-semibold leading-tight text-gray-900 sm:text-3xl">
+            <h1 className="mt-2 sm:mt-3 text-xl sm:text-2xl md:text-3xl font-bold leading-tight text-gray-900">
               NF System, Precisão em cada etapa da sua rotina.
             </h1>
-            <p className="mt-2 text-sm leading-6 text-gray-600 sm:text-base">
+            <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm md:text-base leading-relaxed text-gray-600">
               Reunimos aqui os caminhos que você mais usa e os atalhos que ajudam no dia a dia,
               para deixar a navegação mais prática, leve e natural.
             </p>
@@ -292,15 +295,15 @@ export default function AppHome() {
         </div>
       </section>
 
-      <section className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+      <section className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs">
         <div>
           <div>
-            <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Mais acessadas por você</div>
-            <h2 className="mt-1 text-xl font-semibold text-gray-900">Páginas que acompanham sua rotina</h2>
+            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-gray-400 font-bold">Mais acessadas por você</div>
+            <h2 className="mt-1 text-base sm:text-xl font-bold text-gray-900">Páginas que acompanham sua rotina</h2>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-4 sm:mt-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
           {maisVisitados.map((item) => (
             <MaisVisitadoCard key={item.key} item={item} />
           ))}
@@ -308,32 +311,32 @@ export default function AppHome() {
       </section>
 
       {demaisModulos.length > 0 && (
-        <section className="rounded-3xl border border-[#E5E8F0] bg-white p-5 shadow-sm">
+        <section className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Mais páginas disponíveis</div>
-              <h2 className="mt-1 text-xl font-semibold text-gray-900">Outros acessos do seu perfil</h2>
+              <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-gray-400 font-bold">Mais páginas disponíveis</div>
+              <h2 className="mt-1 text-base sm:text-xl font-bold text-gray-900">Outros acessos do seu perfil</h2>
             </div>
             <a
               href={LAB_INFO.contato.whatsappUrl}
               target="_blank"
               rel="noreferrer"
-              className="text-sm font-medium text-[#3558C8] hover:underline"
+              className="text-xs sm:text-sm font-semibold text-[#3558C8] hover:underline"
             >
               Abrir suporte rápido
             </a>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className="mt-3.5 sm:mt-4 flex flex-wrap gap-2 sm:gap-3">
             {demaisModulos.map((item) =>
               renderLink(
                 item,
-                'inline-flex items-center gap-2 rounded-full border border-[#DCE5FF] bg-[#F8FAFF] px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-[#4169E1]/30 hover:text-[#3558C8]',
+                'inline-flex items-center gap-2 rounded-2xl sm:rounded-full border border-[#DCE5FF] bg-[#F8FAFF] px-3.5 py-2 text-xs sm:text-sm font-semibold text-gray-700 transition hover:border-[#4169E1]/30 hover:text-[#3558C8] min-h-[44px] shadow-2xs',
                 <>
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br ${item.accent} text-white`}>
-                    <Icon path={item.iconPath} className="h-4 w-4" />
+                  <span className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-xl sm:rounded-full bg-gradient-to-br ${item.accent} text-white shrink-0`}>
+                    <Icon path={item.iconPath} className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                   </span>
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </>,
               ),
             )}
