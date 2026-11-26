@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useIsMobile } from '../components/ui/use-mobile';
 import { CLASSIFICACOES_LIST } from '../data/catalogo';
 import BarcodeScanner from '../components/BarcodeScanner';
 import EstoqueClassificacaoDialog from '../components/EstoqueClassificacaoDialog';
@@ -452,6 +453,7 @@ function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
 
 export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCentralProps = {}) {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const isUnidade = Boolean(unidadeSlug);
   const session = getSession();
@@ -3584,95 +3586,169 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
-                      <tr>
-                        <th className="px-6 py-3 font-medium">Produto</th>
-                        <th className="px-6 py-3 font-medium">Status</th>
-                        <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
-                        <th className="px-6 py-3 font-medium text-right">Total</th>
-                        <th className="px-6 py-3 font-medium">Validade</th>
-                        <th className="px-6 py-3 font-medium">Localização</th>
-                        <th className="px-6 py-3 font-medium text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F1F3F9]">
-                      {filtrados.map((p) => {
-                        const st = getStatusProduto(p);
-                        const unidadeExibida = getUnidadeProduto(p);
-                        const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
-                        const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
-                        const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
-                        const unNorm = normalizarUnidadeConteudo(unConteudo);
-                        const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                        const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
-                        return (
-                          <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
-                            <td className="px-6 py-4">
-                              <div className="flex items-center gap-3">
-                                <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
-                                  {String(p.codigo || '').substring(0, 2).toUpperCase()}
+                {!isMobile ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                        <tr>
+                          <th className="px-6 py-3 font-medium">Produto</th>
+                          <th className="px-6 py-3 font-medium">Status</th>
+                          <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
+                          <th className="px-6 py-3 font-medium text-right">Total</th>
+                          <th className="px-6 py-3 font-medium">Validade</th>
+                          <th className="px-6 py-3 font-medium">Localização</th>
+                          <th className="px-6 py-3 font-medium text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F3F9]">
+                        {filtrados.map((p) => {
+                          const st = getStatusProduto(p);
+                          const unidadeExibida = getUnidadeProduto(p);
+                          const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                          const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                          const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                          const unNorm = normalizarUnidadeConteudo(unConteudo);
+                          const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                          const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
+                          return (
+                            <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
+                              <td className="px-6 py-4">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
+                                    {String(p.codigo || '').substring(0, 2).toUpperCase()}
+                                  </div>
+                                  <div>
+                                    <p className="font-medium text-gray-900">{p.nome}</p>
+                                    <p className="text-xs text-gray-500 font-mono">
+                                      {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                                    </p>
+                                  </div>
                                 </div>
-                                <div>
-                                  <p className="font-medium text-gray-900">{p.nome}</p>
-                                  <p className="text-xs text-gray-500 font-mono">
-                                    {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
-                                  </p>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-6 py-4">
-                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
-                                {getStatusLabel(st)}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 text-right font-semibold text-gray-900">
-                              <div className="leading-tight">
-                                <div>
-                                  {totalEstoque}{' '}
-                                  <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
-                                </div>
-                                <div className="text-xs text-gray-500 font-normal">
-                                  Disponível: {p.qtdDisponivel}{' '}
-                                  <span className="text-xs text-gray-400">{unidadeExibida}</span>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 text-right text-gray-700">
-                              {porApres ? (
+                              </td>
+                              <td className="px-6 py-4">
+                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
+                                  {getStatusLabel(st)}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-right font-semibold text-gray-900">
                                 <div className="leading-tight">
-                                  <div className="font-semibold text-gray-900">
-                                    {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
-                                    {unLabel ? ` ${unLabel}` : ''}
+                                  <div>
+                                    {totalEstoque}{' '}
+                                    <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
                                   </div>
-                                  <div className="text-xs text-gray-500">
-                                    {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                                  <div className="text-xs text-gray-500 font-normal">
+                                    Disponível: {p.qtdDisponivel}{' '}
+                                    <span className="text-xs text-gray-400">{unidadeExibida}</span>
                                   </div>
                                 </div>
-                              ) : (
-                                <span className="text-gray-400">—</span>
-                              )}
-                            </td>
-                            <td className="px-6 py-4 text-gray-600 text-sm">
-                              {p.validade || '-'}
-                            </td>
-                            <td className="px-6 py-4 text-gray-600 text-sm">
-                              {p.localizacao || '-'}
-                            </td>
-                            <td className="px-6 py-4 text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
-                                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
-                                </button>
+                              </td>
+                              <td className="px-6 py-4 text-right text-gray-700">
+                                {porApres ? (
+                                  <div className="leading-tight">
+                                    <div className="font-semibold text-gray-900">
+                                      {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                                      {unLabel ? ` ${unLabel}` : ''}
+                                    </div>
+                                    <div className="text-xs text-gray-500">
+                                      {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-400">—</span>
+                                )}
+                              </td>
+                              <td className="px-6 py-4 text-gray-600 text-sm">
+                                {p.validade || '-'}
+                              </td>
+                              <td className="px-6 py-4 text-gray-600 text-sm">
+                                {p.localizacao || '-'}
+                              </td>
+                              <td className="px-6 py-4 text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
+                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
+                    {filtrados.map((p) => {
+                      const st = getStatusProduto(p);
+                      const unidadeExibida = getUnidadeProduto(p);
+                      const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                      const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                      const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                      const unNorm = normalizarUnidadeConteudo(unConteudo);
+                      const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                      const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
+
+                      return (
+                        <div key={p.id} className="bg-white rounded-xl border border-gray-100 p-3.5 shadow-xs space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-9 h-9 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs shrink-0">
+                                {String(p.codigo || '').substring(0, 2).toUpperCase()}
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-gray-900 text-sm truncate">{p.nome}</p>
+                                <p className="text-xs text-gray-500 font-mono truncate">
+                                  {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${getStatusBadge(st)}`}>
+                              {getStatusLabel(st)}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-100">
+                            <div>
+                              <span className="text-gray-400 block font-medium">Disponível / Total</span>
+                              <span className="font-bold text-gray-900">
+                                {p.qtdDisponivel} <span className="font-normal text-gray-500">{unidadeExibida}</span>
+                              </span>
+                              {totalEstoque !== p.qtdDisponivel && (
+                                <span className="text-[10px] text-gray-400 block">Total: {totalEstoque}</span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-gray-400 block font-medium">Validade</span>
+                              <span className="text-gray-700 font-medium">{p.validade || '—'}</span>
+                            </div>
+                            {porApres > 0 && (
+                              <div>
+                                <span className="text-gray-400 block font-medium">Conteúdo Total</span>
+                                <span className="font-semibold text-gray-900">
+                                  {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                                  {unLabel ? ` ${unLabel}` : ''}
+                                </span>
+                              </div>
+                            )}
+                            <div>
+                              <span className="text-gray-400 block font-medium">Localização</span>
+                              <span className="text-gray-700 font-medium">{p.localizacao || '—'}</span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }}
+                            className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2 px-3 bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#4169E1] rounded-xl text-xs font-semibold transition"
+                          >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                            <span>Ver Detalhes do Produto</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
                 {filtrados.length === 0 && (
                   <div className="p-12 text-center text-gray-500">
                     Nenhum produto encontrado com os filtros atuais.
@@ -4381,95 +4457,169 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
-                <tr>
-                  <th className="px-6 py-3 font-medium">Produto</th>
-                  <th className="px-6 py-3 font-medium">Status</th>
-                  <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
-                  <th className="px-6 py-3 font-medium text-right">Total</th>
-                  <th className="px-6 py-3 font-medium">Validade</th>
-                  <th className="px-6 py-3 font-medium">Localização</th>
-                  <th className="px-6 py-3 font-medium text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1F3F9]">
-                {filtrados.map((p) => {
-                  const st = getStatusProduto(p);
-                  const unidadeExibida = getUnidadeProduto(p);
-                  const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
-                  const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
-                  const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
-                  const unNorm = normalizarUnidadeConteudo(unConteudo);
-                  const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
-                  const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
-                  return (
-                    <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
-                            {String(p.codigo || '').substring(0, 2).toUpperCase()}
+          {!isMobile ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                  <tr>
+                    <th className="px-6 py-3 font-medium">Produto</th>
+                    <th className="px-6 py-3 font-medium">Status</th>
+                    <th className="px-6 py-3 font-medium text-right">Qtd. Disponível</th>
+                    <th className="px-6 py-3 font-medium text-right">Total</th>
+                    <th className="px-6 py-3 font-medium">Validade</th>
+                    <th className="px-6 py-3 font-medium">Localização</th>
+                    <th className="px-6 py-3 font-medium text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F3F9]">
+                  {filtrados.map((p) => {
+                    const st = getStatusProduto(p);
+                    const unidadeExibida = getUnidadeProduto(p);
+                    const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                    const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                    const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                    const unNorm = normalizarUnidadeConteudo(unConteudo);
+                    const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                    const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
+                    return (
+                      <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
+                              {String(p.codigo || '').substring(0, 2).toUpperCase()}
+                            </div>
+                            <div>
+                              <p className="font-medium text-gray-900">{p.nome}</p>
+                              <p className="text-xs text-gray-500 font-mono">
+                                {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p className="font-medium text-gray-900">{p.nome}</p>
-                            <p className="text-xs text-gray-500 font-mono">
-                              {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
-                          {getStatusLabel(st)}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right font-semibold text-gray-900">
-                        <div className="leading-tight">
-                          <div>
-                            {totalEstoque}{' '}
-                            <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
-                          </div>
-                          <div className="text-xs text-gray-500 font-normal">
-                            Disponível: {p.qtdDisponivel}{' '}
-                            <span className="text-xs text-gray-400">{unidadeExibida}</span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 text-right text-gray-700">
-                        {porApres ? (
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadge(st)}`}>
+                            {getStatusLabel(st)}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-right font-semibold text-gray-900">
                           <div className="leading-tight">
-                            <div className="font-semibold text-gray-900">
-                              {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
-                              {unLabel ? ` ${unLabel}` : ''}
+                            <div>
+                              {totalEstoque}{' '}
+                              <span className="text-xs text-gray-400 font-normal">{unidadeExibida}</span>
                             </div>
-                            <div className="text-xs text-gray-500">
-                              {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                            <div className="text-xs text-gray-500 font-normal">
+                              Disponível: {p.qtdDisponivel}{' '}
+                              <span className="text-xs text-gray-400">{unidadeExibida}</span>
                             </div>
                           </div>
-                        ) : (
-                          <span className="text-gray-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-gray-600 text-sm">
-                        {p.validade || '-'}
-                      </td>
-                      <td className="px-6 py-4 text-gray-600 text-sm">
-                        {p.localizacao || '-'}
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
-                          </button>
+                        </td>
+                        <td className="px-6 py-4 text-right text-gray-700">
+                          {porApres ? (
+                            <div className="leading-tight">
+                              <div className="font-semibold text-gray-900">
+                                {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                                {unLabel ? ` ${unLabel}` : ''}
+                              </div>
+                              <div className="text-xs text-gray-500">
+                                {p.qtdDisponivel} × {Number.isInteger(porApres) ? String(porApres) : porApres.toFixed(2).replace('.', ',')}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-gray-600 text-sm">
+                          {p.validade || '-'}
+                        </td>
+                        <td className="px-6 py-4 text-gray-600 text-sm">
+                          {p.localizacao || '-'}
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }} className="p-2 text-gray-500 hover:text-[#4169E1] hover:bg-[#EEF2FF] rounded-lg transition">
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
+              {filtrados.map((p) => {
+                const st = getStatusProduto(p);
+                const unidadeExibida = getUnidadeProduto(p);
+                const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
+                const porApres = Number((p.nfeDetails as any)?.qtdPorApresentacao ?? 0) || 0;
+                const unConteudo = String((p.nfeDetails as any)?.unidadesPorConteudo || '').trim();
+                const unNorm = normalizarUnidadeConteudo(unConteudo);
+                const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
+                const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
+
+                return (
+                  <div key={p.id} className="bg-white rounded-xl border border-gray-100 p-3.5 shadow-xs space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs shrink-0">
+                          {String(p.codigo || '').substring(0, 2).toUpperCase()}
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-gray-900 text-sm truncate">{p.nome}</p>
+                          <p className="text-xs text-gray-500 font-mono truncate">
+                            {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${getStatusBadge(st)}`}>
+                        {getStatusLabel(st)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-100">
+                      <div>
+                        <span className="text-gray-400 block font-medium">Disponível / Total</span>
+                        <span className="font-bold text-gray-900">
+                          {p.qtdDisponivel} <span className="font-normal text-gray-500">{unidadeExibida}</span>
+                        </span>
+                        {totalEstoque !== p.qtdDisponivel && (
+                          <span className="text-[10px] text-gray-400 block">Total: {totalEstoque}</span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block font-medium">Validade</span>
+                        <span className="text-gray-700 font-medium">{p.validade || '—'}</span>
+                      </div>
+                      {porApres > 0 && (
+                        <div>
+                          <span className="text-gray-400 block font-medium">Conteúdo Total</span>
+                          <span className="font-semibold text-gray-900">
+                            {Number.isInteger(totalConteudo) ? String(totalConteudo) : totalConteudo.toFixed(2).replace('.', ',')}
+                            {unLabel ? ` ${unLabel}` : ''}
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-gray-400 block font-medium">Localização</span>
+                        <span className="text-gray-700 font-medium">{p.localizacao || '—'}</span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => { setProdutoSelecionado(p); setModal('detalhe'); }}
+                      className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2 px-3 bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#4169E1] rounded-xl text-xs font-semibold transition"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                      <span>Ver Detalhes do Produto</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {filtrados.length === 0 && (
             <div className="p-12 text-center text-gray-500 space-y-3">
               <p>Nenhum produto encontrado com os filtros atuais.</p>
@@ -4496,11 +4646,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal Movimentação */}
       {modal === 'movimentacao' && (
-        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl w-full max-w-md shadow-xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-w-md shadow-xl my-auto max-h-[92dvh] sm:max-h-[92vh] flex flex-col overflow-hidden pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:pb-0">
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <h2 className="text-gray-900 font-semibold">Movimentar Estoque</h2>
-              <button onClick={() => setModal(null)} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+              <button onClick={() => setModal(null)} className="w-9 h-9 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
               </button>
             </div>
@@ -4527,7 +4677,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     <button
                       key={t}
                       onClick={() => setMovTipo(t as MovTipo)}
-                      className={`py-2 text-xs font-medium rounded-lg border transition ${movTipo === t ? 'bg-[#4169E1] text-white border-[#4169E1]' : 'bg-white text-gray-700 border-[#E5E8F0] hover:bg-gray-50'}`}
+                      className={`min-h-[44px] py-2 text-xs font-medium rounded-lg border transition ${movTipo === t ? 'bg-[#4169E1] text-white border-[#4169E1]' : 'bg-white text-gray-700 border-[#E5E8F0] hover:bg-gray-50'}`}
                     >
                       {t.charAt(0).toUpperCase() + t.slice(1)}
                     </button>
@@ -4538,9 +4688,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 <label className="block text-xs font-medium text-gray-500 mb-1.5">Quantidade</label>
                 <input
                   type="number"
+                  inputMode="numeric"
                   value={movQtd}
                   onChange={(e) => setMovQtd(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="w-full px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
+                  className="w-full min-h-[44px] px-3 py-2 bg-[#F5F7FB] border border-[#E5E8F0] rounded-xl text-sm focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none"
                 />
               </div>
               <div>
@@ -4553,10 +4704,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 />
               </div>
               <div className="flex gap-3 pt-1">
-                <button onClick={() => setModal(null)} className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
+                <button onClick={() => setModal(null)} className="flex-1 min-h-[44px] py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-100 transition">
                   Cancelar
                 </button>
-                <button onClick={salvarMovimentacao} disabled={!movCodigo} className="flex-1 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition">
+                <button onClick={salvarMovimentacao} disabled={!movCodigo} className="flex-1 min-h-[44px] py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition">
                   Confirmar
                 </button>
               </div>
@@ -4634,8 +4785,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const totalUnidadesNaLista = itensSaidaLote.reduce((acc, it) => acc + it.quantidade, 0);
 
         return (
-          <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-            <div className="bg-white rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden border border-[#E5E8F0] animate-fadeIn my-auto max-h-[94vh] flex flex-col">
+          <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+            <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden border border-[#E5E8F0] animate-fadeIn my-auto max-h-[95dvh] sm:max-h-[94vh] flex flex-col pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:pb-0">
               {/* Header do Modal */}
               <div className="px-5 sm:px-6 py-4 bg-[#FFF5F5] border-b border-[#FEE2E2] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
@@ -4974,6 +5125,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               <div className="flex items-center gap-2 flex-1">
                                 <input
                                   type="number"
+                                  inputMode="numeric"
                                   min={1}
                                   max={maxDisponivel > 0 ? maxDisponivel : 1}
                                   value={saidaQtd}
@@ -4984,7 +5136,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                       adicionarItemSaidaLote();
                                     }
                                   }}
-                                  className={`w-28 px-3.5 py-2.5 bg-white border rounded-xl text-base font-semibold text-gray-900 outline-none transition ${
+                                  className={`w-28 min-h-[44px] px-3.5 py-2.5 bg-white border rounded-xl text-base font-semibold text-gray-900 outline-none transition ${
                                     excedeEstoque ? 'border-red-500 bg-red-50 text-red-900' : 'border-[#E5E8F0] focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626]'
                                   }`}
                                 />
@@ -4992,7 +5144,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <button
                                     type="button"
                                     onClick={() => setSaidaQtd(prev => Math.max(1, prev - 1))}
-                                    className="px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                                    className="min-h-[44px] min-w-[40px] px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center justify-center"
                                     title="Diminuir 1"
                                   >
                                     -1
@@ -5000,7 +5152,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <button
                                     type="button"
                                     onClick={() => setSaidaQtd(prev => prev + 1)}
-                                    className="px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                                    className="min-h-[44px] min-w-[40px] px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center justify-center"
                                     title="Aumentar 1"
                                   >
                                     +1
@@ -5008,7 +5160,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <button
                                     type="button"
                                     onClick={() => setSaidaQtd(prev => prev + 5)}
-                                    className="px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                                    className="min-h-[44px] min-w-[40px] px-2.5 py-2 bg-white border border-[#E5E8F0] rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center justify-center"
                                     title="Aumentar 5"
                                   >
                                     +5
@@ -5016,7 +5168,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <button
                                     type="button"
                                     onClick={() => setSaidaQtd(maxDisponivel > 0 ? maxDisponivel : 1)}
-                                    className="px-2.5 py-2 bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-lg text-xs font-semibold hover:bg-red-200 transition cursor-pointer"
+                                    className="min-h-[44px] px-2.5 py-2 bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-lg text-xs font-semibold hover:bg-red-200 transition cursor-pointer flex items-center justify-center"
                                     title="Selecionar quantidade máxima disponível"
                                   >
                                     Máx ({maxDisponivel})
@@ -5028,7 +5180,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                 type="button"
                                 onClick={adicionarItemSaidaLote}
                                 disabled={excedeEstoque || saidaQtd <= 0}
-                                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold transition shadow-sm flex items-center justify-center gap-2 cursor-pointer"
                               >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
@@ -5333,7 +5485,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       <button
                         type="button"
                         onClick={() => setSaidaEtapa('edicao')}
-                        className="flex-1 py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-100 transition cursor-pointer flex items-center justify-center gap-1.5"
+                        className="flex-1 min-h-[44px] py-2.5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-100 transition cursor-pointer flex items-center justify-center gap-1.5"
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
@@ -5345,7 +5497,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         type="button"
                         onClick={salvarSaidaEstoque}
                         disabled={processandoSaida}
-                        className="flex-1 py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] active:bg-[#991B1B] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                        className="flex-1 min-h-[44px] py-2.5 bg-[#DC2626] hover:bg-[#B91C1C] active:bg-[#991B1B] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                       >
                         {processandoSaida ? (
                           <>
@@ -5371,7 +5523,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       <button
                         type="button"
                         onClick={() => setModal(null)}
-                        className="py-2.5 px-5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-100 transition cursor-pointer"
+                        className="min-h-[44px] py-2.5 px-5 bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-100 transition cursor-pointer flex items-center justify-center"
                       >
                         Cancelar
                       </button>
@@ -5384,7 +5536,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           (saidaMotivo === 'envio_unidade' && !saidaUnidadeDestino) ||
                           (saidaMotivo === 'outro' && !saidaObservacao.trim())
                         }
-                        className="flex-1 py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                        className="flex-1 min-h-[44px] py-2.5 bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <span>
                           Verificar e Conferir Lista ({totalItensNaLista > 0 ? totalItensNaLista : 1} itens) ➔

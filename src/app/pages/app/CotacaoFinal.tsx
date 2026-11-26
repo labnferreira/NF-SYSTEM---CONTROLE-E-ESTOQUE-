@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { useIsMobile } from '../../components/ui/use-mobile';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import {
   Dialog,
@@ -776,6 +777,7 @@ const agruparPorProdutoReferenciaCotacao = (
 export default function CotacaoFinal() {
   const navigate = useNavigate();
   const location = useLocation();
+  const isMobile = useIsMobile();
 
   const [fornecedoresDisponiveis, setFornecedoresDisponiveis] = useState<CotacaoFornecedor[]>([]);
   const [carregandoFornecedores, setCarregandoFornecedores] = useState(false);
@@ -2324,7 +2326,7 @@ export default function CotacaoFinal() {
             <div className="px-6 py-16 text-sm text-gray-500 text-center">
               Nenhum item adicionado. Clique em <strong className="text-gray-700">"Adicionar item"</strong> para começar.
             </div>
-          ) : (
+          ) : !isMobile ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="bg-[#F5F7FB]">
@@ -2492,13 +2494,145 @@ export default function CotacaoFinal() {
                 </tbody>
               </table>
             </div>
+          ) : (
+            <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
+              {itensOrdenadosPorNome.map((item) => (
+                <div key={item.id} className={`p-4 rounded-xl border space-y-3 transition ${item.selecionado ? 'bg-[#F5F8FF] border-[#C7D2FE]' : 'bg-white border-gray-100 shadow-xs'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={item.selecionado}
+                        onChange={(e) => alterarCampoItem(item.id, 'selecionado', e.target.checked)}
+                        className="h-5 w-5 rounded border-[#C7D2FE] text-[#4169E1] focus:ring-[#4169E1]/30"
+                      />
+                      <span className="text-xs font-bold text-gray-700">Selecionar para pedido</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => solicitarRemocaoItem(item.id)}
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                      title="Remover item"
+                    >
+                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-500 mb-1">Nome do Produto</label>
+                    <input
+                      type="text"
+                      value={item.nomeProduto || ''}
+                      onChange={(e) => alterarCampoItem(item.id, 'nomeProduto', e.target.value)}
+                      className="w-full rounded-xl border border-[#D7DCEC] bg-white px-3.5 py-2.5 text-sm font-semibold text-gray-900 outline-none transition focus:border-[#4169E1] focus:ring-2 focus:ring-[#DCE6FF]"
+                      placeholder="Nome completo do produto"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-500 mb-1">Código</label>
+                      <input
+                        type="text"
+                        value={item.codigo || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'codigo', e.target.value)}
+                        className="w-full rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-xs font-mono text-gray-700 outline-none"
+                        placeholder="0001"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-500 mb-1">Grupo / Categoria</label>
+                      <input
+                        type="text"
+                        list={`grupo-list-mob-${item.id}`}
+                        value={item.grupo || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'grupo', e.target.value)}
+                        className="w-full rounded-lg border border-[#D7DCEC] bg-white px-3 py-2 text-xs text-gray-700 outline-none"
+                        placeholder="Grupo"
+                      />
+                      {gruposDisponiveis.length > 0 ? (
+                        <datalist id={`grupo-list-mob-${item.id}`}>
+                          {gruposDisponiveis.map((g) => (
+                            <option key={g} value={g} />
+                          ))}
+                        </datalist>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-100">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-0.5">Quantidade</label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={item.quantidade || ''}
+                          onChange={(e) => alterarCampoItem(item.id, 'quantidade', e.target.value)}
+                          className="w-full rounded-lg border border-[#D7DCEC] bg-white px-2 py-1.5 text-xs font-bold text-gray-900 text-center outline-none"
+                          placeholder="0"
+                        />
+                        <span className="text-[10px] text-gray-400 font-semibold">{item.unidade || 'UN'}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-0.5">Vl. Unitário</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={item.valorUnitario || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'valorUnitario', e.target.value)}
+                        className="w-full rounded-lg border border-[#D7DCEC] bg-white px-2 py-1.5 text-xs font-bold text-gray-900 text-center outline-none"
+                        placeholder="0,00"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-500 uppercase tracking-wider mb-0.5">Vl. Total</label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={item.valorTotal || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'valorTotal', e.target.value)}
+                        className="w-full rounded-lg border border-[#C7D2FE] bg-[#F5F8FF] px-2 py-1.5 text-xs font-bold text-[#3558C8] text-center outline-none"
+                        placeholder="0,00"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">Fabricante</label>
+                      <input
+                        type="text"
+                        value={item.fabricante || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'fabricante', e.target.value)}
+                        className="w-full rounded-lg border border-[#D7DCEC] bg-white px-2.5 py-1.5 text-xs text-gray-700 outline-none"
+                        placeholder="Fabricante"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">Qtd/Apresentação</label>
+                      <input
+                        type="text"
+                        value={item.unidadeConteudo || ''}
+                        onChange={(e) => alterarCampoItem(item.id, 'unidadeConteudo', e.target.value)}
+                        className="w-full rounded-lg border border-[#D7DCEC] bg-white px-2.5 py-1.5 text-xs text-gray-700 outline-none"
+                        placeholder="Ex: c/100"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </section>
 
       </div>
 
       <Dialog open={comparacaoModalAberto} onOpenChange={setComparacaoModalAberto}>
-        <DialogContent className="flex !h-[90vh] !w-[96vw] !max-w-7xl flex-col overflow-hidden p-0">
+        <DialogContent className="flex !h-[95dvh] sm:!h-[90vh] !w-[98vw] sm:!w-[96vw] !max-w-7xl flex-col overflow-hidden p-0 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:pb-0">
           <DialogHeader className="border-b border-[#E5E8F0] px-6 py-5 text-left">
             <DialogTitle>Conferir valores por grupo</DialogTitle>
             <DialogDescription className="mt-2 space-y-2 text-sm text-gray-500">

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Trash2 } from 'lucide-react';
+import { useIsMobile } from '../../components/ui/use-mobile';
 import CotacaoTabsNav from '../../components/CotacaoTabsNav';
 import {
   Dialog,
@@ -85,6 +86,7 @@ export { obterCategoriaCanonicaGrupo };
 
 export default function Cotacao() {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [gruposResumo, setGruposResumo] = useState<EstoqueGrupoResumo[]>([]);
@@ -926,7 +928,7 @@ export default function Cotacao() {
             <div className="px-6 py-10 text-center text-sm text-gray-500">
               Nenhum grupo corresponde aos filtros selecionados.
             </div>
-          ) : (
+          ) : !isMobile ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="bg-[#F5F7FB]">
@@ -1041,6 +1043,75 @@ export default function Cotacao() {
                 </tbody>
               </table>
             </div>
+          ) : (
+            <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
+              {gruposFiltradosParaCotacao.map((grupo) => {
+                const selecionado = gruposSelecionadosIds.includes(grupo.id);
+                return (
+                  <div
+                    key={grupo.id}
+                    onClick={() => toggleGrupoSelecionado(grupo.id)}
+                    className={`p-3.5 rounded-xl border space-y-3 transition cursor-pointer ${
+                      selecionado ? 'bg-[#F5F8FF] border-[#C7D2FE]' : 'bg-white border-gray-100 shadow-xs'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={selecionado}
+                          onChange={() => toggleGrupoSelecionado(grupo.id)}
+                          onClick={(event) => event.stopPropagation()}
+                          className="h-5 w-5 rounded border-[#C7D2FE] text-[#4169E1] focus:ring-[#4169E1]/30 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-gray-900 truncate">{grupo.nome}</p>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EEF2FF] text-[#3558C8] border border-[#C7D2FE] mt-0.5">
+                            {obterCategoriaCanonicaGrupo(grupo)}
+                          </span>
+                        </div>
+                      </div>
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${statusClassName[grupo.status]}`}>
+                        {statusLabel[grupo.status]}
+                      </span>
+                    </div>
+
+                    {grupo.descricao && (
+                      <p className="text-xs text-gray-500 line-clamp-2">{grupo.descricao}</p>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-100">
+                      <div>
+                        <span className="text-gray-400 block font-medium">Estoque Atual</span>
+                        <span className="font-bold text-gray-900 text-sm">
+                          {grupo.quantidadeTotal ?? grupo.totalAtual} <span className="font-normal text-xs text-gray-500">{grupo.unidade}</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block font-medium">Estoque Mínimo</span>
+                        <span className="font-semibold text-gray-700 text-sm">
+                          {grupo.estoqueMinimo} {grupo.unidade}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        abrirModalEditarGrupo(grupo);
+                      }}
+                      className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2 px-3 bg-white border border-[#D7DDEA] hover:bg-[#EEF2FF] hover:border-[#C7D2FE] text-[#3558C8] rounded-xl text-xs font-semibold transition cursor-pointer shadow-xs"
+                    >
+                      <svg className="w-4 h-4 text-[#4169E1]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                      </svg>
+                      <span>Editar dados do grupo</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </section>
 
@@ -1076,7 +1147,7 @@ export default function Cotacao() {
 
       {/* MODAL 1: DEFINIR QUANTIDADES DE CADA ITEM ANTES DA COTAÇÃO */}
       <Dialog open={modalQuantidadesAberto} onOpenChange={setModalQuantidadesAberto}>
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+        <DialogContent className="sm:max-w-2xl max-h-[92dvh] sm:max-h-[85vh] flex flex-col p-0 overflow-hidden pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:pb-0">
           <DialogHeader className="p-6 pb-4 border-b border-[#E5E8F0]">
             <DialogTitle className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-[#2952F3] text-xs font-bold">
@@ -1155,6 +1226,7 @@ export default function Cotacao() {
                           </button>
                           <input
                             type="number"
+                            inputMode="numeric"
                             min="1"
                             value={qtdAtual}
                             aria-label={`Quantidade de ${grupo.nome}`}

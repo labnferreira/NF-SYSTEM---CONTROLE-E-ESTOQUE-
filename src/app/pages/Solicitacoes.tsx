@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useIsMobile } from '../components/ui/use-mobile';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from '../utils/requestAuth';
 
@@ -25,6 +26,7 @@ const fmtData = (iso: string) => {
 
 export default function Solicitacoes() {
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [filtroStatus, setFiltroStatus] = useState('Todas');
   const [busca, setBusca] = useState('');
   const [loading, setLoading] = useState(true);
@@ -97,16 +99,17 @@ export default function Solicitacoes() {
         </div>
       </header>
 
-      <div className="p-6">
+      <div className="p-3 sm:p-6 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-7xl mx-auto space-y-4 sm:space-y-5">
         {/* Filtros */}
-        <div className="bg-white rounded-xl border border-[#E5E8F0] px-5 py-4 mb-5">
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm text-gray-500 font-medium">Filtrar por status:</span>
+        <div className="bg-white rounded-xl border border-[#E5E8F0] p-3.5 sm:px-5 sm:py-4">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 no-scrollbar sm:flex-wrap">
+            <span className="text-xs sm:text-sm text-gray-500 font-medium shrink-0">Filtrar por status:</span>
             {filterBtns.map((status) => (
               <button
                 key={status}
+                type="button"
                 onClick={() => setFiltroStatus(status)}
-                className={`px-4 py-1.5 rounded-lg text-sm font-medium transition ${
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition shrink-0 ${
                   filtroStatus === status
                     ? 'bg-[#4169E1] text-white'
                     : 'bg-[#F5F7FB] text-gray-600 hover:bg-[#EEF2FF] hover:text-[#4169E1] border border-[#E5E8F0]'
@@ -118,16 +121,16 @@ export default function Solicitacoes() {
           </div>
         </div>
 
-        {/* Tabela */}
-        <div className="bg-white rounded-xl border border-[#E5E8F0]">
-          <div className="px-6 py-4 border-b border-[#E5E8F0] flex items-center justify-between">
-            <h2 className="text-gray-800">{filtrosSolicitacoes.length} solicitação(ões)</h2>
+        {/* Tabela / Cards */}
+        <div className="bg-white rounded-xl border border-[#E5E8F0] overflow-hidden">
+          <div className="p-3.5 sm:px-6 sm:py-4 border-b border-[#E5E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="text-gray-800 font-semibold text-sm sm:text-base">{filtrosSolicitacoes.length} solicitação(ões)</h2>
             <input
               type="text"
               value={busca}
               onChange={e => setBusca(e.target.value)}
               placeholder="Buscar por nº ou unidade..."
-              className="px-4 py-2 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-[#F5F7FB] text-sm"
+              className="w-full sm:w-64 px-4 py-2 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-[#F5F7FB] text-sm"
             />
           </div>
 
@@ -137,7 +140,7 @@ export default function Solicitacoes() {
             <div className="px-6 py-10 text-center text-sm text-red-600">Erro ao carregar: {erro}</div>
           ) : filtrosSolicitacoes.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-gray-500">Nenhuma solicitação encontrada</div>
-          ) : (
+          ) : !isMobile ? (
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-[#F5F7FB]">
@@ -173,6 +176,41 @@ export default function Solicitacoes() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
+              {filtrosSolicitacoes.map((sol) => (
+                <div key={sol.id} className="bg-white p-3.5 rounded-xl border border-gray-100 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-gray-900">#{sol.id.slice(0, 8)}</span>
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(sol.status)}`}>
+                      {sol.status}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/70 p-2.5 rounded-lg border border-gray-100">
+                    <div>
+                      <span className="text-gray-400 block font-medium">Unidade</span>
+                      <span className="text-gray-800 font-semibold">{sol.unidadeNome}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 block font-medium">Data/Hora</span>
+                      <span className="text-gray-600">{fmtData(sol.criadaEm)}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 block font-medium">Qtd. Itens</span>
+                      <span className="text-gray-800 font-semibold">{sol.itens.length} itens</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/separacao/${sol.id}`)}
+                    className="w-full min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
+                  >
+                    <span>Abrir Separação</span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>
