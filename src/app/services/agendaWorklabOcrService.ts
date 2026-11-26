@@ -1,3 +1,5 @@
+import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { buildAuthHeaders } from '../utils/requestAuth';
 import type {
   AgendamentoColetaDomiciliar,
   WorklabPrintOcrResult,
@@ -1482,13 +1484,24 @@ export async function extrairDadosWorklabPrint(
     }
 
     // 2. Chama a Supabase Edge Function com Gemini Vision
-    const urlEdge = `https://${projectId}.supabase.co/functions/v1/server/agenda/worklab-ia`;
-    const urlFallback = `https://${projectId}.supabase.co/functions/v1/worklab-ia`;
+    const resolvedProjectId =
+      projectId ||
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_PROJECT_ID) ||
+      'sqeeplhawcucvtyjrdew';
+    const resolvedAnonKey =
+      publicAnonKey ||
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) ||
+      '';
+    const supabaseUrl =
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) ||
+      `https://${resolvedProjectId}.supabase.co`;
 
-    const authHeaders = {
+    const urlEdge = `${supabaseUrl}/functions/v1/server/agenda/worklab-ia`;
+    const urlFallback = `${supabaseUrl}/functions/v1/worklab-ia`;
+
+    const authHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
-      apikey: publicAnonKey,
-      Authorization: `Bearer ${publicAnonKey}`,
+      ...(resolvedAnonKey ? { apikey: resolvedAnonKey, Authorization: `Bearer ${resolvedAnonKey}` } : {}),
       ...buildAuthHeaders(),
     };
 

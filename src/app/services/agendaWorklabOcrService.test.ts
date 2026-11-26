@@ -641,4 +641,111 @@ EXAMES
       expect(dados.exames).toEqual([]);
     });
   });
+
+  describe('extrairDadosWorklabPrint com Gemini Vision Edge Function', () => {
+    const mockFile = new File(['fake-image-bytes'], 'print-worklab.png', { type: 'image/png' });
+
+    beforeEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('monta a URL e cabeçalhos reais do Supabase sem ReferenceError em projectId', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        expect(url).toContain('.supabase.co/functions/v1/server/agenda/worklab-ia');
+
+        const headers = init?.headers as Record<string, string>;
+        expect(headers['Content-Type']).toBe('application/json');
+        expect(headers['apikey']).toBeDefined();
+        expect(headers['Authorization']).toContain('Bearer ');
+
+        return new Response(
+          JSON.stringify({
+            sucesso: true,
+            dados: {
+              nome_completo: 'MARIA SILVA SANTOS',
+              cpf: '123.456.789-00',
+              data_nascimento: '1985-04-12',
+              sexo: 'F',
+              fichario: 'FC-999',
+              celular: '83988776655',
+              convenio: 'UNIMED',
+              rua: 'Rua das Flores',
+              numero: '120',
+              complemento: 'Apto 101',
+              bairro: 'Centro',
+              cidade: 'Patos',
+              ponto_referencia: 'Próximo à praça',
+              exames: ['HEMOGRAMA COMPLETO', 'GLICEMIA DE JEJUM'],
+              jejum_obrigatorio: true,
+              valor_total: 150.5,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      });
+
+      const resultado = await extrairDadosWorklabPrint(mockFile);
+
+      expect(fetchSpy).toHaveBeenCalled();
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.dados?.paciente?.nome).toBe('MARIA SILVA SANTOS');
+      expect(resultado.dados?.paciente?.sexo).toBe('F');
+      expect(resultado.dados?.paciente?.convenio).toBe('UNIMED');
+      expect(resultado.dados?.endereco?.complemento).toBe('Apto 101');
+      expect(resultado.dados?.endereco?.pontoReferencia).toBe('Próximo à praça');
+      expect(resultado.dados?.valorTotal).toBe(150.5);
+      expect(resultado.dados?.exames).toHaveLength(2);
+      expect(resultado.dados?.jejumObrigatorio).toBe(true);
+    });
+
+    it('faz fallback para /functions/v1/worklab-ia se a rota server retornar 404', async () => {
+      let chamadas = 0;
+      const fetchSpy = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
+        chamadas++;
+        const url = String(input);
+
+        if (url.includes('/server/agenda/worklab-ia')) {
+          return new Response('Not Found', { status: 404 });
+        }
+
+        if (url.includes('/worklab-ia')) {
+          return new Response(
+            JSON.stringify({
+              sucesso: true,
+              dados: {
+                nome_completo: 'JOSE PEREIRA LIMA',
+                rua: 'Av Brasil',
+                exames: ['GLICEMIA'],
+                valor_total: null,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response('Error', { status: 500 });
+      });
+
+      const resultado = await extrairDadosWorklabPrint(mockFile);
+
+      expect(chamadas).toBe(2);
+      expect(resultado.sucesso).toBe(true);
+      expect(resultado.dados?.paciente?.nome).toBe('JOSE PEREIRA LIMA');
+      expect(resultado.dados?.valorTotal).toBeUndefined();
+    });
+
+    it('trata adequadamente resposta com erro retornado pela Edge Function', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: 'Chave GEMINI_API_KEY não configurada no Supabase' }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      const resultado = await extrairDadosWorklabPrint(mockFile);
+      expect(resultado.sucesso).toBe(false);
+      expect(resultado.mensagem).toContain('GEMINI_API_KEY');
+    });
+  });
 });
