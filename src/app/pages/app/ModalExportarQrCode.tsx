@@ -166,8 +166,8 @@ export default function ModalExportarQrCode({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-auto max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-0 sm:my-auto max-h-[92dvh] pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-0 flex flex-col">
         {/* Cabeçalho */}
         <div className="bg-gradient-to-r from-slate-900 to-indigo-950 px-4 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -272,7 +272,7 @@ export default function ModalExportarQrCode({
             <button
               type="button"
               onClick={handleImprimirTermica}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition shadow-sm cursor-pointer"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition shadow-sm cursor-pointer"
             >
               <Printer className="w-4 h-4 text-emerald-400" />
               <span>Imprimir Etiqueta Térmica (50x25 mm com QR Code)</span>
@@ -282,7 +282,7 @@ export default function ModalExportarQrCode({
               <button
                 type="button"
                 onClick={handleBaixarPng}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-gray-200 hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
                 title="Exportar imagem do QR Code em PNG 1024x1024"
               >
                 <Download className="w-3.5 h-3.5 text-emerald-600" />
@@ -292,7 +292,7 @@ export default function ModalExportarQrCode({
               <button
                 type="button"
                 onClick={handleBaixarSvg}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-800 text-xs font-semibold transition shadow-2xs cursor-pointer"
                 title="Exportar vetor do QR Code em SVG"
               >
                 <Download className="w-3.5 h-3.5 text-indigo-600" />
@@ -302,7 +302,7 @@ export default function ModalExportarQrCode({
               <button
                 type="button"
                 onClick={handleBaixarPdf}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-700 text-xs font-semibold transition shadow-2xs cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-slate-50 text-gray-700 text-xs font-semibold transition shadow-2xs cursor-pointer"
                 title="Baixar a Ficha Técnica completa em PDF"
               >
                 <FileText className="w-3.5 h-3.5 text-rose-600" />
