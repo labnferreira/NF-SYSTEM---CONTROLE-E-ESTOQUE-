@@ -60,8 +60,12 @@ export type GenerateContentOptions = {
   media?: GeminiMediaPart | GeminiMediaPart[];
 };
 
-const CANDIDATE_MODELS = ['gemini-3.8-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-const DEFAULT_GENERATE_MODEL = 'gemini-3.8-flash';
+const CANDIDATE_MODELS = [
+  'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+];
+const DEFAULT_GENERATE_MODEL = 'gemini-3-flash-preview';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,7 +83,7 @@ export async function geminiGenerateContent(
   }
 
   const model = options.model || DEFAULT_GENERATE_MODEL;
-  const timeoutMs = options.timeoutMs ?? 15000;
+  const timeoutMs = options.timeoutMs ?? (options.media ? 45000 : 25000);
   const maxRetries = options.maxRetries ?? 1;
   const url = `${API_BASE}/models/${model}:generateContent?key=${apiKey}`;
 
@@ -146,20 +150,20 @@ export async function geminiGenerateContent(
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        // Se o modelo não for encontrado (404), tenta o próximo modelo da lista de candidatos
-        if (response.status === 404) {
+        // Se o modelo não for encontrado (404) ou estiver sobrecarregado (503), tenta o próximo modelo da lista
+        if (response.status === 404 || response.status === 503) {
           const currentIdx = CANDIDATE_MODELS.indexOf(model);
           const nextModel =
             currentIdx >= 0 && currentIdx < CANDIDATE_MODELS.length - 1
               ? CANDIDATE_MODELS[currentIdx + 1]
-              : model !== 'gemini-3.8-flash'
-              ? 'gemini-3.8-flash'
-              : model !== 'gemini-2.0-flash'
-              ? 'gemini-2.0-flash'
+              : model !== 'gemini-3-flash-preview'
+              ? 'gemini-3-flash-preview'
+              : model !== 'gemini-3.5-flash-lite'
+              ? 'gemini-3.5-flash-lite'
               : null;
 
           if (nextModel && nextModel !== model) {
-            console.warn(`[Gemini] Modelo ${model} retornou 404. Tentando fallback para ${nextModel}...`);
+            console.warn(`[Gemini] Modelo ${model} respondeu status ${response.status}. Tentando fallback para ${nextModel}...`);
             return geminiGenerateContent(prompt, {
               ...options,
               model: nextModel,

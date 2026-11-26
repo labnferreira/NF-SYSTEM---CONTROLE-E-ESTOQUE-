@@ -107,7 +107,7 @@ serve(async (req) => {
       );
     }
 
-    const modelosCandidatos = ["gemini-3.8-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+    const modelosCandidatos = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
     let geminiRes: Response | null = null;
     let lastErrText = "";
 
@@ -151,8 +151,8 @@ serve(async (req) => {
       }
 
       lastErrText = await geminiRes.text();
-      if (geminiRes.status === 404) {
-        console.warn(`[worklab-ia] Modelo ${model} retornou 404. Tentando próximo modelo...`);
+      if (geminiRes.status === 404 || geminiRes.status === 503) {
+        console.warn(`[worklab-ia] Modelo ${model} retornou ${geminiRes.status}. Tentando próximo modelo...`);
         continue;
       }
       break;

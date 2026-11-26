@@ -161,11 +161,11 @@ export function gerarLinksGps(endereco: {
  * Prioriza gemini-2.0-flash e gemini-1.5-flash com fallback ágil
  */
 const MODELOS_VISION = [
+  'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
   'gemini-2.0-flash',
   'gemini-1.5-flash',
-  'gemini-1.5-flash-8b',
-  'gemini-1.5-pro',
   'gemini-flash-latest',
 ];
 
