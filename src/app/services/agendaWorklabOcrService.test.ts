@@ -735,6 +735,46 @@ EXAMES
       expect(resultado.dados?.valorTotal).toBeUndefined();
     });
 
+    it('trata adequadamente quando sexo é nulo ou string vazia ou por extenso', async () => {
+      vi.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sucesso: true,
+            dados: {
+              nome_completo: 'CLARA BEATRIZ NUNES',
+              sexo: '',
+              valor_total: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      const resultadoVazio = await extrairDadosWorklabPrint(mockFile);
+      expect(resultadoVazio.sucesso).toBe(true);
+      expect(resultadoVazio.dados?.paciente?.nome).toBe('CLARA BEATRIZ NUNES');
+      expect(resultadoVazio.dados?.paciente?.sexo).toBeUndefined();
+
+      vi.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            sucesso: true,
+            dados: {
+              nome_completo: 'ROBERTO COSTA',
+              sexo: 'MASCULINO',
+              valor_total: 80,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      const resultadoMasc = await extrairDadosWorklabPrint(mockFile);
+      expect(resultadoMasc.sucesso).toBe(true);
+      expect(resultadoMasc.dados?.paciente?.sexo).toBe('M');
+      expect(resultadoMasc.dados?.valorTotal).toBe(80);
+    });
+
     it('trata adequadamente resposta com erro retornado pela Edge Function', async () => {
       vi.spyOn(global, 'fetch').mockResolvedValue(
         new Response(

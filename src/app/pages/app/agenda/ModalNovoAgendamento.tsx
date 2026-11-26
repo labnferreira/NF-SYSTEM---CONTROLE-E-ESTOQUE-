@@ -463,7 +463,9 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       if (d.paciente.nome) setPacienteNome(d.paciente.nome);
       if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
       if (d.paciente.dataNascimento) setPacienteNasc(d.paciente.dataNascimento);
-      if (d.paciente.sexo) setPacienteSexo(d.paciente.sexo);
+      if (d.paciente.sexo === 'M' || d.paciente.sexo === 'F' || d.paciente.sexo === 'Outro') {
+        setPacienteSexo(d.paciente.sexo);
+      }
       if (d.paciente.celular) setPacienteCelular(d.paciente.celular);
       if (d.paciente.fichario) setPacienteFichario(d.paciente.fichario);
       if (d.paciente.convenio) setPacienteConvenio(d.paciente.convenio);

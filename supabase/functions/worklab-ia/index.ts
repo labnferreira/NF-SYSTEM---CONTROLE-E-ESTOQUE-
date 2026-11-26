@@ -40,7 +40,10 @@ const GEMINI_RESPONSE_SCHEMA = {
     nome_completo: { type: "STRING" },
     cpf: { type: "STRING" },
     data_nascimento: { type: "STRING" },
-    sexo: { type: "STRING", enum: ["M", "F", "Outro", ""] },
+    sexo: {
+      type: "STRING",
+      description: "Sexo do paciente: 'M', 'F' ou 'Outro'. Se não informado na imagem, retorne string vazia ''.",
+    },
     fichario: { type: "STRING" },
     celular: { type: "STRING" },
     convenio: { type: "STRING" },

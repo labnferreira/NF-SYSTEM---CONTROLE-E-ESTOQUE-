@@ -1591,12 +1591,20 @@ export async function extrairDadosWorklabPrint(
     if (extracao.jejum_obrigatorio !== undefined) camposIdentificados.push('Jejum');
     if (extracao.valor_total !== null && extracao.valor_total !== undefined) camposIdentificados.push('Valor Total');
 
+    let sexoNormalizado: 'M' | 'F' | 'Outro' | undefined = undefined;
+    if (extracao.sexo) {
+      const s = String(extracao.sexo).trim().toUpperCase();
+      if (s === 'M' || s.startsWith('MASC')) sexoNormalizado = 'M';
+      else if (s === 'F' || s.startsWith('FEM')) sexoNormalizado = 'F';
+      else if (s === 'OUTRO') sexoNormalizado = 'Outro';
+    }
+
     const dadosParciais = {
       paciente: {
         nome: extracao.nome_completo,
         cpfOuRg: extracao.cpf || undefined,
         dataNascimento: extracao.data_nascimento || undefined,
-        sexo: extracao.sexo === 'M' || extracao.sexo === 'F' || extracao.sexo === 'Outro' ? extracao.sexo : undefined,
+        sexo: sexoNormalizado,
         celular: extracao.celular || '',
         fichario: extracao.fichario || undefined,
         convenio: extracao.convenio || 'Particular',
@@ -1632,7 +1640,7 @@ export async function extrairDadosWorklabPrint(
       fichario: extracao.fichario,
       cpf: extracao.cpf,
       data_nascimento: extracao.data_nascimento,
-      sexo: extracao.sexo || undefined,
+      sexo: sexoNormalizado,
       convenio: extracao.convenio,
       ponto_referencia: extracao.ponto_referencia,
       valor_total: extracao.valor_total !== null && extracao.valor_total !== undefined ? extracao.valor_total : undefined,
