@@ -592,25 +592,25 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       endereco:
         categoria === 'coleta_domiciliar'
           ? {
-              logradouro: logradouro.trim(),
-              numero: numero.trim() || 'S/N',
-              complemento: complemento.trim() || undefined,
-              bairro: bairro.trim(),
-              cidade: cidade.trim() || 'Patos',
-              pontoReferencia: pontoReferencia.trim() || undefined,
-              linkGoogleMaps,
-              linkWaze,
-            }
+            logradouro: logradouro.trim(),
+            numero: numero.trim() || 'S/N',
+            complemento: complemento.trim() || undefined,
+            bairro: bairro.trim(),
+            cidade: cidade.trim() || 'Patos',
+            pontoReferencia: pontoReferencia.trim() || undefined,
+            linkGoogleMaps,
+            linkWaze,
+          }
           : {
-              logradouro: 'Laboratório Matriz',
-              numero: 'Sede',
-              complemento: undefined,
-              bairro: 'Centro',
-              cidade: 'Patos',
-              pontoReferencia: 'Atendimento presencial na Matriz',
-              linkGoogleMaps: '',
-              linkWaze: '',
-            },
+            logradouro: 'Laboratório Matriz',
+            numero: 'Sede',
+            complemento: undefined,
+            bairro: 'Centro',
+            cidade: 'Patos',
+            pontoReferencia: 'Atendimento presencial na Matriz',
+            linkGoogleMaps: '',
+            linkWaze: '',
+          },
       exames,
       jejumObrigatorio,
       instrucoesPreparo,
@@ -620,7 +620,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       valorTotal:
         valorTotal ||
         (categoria === 'coleta_domiciliar' ? valorTaxa : 0) +
-          exames.reduce((acc, it) => acc + (it.preco || 0), 0),
+        exames.reduce((acc, it) => acc + (it.preco || 0), 0),
       coletadorResponsavel: coletadorEscolhido,
       status: agendamentoEdicao?.status || 'agendado',
       criadoPor: agendamentoEdicao?.criadoPor || 'Recepção Matriz',

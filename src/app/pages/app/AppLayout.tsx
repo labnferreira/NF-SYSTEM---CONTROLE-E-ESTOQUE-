@@ -23,9 +23,13 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from '../../components/ui/sidebar';
 import { Button } from '../../components/ui/button';
 import ModalNotificacaoEstoqueSupervisor from '../../components/ModalNotificacaoEstoqueSupervisor';
+import { AppBottomNav } from '../../components/AppBottomNav';
+import { PwaOfflineBanner } from '../../components/PwaOfflineBanner';
+import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
 import {
   isSupervisorDeVendas,
   foiNotificacaoSupervisorVista,
@@ -276,6 +280,66 @@ export default function AppLayout() {
 
   return (
     <SidebarProvider>
+      <AppLayoutInner
+        menu={menu}
+        currentItem={currentItem}
+        portalTitle={portalTitle}
+        roleName={roleName}
+        sessionName={sessionName}
+        sessionContext={sessionContext}
+        email={email}
+        logoUrl={logoUrl}
+        isSupervisor={isSupervisor}
+        relatorioSupervisor={relatorioSupervisor}
+        modalSupervisorEstoqueAberto={modalSupervisorEstoqueAberto}
+        setModalSupervisorEstoqueAberto={setModalSupervisorEstoqueAberto}
+        handleSair={handleSair}
+      />
+    </SidebarProvider>
+  );
+}
+
+interface AppLayoutInnerProps {
+  menu: LabMenuItem[];
+  currentItem?: LabMenuItem;
+  portalTitle: string;
+  roleName: string;
+  sessionName: string;
+  sessionContext: string;
+  email?: string;
+  logoUrl?: string;
+  isSupervisor: boolean;
+  relatorioSupervisor: RelatorioEstoqueSupervisor;
+  modalSupervisorEstoqueAberto: boolean;
+  setModalSupervisorEstoqueAberto: (aberto: boolean) => void;
+  handleSair: () => void;
+}
+
+function AppLayoutInner({
+  menu,
+  currentItem,
+  portalTitle,
+  roleName,
+  sessionName,
+  sessionContext,
+  email,
+  logoUrl,
+  isSupervisor,
+  relatorioSupervisor,
+  modalSupervisorEstoqueAberto,
+  setModalSupervisorEstoqueAberto,
+  handleSair,
+}: AppLayoutInnerProps) {
+  const location = useLocation();
+  const { setOpenMobile } = useSidebar();
+
+  // Fecha o menu lateral móvel automaticamente ao navegar entre páginas
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [location.pathname, setOpenMobile]);
+
+  return (
+    <>
       <Sidebar collapsible="offcanvas" variant="inset" className="border-r-0">
         <SidebarHeader>
           <div className="px-2 py-2">
@@ -388,26 +452,29 @@ export default function AppLayout() {
       </Sidebar>
 
       <SidebarInset>
-        <header className="border-b border-[#E5E8F0] bg-white/85 backdrop-blur">
-          <div className="flex min-h-[76px] items-center justify-between gap-4 px-4 py-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <SidebarTrigger className="rounded-xl border border-[#E5E8F0] bg-white text-gray-600 hover:bg-[#F5F7FB]" />
+        {/* Cabeçalho Responsivo (Desktop Preservado / Compacto e Seguro no Mobile) */}
+        <header className="border-b border-[#E5E8F0] bg-white/85 backdrop-blur sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
+          <div className="flex min-h-[56px] sm:min-h-[64px] md:min-h-[76px] items-center justify-between gap-3 px-3 sm:px-4 py-2 sm:py-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <SidebarTrigger className="rounded-xl border border-[#E5E8F0] bg-white text-gray-600 hover:bg-[#F5F7FB] p-2 shrink-0 cursor-pointer" />
               <div className="min-w-0">
-                <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">{portalTitle}</div>
-                <div className="mt-1 text-lg font-semibold text-gray-900 truncate">
+                <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-gray-400 leading-none">
+                  {portalTitle}
+                </div>
+                <div className="mt-0.5 sm:mt-1 text-sm sm:text-lg font-semibold text-gray-900 truncate">
                   {currentItem?.label || portalTitle}
                 </div>
-                <div className="mt-1 text-xs text-gray-500 truncate">
+                <div className="hidden sm:block mt-0.5 text-xs text-gray-500 truncate">
                   {moduleDescriptions[currentItem?.key || 'inicio'] || 'Acesso principal para a rotina operacional.'}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {isSupervisor && (
                 <button
                   type="button"
                   onClick={() => setModalSupervisorEstoqueAberto(true)}
-                  className="relative flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition shadow-xs cursor-pointer"
+                  className="relative flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold text-amber-800 hover:bg-amber-100 transition shadow-xs cursor-pointer"
                   title="Ver grupos abaixo do mínimo para compras"
                 >
                   <span className="relative flex h-2 w-2">
@@ -446,18 +513,37 @@ export default function AppLayout() {
           </div>
         </header>
 
-        <div className="min-h-[calc(100vh-77px)] bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-4 sm:p-6">
+        {/* Área de Conteúdo com 100dvh, padding seguro para Bottom Navigation e Safe Area */}
+        <div className="min-h-[calc(100dvh-56px)] md:min-h-[calc(100vh-77px)] bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-3 sm:p-4 md:p-6 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6">
           <div className="mx-auto max-w-7xl 2xl:max-w-[1700px] w-full">
             <Outlet />
           </div>
         </div>
       </SidebarInset>
 
+      {/* Navegação Móvel Inferior (Exclusiva Mobile - md:hidden) */}
+      <AppBottomNav
+        menu={menu}
+        sessionName={sessionName}
+        roleName={roleName}
+        sessionContext={sessionContext}
+        onSair={handleSair}
+        onNavigateItem={(item) => {
+          if (!item.path.startsWith('/app')) {
+            registerNavigationVisit(item);
+          }
+        }}
+      />
+
+      {/* Alertas Visuais de Status Offline e Banner de Instalação PWA */}
+      <PwaOfflineBanner />
+      <PwaInstallPrompt />
+
       <ModalNotificacaoEstoqueSupervisor
         open={modalSupervisorEstoqueAberto}
         onOpenChange={setModalSupervisorEstoqueAberto}
         relatorio={relatorioSupervisor}
       />
-    </SidebarProvider>
+    </>
   );
 }

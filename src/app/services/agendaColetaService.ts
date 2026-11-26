@@ -208,7 +208,7 @@ export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[
           if (filtrados.length > 0) return filtrados;
         }
       }
-    } catch {}
+    } catch { }
   }
 
   return COLETADORES_PADRAO;

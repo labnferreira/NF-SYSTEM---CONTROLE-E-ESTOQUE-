@@ -85,7 +85,7 @@ export default function Agenda() {
             setColetadores(lista);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
     return () => {
       ativo = false;
@@ -315,17 +315,15 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('todos')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-            categoriaFiltro === 'todos'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'todos'
+            ? 'bg-slate-900 text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span>Todos</span>
           <span
-            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-              categoriaFiltro === 'todos' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
-            }`}
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === 'todos' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
+              }`}
           >
             {agendamentos.length}
           </span>
@@ -334,19 +332,17 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('coleta_domiciliar')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-            categoriaFiltro === 'coleta_domiciliar'
-              ? 'bg-[#2952F3] text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'coleta_domiciliar'
+            ? 'bg-[#2952F3] text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span>🩸 Coletas Domiciliares</span>
           <span
-            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-              categoriaFiltro === 'coleta_domiciliar'
-                ? 'bg-white/20 text-white'
-                : 'bg-blue-100 text-blue-800'
-            }`}
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === 'coleta_domiciliar'
+              ? 'bg-white/20 text-white'
+              : 'bg-blue-100 text-blue-800'
+              }`}
           >
             {agendamentos.filter((a) => !a.categoria || a.categoria === 'coleta_domiciliar').length}
           </span>
@@ -355,19 +351,17 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('citologia')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-            categoriaFiltro === 'citologia'
-              ? 'bg-purple-600 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'citologia'
+            ? 'bg-purple-600 text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span>🔬 Citologias (Preventivo)</span>
           <span
-            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-              categoriaFiltro === 'citologia'
-                ? 'bg-white/20 text-white'
-                : 'bg-purple-100 text-purple-800'
-            }`}
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === 'citologia'
+              ? 'bg-white/20 text-white'
+              : 'bg-purple-100 text-purple-800'
+              }`}
           >
             {agendamentos.filter((a) => a.categoria === 'citologia').length}
           </span>
@@ -376,19 +370,17 @@ export default function Agenda() {
         <button
           type="button"
           onClick={() => setCategoriaFiltro('eletrocardiograma')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-            categoriaFiltro === 'eletrocardiograma'
-              ? 'bg-rose-600 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === 'eletrocardiograma'
+            ? 'bg-rose-600 text-white shadow-xs'
+            : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+            }`}
         >
           <span>🫀 Eletrocardiograma (ECG)</span>
           <span
-            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-              categoriaFiltro === 'eletrocardiograma'
-                ? 'bg-white/20 text-white'
-                : 'bg-rose-100 text-rose-800'
-            }`}
+            className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === 'eletrocardiograma'
+              ? 'bg-white/20 text-white'
+              : 'bg-rose-100 text-rose-800'
+              }`}
           >
             {agendamentos.filter((a) => a.categoria === 'eletrocardiograma').length}
           </span>

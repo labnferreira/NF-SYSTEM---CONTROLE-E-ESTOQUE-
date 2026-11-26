@@ -1,0 +1,64 @@
+{
+  "name": "NFSystem — Controle e Estoque",
+  "short_name": "NFSystem",
+  "description": "Sistema de transferência e rastreabilidade entre matriz e unidades laboratoriais",
+  "id": "/?source=pwa",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "portrait",
+  "theme_color": "#1F3C88",
+  "background_color": "#F8FAFF",
+  "lang": "pt-BR",
+  "categories": ["medical", "business", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Triagem das Coletas",
+      "short_name": "Coletas",
+      "description": "Acesso direto à triagem e bipagem de coletas",
+      "url": "/app/coleta",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Agenda de Atendimentos",
+      "short_name": "Agenda",
+      "description": "Consultar e gerenciar a agenda diária",
+      "url": "/app/agenda",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Estoque Central",
+      "short_name": "Estoque",
+      "description": "Consulta de saldos e movimentações de estoque",
+      "url": "/app/estoque",
+      "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
+    }
+  ]
+}
