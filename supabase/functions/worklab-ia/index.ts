@@ -107,7 +107,9 @@ serve(async (req) => {
       );
     }
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+    const modelosCandidatos = ["gemini-3.8-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+    let geminiRes: Response | null = null;
+    let lastErrText = "";
 
     const geminiPayload = {
       systemInstruction: {
@@ -136,16 +138,29 @@ serve(async (req) => {
       },
     };
 
-    const geminiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(geminiPayload),
-    });
+    for (const model of modelosCandidatos) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      geminiRes = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(geminiPayload),
+      });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
+      if (geminiRes.ok) {
+        break;
+      }
+
+      lastErrText = await geminiRes.text();
+      if (geminiRes.status === 404) {
+        console.warn(`[worklab-ia] Modelo ${model} retornou 404. Tentando próximo modelo...`);
+        continue;
+      }
+      break;
+    }
+
+    if (!geminiRes || !geminiRes.ok) {
       return new Response(
-        JSON.stringify({ error: `Erro na API do Gemini (${geminiRes.status}): ${errText}` }),
+        JSON.stringify({ error: `Erro na API do Gemini (${geminiRes?.status || 502}): ${lastErrText}` }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

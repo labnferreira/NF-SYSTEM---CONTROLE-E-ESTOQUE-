@@ -60,8 +60,8 @@ export type GenerateContentOptions = {
   media?: GeminiMediaPart | GeminiMediaPart[];
 };
 
-const DEFAULT_GENERATE_MODEL = 'gemini-2.0-flash';
-const FALLBACK_GENERATE_MODEL = 'gemini-2.5-flash';
+const CANDIDATE_MODELS = ['gemini-3.8-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+const DEFAULT_GENERATE_MODEL = 'gemini-3.8-flash';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -146,16 +146,29 @@ export async function geminiGenerateContent(
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
-        // Se o modelo padrão 2.5 não for encontrado na conta, tenta o 2.0-flash
-        if (response.status === 404 && model === DEFAULT_GENERATE_MODEL) {
-          return geminiGenerateContent(prompt, {
-            ...options,
-            model: FALLBACK_GENERATE_MODEL,
-          });
+        // Se o modelo não for encontrado (404), tenta o próximo modelo da lista de candidatos
+        if (response.status === 404) {
+          const currentIdx = CANDIDATE_MODELS.indexOf(model);
+          const nextModel =
+            currentIdx >= 0 && currentIdx < CANDIDATE_MODELS.length - 1
+              ? CANDIDATE_MODELS[currentIdx + 1]
+              : model !== 'gemini-3.8-flash'
+              ? 'gemini-3.8-flash'
+              : model !== 'gemini-2.0-flash'
+              ? 'gemini-2.0-flash'
+              : null;
+
+          if (nextModel && nextModel !== model) {
+            console.warn(`[Gemini] Modelo ${model} retornou 404. Tentando fallback para ${nextModel}...`);
+            return geminiGenerateContent(prompt, {
+              ...options,
+              model: nextModel,
+            });
+          }
         }
 
         throw new GeminiApiError(
-          response.status >= 500 ? 'MODEL_ERROR' : 'MODEL_ERROR',
+          'MODEL_ERROR',
           `Erro na API Gemini (${response.status}): ${errBody.slice(0, 300)}`,
           { status: response.status, details: errBody }
         );

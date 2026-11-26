@@ -102,7 +102,7 @@ export async function processarPrintComGemini(
   const { parsedJson, text } = await geminiGenerateContent(
     'Analise cuidadosamente este print da tela de atendimento do sistema Worklab e extraia todos os dados respeitando o schema JSON.',
     {
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       systemInstruction: SYSTEM_PROMPT_WORKLAB,
       temperature: 0,
       responseMimeType: 'application/json',
