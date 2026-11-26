@@ -66,12 +66,6 @@ if (!('ImageData' in globalThis)) {
   vi.stubGlobal('ImageData', FakeImageData as unknown as typeof ImageData);
 }
 
-vi.mock('tesseract.js', () => ({
-  default: {
-    recognize: vi.fn().mockResolvedValue({ data: { text: '' } }),
-  },
-}));
-
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();

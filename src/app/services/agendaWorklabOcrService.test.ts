@@ -14,13 +14,6 @@ import {
 } from './agendaWorklabOcrService';
 import type { AgendamentoColetaDomiciliar } from '../types/agendaColeta';
 
-// Mock do Tesseract para testes controlados de extração de print
-vi.mock('tesseract.js', () => ({
-  default: {
-    recognize: vi.fn(),
-  },
-}));
-
 describe('Serviço de OCR Dinâmico e Validação de Prints Worklab (agendaWorklabOcrService)', () => {
   const ocrRoqueFreitas = `
 Cilene — Dea se un niasde

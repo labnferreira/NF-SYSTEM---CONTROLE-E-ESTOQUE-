@@ -61,12 +61,6 @@ const getMockAgendamento = () => {
 };
 
 // Mock dos serviços
-vi.mock('tesseract.js', () => ({
-  default: {
-    recognize: vi.fn(),
-  },
-}));
-
 vi.mock('../../services/agendaColetaService', async (importOriginal) => {
   const actual = await importOriginal<typeof agendaColetaService>();
   return {

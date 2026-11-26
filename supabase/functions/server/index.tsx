@@ -110,6 +110,25 @@ app.options("*", (c: any) => c.text("", 204));
 app.get("/server/health", (c: any) => {
   return c.json({ status: "ok" });
 });
+
+// ── Worklab Vision IA (Gemini 2.5 Flash) ──────────────────────────────────────
+app.post("/server/agenda/worklab-ia", async (c: any) => {
+  try {
+    const body = await c.req.json();
+    const imageBase64 = String(body?.imageBase64 || body?.image || "").trim();
+    const mimeType = String(body?.mimeType || "image/jpeg").trim();
+
+    if (!imageBase64) {
+      return c.json({ error: "Imagem não fornecida (imageBase64 vazio)." }, 400);
+    }
+
+    const { processarPrintComGemini } = await import("./worklab_vision.ts");
+    const dados = await processarPrintComGemini(imageBase64, mimeType);
+    return c.json({ sucesso: true, dados });
+  } catch (err: any) {
+    return c.json({ error: err?.message || String(err) }, 500);
+  }
+});
 const matrizKey = (slug: string) => `matriz:${normalizeSlug(slug)}`;
 const matrizCodigoKey = (codigo: string) => `matrizCodigo:${String(codigo || "").trim()}`;
 const matrizCnpjKey = (cnpj: string) => `matrizCnpj:${String(cnpj || "").trim()}`;

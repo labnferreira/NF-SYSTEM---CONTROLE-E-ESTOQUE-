@@ -359,8 +359,33 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     }
   };
 
+  // Limpa campos antes de preencher os novos dados extraídos do Worklab
+  const limparCamposFormularioWorklab = () => {
+    setPacienteNome('');
+    setPacienteCpf('');
+    setPacienteNasc('');
+    setPacienteSexo('F');
+    setPacienteCelular('');
+    setPacienteFichario('');
+    setPacienteConvenio('Particular');
+    setLogradouro('');
+    setNumero('');
+    setComplemento('');
+    setBairro('');
+    setCidade('Patos');
+    setPontoReferencia('');
+    setExames([]);
+    setJejumObrigatorio(false);
+    setInstrucoesPreparo('Jejum não obrigatório.');
+    setCorrelacaoPaciente(null);
+    setExtracaoPadronizada(null);
+    setFeedbackOcr(null);
+    setErroOcr(null);
+  };
+
   // Handler para processar imagem do print
   const processarArquivoImagem = async (file: File | Blob) => {
+    limparCamposFormularioWorklab();
     setCarregandoOcr(true);
     setFeedbackOcr(null);
     setErroOcr(null);
@@ -390,6 +415,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
   // Handler para processar texto copiado do Worklab
   const processarTextoWorklab = (texto: string) => {
+    limparCamposFormularioWorklab();
     setCarregandoOcr(false);
     setErroOcr(null);
 
@@ -434,24 +460,25 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     if (d.horario) setHorario(d.horario);
 
     if (d.paciente) {
-      if (!padronizada?.nome_completo && d.paciente.nome) setPacienteNome(d.paciente.nome);
+      if (d.paciente.nome) setPacienteNome(d.paciente.nome);
       if (d.paciente.cpfOuRg) setPacienteCpf(d.paciente.cpfOuRg);
       if (d.paciente.dataNascimento) setPacienteNasc(d.paciente.dataNascimento);
       if (d.paciente.sexo) setPacienteSexo(d.paciente.sexo);
-      if (!padronizada?.celular_whatsapp && d.paciente.celular) setPacienteCelular(d.paciente.celular);
+      if (d.paciente.celular) setPacienteCelular(d.paciente.celular);
       if (d.paciente.fichario) setPacienteFichario(d.paciente.fichario);
       if (d.paciente.convenio) setPacienteConvenio(d.paciente.convenio);
     }
 
     if (d.endereco) {
-      if (!padronizada?.local_coleta?.endereco && d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
+      if (d.endereco.logradouro) setLogradouro(d.endereco.logradouro);
       if (d.endereco.numero) setNumero(d.endereco.numero);
+      if (d.endereco.complemento) setComplemento(d.endereco.complemento);
       if (d.endereco.bairro) setBairro(d.endereco.bairro);
-      if (!padronizada?.local_coleta?.cidade && d.endereco.cidade) setCidade(d.endereco.cidade);
+      if (d.endereco.cidade) setCidade(d.endereco.cidade);
       if (d.endereco.pontoReferencia) setPontoReferencia(d.endereco.pontoReferencia);
     }
 
-    if (!padronizada?.exames_solicitados?.lista && d.exames && d.exames.length > 0) {
+    if (d.exames && d.exames.length > 0) {
       setExames(d.exames);
     }
 
@@ -464,8 +491,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       );
     }
 
-    if (d.valorTaxaDeslocamento) setValorTaxa(d.valorTaxaDeslocamento);
-    if (d.valorTotal) setValorTotal(d.valorTotal);
+    if (typeof d.valorTaxaDeslocamento === 'number') setValorTaxa(d.valorTaxaDeslocamento);
+    if (typeof d.valorTotal === 'number' && d.valorTotal > 0) {
+      setValorTotal(d.valorTotal);
+    }
 
     setCamposIdentificados(campos);
     setFeedbackOcr(mensagem || 'Dados do Worklab identificados com sucesso!');
