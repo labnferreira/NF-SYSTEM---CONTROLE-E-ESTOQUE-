@@ -32,7 +32,11 @@ import type {
   CorrelacaoPacienteResultado,
   WorklabExtracaoPadronizada,
 } from '../../../types/agendaColeta';
-import { gerarSlotsDoDia, isHorarioPassado } from '../../../services/agendaColetaService';
+import {
+  gerarSlotsDoDia,
+  isHorarioPassado,
+  carregarColetadoresMatriz,
+} from '../../../services/agendaColetaService';
 import {
   extrairDadosWorklabPrint,
   lerClipboardDoNavegador,
@@ -48,7 +52,7 @@ interface ModalNovoAgendamentoProps {
   dataPadrao: string;
   horarioPadrao?: string;
   categoriaPadrao?: CategoriaAgendamento;
-  coletadores: ColetadorResponsavel[];
+  coletadores?: ColetadorResponsavel[];
   agendamentosExistentes?: AgendamentoColetaDomiciliar[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
   imagemInicial?: File | Blob | null;
@@ -62,7 +66,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   dataPadrao,
   horarioPadrao = '07:30',
   categoriaPadrao = 'coleta_domiciliar',
-  coletadores,
+  coletadores = [],
   agendamentosExistentes = [],
   agendamentoEdicao,
   imagemInicial,
@@ -105,8 +109,12 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [valorTaxa, setValorTaxa] = useState(15.0);
   const [valorTotal, setValorTotal] = useState(0.0);
 
-  // Coletador Responsável
-  const [coletadorId, setColetadorId] = useState(coletadores[0]?.id || '');
+  // Coletador Responsável (usuários reais do Supabase filtrados exclusivamente pelos cargos permitidos)
+  const [listaColetadores, setListaColetadores] = useState<ColetadorResponsavel[]>(
+    Array.isArray(coletadores) && coletadores.length > 0 ? coletadores : []
+  );
+  const [carregandoColetadores, setCarregandoColetadores] = useState(false);
+  const [coletadorId, setColetadorId] = useState(coletadores?.[0]?.id || '');
 
   // Estado OCR / IA
   const [carregandoOcr, setCarregandoOcr] = useState(false);
@@ -189,7 +197,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setNovoExameNome('');
     setObservacoesAcesso('');
     setValorTotal(0.0);
-    setColetadorId(coletadores[0]?.id || '');
+    setColetadorId(listaColetadores[0]?.id || coletadores[0]?.id || '');
     setCarregandoOcr(false);
     setFeedbackOcr(null);
     setErroOcr(null);
@@ -203,6 +211,45 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setCorrelacaoPaciente(null);
     setExtracaoPadronizada(null);
   }, [dataPadrao, horarioPadrao, categoriaPadrao, coletadores, agendamentosExistentes]);
+
+  // Carrega lista de profissionais coletadores reais diretamente do Supabase
+  useEffect(() => {
+    if (!aberto) return;
+
+    if (Array.isArray(coletadores) && coletadores.length > 0) {
+      setListaColetadores(coletadores);
+      if (!coletadorId) {
+        setColetadorId(coletadores[0].id);
+      }
+      return;
+    }
+
+    let cancelado = false;
+    setCarregandoColetadores(true);
+    carregarColetadoresMatriz()
+      .then((resultado) => {
+        if (cancelado) return;
+        const validos = Array.isArray(resultado) ? resultado : [];
+        setListaColetadores(validos);
+        if (validos.length > 0) {
+          setColetadorId((prev) => {
+            const existe = validos.some((c) => c.id === prev);
+            return existe ? prev : validos[0].id;
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('Erro ao carregar profissionais coletadores:', err);
+        if (!cancelado) setListaColetadores([]);
+      })
+      .finally(() => {
+        if (!cancelado) setCarregandoColetadores(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [aberto, coletadores]);
 
   // Garante que o horário selecionado seja sempre um dos horários livres válidos
   useEffect(() => {
@@ -252,7 +299,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       setValorTaxa(agendamentoEdicao.valorTaxaDeslocamento || 0);
       setValorTotal(agendamentoEdicao.valorTotal || 0);
 
-      setColetadorId(agendamentoEdicao.coletadorResponsavel.id);
+      if (agendamentoEdicao.coletadorResponsavel) {
+        const resp = agendamentoEdicao.coletadorResponsavel;
+        setColetadorId(resp.id);
+        setListaColetadores((prev) => {
+          const existe = prev.some((c) => c.id === resp.id);
+          return existe ? prev : [resp, ...prev];
+        });
+      }
       setFeedbackOcr(null);
       setErroOcr(null);
       setCamposIdentificados([]);
@@ -546,7 +600,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     }
 
     const coletadorEscolhido =
-      coletadores.find((c) => c.id === coletadorId) || coletadores[0];
+      listaColetadores.find((c) => c.id === coletadorId) ||
+      coletadores.find((c) => c.id === coletadorId) ||
+      (listaColetadores.length > 0 ? listaColetadores[0] : null);
+
+    if (!coletadorEscolhido) {
+      alert('Selecione um profissional responsável cadastrado com o perfil exigido.');
+      return;
+    }
 
     const partesEndereco = [logradouro, numero, bairro, cidade, 'PB'].filter(Boolean);
     const queryGps = partesEndereco.join(', ');
@@ -1005,14 +1066,30 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 <select
                   value={coletadorId}
                   onChange={(e) => setColetadorId(e.target.value)}
-                  className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white"
+                  disabled={carregandoColetadores || (listaColetadores.length === 0 && coletadores.length === 0)}
+                  className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white disabled:bg-gray-100 disabled:text-gray-400"
                 >
-                  {coletadores.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.nome} ({c.cargo || 'Coletador'})
+                  {carregandoColetadores ? (
+                    <option value="" disabled>
+                      Carregando profissionais...
                     </option>
-                  ))}
+                  ) : (listaColetadores.length === 0 && coletadores.length === 0) ? (
+                    <option value="" disabled>
+                      Nenhum profissional cadastrado com esse perfil
+                    </option>
+                  ) : (
+                    (listaColetadores.length > 0 ? listaColetadores : coletadores).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome} ({c.cargo || 'Coletador'})
+                      </option>
+                    ))
+                  )}
                 </select>
+                {!carregandoColetadores && (listaColetadores.length === 0 && coletadores.length === 0) && (
+                  <p className="text-[10px] text-amber-600 font-bold mt-1">
+                    Nenhum profissional cadastrado com o perfil Técnico de Lab / Aux. Laboratório ou Analista de Nível Superior.
+                  </p>
+                )}
               </div>
             </div>
 

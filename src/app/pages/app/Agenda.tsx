@@ -26,7 +26,6 @@ import {
   atualizarStatusAgendamento,
   gerarSlotsDoDia,
   isHorarioPassado,
-  COLETADORES_PADRAO,
   carregarColetadoresMatriz,
 } from '../../services/agendaColetaService';
 import { extrairArquivoOuTextoDoClipboard } from '../../services/agendaWorklabOcrService';
@@ -72,7 +71,7 @@ export default function Agenda() {
   const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
   const [textoPrintPasted, setTextoPrintPasted] = useState<string | null>(null);
 
-  const [coletadores, setColetadores] = useState<ColetadorResponsavel[]>(COLETADORES_PADRAO);
+  const [coletadores, setColetadores] = useState<ColetadorResponsavel[]>([]);
 
   // Carrega perfis elegíveis cadastrados na Matriz (Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
   useEffect(() => {

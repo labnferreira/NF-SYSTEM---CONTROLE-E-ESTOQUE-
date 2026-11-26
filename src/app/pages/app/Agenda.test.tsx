@@ -72,7 +72,12 @@ vi.mock('../../services/agendaColetaService', async (importOriginal) => {
   return {
     ...actual,
     carregarAgendamentos: vi.fn(),
-    carregarColetadoresMatriz: vi.fn().mockImplementation(() => Promise.resolve(actual.COLETADORES_PADRAO)),
+    carregarColetadoresMatriz: vi.fn().mockImplementation(() =>
+      Promise.resolve([
+        { id: 'col_01', nome: 'Angelica', cargo: 'Técnico de Lab / Aux. Laboratório', ativo: true },
+        { id: 'col_02', nome: 'Wellyson', cargo: 'Analista de Nível Superior', ativo: true },
+      ])
+    ),
     salvarAgendamento: vi.fn().mockImplementation((ag) => Promise.resolve(ag)),
     excluirAgendamento: vi.fn().mockResolvedValue(true),
     atualizarStatusAgendamento: vi.fn().mockImplementation((id, status) =>

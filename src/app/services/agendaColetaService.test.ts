@@ -100,22 +100,22 @@ describe('Serviço de Coletadores da Matriz (agendaColetaService)', () => {
       const resultado = await carregarColetadoresMatriz();
 
       expect(resultado).toHaveLength(2);
-      expect(resultado[0].nome).toBe('Juliana Silva');
-      expect(resultado[0].cargo).toBe('Técnico de Lab / Aux. Laboratório');
-      expect(resultado[1].nome).toBe('Dr. Roberto Mendes');
-      expect(resultado[1].cargo).toBe('Analista de Nível Superior');
+      expect(resultado[0].nome).toBe('Dr. Roberto Mendes');
+      expect(resultado[0].cargo).toBe('Analista de Nível Superior');
+      expect(resultado[1].nome).toBe('Juliana Silva');
+      expect(resultado[1].cargo).toBe('Técnico de Lab / Aux. Laboratório');
     });
 
-    it('deve retornar COLETADORES_PADRAO se a API não retornar usuários válidos', async () => {
+    it('deve retornar array vazio se a API ou banco não retornar usuários válidos', async () => {
       vi.spyOn(equipeApi, 'listarUsuariosEquipe').mockRejectedValueOnce(new Error('Falha'));
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn().mockRejectedValue(new Error('Falha de rede'));
 
       const resultado = await carregarColetadoresMatriz();
 
       expect(resultado).toBeDefined();
-      expect(resultado.length).toBeGreaterThan(0);
-      resultado.forEach((c) => {
-        expect(isCargoAptoColetaDomiciliar(c.cargo)).toBe(true);
-      });
+      expect(resultado).toEqual([]);
+      global.fetch = originalFetch;
     });
   });
 });

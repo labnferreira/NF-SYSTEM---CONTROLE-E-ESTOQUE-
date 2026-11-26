@@ -119,46 +119,72 @@ export const isUsuarioDaMatriz = (unidadeSlug?: string | null, role?: string | n
 };
 
 /**
- * Lista de coletadores cadastrados na Matriz como padrão (somente Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
+ * Lista de coletadores padrão (mantida vazia para garantir que nenhum mock fictício seja exibido)
  */
-export const COLETADORES_PADRAO: ColetadorResponsavel[] = [
-  {
-    id: 'col_01',
-    nome: 'Ana Paula Medeiros',
-    celular: '(83) 98844-1234',
-    cargo: 'Técnico de Lab / Aux. Laboratório',
-    email: 'anapaula@labmatriz.com',
-  },
-  {
-    id: 'col_02',
-    nome: 'Carlos Eduardo Silva',
-    celular: '(83) 99122-5678',
-    cargo: 'Analista de Nível Superior',
-    email: 'carloseduardo@labmatriz.com',
-  },
-  {
-    id: 'col_03',
-    nome: 'Marcos Vinicius Lima',
-    celular: '(83) 99655-4321',
-    cargo: 'Técnico de Lab / Aux. Laboratório',
-    email: 'marcos@labmatriz.com',
-  },
-  {
-    id: 'col_04',
-    nome: 'Dra. Fernanda Albuquerque',
-    celular: '(83) 98733-9012',
-    cargo: 'Analista de Nível Superior',
-    email: 'fernanda@labmatriz.com',
-  },
-];
+export const COLETADORES_PADRAO: ColetadorResponsavel[] = [];
 
 /**
- * Carrega a lista de coletadores diretamente dos usuários cadastrados na Matriz,
- * filtrando exclusivamente perfis de:
+ * Carrega a lista de coletadores diretamente dos usuários cadastrados no Supabase,
+ * filtrando exclusivamente perfis reais de:
  * - "Técnico de Lab / Aux. Laboratório"
  * - "Analista de Nível Superior"
+ * Nunca utiliza nomes fictícios ou mock de fallback.
  */
 export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[]> {
+  // 1. Tenta buscar direto da tabela kv_store_6f68749b via REST com anonKey (funciona para qualquer perfil)
+  try {
+    const url = `${SUPABASE_REST_URL}?key=ilike.usuario:%25&select=value&order=key.asc`;
+    const options: RequestInit = {
+      headers: {
+        apikey: publicAnonKey,
+        Authorization: `Bearer ${publicAnonKey}`,
+      },
+    };
+    if (typeof AbortController !== 'undefined') {
+      try {
+        const controller = new AbortController();
+        setTimeout(() => {
+          try {
+            controller.abort();
+          } catch { }
+        }, 4000);
+        options.signal = controller.signal;
+      } catch { }
+    }
+
+    const res = await fetch(url, options);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const coletadoresEncontrados: ColetadorResponsavel[] = [];
+        for (const item of data) {
+          const u = item?.value;
+          if (!u || !u.nome) continue;
+          if (!isUsuarioDaMatriz(u.unidadeSlug, u.role)) continue;
+          if (!isCargoAptoColetaDomiciliar(u.organizationalLevel)) continue;
+
+          coletadoresEncontrados.push({
+            id: u.email || `col_${normalizarTexto(u.nome).replace(/\s+/g, '_')}`,
+            nome: u.nome,
+            cargo: normalizarCargoExibicao(u.organizationalLevel),
+            celular: u.celular || u.telefone || '',
+            email: u.email || '',
+            ativo: true,
+          });
+        }
+
+        if (coletadoresEncontrados.length > 0) {
+          coletadoresEncontrados.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+          return coletadoresEncontrados;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Erro ao consultar usuários no Supabase REST:', err);
+  }
+
+  // 2. Fallback para a API de equipe caso o gestor esteja logado
   try {
     const usuarios = await listarUsuariosEquipe().catch(() => []);
     if (Array.isArray(usuarios) && usuarios.length > 0) {
@@ -172,46 +198,20 @@ export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[
           id: u.email || `col_matriz_${idx}`,
           nome: u.nome,
           cargo: normalizarCargoExibicao(u.organizationalLevel),
-          celular: (u as any).celular || (u as any).telefone || '(83) 98844-1234',
+          celular: (u as any).celular || (u as any).telefone || '',
           email: u.email,
-        }));
+          ativo: true,
+        }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
       if (filtrados.length > 0) return filtrados;
     }
   } catch {
-    // ignora e tenta cache local
+    // ignora
   }
 
-  // Tenta ler do cache de equipe
-  if (typeof window !== 'undefined') {
-    try {
-      const cacheStr =
-        localStorage.getItem('labstock.equipe.usuarios.cache') ||
-        localStorage.getItem('labstock.equipe.cache');
-      if (cacheStr) {
-        const parsed = JSON.parse(cacheStr);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const filtrados = parsed
-            .filter(
-              (u: any) =>
-                isUsuarioDaMatriz(u.unidadeSlug, u.role) &&
-                isCargoAptoColetaDomiciliar(u.organizationalLevel || u.cargo || u.nivel)
-            )
-            .map((u: any, idx: number) => ({
-              id: u.email || `col_matriz_${idx}`,
-              nome: u.nome,
-              cargo: normalizarCargoExibicao(u.organizationalLevel || u.cargo || u.nivel),
-              celular: u.celular || u.telefone || '(83) 98844-1234',
-              email: u.email,
-            }));
-
-          if (filtrados.length > 0) return filtrados;
-        }
-      }
-    } catch { }
-  }
-
-  return COLETADORES_PADRAO;
+  // Se nenhum usuário for retornado do banco, retorna array vazio (NUNCA lista mock)
+  return [];
 }
 
 /**
