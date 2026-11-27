@@ -24,7 +24,7 @@ export function registrarServiceWorker(): void {
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
         // Checa por atualizações a cada 1 hora se a aba permanecer aberta
         setInterval(() => {

@@ -18,8 +18,10 @@ import {
   buscarMinhasNotificacoes,
   marcarNotificacaoLida,
   marcarTodasNotificacoesLidas,
+  dispararNotificacaoCentralizada,
   NotificacaoItem,
 } from '../services/notificacoesService';
+import { getSession } from '../utils/session';
 import {
   isWebPushSupported,
   obterPermissaoNotificacao,
@@ -91,6 +93,8 @@ export default function CentralNotificacoesSininho() {
   const [carregando, setCarregando] = useState(false);
   const [permissaoPush, setPermissaoPush] = useState<NotificationPermission>('default');
   const [ativandoPush, setAtivandoPush] = useState(false);
+  const [enviandoTeste, setEnviandoTeste] = useState(false);
+  const [feedbackTeste, setFeedbackTeste] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Carrega permissão inicial de Web Push e garante sincronização da assinatura
@@ -193,6 +197,48 @@ export default function CentralNotificacoesSininho() {
     await marcarTodasNotificacoesLidas();
     setNotificacoes((prev) => prev.map((item) => ({ ...item, lida: true })));
     setTotalNaoLidas(0);
+  };
+
+  // Envia notificação de teste push para o dispositivo atual
+  const handleEnviarTeste = async () => {
+    setEnviandoTeste(true);
+    setFeedbackTeste(null);
+    try {
+      // 1. Garante que o aparelho está inscrito
+      const subRes = await solicitarPermissaoEInscreverPush();
+      setPermissaoPush(subRes.permissao);
+
+      const session = getSession();
+      const meuEmail = session?.email || 'admin@lab.com';
+      const meuNome = session?.nome || 'Você';
+
+      // 2. Dispara notificação de teste diretamente para o usuário com botões de ação nativos
+      const res = await dispararNotificacaoCentralizada({
+        tipo_evento: 'coleta_escalada',
+        titulo: 'NFSystem • Coleta Domiciliar',
+        mensagem: `${meuNome}, nova coleta agendada para às 08:30 no Centro. Toque abaixo para ver a rota.`,
+        url_destino: 'https://maps.google.com',
+        url_rota: 'https://maps.google.com',
+        url_app: '/app/agenda',
+        actions: [
+          { action: 'rota', title: 'VER ROTA' },
+          { action: 'abrir', title: 'ABRIR APP' },
+        ],
+        userId: meuEmail,
+      });
+
+      if (res.ok) {
+        setFeedbackTeste('✅ Enviada! Feche o app ou bloqueie a tela.');
+        carregarNotificacoes();
+        setTimeout(() => setFeedbackTeste(null), 6000);
+      } else {
+        setFeedbackTeste('⚠️ Falha ao disparar. Verifique a conexão.');
+      }
+    } catch (err: any) {
+      setFeedbackTeste(`Erro: ${err?.message || 'Falha de envio'}`);
+    } finally {
+      setEnviandoTeste(false);
+    }
   };
 
   return (
@@ -324,6 +370,33 @@ export default function CentralNotificacoesSininho() {
                   </div>
                 </div>
               ))
+            )}
+          </div>
+
+          {/* Rodapé com Botão de Teste Imediato */}
+          <div className="p-3 bg-gray-50/80 border-t border-[#F0F2F7]">
+            {permissaoPush === 'denied' ? (
+              <p className="text-[11px] text-red-600 font-medium text-center">
+                ⚠️ Notificações bloqueadas neste navegador. Toque no cadeado da barra de endereço para permitir.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleEnviarTeste}
+                  disabled={enviandoTeste}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-white border border-[#DCE5FF] text-[#1F3C88] hover:bg-blue-50 text-xs font-semibold shadow-2xs transition cursor-pointer disabled:opacity-50"
+                  title="Dispara uma notificação para você testar como chega na tela de bloqueio"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{enviandoTeste ? 'Enviando teste...' : 'Testar Notificação neste Celular'}</span>
+                </button>
+                {feedbackTeste && (
+                  <p className="text-[11px] text-emerald-700 text-center font-medium animate-in fade-in">
+                    {feedbackTeste}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </div>

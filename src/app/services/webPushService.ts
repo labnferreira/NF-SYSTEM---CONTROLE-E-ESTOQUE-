@@ -4,6 +4,13 @@ import { buildAuthHeaders } from '../utils/requestAuth';
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 /**
+ * Chave pública VAPID oficial padrão do NFSystem
+ */
+export const DEFAULT_VAPID_PUBLIC_KEY =
+  'BCGMagEkRQEmvGvrM5BgzdgPEbjer7KOZJhADa7SHqBl6802dACZPWV4iICyz70pq5Uy4TWOWW9TUtD5dRQdvw4';
+
+
+/**
  * Converte chave pública VAPID codificada em Base64 URL para Uint8Array
  */
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -86,7 +93,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
       };
     }
 
-    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
     if (!vapidPublicKey) {
       console.warn(
         '[WebPush] Variável VITE_VAPID_PUBLIC_KEY não encontrada no ambiente. Configure no .env e no provedor de deploy.'
@@ -193,7 +200,7 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
     const reg = await navigator.serviceWorker.ready;
     if (!reg.pushManager) return false;
 
-    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
     if (!vapidPublicKey) return false;
 
     const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);

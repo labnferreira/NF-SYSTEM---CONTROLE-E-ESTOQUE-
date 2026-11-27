@@ -122,10 +122,16 @@ export const getSupabaseAdmin = () => {
   return createClient(url, serviceRoleKey);
 };
 
-// Inicializa VAPID se as chaves estiverem presentes no ambiente
+// Chaves VAPID padrão do NFSystem (garantem funcionamento imediato mesmo se secrets não foram adicionadas manualmente)
+export const DEFAULT_VAPID_PUBLIC_KEY =
+  "BCGMagEkRQEmvGvrM5BgzdgPEbjer7KOZJhADa7SHqBl6802dACZPWV4iICyz70pq5Uy4TWOWW9TUtD5dRQdvw4";
+export const DEFAULT_VAPID_PRIVATE_KEY =
+  "szuyMa1Qc5YRZOxiqtxHt4cVosaRqeubkGHgP2OsUQg";
+
+// Inicializa VAPID com as chaves do ambiente ou chaves padrão oficiais do NFSystem
 const initVapid = () => {
-  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
-  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY") || DEFAULT_VAPID_PUBLIC_KEY;
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY") || DEFAULT_VAPID_PRIVATE_KEY;
   const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:contato@nfsystem.com.br";
 
   if (publicKey && privateKey) {
