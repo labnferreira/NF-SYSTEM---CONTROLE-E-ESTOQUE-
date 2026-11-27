@@ -159,6 +159,21 @@ self.addEventListener('push', (event) => {
 
     const tag = data.tag || (data.tipo_evento ? `${data.tipo_evento}_${data.id || Date.now()}` : `notif_${Date.now()}`);
 
+    // Botões de ação nativos (estilo Android / iOS com ações rápidas abaixo do card)
+    let actions = Array.isArray(data.actions) && data.actions.length > 0 ? data.actions : [];
+    if (actions.length === 0) {
+      if (data.tipo_evento === 'coleta_escalada' || data.url_rota) {
+        actions = [
+          { action: 'rota', title: 'VER ROTA' },
+          { action: 'abrir', title: 'ABRIR APP' },
+        ];
+      } else {
+        actions = [
+          { action: 'abrir', title: 'ABRIR APP' },
+        ];
+      }
+    }
+
     const options = {
       body: body,
       icon: iconUrl,
@@ -168,8 +183,11 @@ self.addEventListener('push', (event) => {
       requireInteraction: true,
       vibrate: [250, 100, 250, 100, 250],
       timestamp: Date.now(),
+      actions: actions,
       data: {
         url: urlDestino,
+        url_rota: data.url_rota || (urlDestino.startsWith('http') ? urlDestino : undefined),
+        url_app: data.url_app || '/app/agenda',
         dateOfArrival: Date.now(),
         primaryKey: data.id || 1,
       },
@@ -196,7 +214,15 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
-  const targetUrl = event.notification.data?.url || '/app';
+  const data = event.notification.data || {};
+  let targetUrl = data.url || '/app';
+
+  // Trata clique nos botões de ação nativos (VER ROTA / ABRIR APP)
+  if (event.action === 'rota') {
+    targetUrl = data.url_rota || data.url || '/app/agenda';
+  } else if (event.action === 'abrir') {
+    targetUrl = data.url_app || '/app/agenda';
+  }
 
   // Se for link externo (ex: Google Maps, Waze, etc.), abre diretamente em nova janela
   if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {

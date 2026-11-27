@@ -84,6 +84,9 @@ export interface DispararNotificacaoPayload {
   titulo: string;
   mensagem: string;
   url_destino?: string;
+  url_rota?: string;
+  url_app?: string;
+  actions?: Array<{ action: string; title: string; icon?: string }>;
   userId?: string;
   matrizSlug?: string;
 }

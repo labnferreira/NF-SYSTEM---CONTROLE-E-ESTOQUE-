@@ -743,8 +743,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         dispararNotificacaoCentralizada({
           tipo_evento: 'coleta_escalada',
           titulo: 'Coleta Domiciliar Escalada',
-          mensagem: `${coletadorEscolhido.nome}, você foi colocada(o) como coletador(a) das ${horario} na residência de ${pacienteNome.trim()} em ${enderecoFormatado}. Toque aqui para ver a rota.`,
+          mensagem: `${coletadorEscolhido.nome}, coleta agendada para às ${horario} na residência de ${pacienteNome.trim()} (${enderecoFormatado}).`,
           url_destino: linkRotaMaps || '/app/agenda',
+          url_rota: linkRotaMaps,
+          url_app: '/app/agenda',
+          actions: [
+            { action: 'rota', title: 'VER ROTA' },
+            { action: 'abrir', title: 'ABRIR APP' },
+          ],
           userId: coletadorEscolhido.id,
         }).catch((err) => {
           console.warn('[ModalNovoAgendamento] Erro ao disparar notificação de coleta escalada:', err);

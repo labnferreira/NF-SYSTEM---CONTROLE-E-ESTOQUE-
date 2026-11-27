@@ -250,6 +250,9 @@ export interface EnviarNotificacaoPayload {
   titulo: string;
   mensagem: string;
   url_destino?: string;
+  url_rota?: string;
+  url_app?: string;
+  actions?: Array<{ action: string; title: string; icon?: string }>;
   userId?: string; // Se fornecido, evento é estritamente direcionado
   matrizSlug?: string;
 }
@@ -259,7 +262,7 @@ export const enviarNotificacaoCentralizada = async (
   hubKv: KvStore
 ) => {
   const supabase = getSupabaseAdmin();
-  const { tipo_evento, titulo, mensagem, url_destino, userId, matrizSlug } = payload;
+  const { tipo_evento, titulo, mensagem, url_destino, url_rota, url_app, actions, userId, matrizSlug } = payload;
 
   if (!tipo_evento || !titulo || !mensagem) {
     throw new Error("Campos tipo_evento, titulo e mensagem são obrigatórios.");
@@ -363,6 +366,9 @@ export const enviarNotificacaoCentralizada = async (
         body: mensagem,
         url_destino: url_destino || "/app",
         url: url_destino || "/app",
+        url_rota: url_rota || (url_destino?.startsWith("http") ? url_destino : undefined),
+        url_app: url_app || "/app/agenda",
+        actions: actions || undefined,
         tipo_evento,
         tag: `${tipo_evento}_${Date.now()}`,
       });
