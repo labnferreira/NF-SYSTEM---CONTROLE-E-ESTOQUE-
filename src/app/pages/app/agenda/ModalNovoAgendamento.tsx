@@ -37,6 +37,8 @@ import {
   isHorarioPassado,
   carregarColetadoresMatriz,
 } from '../../../services/agendaColetaService';
+import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
+
 import {
   extrairDadosWorklabPrint,
   lerClipboardDoNavegador,
@@ -723,6 +725,32 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setSalvando(true);
     try {
       await onSalvar(novoAgendamento);
+
+      // Dispara notificação Web Push e interna para o coletador escalado
+      if (coletadorEscolhido?.id) {
+        const enderecoFormatado =
+          categoria === 'coleta_domiciliar'
+            ? `${logradouro.trim()}, ${numero.trim() || 'S/N'}, ${bairro.trim()} - ${cidade.trim() || 'Patos'}`
+            : 'Laboratório Matriz';
+        const linkRotaMaps =
+          linkGoogleMaps ||
+          (categoria === 'coleta_domiciliar'
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                `${logradouro.trim()}, ${numero.trim() || 'S/N'}, ${bairro.trim()}, ${cidade.trim() || 'Patos'}`
+              )}`
+            : '/app/agenda');
+
+        dispararNotificacaoCentralizada({
+          tipo_evento: 'coleta_escalada',
+          titulo: 'Coleta Domiciliar Escalada',
+          mensagem: `${coletadorEscolhido.nome}, você foi colocada(o) como coletador(a) das ${horario} na residência de ${pacienteNome.trim()} em ${enderecoFormatado}. Toque aqui para ver a rota.`,
+          url_destino: linkRotaMaps || '/app/agenda',
+          userId: coletadorEscolhido.id,
+        }).catch((err) => {
+          console.warn('[ModalNovoAgendamento] Erro ao disparar notificação de coleta escalada:', err);
+        });
+      }
+
       resetarFormulario();
       onFechar();
     } catch (err) {

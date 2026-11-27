@@ -30,6 +30,8 @@ import ModalNotificacaoEstoqueSupervisor from '../../components/ModalNotificacao
 import { AppBottomNav } from '../../components/AppBottomNav';
 import { PwaOfflineBanner } from '../../components/PwaOfflineBanner';
 import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
+import CentralNotificacoesSininho from '../../components/CentralNotificacoesSininho';
+
 import {
   isSupervisorDeVendas,
   foiNotificacaoSupervisorVista,
@@ -470,6 +472,7 @@ function AppLayoutInner({
               </div>
             </div>
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <CentralNotificacoesSininho />
               {isSupervisor && (
                 <button
                   type="button"

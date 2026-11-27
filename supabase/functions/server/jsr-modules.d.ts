@@ -48,6 +48,12 @@ declare module "jsr:@supabase/supabase-js*" {
   export * from "@supabase/supabase-js";
 }
 
+declare module "npm:web-push*" {
+  const webpush: any;
+  export default webpush;
+}
+
+
 declare const Deno: {
   env: {
     get(key: string): string | undefined;

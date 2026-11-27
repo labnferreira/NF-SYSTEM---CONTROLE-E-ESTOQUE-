@@ -60,6 +60,13 @@ import {
   obterMetricasIaTenant,
   registrarAuditoriaIa,
 } from "./grupos_ia/metricas.ts";
+import {
+  enviarNotificacaoCentralizada,
+  listarNotificacoesUsuario,
+  marcarNotificacoesLidas,
+  salvarInscricaoPush,
+} from "./notificacoes_push.ts";
+
 
 const app = new Hono();
 
@@ -7175,6 +7182,118 @@ app.delete("/server/equipamentos/:id", async (c) => {
     return c.json({ sucesso: true, removido: id });
   } catch (err: any) {
     return c.json({ error: String(err) }, 500);
+  }
+});
+
+// =============================================================================
+// Notificações e Web Push Centralizados
+// =============================================================================
+
+// Salvar / Atualizar Inscrição Push do Usuário Logado
+app.post("/server/notificacoes/subscribe", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const userId = actor?.email || emailHeader;
+  if (!userId) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json();
+    const endpoint = String(body?.endpoint || "").trim();
+    const p256dh = String(body?.keys?.p256dh || "").trim();
+    const auth = String(body?.keys?.auth || "").trim();
+    const userAgent = String(body?.userAgent || c.req.raw.headers.get("user-agent") || "");
+
+    if (!endpoint || !p256dh || !auth) {
+      return c.json({ error: "endpoint, keys.p256dh e keys.auth são obrigatórios." }, 400);
+    }
+
+    const inscricao = await salvarInscricaoPush({
+      userId,
+      endpoint,
+      p256dh,
+      auth,
+      userAgent,
+    });
+
+    return c.json({ ok: true, inscricao });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// Listar Notificações do Usuário Logado
+app.get("/server/notificacoes", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const userId = actor?.email || emailHeader;
+  if (!userId) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const resultado = await listarNotificacoesUsuario(userId);
+    return c.json({ ok: true, ...resultado });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// Marcar Notificações como Lidas
+app.patch("/server/notificacoes/lidas", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const userId = actor?.email || emailHeader;
+  if (!userId) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const id = body?.id ? String(body.id) : undefined;
+    const todas = Boolean(body?.todas);
+
+    const resultado = await marcarNotificacoesLidas({
+      userId,
+      id,
+      todas,
+    });
+
+    return c.json({ ok: true, ...resultado });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// Envio Centralizado de Notificações
+app.post("/server/notificacoes/enviar", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const actorEmail = actor?.email || emailHeader;
+  if (!actorEmail && !actor) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json();
+    const matrizSlug = (await getActorMatrizSlug(actor)) || body?.matrizSlug;
+
+    const resultado = await enviarNotificacaoCentralizada(
+      {
+        tipo_evento: String(body?.tipo_evento || ""),
+        titulo: String(body?.titulo || ""),
+        mensagem: String(body?.mensagem || ""),
+        url_destino: body?.url_destino ? String(body.url_destino) : undefined,
+        userId: body?.userId ? String(body.userId) : undefined,
+        matrizSlug,
+      },
+      hubKv
+    );
+
+    return c.json(resultado);
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
   }
 });
 

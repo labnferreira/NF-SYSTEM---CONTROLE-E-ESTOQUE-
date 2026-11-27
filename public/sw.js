@@ -123,3 +123,68 @@ self.addEventListener('message', (event) => {
     self.skipWaiting();
   }
 });
+
+// =========================================================================
+// Web Push Notifications
+// =========================================================================
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch {
+      data = { title: 'NFSystem', body: event.data.text() };
+    }
+  }
+
+  const title = data.title || data.titulo || 'NFSystem';
+  const options = {
+    body: data.body || data.mensagem || 'Você tem uma nova notificação.',
+    icon: data.icon || '/icons/icon-192x192.png',
+    badge: data.badge || '/icons/icon-192x192.png',
+    vibrate: [100, 50, 100],
+    data: {
+      url: data.url || data.url_destino || '/app',
+      dateOfArrival: Date.now(),
+      primaryKey: data.id || 1,
+    },
+    actions: data.actions || [],
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const targetUrl = event.notification.data?.url || '/app';
+
+  // Se for link externo (ex: Google Maps, Waze, etc.), abre diretamente em nova janela
+  if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+    event.waitUntil(
+      clients.openWindow(targetUrl)
+    );
+    return;
+  }
+
+  // Se for rota interna do app (ex: /app/agenda)
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      // Procura uma janela aberta que pertença à mesma origem
+      for (const client of windowClients) {
+        if (client.url.includes(self.location.origin) && 'focus' in client) {
+          if ('navigate' in client) {
+            return client.navigate(targetUrl).then((c) => c?.focus());
+          }
+          return client.focus();
+        }
+      }
+      // Se não houver janela aberta, abre uma nova
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
+
