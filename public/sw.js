@@ -125,34 +125,72 @@ self.addEventListener('message', (event) => {
 });
 
 // =========================================================================
-// Web Push Notifications
+// Web Push Notifications (Otimizado para Mobile com App Fechado)
 // =========================================================================
 
 self.addEventListener('push', (event) => {
-  let data = {};
-  if (event.data) {
-    try {
-      data = event.data.json();
-    } catch {
-      data = { title: 'NFSystem', body: event.data.text() };
+  const promiseChain = (async () => {
+    let data = {};
+    if (event.data) {
+      try {
+        data = event.data.json();
+      } catch {
+        try {
+          data = { title: 'NFSystem', body: event.data.text() };
+        } catch {
+          data = { title: 'NFSystem', body: 'Você tem uma nova notificação.' };
+        }
+      }
     }
-  }
 
-  const title = data.title || data.titulo || 'NFSystem';
-  const options = {
-    body: data.body || data.mensagem || 'Você tem uma nova notificação.',
-    icon: data.icon || '/icons/icon-192x192.png',
-    badge: data.badge || '/icons/icon-192x192.png',
-    vibrate: [100, 50, 100],
-    data: {
-      url: data.url || data.url_destino || '/app',
-      dateOfArrival: Date.now(),
-      primaryKey: data.id || 1,
-    },
-    actions: data.actions || [],
-  };
+    const title = data.title || data.titulo || 'NFSystem';
+    const body = data.body || data.mensagem || 'Você tem uma nova notificação no sistema.';
+    const urlDestino = data.url || data.url_destino || '/app';
 
-  event.waitUntil(self.registration.showNotification(title, options));
+    // Cria URLs absolutas para ícones (obrigatório em alguns webviews móveis com app fechado)
+    let iconUrl = '/icons/icon-192x192.png';
+    let badgeUrl = '/icons/icon-192x192.png';
+    try {
+      iconUrl = new URL('/icons/icon-192x192.png', self.location.origin).href;
+      badgeUrl = new URL('/icons/icon-192x192.png', self.location.origin).href;
+    } catch {
+      // fallback relativo seguro
+    }
+
+    const tag = data.tag || (data.tipo_evento ? `${data.tipo_evento}_${data.id || Date.now()}` : `notif_${Date.now()}`);
+
+    const options = {
+      body: body,
+      icon: iconUrl,
+      badge: badgeUrl,
+      tag: tag,
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [250, 100, 250, 100, 250],
+      timestamp: Date.now(),
+      data: {
+        url: urlDestino,
+        dateOfArrival: Date.now(),
+        primaryKey: data.id || 1,
+      },
+    };
+
+    try {
+      await self.registration.showNotification(title, options);
+    } catch (err) {
+      // Fallback sem ícone nem vibração caso o SO bloqueie recursos estáticos em modo suspenso
+      try {
+        await self.registration.showNotification(title, {
+          body: body,
+          data: { url: urlDestino },
+        });
+      } catch (innerErr) {
+        console.warn('[SW Push] Não foi possível exibir notificação:', innerErr);
+      }
+    }
+  })();
+
+  event.waitUntil(promiseChain);
 });
 
 self.addEventListener('notificationclick', (event) => {

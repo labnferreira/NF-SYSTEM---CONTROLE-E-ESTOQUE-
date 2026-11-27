@@ -353,15 +353,29 @@ export const enviarNotificacaoCentralizada = async (
     };
   }
 
-  // Dispara Web Push para cada inscrição encontrada
+  // Dispara Web Push para cada inscrição encontrada com prioridade máxima (acorda mobile em background)
   const pushPromises = (subscriptions || []).map(async (sub) => {
     try {
       const payloadString = JSON.stringify({
         titulo,
+        title: titulo,
         mensagem,
+        body: mensagem,
         url_destino: url_destino || "/app",
+        url: url_destino || "/app",
         tipo_evento,
+        tag: `${tipo_evento}_${Date.now()}`,
       });
+
+      // Opções essenciais para entrega com app fechado no Android e iOS (RFC 8030)
+      const pushOptions = {
+        TTL: 86400, // Mantém ativo no gateway por 24 horas
+        urgency: "high" as const, // Força acordar o rádio e entregar mesmo em Doze Mode / Background
+        headers: {
+          "Urgency": "high",
+          "Topic": tipo_evento ? tipo_evento.slice(0, 32) : "nfsystem",
+        },
+      };
 
       await webpush.sendNotification(
         {
@@ -371,7 +385,8 @@ export const enviarNotificacaoCentralizada = async (
             auth: sub.auth,
           },
         },
-        payloadString
+        payloadString,
+        pushOptions
       );
 
       pushEnviadosCount++;

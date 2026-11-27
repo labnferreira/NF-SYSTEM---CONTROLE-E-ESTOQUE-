@@ -24,7 +24,9 @@ import {
   isWebPushSupported,
   obterPermissaoNotificacao,
   solicitarPermissaoEInscreverPush,
+  sincronizarInscricaoSePermitido,
 } from '../services/webPushService';
+
 
 /**
  * Formata timestamps para tempo relativo legível (ex: "há 5 min")
@@ -91,9 +93,17 @@ export default function CentralNotificacoesSininho() {
   const [ativandoPush, setAtivandoPush] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Carrega permissão inicial de Web Push
+  // Carrega permissão inicial de Web Push e garante sincronização da assinatura
   useEffect(() => {
-    setPermissaoPush(obterPermissaoNotificacao());
+    const perm = obterPermissaoNotificacao();
+    setPermissaoPush(perm);
+
+    // Se já tiver permissão no dispositivo, garante sincronização da inscrição push com o usuário atual da sessão
+    if (perm === 'granted') {
+      sincronizarInscricaoSePermitido().catch((err) => {
+        console.warn('[CentralNotificacoes] Sincronização em background falhou:', err);
+      });
+    }
   }, []);
 
   // Busca notificações no servidor

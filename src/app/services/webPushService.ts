@@ -100,7 +100,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
 
     const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
 
-    // Obtém inscrição existente ou cria uma nova
+    // Obtém inscrição existente ou cria uma nova com a chave VAPID atual
     let subscription = await reg.pushManager.getSubscription();
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
@@ -115,6 +115,28 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
     const auth = subJson.keys?.auth;
 
     if (!endpoint || !p256dh || !auth) {
+      // Se a assinatura existente estava corrompida, tenta renovar do zero
+      try {
+        if (subscription) await subscription.unsubscribe();
+        subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+      } catch (subErr) {
+        return {
+          sucesso: false,
+          permissao,
+          motivo: 'Não foi possível gerar uma nova assinatura push no dispositivo.',
+        };
+      }
+    }
+
+    const finalSubJson = subscription.toJSON();
+    const finalEndpoint = finalSubJson.endpoint;
+    const finalP256dh = finalSubJson.keys?.p256dh;
+    const finalAuth = finalSubJson.keys?.auth;
+
+    if (!finalEndpoint || !finalP256dh || !finalAuth) {
       return {
         sucesso: false,
         permissao,
@@ -131,8 +153,8 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
         ...buildAuthHeaders(),
       },
       body: JSON.stringify({
-        endpoint,
-        keys: { p256dh, auth },
+        endpoint: finalEndpoint,
+        keys: { p256dh: finalP256dh, auth: finalAuth },
         userAgent: navigator.userAgent,
       }),
     });
@@ -157,3 +179,58 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
     };
   }
 }
+
+/**
+ * Garante que a assinatura push do dispositivo atual está sincronizada
+ * com o backend caso o usuário já tenha concedido permissão anteriormente.
+ */
+export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
+  if (!isWebPushSupported() || obterPermissaoNotificacao() !== 'granted') {
+    return false;
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg.pushManager) return false;
+
+    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+    if (!vapidPublicKey) return false;
+
+    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+    let subscription = await reg.pushManager.getSubscription();
+
+    if (!subscription) {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    }
+
+    const subJson = subscription.toJSON();
+    const endpoint = subJson.endpoint;
+    const p256dh = subJson.keys?.p256dh;
+    const auth = subJson.keys?.auth;
+
+    if (!endpoint || !p256dh || !auth) return false;
+
+    const res = await fetch(`${API_BASE}/notificacoes/subscribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${publicAnonKey}`,
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify({
+        endpoint,
+        keys: { p256dh, auth },
+        userAgent: navigator.userAgent,
+      }),
+    });
+
+    return res.ok;
+  } catch (err) {
+    console.warn('[WebPush] Falha silenciosa ao sincronizar assinatura existente:', err);
+    return false;
+  }
+}
+

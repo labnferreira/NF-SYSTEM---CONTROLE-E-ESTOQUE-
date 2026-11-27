@@ -4,7 +4,9 @@ import {
   isWebPushSupported,
   obterPermissaoNotificacao,
   solicitarPermissaoEInscreverPush,
+  sincronizarInscricaoSePermitido,
 } from './webPushService';
+
 
 describe('webPushService', () => {
   beforeEach(() => {
@@ -38,5 +40,13 @@ describe('webPushService', () => {
     const res = await solicitarPermissaoEInscreverPush();
     expect(res.sucesso).toBe(false);
     expect(res.permissao).toBe('denied');
+  });
+
+  it('retorna falso na sincronização se a permissão não for granted', async () => {
+    (globalThis as any).Notification = {
+      permission: 'default',
+    };
+    const res = await sincronizarInscricaoSePermitido();
+    expect(res).toBe(false);
   });
 });
