@@ -2961,8 +2961,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       setStatusProcessamentoEntrada('Atualizando estoque central e persistindo dados...');
 
-      // 3. Salvar todos os produtos de uma vez
-      setProdutos(novaListaProdutos);
+      // 3. Salvar todos os produtos de uma vez (persistência na nuvem primeiro para evitar re-render pesado na Main Thread)
       await salvarLote(novaListaProdutos, {
         type: 'entrada',
         totalProdutos: produtosLeitura.length,
@@ -2978,6 +2977,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           validade: item.validade,
         })),
       });
+      setProdutos(novaListaProdutos);
 
       // 4. Salvar o documento separadamente
       const novoDocumento: DocumentoEntrada = {
@@ -3064,8 +3064,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         mensagemPendencia,
         itens: itensResumo,
       });
-
-      recarregarPaginaAposMudanca();
     } catch (err: any) {
       console.error('[finalizarEntrada] Erro:', err);
       setProcessandoEntrada(false);
@@ -3381,6 +3379,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   return (
     <div className="min-h-screen bg-[#F8F9FC] text-[#1D2939] font-sans">
+      {/* Conteúdo da tela de estoque: desativado da renderização do navegador enquanto o modal de entrada estiver aberto para eliminar lentidão e travamentos */}
+      <div
+        className={modal === 'leitura-codigo' ? 'hidden' : 'contents'}
+        style={modal === 'leitura-codigo' ? { display: 'none' } : undefined}
+        aria-hidden={modal === 'leitura-codigo'}
+      >
       <header className="bg-white border-b border-[#E5E8F0] px-6 py-4 sticky top-0 z-30 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button onClick={() => navigate(voltarPath)} className="w-9 h-9 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-500 hover:bg-gray-100 transition">
@@ -4649,6 +4653,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         </>
         )}
       </main>
+      </div>
 
       {/* Modal Movimentação */}
       {modal === 'movimentacao' && (

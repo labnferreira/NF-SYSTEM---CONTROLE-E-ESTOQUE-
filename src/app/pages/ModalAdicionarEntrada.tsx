@@ -1239,7 +1239,7 @@ export default function ModalAdicionarEntrada(vars: any) {
     return { permitido: true };
   };
   return (
-        <div className={`fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center transition-all ${isMaximized ? 'p-0' : 'p-0 sm:p-2 sm:p-4'}`}>
+        <div className={`fixed inset-0 bg-slate-900/60 z-50 flex items-end sm:items-center justify-center transition-all ${isMaximized ? 'p-0' : 'p-0 sm:p-2 sm:p-4'}`}>
           <div
             className={`bg-white shadow-2xl flex flex-col transition-all duration-150 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:pb-0 ${
               isMaximized
