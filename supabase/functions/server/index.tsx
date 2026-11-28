@@ -340,7 +340,7 @@ const getActorMatrizSlug = async (actor: any) => {
   return normalizeSlug(String(actorUser?.matrizSlug || actor?.matrizSlug || ""));
 };
 const canManageStock = async (actor: any) => {
-  if (actor?.role === "gestor") return true;
+  if (actor?.role === "gestor" || actor?.role === "admin") return true;
   const actorUser = await getActorUser(actor);
   const permissions = normalizePermissions(actorUser?.permissions);
   return Boolean(permissions.manageStock || permissions.rights?.estoque?.write);
@@ -350,8 +350,8 @@ const canAccessModule = async (
   moduleKey: string,
   action: "read" | "write" | "delete" = "read",
 ) => {
-  if (actor?.role === "gestor") return true;
-  if (!["auditoria", "tecnico", "recepcao", "unidade"].includes(String(actor?.role || ""))) {
+  if (actor?.role === "gestor" || actor?.role === "admin") return true;
+  if (!["admin", "auditoria", "tecnico", "recepcao", "unidade"].includes(String(actor?.role || ""))) {
     return false;
   }
   const actorUser = await getActorUser(actor);
@@ -4445,6 +4445,7 @@ app.get("/server/unidades", async (c) => {
   if (!actor) return deny(c, "missing_principal");
   const canRead =
     actor.role === "gestor" ||
+    actor.role === "admin" ||
     (await canAccessModule(actor, "configuracoes", "read")) ||
     (await canAccessModule(actor, "financeiro", "read")) ||
     (await canAccessModule(actor, "estoque", "read")) ||
@@ -5831,7 +5832,12 @@ app.post("/server/produtos/lote", async (c) => {
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
     await store.delByPrefix("produto:");
-    await Promise.all(filtrados.map((p: any) => store.set(`produto:${p.id}`, p)));
+    const chunkSize = 50;
+    for (let i = 0; i < filtrados.length; i += chunkSize) {
+      const chunk = filtrados.slice(i, i + chunkSize);
+      const keys = chunk.map((p: any) => `produto:${p.id}`);
+      await store.mset(keys, chunk);
+    }
     await writeStockAuditFromMeta({
       store,
       actor,
@@ -5867,7 +5873,7 @@ app.delete("/server/produtos", async (c) => {
 app.get("/server/estoque-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor') {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
@@ -5882,7 +5888,7 @@ app.get("/server/estoque-unidade/:slug", async (c) => {
         catch { return null; }
       })
       .filter(Boolean);
-    const canManage = actor?.role === 'gestor' || actor?.role === 'unidade' || (await canManageStock(actor));
+    const canManage = actor?.role === 'gestor' || actor?.role === 'admin' || actor?.role === 'unidade' || (await canManageStock(actor));
     console.log(`[estoque-unidade] ${slug}: ${produtos.length} produtos`);
     return c.json({ produtos, permissions: { canManageStock: canManage } });
   } catch (err) {
@@ -5894,7 +5900,7 @@ app.get("/server/estoque-unidade/:slug", async (c) => {
 app.get("/server/estoque-unidade/:slug/historico", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor') {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
@@ -5912,11 +5918,11 @@ app.get("/server/estoque-unidade/:slug/historico", async (c) => {
 app.post("/server/estoque-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor') {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (actor?.role !== 'gestor' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
     return deny(c, "stock_manage_not_allowed");
   }
   try {
@@ -5939,11 +5945,11 @@ app.post("/server/estoque-unidade/:slug", async (c) => {
 app.post("/server/estoque-unidade/:slug/lote", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor') {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (actor?.role !== 'gestor' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
     return deny(c, "stock_manage_not_allowed");
   }
   try {
@@ -5958,7 +5964,12 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
     await store.delByPrefix(unidadeStockPrefix(unidade));
-    await Promise.all(filtrados.map((p: any) => store.set(`${unidadeStockPrefix(unidade)}${p.id}`, p)));
+    const chunkSize = 50;
+    for (let i = 0; i < filtrados.length; i += chunkSize) {
+      const chunk = filtrados.slice(i, i + chunkSize);
+      const keys = chunk.map((p: any) => `${unidadeStockPrefix(unidade)}${p.id}`);
+      await store.mset(keys, chunk);
+    }
     await writeStockAuditFromMeta({
       store,
       actor,

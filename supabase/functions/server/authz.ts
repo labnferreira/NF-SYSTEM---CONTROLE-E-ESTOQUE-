@@ -46,8 +46,8 @@ export const canTransitionStatus = (from: string, to: string) => {
 
 export const requireRole = (p: Principal | null, allow: Role[]) => {
   if (!p) return { ok: false as const, reason: 'missing_principal' };
-  if (!allow.includes(p.role)) return { ok: false as const, reason: 'role_not_allowed' };
-  return { ok: true as const };
+  if (p.role === 'admin' || allow.includes(p.role)) return { ok: true as const };
+  return { ok: false as const, reason: 'role_not_allowed' };
 };
 
 export const requireUnidadeSlug = (p: Principal | null, slugParam: string) => {

@@ -31,7 +31,11 @@ const sanitizeNumber = (
   if (typeof value === "boolean" || Array.isArray(value) || (typeof value === "object" && value !== null)) {
     return { ok: false, error: `${field} inválido.` };
   }
-  const next = Number(value);
+  let strVal = String(value).trim();
+  if (strVal.includes(",") && !strVal.includes(".")) {
+    strVal = strVal.replace(",", ".");
+  }
+  const next = Number(strVal);
   if (!Number.isFinite(next)) return { ok: false, error: `${field} deve ser numérico.` };
   return { ok: true, value: next };
 };
@@ -54,13 +58,13 @@ export const validateAndNormalizeStockProduct = (
 ): ValidationResult<Record<string, unknown>> => {
   if (!isPlainObject(input)) return { ok: false, error: "Produto inválido." };
 
-  const id = sanitizeString(input.id, "id", 120);
+  const id = sanitizeString(input.id, "id", 255);
   if (!id.ok) return { ok: false, error: id.error };
   if (!id.value) return { ok: false, error: "id obrigatório." };
 
   const payload: Record<string, unknown> = { ...input, id: id.value };
   for (const field of ["nome", "codigo", "categoria", "classificacao", "unidade", "fornecedor", "localizacao", "lote"]) {
-    const sanitized = sanitizeString(input[field], field, 160);
+    const sanitized = sanitizeString(input[field], field, 500);
     if (!sanitized.ok) return { ok: false, error: sanitized.error };
     if (sanitized.value !== null) payload[field] = sanitized.value;
   }
@@ -89,8 +93,8 @@ export const validateAndNormalizeStockBatch = (
   if (!Array.isArray(produtos)) {
     return { ok: false, error: "produtos deve ser um array." };
   }
-  if (produtos.length > 500) {
-    return { ok: false, error: "produtos excede o limite máximo de 500 itens por lote." };
+  if (produtos.length > 5000) {
+    return { ok: false, error: "produtos excede o limite máximo de 5000 itens por lote." };
   }
   const normalized: Record<string, unknown>[] = [];
   for (let index = 0; index < produtos.length; index += 1) {

@@ -39,10 +39,10 @@ describe("payload_validators", () => {
   });
 
   it("rejeita lote acima do limite", () => {
-    const produtos = Array.from({ length: 501 }, (_, index) => ({ id: `P-${index + 1}` }));
+    const produtos = Array.from({ length: 5001 }, (_, index) => ({ id: `P-${index + 1}` }));
     expect(validateAndNormalizeStockBatch({ produtos })).toEqual({
       ok: false,
-      error: "produtos excede o limite máximo de 500 itens por lote.",
+      error: "produtos excede o limite máximo de 5000 itens por lote.",
     });
   });
 

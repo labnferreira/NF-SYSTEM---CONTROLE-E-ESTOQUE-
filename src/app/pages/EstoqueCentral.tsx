@@ -1887,7 +1887,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       const produtosSemMin = produtosParaSalvarLocal.map((p: any) => {
         const { qtdMinima: _qtdMinima, ...rest } = p || {};
-        return rest;
+        const idVal = String(rest.id || '').trim() || criarIdEstoque(String(rest.codigo || ''), String(rest.lote || ''), String(rest.validade || ''));
+        return {
+          ...rest,
+          id: idVal,
+          nome: String(rest.nome || 'Produto sem nome').trim(),
+        };
       });
       
       localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
@@ -3061,10 +3066,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       });
 
       recarregarPaginaAposMudanca();
-    } catch (err) {
+    } catch (err: any) {
       console.error('[finalizarEntrada] Erro:', err);
       setProcessandoEntrada(false);
-      alert('Erro ao finalizar a entrada.');
+      const detalheErro = err?.data?.error || err?.message || 'Verifique sua conexão ou permissões e tente novamente.';
+      alert(`Erro ao finalizar a entrada: ${detalheErro}`);
     }
   };
 

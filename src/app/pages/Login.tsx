@@ -61,9 +61,9 @@ export default function Login() {
           role: adminMatch.role,
           nome: adminMatch.label,
           email: adminMatch.email,
-          ...(isAdmin ? {} : DEMO_MATRIZ_SESSION),
+          ...DEMO_MATRIZ_SESSION,
           permissions: {
-            manageStock: adminMatch.role === 'gestor',
+            manageStock: true,
           },
         });
         limparNotificacaoSupervisorVista();
