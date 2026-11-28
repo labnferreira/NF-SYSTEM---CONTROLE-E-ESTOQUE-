@@ -7204,13 +7204,19 @@ app.delete("/server/equipamentos/:id", async (c) => {
 app.post("/server/notificacoes/subscribe", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
-  const userId = actor?.email || emailHeader;
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    body = {};
+  }
+  const bodyUserId = String(body?.userId || "").trim().toLowerCase();
+  const userId = actor?.email || emailHeader || bodyUserId;
   if (!userId) {
     return c.json({ error: "Usuário não autenticado." }, 401);
   }
 
   try {
-    const body = await c.req.json();
     const endpoint = String(body?.endpoint || "").trim();
     const p256dh = String(body?.keys?.p256dh || "").trim();
     const auth = String(body?.keys?.auth || "").trim();

@@ -152,6 +152,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
     }
 
     // Salva a assinatura na Edge Function / Supabase
+    const session = getSession();
     const res = await fetch(`${API_BASE}/notificacoes/subscribe`, {
       method: 'POST',
       headers: {
@@ -163,6 +164,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
         endpoint: finalEndpoint,
         keys: { p256dh: finalP256dh, auth: finalAuth },
         userAgent: navigator.userAgent,
+        userId: session?.email || undefined,
       }),
     });
 
@@ -220,6 +222,7 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
 
     if (!endpoint || !p256dh || !auth) return false;
 
+    const session = getSession();
     const res = await fetch(`${API_BASE}/notificacoes/subscribe`, {
       method: 'POST',
       headers: {
@@ -231,6 +234,7 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
         endpoint,
         keys: { p256dh, auth },
         userAgent: navigator.userAgent,
+        userId: session?.email || undefined,
       }),
     });
 

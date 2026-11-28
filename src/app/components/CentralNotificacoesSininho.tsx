@@ -228,9 +228,13 @@ export default function CentralNotificacoesSininho() {
       });
 
       if (res.ok) {
-        setFeedbackTeste('✅ Enviada! Feche o app ou bloqueie a tela.');
+        if (res.pushEnviadosCount && res.pushEnviadosCount > 0) {
+          setFeedbackTeste(`✅ Push enviado para ${res.pushEnviadosCount} aparelho(s)! Feche o navegador para testar.`);
+        } else {
+          setFeedbackTeste('⚠️ Aviso salvo, mas este aparelho ainda não recebeu o push nativo. Verifique se o botão Ativar Notificações foi aceito.');
+        }
         carregarNotificacoes();
-        setTimeout(() => setFeedbackTeste(null), 6000);
+        setTimeout(() => setFeedbackTeste(null), 8000);
       } else {
         setFeedbackTeste('⚠️ Falha ao disparar. Verifique a conexão.');
       }

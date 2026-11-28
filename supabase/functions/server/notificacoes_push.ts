@@ -385,7 +385,6 @@ export const enviarNotificacaoCentralizada = async (
         urgency: "high" as const, // Força acordar o rádio e entregar mesmo em Doze Mode / Background
         headers: {
           "Urgency": "high",
-          "Topic": tipo_evento ? tipo_evento.slice(0, 32) : "nfsystem",
         },
       };
 
