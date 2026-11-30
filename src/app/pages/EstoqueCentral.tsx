@@ -976,7 +976,13 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       setItensSaidaLote([]);
       setSaidaEtapa('edicao');
-      recarregarPaginaAposMudanca();
+      // Atualiza produtos e histórico sem recarregar a página bruscamente
+      await carregarProdutos();
+      await carregarHistorico();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
     } catch (err) {
       console.error('[salvarSaidaEstoque] Erro:', err);
       setProcessandoSaida(false);
@@ -1051,6 +1057,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [historicoLoading, setHistoricoLoading] = useState(true);
   const [historicoErro, setHistoricoErro] = useState<string | null>(null);
   const [historicoSelecionado, setHistoricoSelecionado] = useState<EstoqueHistoricoEvento | null>(null);
+  const [filtroEntradaReferencia, setFiltroEntradaReferencia] = useState<{
+    eventoId?: string;
+    dataHora?: string;
+    fornecedor?: string;
+    tipoEvento?: string;
+    itens: EstoqueHistoricoItem[];
+    produtosIds: string[];
+    totalItens?: number;
+  } | null>(null);
+  const [produtosDestaqueIds, setProdutosDestaqueIds] = useState<string[]>([]);
   const [historicoFiltroColaborador, setHistoricoFiltroColaborador] = useState('Todos');
   const [historicoFiltroDataInicio, setHistoricoFiltroDataInicio] = useState('');
   const [historicoFiltroDataFim, setHistoricoFiltroDataFim] = useState('');
@@ -1124,11 +1140,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setServerStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'degraded');
   };
 
-  const recarregarPaginaAposMudanca = () => {
-    if (typeof window === 'undefined') return;
-    window.setTimeout(() => {
-      window.location.reload();
-    }, 120);
+  const recarregarPaginaAposMudanca = async () => {
+    try {
+      await Promise.allSettled([carregarProdutos(), carregarHistorico()]);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
+    } catch (e) {
+      console.warn('[recarregarPaginaAposMudanca] Erro ao sincronizar:', e);
+    }
   };
 
   const syncPendingQueue = async () => {
@@ -1645,6 +1666,110 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     historicoBuscaTexto,
   ]);
 
+  const abrirNoEstoqueComReferencia = (evento: EstoqueHistoricoEvento) => {
+    const itensEvento = normalizarItensHistorico(evento.itens);
+    const badge = getBadgeTipoEvento(evento);
+    const hora = formatarDataHoraHistorico(evento.at);
+
+    // Encontrar os produtos correspondentes em `produtos`
+    const correspondentes = produtos.filter((p) => {
+      if (evento.produtoId && (p.id === evento.produtoId || p.codigo === evento.produtoId)) {
+        return true;
+      }
+      return itensEvento.some((it) => {
+        if (it.id && (p.id === it.id || p.id === String(it.id).trim())) return true;
+        const codP = String(p.codigo || '').trim().toLowerCase();
+        const codIt = String(it.codigo || '').trim().toLowerCase();
+        if (codP && codIt && codP === codIt) return true;
+        const nomeP = String(p.nome || '').trim().toLowerCase();
+        const nomeIt = String(it.nome || '').trim().toLowerCase();
+        if (nomeP && nomeIt && (nomeP === nomeIt || nomeP.includes(nomeIt) || nomeIt.includes(nomeP))) return true;
+        return false;
+      });
+    });
+
+    const idsCorrespondentes = correspondentes.map((p) => p.id);
+
+    // Configura o filtro de referência da ação no estoque
+    setFiltroEntradaReferencia({
+      eventoId: evento.id || `${evento.type}-${evento.at}`,
+      dataHora: hora,
+      fornecedor: evento.fornecedor,
+      tipoEvento: badge.label,
+      itens: itensEvento,
+      produtosIds: idsCorrespondentes,
+      totalItens: itensEvento.length || evento.totalProdutos || 0,
+    });
+
+    setProdutosDestaqueIds(idsCorrespondentes);
+
+    // Reseta filtros conflitantes para garantir que os produtos apareçam
+    setFiltroClassificacao('Todas');
+    setFiltroGrupo('Todos');
+    setStatusFiltro('Todos');
+
+    // Navega para a aba de estoque
+    trocarAba('estoque');
+
+    if (correspondentes.length === 1) {
+      // Se há exatamente 1 produto correspondente, define busca e abre os detalhes do produto diretamente
+      const prod = correspondentes[0];
+      setSearch(prod.codigo || prod.nome);
+      setProdutoSelecionado(prod);
+      setModal('detalhe');
+    } else if (correspondentes.length > 1) {
+      setSearch('');
+    } else {
+      // Se não encontrou o produto cadastrado pelo id/código/nome, define busca pelo código ou nome do primeiro item se existir
+      if (itensEvento[0]?.codigo) {
+        setSearch(itensEvento[0].codigo);
+      } else if (itensEvento[0]?.nome) {
+        setSearch(itensEvento[0].nome);
+      } else {
+        setSearch('');
+      }
+    }
+  };
+
+  const abrirItemIndividualNoEstoque = (item: EstoqueHistoricoItem) => {
+    setHistoricoSelecionado(null);
+    const correspondente = produtos.find((p) => {
+      if (item.id && (p.id === item.id || p.id === String(item.id).trim())) return true;
+      const codP = String(p.codigo || '').trim().toLowerCase();
+      const codIt = String(item.codigo || '').trim().toLowerCase();
+      if (codP && codIt && codP === codIt) return true;
+      const nomeP = String(p.nome || '').trim().toLowerCase();
+      const nomeIt = String(item.nome || '').trim().toLowerCase();
+      if (nomeP && nomeIt && (nomeP === nomeIt || nomeP.includes(nomeIt) || nomeIt.includes(nomeP))) return true;
+      return false;
+    });
+
+    if (correspondente) {
+      setFiltroEntradaReferencia({
+        eventoId: `item-${correspondente.id}`,
+        dataHora: '',
+        tipoEvento: 'Entrada de Materiais',
+        itens: [item],
+        produtosIds: [correspondente.id],
+        totalItens: 1,
+      });
+      setProdutosDestaqueIds([correspondente.id]);
+      setFiltroClassificacao('Todas');
+      setFiltroGrupo('Todos');
+      setStatusFiltro('Todos');
+      trocarAba('estoque');
+      setSearch(correspondente.codigo || correspondente.nome);
+      setProdutoSelecionado(correspondente);
+      setModal('detalhe');
+    } else {
+      setFiltroClassificacao('Todas');
+      setFiltroGrupo('Todos');
+      setStatusFiltro('Todos');
+      trocarAba('estoque');
+      setSearch(item.codigo || item.nome || '');
+    }
+  };
+
   const abrirCriacaoGrupo = () => {
     setErroNovoGrupo(null);
     setNovoGrupoDraft(novoGrupoCadastro());
@@ -1897,7 +2022,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       
       localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
 
-      const requestBody = { produtos: produtosSemMin, audit: auditPayload };
+      const requestBody = { produtos: produtosSemMin, audit: auditPayload, replace: true };
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         enqueueSyncRequest({
@@ -1921,6 +2046,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
         refreshPendingSyncCount();
         setServerStatus('online');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+          window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+        }
         if (auditPayload) {
           await carregarHistorico();
         }
@@ -2978,6 +3107,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         })),
       });
       setProdutos(novaListaProdutos);
+      await carregarProdutos();
+      await carregarHistorico();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
 
       // 4. Salvar o documento separadamente
       const novoDocumento: DocumentoEntrada = {
@@ -3132,7 +3267,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     [produtos],
   );
 
-  const filtradosBase = produtosComSaldo.filter(p => {
+  const listaBaseEstoque = useMemo(() => {
+    if (filtroEntradaReferencia && filtroEntradaReferencia.produtosIds.length > 0) {
+      const idsRef = new Set(filtroEntradaReferencia.produtosIds);
+      const doEstoque = produtos.filter((p) => idsRef.has(p.id));
+      if (doEstoque.length > 0) return doEstoque;
+    }
+    return produtosComSaldo;
+  }, [filtroEntradaReferencia, produtos, produtosComSaldo]);
+
+  const filtradosBase = listaBaseEstoque.filter(p => {
     const grupoId = getProdutoGrupoId(p, itensConfiguracaoLookup, gruposPersonalizadosDisponiveis);
     const grupoObj = grupoId ? gruposMapPorId.get(grupoId) : undefined;
     const matchKeywords = grupoObj && search.trim() ? matchGrupoComPalavrasChave(grupoObj, search) : false;
@@ -3153,6 +3297,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const filtrados = filtradosBase;
   const filtrosAtivos =
     Boolean(search.trim()) ||
+    Boolean(filtroEntradaReferencia) ||
     filtroClassificacao !== 'Todas' ||
     filtroGrupo !== 'Todos' ||
     statusFiltro !== 'Todos';
@@ -3524,6 +3669,47 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 </button>
               </div>
 
+              {filtroEntradaReferencia && (
+                <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-indigo-50 border border-emerald-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center text-xl shrink-0 shadow-xs">
+                      📥
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-gray-900">
+                          Referência do Estoque: {filtroEntradaReferencia.tipoEvento || 'Entrada de Materiais'}
+                        </h3>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          {filtroEntradaReferencia.produtosIds.length} produto(s) localizado(s)
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Mostrando a situação e o saldo de como os materiais desta entrada estão registrados no estoque central.
+                        {filtroEntradaReferencia.fornecedor ? ` • Fornecedor: ${filtroEntradaReferencia.fornecedor}` : ''}
+                        {filtroEntradaReferencia.dataHora ? ` • Horário: ${filtroEntradaReferencia.dataHora}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltroEntradaReferencia(null);
+                        setProdutosDestaqueIds([]);
+                        setSearch('');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-[#CBD5E1] text-gray-700 hover:bg-gray-50 transition text-xs font-semibold flex items-center gap-1.5 shadow-2xs"
+                    >
+                      <svg className="w-3.5 h-3.5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                      Limpar filtro / Ver estoque completo
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-[#E5E8F0] space-y-3">
                   <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
@@ -3612,6 +3798,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       </thead>
                       <tbody className="divide-y divide-[#F1F3F9]">
                         {filtrados.map((p) => {
+                          const isDestacado = produtosDestaqueIds.includes(p.id) || (filtroEntradaReferencia?.produtosIds.includes(p.id) ?? false);
                           const st = getStatusProduto(p);
                           const unidadeExibida = getUnidadeProduto(p);
                           const totalEstoque = (p.qtdDisponivel || 0) + (p.qtdReservada || 0);
@@ -3621,14 +3808,28 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           const unLabel = unNorm === 'ML' ? 'mL' : unConteudo;
                           const totalConteudo = calcularTotalItemConsolidado(p.qtdDisponivel || 0, porApres, unConteudo, unidadeExibida ?? (p as any)?.uCom);
                           return (
-                            <tr key={p.id} className="hover:bg-[#F8F9FC] transition">
+                            <tr
+                              key={p.id}
+                              className={
+                                isDestacado
+                                  ? 'bg-emerald-50/50 hover:bg-emerald-50/80 border-l-4 border-l-emerald-500 transition'
+                                  : 'hover:bg-[#F8F9FC] transition'
+                              }
+                            >
                               <td className="px-6 py-4">
                                 <div className="flex items-center gap-3">
-                                  <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs">
+                                  <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] flex items-center justify-center text-[#4169E1] font-bold text-xs shrink-0">
                                     {String(p.codigo || '').substring(0, 2).toUpperCase()}
                                   </div>
                                   <div>
-                                    <p className="font-medium text-gray-900">{p.nome}</p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="font-medium text-gray-900">{p.nome}</p>
+                                      {isDestacado && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                          <span>📥</span> Referência da Entrada
+                                        </span>
+                                      )}
+                                    </div>
                                     <p className="text-xs text-gray-500 font-mono">
                                       {p.codigo}{p.classificacao ? ` • ${p.classificacao}` : ''}
                                     </p>
@@ -4334,10 +4535,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        trocarAba('estoque');
-                                        setSearch('');
+                                        if (badge.tipo === 'entrada' || evento.type === 'estoque_entrada_registrada' || evento.movimento === 'entrada') {
+                                          abrirNoEstoqueComReferencia(evento);
+                                        } else {
+                                          trocarAba('estoque');
+                                          setSearch('');
+                                        }
                                       }}
-                                      className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F8FAFC] transition text-xs font-medium flex items-center justify-center gap-1"
+                                      title={badge.tipo === 'entrada' || evento.type === 'estoque_entrada_registrada' || evento.movimento === 'entrada' ? 'Abrir no estoque e ver a referência deste material' : 'Ir para a lista do estoque'}
+                                      className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl border border-[#E5E8F0] text-gray-700 hover:bg-[#F8FAFC] transition text-xs font-medium flex items-center justify-center gap-1 cursor-pointer"
                                     >
                                       Lista do estoque
                                       <svg className="w-3.5 h-3.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -5574,11 +5780,24 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <div className="bg-white rounded-2xl w-full max-w-md shadow-xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
               <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
                 <h2 className="text-gray-900 font-semibold">Detalhes do Produto</h2>
-                <button onClick={() => { setModal(null); setProdutoSelecionado(null); }} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
+                <button aria-label="Fechar detalhes" onClick={() => { setModal(null); setProdutoSelecionado(null); }} className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                 </button>
               </div>
               <div className="p-6 space-y-5 overflow-y-auto flex-1">
+                {filtroEntradaReferencia && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-start gap-2.5">
+                    <div className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 text-xs">
+                      <span className="font-bold text-emerald-900 block">📥 Referência Atual no Estoque Central</span>
+                      <span className="text-emerald-700">Visualizando o saldo e os dados atuais deste material decorrentes da entrada ({filtroEntradaReferencia.tipoEvento} - {filtroEntradaReferencia.dataHora}).</span>
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h3 className="text-gray-900 leading-tight">{p.nome}</h3>
@@ -7237,19 +7456,33 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                           <th className="px-4 py-3 font-medium">Quantidade</th>
                           <th className="px-4 py-3 font-medium">Lote</th>
                           <th className="px-4 py-3 font-medium">Validade</th>
+                          <th className="px-4 py-3 font-medium text-right">Ação</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#F1F3F9]">
                         {itensModal.map((item, index) => (
-                          <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`}>
+                          <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`} className="hover:bg-slate-50 transition">
                             <td className="px-4 py-3 text-sm font-mono text-gray-700">{item.codigo || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-900">{item.nome || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-gray-900 font-medium">{item.nome || '-'}</td>
                             <td className="px-4 py-3 text-sm text-gray-600">{item.classificacao || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">
+                            <td className="px-4 py-3 text-sm text-gray-600 font-semibold">
                               {item.quantidade ?? '-'}{item.unidade ? ` ${item.unidade}` : ''}
                             </td>
                             <td className="px-4 py-3 text-sm text-gray-600">{item.lote || '-'}</td>
                             <td className="px-4 py-3 text-sm text-gray-600">{item.validade || '-'}</td>
+                            <td className="px-4 py-3 text-sm text-right">
+                              <button
+                                type="button"
+                                onClick={() => abrirItemIndividualNoEstoque(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#2563EB] text-xs font-semibold transition cursor-pointer"
+                                title="Localizar e abrir este item no estoque"
+                              >
+                                Ver no estoque
+                                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                </svg>
+                              </button>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -7259,10 +7492,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               })()}
             </div>
 
-            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0">
+            <div className="px-6 py-4 border-t border-[#E5E8F0] shrink-0 flex items-center justify-between gap-3">
               <button
+                type="button"
+                onClick={() => abrirNoEstoqueComReferencia(historicoSelecionado)}
+                className="py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                Abrir referência no estoque
+              </button>
+              <button
+                type="button"
                 onClick={() => setHistoricoSelecionado(null)}
-                className="w-full py-2.5 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition"
+                className="py-2.5 px-5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm font-medium transition cursor-pointer"
               >
                 Fechar
               </button>
@@ -7600,8 +7844,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               </button>
               <button
                 type="button"
-                onClick={() => setModalConfirmacaoEntrada(null)}
-                className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2"
+                onClick={() => {
+                  setModalConfirmacaoEntrada(null);
+                  trocarAba('estoque');
+                  setSearch('');
+                }}
+                className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
@@ -7818,13 +8066,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               </button>
               <button
                 type="button"
-                onClick={() => setModalConfirmacaoSaida(null)}
-                className="px-6 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2"
+                onClick={() => {
+                  setModalConfirmacaoSaida(null);
+                  trocarAba('estoque');
+                  setSearch('');
+                }}
+                className="px-6 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
-                Concluir e Fechar
+                Concluir e Ver Estoque
               </button>
             </div>
           </div>

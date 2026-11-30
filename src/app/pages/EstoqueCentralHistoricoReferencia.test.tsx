@@ -1,0 +1,240 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import EstoqueCentral from './EstoqueCentral';
+import * as supabaseResilience from '../utils/supabaseResilience';
+import * as unidadesApi from '../utils/unidadesApi';
+
+vi.mock('../utils/supabaseResilience', () => ({
+  fetchSupabaseJson: vi.fn(),
+  isTransientSupabaseError: vi.fn(() => false),
+  pingSupabaseHealth: vi.fn(() => Promise.resolve(true)),
+}));
+
+vi.mock('../utils/unidadesApi', () => ({
+  listarUnidades: vi.fn(),
+}));
+
+vi.mock('../utils/session', () => ({
+  getSession: () => ({
+    token: 'fake-token',
+    role: 'gestor',
+    name: 'Gestor Teste',
+    email: 'gestor@lab.com',
+    matrizSlug: 'laboratorio-teste',
+  }),
+}));
+
+describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () => {
+  const produtoMock1 = {
+    id: 'prod-tubo-001',
+    codigo: 'TUB-001',
+    nome: 'Tubo de Coleta EDTA 4ml',
+    categoria: 'Coleta e Laboratório',
+    classificacao: 'Tubos',
+    qtdDisponivel: 150,
+    qtdReservada: 0,
+    unidade: 'UN',
+    lote: 'LT-2026-A',
+    validade: '2028-12-31',
+    fornecedor: 'BioMed Distribuidora',
+  };
+
+  const produtoMock2 = {
+    id: 'prod-seringa-002',
+    codigo: 'SER-002',
+    nome: 'Seringa Descartável 5ml',
+    categoria: 'Coleta e Laboratório',
+    classificacao: 'Seringas',
+    qtdDisponivel: 80,
+    qtdReservada: 0,
+    unidade: 'UN',
+    lote: 'LT-SRG-05',
+    validade: '2029-05-20',
+    fornecedor: 'Hospitalar Suprimentos',
+  };
+
+  const eventoEntradaMock = {
+    id: 'audit-entrada-123',
+    type: 'estoque_entrada_registrada',
+    at: new Date('2026-11-28T14:30:00Z').toISOString(),
+    scope: 'matriz',
+    fornecedor: 'BioMed Distribuidora',
+    totalProdutos: 1,
+    totalItensConsolidado: 150,
+    itens: [
+      {
+        id: 'prod-tubo-001',
+        codigo: 'TUB-001',
+        nome: 'Tubo de Coleta EDTA 4ml',
+        classificacao: 'Tubos',
+        quantidade: 150,
+        unidade: 'UN',
+        lote: 'LT-2026-A',
+        validade: '2028-12-31',
+      },
+    ],
+    actor: {
+      name: 'Gestor Teste',
+      email: 'gestor@lab.com',
+      role: 'gestor',
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+
+    vi.mocked(unidadesApi.listarUnidades).mockResolvedValue([]);
+
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string) => {
+      if (path === '/produtos') {
+        return {
+          data: {
+            produtos: [produtoMock1, produtoMock2],
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path === '/estoque-configuracoes') {
+        return {
+          data: {
+            configuracao: {
+              grupos: [],
+              itens: [],
+              classificacoes: ['Tubos', 'Seringas'],
+            },
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path.startsWith('/estoque-historico')) {
+        return {
+          data: {
+            eventos: [eventoEntradaMock],
+          },
+        };
+      }
+      if (path === '/produtos/lote') {
+        return { data: { ok: true } };
+      }
+      return { data: {} };
+    });
+  });
+
+  it('abre o estoque com referência exata ao clicar no botão "Lista do estoque" de uma ação de entrada no histórico', async () => {
+    render(
+      <MemoryRouter initialEntries={['/estoque-central?aba=historico']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    // 1. Deve carregar a aba de histórico e exibir o evento de entrada
+    expect(await screen.findByText('Ações Registradas')).toBeInTheDocument();
+    expect(await screen.findByText('BioMed Distribuidora')).toBeInTheDocument();
+
+    // 2. Localiza o botão "Lista do estoque" do card da entrada
+    const btnListaEstoque = screen.getByRole('button', { name: /Lista do estoque/i });
+    expect(btnListaEstoque).toBeInTheDocument();
+
+    // 3. Clica no botão "Lista do estoque"
+    fireEvent.click(btnListaEstoque);
+
+    // 4. Como há exatamente 1 produto correspondente, deve navegar para estoque e abrir os detalhes diretamente
+    await waitFor(() => {
+      expect(screen.getByText('Detalhes do Produto')).toBeInTheDocument();
+      expect(screen.getByText(/Referência Atual no Estoque Central/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Tubo de Coleta EDTA 4ml').length).toBeGreaterThan(0);
+    });
+
+    // Fecha o modal de detalhe para inspecionar a tabela e o banner de referência
+    const btnFecharModal = screen.getByRole('button', { name: /Fechar detalhes/i });
+    fireEvent.click(btnFecharModal);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Referência do Estoque:/i)).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/BioMed Distribuidora/i)).toBeInTheDocument();
+    expect(screen.getByText(/Referência da Entrada/i)).toBeInTheDocument();
+
+    // O produto da entrada deve estar visível e em destaque
+    expect(screen.getByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
+    expect(screen.getByText(/TUB-001/i)).toBeInTheDocument();
+
+    // Botão de limpar filtro de referência deve estar presente
+    const btnLimpar = screen.getByRole('button', { name: /Limpar filtro \/ Ver estoque completo/i });
+    expect(btnLimpar).toBeInTheDocument();
+  });
+
+  it('permite abrir item específico no estoque a partir do modal "Ver produtos" do histórico', async () => {
+    render(
+      <MemoryRouter initialEntries={['/estoque-central?aba=historico']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    // 1. Clica em "Ver produtos" no card do histórico
+    const btnVerProdutos = await screen.findByRole('button', { name: /Ver produtos/i });
+    fireEvent.click(btnVerProdutos);
+
+    // 2. Modal deve se abrir exibindo a tabela dos produtos da ação
+    expect(await screen.findByText('Produtos da ação')).toBeInTheDocument();
+    expect(screen.getByText('TUB-001')).toBeInTheDocument();
+
+    // 3. Clica no botão "Ver no estoque" da linha do produto
+    const btnVerNoEstoqueLinha = screen.getByRole('button', { name: /Ver no estoque/i });
+    fireEvent.click(btnVerNoEstoqueLinha);
+
+    // 4. Deve ir para a aba estoque e abrir os detalhes com a referência
+    await waitFor(() => {
+      expect(screen.getByText('Detalhes do Produto')).toBeInTheDocument();
+      expect(screen.getByText(/Referência Atual no Estoque Central/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Tubo de Coleta EDTA 4ml').length).toBeGreaterThan(0);
+    });
+  });
+
+  it('salva alterações de lote com replace: true para garantir sincronia correta do estoque', async () => {
+    render(
+      <MemoryRouter initialEntries={['/estoque-central']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
+
+    // Abre a modal de saída
+    const btnAbrirSaida = screen.getByRole('button', { name: /Registrar Saída/i });
+    fireEvent.click(btnAbrirSaida);
+
+    expect(await screen.findByText('Registrar Saída / Baixa de Estoque')).toBeInTheDocument();
+
+    // Altera quantidade para 10
+    const inputQtd = screen.getByRole('spinbutton');
+    fireEvent.change(inputQtd, { target: { value: '10' } });
+
+    // Clica em Verificar e Conferir
+    const btnVerificar = screen.getByRole('button', { name: /Verificar e Conferir/i });
+    fireEvent.click(btnVerificar);
+
+    // Confirma saída
+    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
+    fireEvent.click(btnConfirmar);
+
+    // Deve enviar requisição para /produtos/lote com replace: true
+    await waitFor(() => {
+      expect(supabaseResilience.fetchSupabaseJson).toHaveBeenCalledWith(
+        '/produtos/lote',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"replace":true'),
+        }),
+        expect.anything(),
+      );
+    });
+
+    // Deve exibir tela de comprovante sem tela branca ou reload súbito
+    expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Concluir e Ver Estoque/i })).toBeInTheDocument();
+  });
+});
