@@ -726,7 +726,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     try {
       await onSalvar(novoAgendamento);
 
-      // Dispara notificação Web Push e interna para o coletador escalado
+      // Dispara notificação Web Push e interna para o profissional escalado
       if (coletadorEscolhido?.id) {
         const enderecoFormatado =
           categoria === 'coleta_domiciliar'
@@ -740,20 +740,44 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
               )}`
             : '/app/agenda');
 
+        // Personaliza título, mensagem e ações conforme a categoria do agendamento
+        let tituloNotif = 'Coleta Domiciliar Escalada';
+        let mensagemNotif = `${coletadorEscolhido.nome}, coleta agendada para às ${horario} na residência de ${pacienteNome.trim()} (${enderecoFormatado}).`;
+        let actionsNotif = [
+          { action: 'rota', title: 'VER ROTA' },
+          { action: 'abrir', title: 'ABRIR APP' },
+        ];
+
+        if (categoria === 'citologia') {
+          tituloNotif = 'NFSystem • Citologia Agendada (Matriz)';
+          mensagemNotif = `${coletadorEscolhido.nome}, exame citológico preventivo agendado para às ${horario} na Matriz (Paciente: ${pacienteNome.trim()}).`;
+          actionsNotif = [
+            { action: 'abrir', title: 'VER AGENDA' },
+          ];
+        } else if (categoria === 'eletrocardiograma') {
+          tituloNotif = 'NFSystem • Eletrocardiograma (ECG) Agendado';
+          mensagemNotif = `${coletadorEscolhido.nome}, eletrocardiograma (ECG) agendado para às ${horario} na Matriz (Paciente: ${pacienteNome.trim()}).`;
+          actionsNotif = [
+            { action: 'abrir', title: 'VER AGENDA' },
+          ];
+        }
+
+        const destinatarioUserId =
+          (coletadorEscolhido.email && coletadorEscolhido.email.trim())
+            ? coletadorEscolhido.email.trim().toLowerCase()
+            : coletadorEscolhido.id;
+
         dispararNotificacaoCentralizada({
           tipo_evento: 'coleta_escalada',
-          titulo: 'Coleta Domiciliar Escalada',
-          mensagem: `${coletadorEscolhido.nome}, coleta agendada para às ${horario} na residência de ${pacienteNome.trim()} (${enderecoFormatado}).`,
+          titulo: tituloNotif,
+          mensagem: mensagemNotif,
           url_destino: linkRotaMaps || '/app/agenda',
-          url_rota: linkRotaMaps,
+          url_rota: categoria === 'coleta_domiciliar' ? linkRotaMaps : undefined,
           url_app: '/app/agenda',
-          actions: [
-            { action: 'rota', title: 'VER ROTA' },
-            { action: 'abrir', title: 'ABRIR APP' },
-          ],
-          userId: coletadorEscolhido.id,
+          actions: actionsNotif,
+          userId: destinatarioUserId,
         }).catch((err) => {
-          console.warn('[ModalNovoAgendamento] Erro ao disparar notificação de coleta escalada:', err);
+          console.warn('[ModalNovoAgendamento] Erro ao disparar notificação de agendamento escalado:', err);
         });
       }
 

@@ -747,33 +747,33 @@ const OPENAI_TIMEOUT_MS = 20000;
 const getOpenAiApiKey = () =>
   String(
     Deno.env.get("CIRCLELABS_OPENAI_API_KEY") ||
-      Deno.env.get("OPENAI_API_KEY") ||
-      "",
+    Deno.env.get("OPENAI_API_KEY") ||
+    "",
   ).trim();
 const getOpenAiModel = () =>
   String(
     Deno.env.get("CIRCLELABS_OPENAI_MODEL") ||
-      Deno.env.get("OPENAI_MODEL") ||
-      "gpt-4.1-mini",
+    Deno.env.get("OPENAI_MODEL") ||
+    "gpt-4.1-mini",
   ).trim();
 const extractJsonObject = (value: string) => {
   const text = String(value || "").trim();
   if (!text) return null;
   try {
     return JSON.parse(text);
-  } catch {}
+  } catch { }
   const fenced = text.match(/```json\s*([\s\S]*?)```/i)?.[1] || text.match(/```\s*([\s\S]*?)```/i)?.[1] || "";
   if (fenced) {
     try {
       return JSON.parse(fenced.trim());
-    } catch {}
+    } catch { }
   }
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
       return JSON.parse(text.slice(start, end + 1));
-    } catch {}
+    } catch { }
   }
   return null;
 };
@@ -1092,9 +1092,9 @@ const syncUsersFromMatrizUpdate = async (args: {
       matrizNome: args.matrizNome,
       nome:
         args.gestorEmail &&
-        args.gestorNome &&
-        email === normalizeEmail(args.gestorEmail) &&
-        String(user?.role || "") === "gestor"
+          args.gestorNome &&
+          email === normalizeEmail(args.gestorEmail) &&
+          String(user?.role || "") === "gestor"
           ? args.gestorNome
           : user?.nome,
       updatedAt: new Date().toISOString(),
@@ -1398,8 +1398,8 @@ app.post("/server/admin/matrizes", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrada/i.test(message) ? 400 :
-      /já existe|único/i.test(message) ? 409 :
-      500;
+        /já existe|único/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -1487,13 +1487,13 @@ app.put("/server/matriz/me", async (c) => {
     const organizationalLevelsRaw = body?.organizationalLevels;
     const organizationalLevels = Array.isArray(organizationalLevelsRaw)
       ? Array.from(
-          new Map(
-            organizationalLevelsRaw
-              .map((item: any) => String(item || '').trim())
-              .filter(Boolean)
-              .map((item: string) => [item.toLowerCase(), item]),
-          ).values(),
-        )
+        new Map(
+          organizationalLevelsRaw
+            .map((item: any) => String(item || '').trim())
+            .filter(Boolean)
+            .map((item: string) => [item.toLowerCase(), item]),
+        ).values(),
+      )
       : null;
 
     if (nome.length < 3 || nome.length > 100) return c.json({ error: "Nome da matriz inválido." }, 400);
@@ -1584,8 +1584,8 @@ app.put("/server/matriz/me", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrada|não identificado/i.test(message) ? 400 :
-      /já existe/i.test(message) ? 409 :
-      500;
+        /já existe/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -1688,8 +1688,8 @@ app.post("/server/laboratorio-convites/:token/concluir", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrada/i.test(message) ? 400 :
-      /já existe|único/i.test(message) ? 409 :
-      500;
+        /já existe|único/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -1789,8 +1789,8 @@ app.post("/server/equipe/convites-terceirizados", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrada/i.test(message) ? 400 :
-      /já existe/i.test(message) ? 409 :
-      500;
+        /já existe/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -2244,8 +2244,8 @@ app.post("/server/equipe/convites-terceirizados/:token/concluir", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrada/i.test(message) ? 400 :
-      /já existe/i.test(message) ? 409 :
-      500;
+        /já existe/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -2383,8 +2383,8 @@ app.post("/server/admin/matrizes/:slug/reset-password-link", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /obrigatório|inválido|não encontrado/i.test(message) ? 400 :
-      /existe/i.test(message) ? 409 :
-      500;
+        /existe/i.test(message) ? 409 :
+          500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -2578,7 +2578,7 @@ app.post("/server/gestor-reset-senha/:token/concluir", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     const status =
       /inválido|não encontrado/i.test(message) ? 400 :
-      500;
+        500;
     return c.json({ error: message }, status as any);
   }
 });
@@ -2914,7 +2914,7 @@ app.post("/server/amostras/samples/batch", async (c) => {
       }
       return false;
     };
-    
+
     const isGestorOuAdmin = actor?.role === "gestor" || actor?.role === "admin";
     const podeMesmoDia = isGestorOuAdmin || Boolean(actorUser?.permissions?.canSendSameDayBox);
     if (!podeMesmoDia && event_type === "sent" && box_status && box_status.includes("ref:")) {
@@ -3300,16 +3300,16 @@ const inferFinanceiroFromTextHeuristic = (text: string, fileName?: string | null
     normalized.includes("pix")
       ? "PIX"
       : normalized.includes("boleto")
-      ? "Boleto"
-      : normalized.includes("dinheiro")
-      ? "Dinheiro"
-      : (normalized.includes("transfer") || normalized.includes("ted") || normalized.includes("doc"))
-      ? "Transferencia"
-      : normalized.includes("credito")
-      ? "Cartao de Credito"
-      : normalized.includes("debito")
-      ? "Cartao de Debito"
-      : "",
+        ? "Boleto"
+        : normalized.includes("dinheiro")
+          ? "Dinheiro"
+          : (normalized.includes("transfer") || normalized.includes("ted") || normalized.includes("doc"))
+            ? "Transferencia"
+            : normalized.includes("credito")
+              ? "Cartao de Credito"
+              : normalized.includes("debito")
+                ? "Cartao de Debito"
+                : "",
   );
 
   const valor = extractFinanceiroValue(text) || fromFile.valor;
@@ -3351,15 +3351,15 @@ const normalizeFinanceiroIngestResult = (input: any, fallback: FinanceiroIngestR
 const hasUsefulFinanceiroIngestData = (input: FinanceiroIngestResult) =>
   Boolean(
     input.data_transacao ||
-      input.descricao ||
-      input.valor != null ||
-      input.vencimento ||
-      input.data_pagamento ||
-      input.forma_pagamento ||
-      input.tipo ||
-      input.unidade ||
-      input.custo ||
-      input.fonte_financeira,
+    input.descricao ||
+    input.valor != null ||
+    input.vencimento ||
+    input.data_pagamento ||
+    input.forma_pagamento ||
+    input.tipo ||
+    input.unidade ||
+    input.custo ||
+    input.fonte_financeira,
   );
 
 const uint8ToBase64 = (bytes: Uint8Array) => {
@@ -3397,14 +3397,14 @@ const extractFinanceiroWithOpenAi = async (input: {
 
   const content = input.imageBytes
     ? [
-        { type: "text", text: prompt },
-        {
-          type: "image_url",
-          image_url: {
-            url: `data:${input.mimeType || "image/png"};base64,${uint8ToBase64(input.imageBytes)}`,
-          },
+      { type: "text", text: prompt },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:${input.mimeType || "image/png"};base64,${uint8ToBase64(input.imageBytes)}`,
         },
-      ]
+      },
+    ]
     : `${prompt}\n\nConteúdo do documento:\n${String(input.texto || "").slice(0, 24000)}`;
 
   const res = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
@@ -3468,9 +3468,9 @@ const extractFinanceiroWithGemini = async (input: {
 
   const media = input.imageBytes
     ? {
-        mimeType: input.mimeType || "image/png",
-        dataBase64: uint8ToBase64(input.imageBytes),
-      }
+      mimeType: input.mimeType || "image/png",
+      dataBase64: uint8ToBase64(input.imageBytes),
+    }
     : undefined;
 
   const res = await geminiGenerateContent(prompt, {
@@ -4300,7 +4300,7 @@ app.post("/server/financeiro/caixas-diarios", async (c) => {
     if (existingRaw) {
       try {
         parsedExisting = typeof existingRaw === "string" ? JSON.parse(existingRaw) : existingRaw;
-      } catch {}
+      } catch { }
     }
 
     // Se for inserção com ID gerado automaticamente, checa se já existe registro com mesma origemPendenteId ou mesma unidade+data+responsavel
@@ -4321,7 +4321,7 @@ app.post("/server/financeiro/caixas-diarios", async (c) => {
             parsedExisting = item;
             break;
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -5555,9 +5555,9 @@ app.post("/server/cotacao/final/extrair-itens-public", async (c) => {
     // Rate limit leve: 10 requisições por IP a cada 60 segundos (evita abusos sem impactar UX).
     const ip = String(
       c.req.header("x-forwarded-for") ||
-        c.req.header("x-real-ip") ||
-        c.req.raw.headers.get("cf-connecting-ip") ||
-        `anon-${Math.floor(Math.random() * 1_000_000)}`,
+      c.req.header("x-real-ip") ||
+      c.req.raw.headers.get("cf-connecting-ip") ||
+      `anon-${Math.floor(Math.random() * 1_000_000)}`,
     ).split(",")[0].trim();
     const agora = Date.now();
     const WINDOW_MS = 60 * 1000;
@@ -5651,9 +5651,9 @@ app.post("/server/pdf/converter-docx", async (c) => {
     // Rate limit: 10 conversões por IP a cada 60 segundos.
     const ip = String(
       c.req.header("x-forwarded-for") ||
-        c.req.header("x-real-ip") ||
-        c.req.raw.headers.get("cf-connecting-ip") ||
-        `anon-${Math.floor(Math.random() * 1_000_000)}`,
+      c.req.header("x-real-ip") ||
+      c.req.raw.headers.get("cf-connecting-ip") ||
+      `anon-${Math.floor(Math.random() * 1_000_000)}`,
     ).split(",")[0].trim();
     const agora = Date.now();
     const WINDOW_MS = 60 * 1000;
@@ -5767,11 +5767,11 @@ app.post("/server/pdf/converter-docx", async (c) => {
         : new ConvertApiError('CONVERSION_FAILED', String(err?.message || err), { cause: err });
     const statusHttp =
       erro.code === 'AUTH_ERROR' ? 401 :
-      erro.code === 'RATE_LIMIT' ? 429 :
-      erro.code === 'MISSING_SECRET' ? 503 :
-      erro.code === 'INVALID_INPUT' || erro.code === 'NOT_PDF' || erro.code === 'PDF_TOO_LARGE' ? 400 :
-      erro.code === 'TIMEOUT' || erro.code === 'NETWORK_ERROR' ? 504 :
-      502;
+        erro.code === 'RATE_LIMIT' ? 429 :
+          erro.code === 'MISSING_SECRET' ? 503 :
+            erro.code === 'INVALID_INPUT' || erro.code === 'NOT_PDF' || erro.code === 'PDF_TOO_LARGE' ? 400 :
+              erro.code === 'TIMEOUT' || erro.code === 'NETWORK_ERROR' ? 504 :
+                502;
     return c.json(
       {
         ok: false,
@@ -5831,7 +5831,9 @@ app.post("/server/produtos/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
-    await store.delByPrefix("produto:");
+    if (Boolean((body as any)?.replace)) {
+      await store.delByPrefix("produto:");
+    }
     const chunkSize = 50;
     for (let i = 0; i < filtrados.length; i += chunkSize) {
       const chunk = filtrados.slice(i, i + chunkSize);
@@ -5963,7 +5965,9 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
-    await store.delByPrefix(unidadeStockPrefix(unidade));
+    if (Boolean((body as any)?.replace)) {
+      await store.delByPrefix(unidadeStockPrefix(unidade));
+    }
     const chunkSize = 50;
     for (let i = 0; i < filtrados.length; i += chunkSize) {
       const chunk = filtrados.slice(i, i + chunkSize);

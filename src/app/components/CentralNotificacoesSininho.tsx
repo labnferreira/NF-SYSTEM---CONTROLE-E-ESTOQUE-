@@ -331,17 +331,15 @@ export default function CentralNotificacoesSininho() {
                 <div
                   key={item.id}
                   onClick={() => handleItemClick(item)}
-                  className={`group relative flex items-start gap-3 p-3.5 hover:bg-[#F8FAFF] transition cursor-pointer ${
-                    !item.lida ? 'bg-blue-50/30' : ''
-                  }`}
+                  className={`group relative flex items-start gap-3 p-3.5 hover:bg-[#F8FAFF] transition cursor-pointer ${!item.lida ? 'bg-blue-50/30' : ''
+                    }`}
                 >
                   {/* Ícone Contextual */}
                   <div
-                    className={`shrink-0 w-8 h-8 rounded-xl flex items-center justify-center border ${
-                      !item.lida
+                    className={`shrink-0 w-8 h-8 rounded-xl flex items-center justify-center border ${!item.lida
                         ? 'bg-white border-blue-200 shadow-xs'
                         : 'bg-gray-50 border-gray-200'
-                    }`}
+                      }`}
                   >
                     {getIconeEvento(item.tipo_evento)}
                   </div>
@@ -350,9 +348,8 @@ export default function CentralNotificacoesSininho() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-1">
                       <p
-                        className={`text-xs leading-snug line-clamp-1 ${
-                          !item.lida ? 'font-semibold text-gray-900' : 'font-medium text-gray-700'
-                        }`}
+                        className={`text-xs leading-snug line-clamp-1 ${!item.lida ? 'font-semibold text-gray-900' : 'font-medium text-gray-700'
+                          }`}
                       >
                         {item.titulo}
                       </p>

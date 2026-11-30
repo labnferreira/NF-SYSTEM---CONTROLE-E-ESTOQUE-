@@ -278,8 +278,26 @@ export const enviarNotificacaoCentralizada = async (
   let destinatariosEmails: string[] = [];
 
   if (userId) {
-    // 1. Destinatário específico direto
-    destinatariosEmails = [userId.trim().toLowerCase()];
+    // 1. Destinatário específico direto (busca e-mail e ID correspondentes no KV para cobrir ambos)
+    const rawTarget = userId.trim().toLowerCase();
+    destinatariosEmails = [rawTarget];
+
+    try {
+      const entries = await hubKv.getByPrefix("usuario:");
+      for (const entry of entries) {
+        const u = typeof entry === "string" ? JSON.parse(entry) : entry;
+        if (!u) continue;
+        const uEmail = String(u.email || "").trim().toLowerCase();
+        const uId = String(u.id || "").trim().toLowerCase();
+        if (rawTarget === uEmail && uId) {
+          destinatariosEmails.push(uId);
+        } else if (rawTarget === uId && uEmail) {
+          destinatariosEmails.push(uEmail);
+        }
+      }
+    } catch {
+      // Continua com rawTarget caso ocorra falha na consulta auxiliar
+    }
   } else {
     // 2. Destinatários resolvidos por cargo através da matriz oficial
     const cargosAlvo = MATRIZ_EVENTOS_CARGOS[tipo_evento] || [];

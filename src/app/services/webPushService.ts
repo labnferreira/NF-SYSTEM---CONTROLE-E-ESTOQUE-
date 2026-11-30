@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from '../utils/requestAuth';
+import { getSession } from '../utils/session';
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
@@ -112,7 +113,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey,
+        applicationServerKey: applicationServerKey as unknown as BufferSource,
       });
     }
 
@@ -127,7 +128,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
         if (subscription) await subscription.unsubscribe();
         subscription = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey,
+          applicationServerKey: applicationServerKey as unknown as BufferSource,
         });
       } catch (subErr) {
         return {
@@ -211,7 +212,7 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey,
+        applicationServerKey: applicationServerKey as unknown as BufferSource,
       });
     }
 
