@@ -565,18 +565,16 @@ TOTAL R$ 465.00
     await waitFor(() => {
       expect(screen.getByText(/Criar Alarme \(08:30\)/i)).toBeInTheDocument();
       expect(screen.getByText('Rafael Soares')).toBeInTheDocument();
-      expect(screen.getByText(/Despertador às 08:30/i)).toBeInTheDocument();
+      expect(screen.getByText(/Alerta às 08:30/i)).toBeInTheDocument();
     });
 
-    const linkDespertador = screen.getByRole('link', {
-      name: /Abrir Relógio do Celular \(08:30\)/i,
+    const linkGoogleAgenda = screen.getByRole('link', {
+      name: /Criar Alarme no Google Agenda \(08:30\)/i,
     });
-    expect(linkDespertador.getAttribute('href')).toContain(
-      'action=android.intent.action.SET_ALARM'
+    expect(linkGoogleAgenda.getAttribute('href')).toContain(
+      'https://calendar.google.com/calendar/render?'
     );
-    expect(linkDespertador.getAttribute('href')).toContain(
-      'i.android.intent.extra.alarm.HOUR=8;i.android.intent.extra.alarm.MINUTES=30;'
-    );
+    expect(linkGoogleAgenda.getAttribute('href')).toContain('20261204T083000');
 
     // Ao fechar o modal, limpa a query string da URL
     fireEvent.click(screen.getByRole('button', { name: /Fechar modal de alarme/i }));
