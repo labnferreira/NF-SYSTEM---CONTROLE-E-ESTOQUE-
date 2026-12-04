@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { ChevronRight, Headphones, LifeBuoy } from 'lucide-react';
 import { LAB_INFO } from '../../data/labInfo';
 import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
@@ -14,6 +15,7 @@ type AtalhoOperacional = {
   subtitle: string;
   iconPath: string;
   accent: string;
+  stripColor: string;
 };
 
 const roleName = (role?: UserRole) => {
@@ -24,39 +26,103 @@ const roleName = (role?: UserRole) => {
   return 'Operacional';
 };
 
-const moduleMeta: Record<string, { subtitle: string; accent: string }> = {
-  inicio: { subtitle: 'Resumo geral, prioridades e acesso rápido.', accent: 'from-[#3558C8] to-[#6B8CFF]' },
-  pacientes: { subtitle: 'Cadastros, histórico e relacionamento com o atendimento.', accent: 'from-[#0F766E] to-[#34D399]' },
-  agenda: { subtitle: 'Organização de horários, encaixes e rotina diária.', accent: 'from-[#7C3AED] to-[#A78BFA]' },
-  exames: { subtitle: 'Fluxo técnico, execução e acompanhamento de processos.', accent: 'from-[#C2410C] to-[#FB923C]' },
-  laudos: { subtitle: 'Documentação, revisões e entrega dos resultados.', accent: 'from-[#1D4ED8] to-[#60A5FA]' },
-  equipamentos: { subtitle: 'Controle de estrutura, operação e apoio técnico.', accent: 'from-[#475569] to-[#94A3B8]' },
-  equipe: { subtitle: 'Acessos, organização de pessoas e permissões.', accent: 'from-[#9333EA] to-[#C084FC]' },
-  relatorios: { subtitle: 'Indicadores e visão de desempenho da operação.', accent: 'from-[#0F766E] to-[#2DD4BF]' },
-  amostras: { subtitle: 'Rastreabilidade e controle do fluxo interno.', accent: 'from-[#BE185D] to-[#F472B6]' },
-  coleta: { subtitle: 'Triagem de amostras, bipagem e conferência de coletas.', accent: 'from-[#059669] to-[#10B981]' },
-  financeiro: { subtitle: 'Lançamentos, entradas e visão administrativa.', accent: 'from-[#0F766E] to-[#84CC16]' },
-  cotacao: { subtitle: 'Central de cotação integrada ao fluxo do laboratório.', accent: 'from-[#2563EB] to-[#22D3EE]' },
-  estoque: { subtitle: 'Disponibilidade, movimentações e segurança operacional.', accent: 'from-[#111827] to-[#4B5563]' },
-  unidades: { subtitle: 'Gestão da rede, estoques locais e acesso por unidade.', accent: 'from-[#1E3A8A] to-[#60A5FA]' },
-  solicitacoes: { subtitle: 'Demandas internas e reposição entre setores.', accent: 'from-[#7C2D12] to-[#F97316]' },
-  configuracoes: { subtitle: 'Ajustes principais, equipe e unidades da operação.', accent: 'from-[#4338CA] to-[#818CF8]' },
-  compras: { subtitle: 'Solicitações da unidade para reposição operacional.', accent: 'from-[#7C2D12] to-[#FB923C]' },
-  'estoque-unidade': { subtitle: 'Estoque local, consumo e reposição da unidade.', accent: 'from-[#111827] to-[#6B7280]' },
+const moduleMeta: Record<string, { subtitle: string; accent: string; stripColor: string }> = {
+  inicio: {
+    subtitle: 'Resumo geral, prioridades e acesso rápido.',
+    accent: 'from-[#3558C8] to-[#6B8CFF]',
+    stripColor: 'bg-[#3558C8]',
+  },
+  pacientes: {
+    subtitle: 'Cadastros, histórico e relacionamento com o atendimento.',
+    accent: 'from-[#10B981] to-[#059669]',
+    stripColor: 'bg-[#10B981]',
+  },
+  agenda: {
+    subtitle: 'Organização de horários, encaixes e rotina diária.',
+    accent: 'from-[#7C3AED] to-[#A78BFA]',
+    stripColor: 'bg-[#7C3AED]',
+  },
+  exames: {
+    subtitle: 'Fluxo técnico, execução e acompanhamento de processos.',
+    accent: 'from-[#F97316] to-[#EA580C]',
+    stripColor: 'bg-[#F97316]',
+  },
+  laudos: {
+    subtitle: 'Documentação, revisões e entrega dos resultados.',
+    accent: 'from-[#2563EB] to-[#1D4ED8]',
+    stripColor: 'bg-[#2563EB]',
+  },
+  equipamentos: {
+    subtitle: 'Controle de estrutura, operação e apoio técnico.',
+    accent: 'from-[#475569] to-[#64748B]',
+    stripColor: 'bg-[#475569]',
+  },
+  equipe: {
+    subtitle: 'Acessos, organização de pessoas e permissões.',
+    accent: 'from-[#9333EA] to-[#C084FC]',
+    stripColor: 'bg-[#9333EA]',
+  },
+  relatorios: {
+    subtitle: 'Indicadores e visão de desempenho da operação.',
+    accent: 'from-[#0D9488] to-[#14B8A6]',
+    stripColor: 'bg-[#0D9488]',
+  },
+  amostras: {
+    subtitle: 'Rastreabilidade e controle do fluxo interno.',
+    accent: 'from-[#EC4899] to-[#DB2777]',
+    stripColor: 'bg-[#DB2777]',
+  },
+  coleta: {
+    subtitle: 'Triagem de amostras, bipagem e conferência de coletas.',
+    accent: 'from-[#16A34A] to-[#15803D]',
+    stripColor: 'bg-[#16A34A]',
+  },
+  financeiro: {
+    subtitle: 'Lançamentos, entradas e visão administrativa.',
+    accent: 'from-[#16A34A] to-[#15803D]',
+    stripColor: 'bg-[#16A34A]',
+  },
+  cotacao: {
+    subtitle: 'Central de cotação integrada ao fluxo do laboratório.',
+    accent: 'from-[#2563EB] to-[#0EA5E9]',
+    stripColor: 'bg-[#2563EB]',
+  },
+  estoque: {
+    subtitle: 'Disponibilidade, movimentações e segurança operacional.',
+    accent: 'from-[#334155] to-[#1E293B]',
+    stripColor: 'bg-[#1E293B]',
+  },
+  unidades: {
+    subtitle: 'Gestão da rede, estoques locais e acesso por unidade.',
+    accent: 'from-[#1E3A8A] to-[#3B82F6]',
+    stripColor: 'bg-[#1E3A8A]',
+  },
+  solicitacoes: {
+    subtitle: 'Demandas internas e reposição entre setores.',
+    accent: 'from-[#C2410C] to-[#F97316]',
+    stripColor: 'bg-[#C2410C]',
+  },
+  configuracoes: {
+    subtitle: 'Ajustes principais, equipe e unidades da operação.',
+    accent: 'from-[#4338CA] to-[#6366F1]',
+    stripColor: 'bg-[#4338CA]',
+  },
+  compras: {
+    subtitle: 'Solicitações da unidade para reposição operacional.',
+    accent: 'from-[#C2410C] to-[#FB923C]',
+    stripColor: 'bg-[#C2410C]',
+  },
+  'estoque-unidade': {
+    subtitle: 'Estoque local, consumo e reposição da unidade.',
+    accent: 'from-[#334155] to-[#1E293B]',
+    stripColor: 'bg-[#1E293B]',
+  },
 };
 
 const Icon = ({ path, className = 'h-5 w-5' }: { path: string; className?: string }) => (
   <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={path} />
   </svg>
-);
-
-const ResumoCard = ({ label, value, detail }: { label: string; value: string; detail: string }) => (
-  <div className="rounded-2xl border border-[#E5E8F0] bg-[#F8FAFF] p-4">
-    <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">{label}</div>
-    <div className="mt-2 text-lg font-semibold text-gray-900">{value}</div>
-    <div className="mt-1 text-xs text-gray-500">{detail}</div>
-  </div>
 );
 
 const renderLink = (
@@ -72,60 +138,60 @@ const renderLink = (
 
   if (item.path.startsWith('http')) {
     return (
-      <a href={item.path} target="_blank" rel="noreferrer" className={className} onClick={handleClick}>
+      <a key={item.key} href={item.path} target="_blank" rel="noreferrer" className={className} onClick={handleClick}>
         {children}
       </a>
     );
   }
 
   return (
-    <Link to={item.path} className={className} onClick={handleClick}>
+    <Link key={item.key} to={item.path} className={className} onClick={handleClick}>
       {children}
     </Link>
   );
 };
 
+/**
+ * Card principal "Mais acessadas por você":
+ * - Mobile: pilha compacta horizontal com faixa lateral colorida, ícone 48x48 e chevron circular (igual ao protótipo mobile-first)
+ * - Tablet/Desktop: card espaçoso em grade com faixa superior e rodapé "Abrir módulo"
+ */
 const MaisVisitadoCard = ({ item }: { item: AtalhoOperacional }) =>
   renderLink(
     item,
-    'group relative overflow-hidden rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs transition hover:-translate-y-0.5 hover:border-[#4169E1]/30 hover:shadow-md min-h-[140px] flex flex-col justify-between',
+    'group relative w-full overflow-hidden rounded-2xl sm:rounded-3xl border border-slate-100 sm:border-[#E5E8F0] bg-white p-3.5 sm:p-5 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.05),0_1px_3px_-1px_rgba(15,23,42,0.03)] transition-all active:scale-[0.985] sm:hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md flex items-center gap-3.5 sm:flex-col sm:items-stretch sm:justify-between sm:min-h-[144px]',
     <>
-      <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${item.accent}`} />
-      <div>
-        <div className="flex items-start gap-3">
-          <span className={`flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.accent} text-white shrink-0 shadow-xs`}>
-            <Icon path={item.iconPath} />
+      {/* Faixa de destaque: lateral no mobile, topo no desktop */}
+      <div
+        className={`absolute left-0 top-0 bottom-0 w-1 sm:inset-x-0 sm:bottom-auto sm:h-1 sm:w-auto bg-gradient-to-b sm:bg-gradient-to-r ${item.accent}`}
+      />
+
+      {/* Mobile: conteúdo horizontal compacto | Desktop: cabeçalho + descrição */}
+      <div className="flex items-center gap-3.5 flex-1 min-w-0 sm:block">
+        <div className="flex items-center gap-3.5 sm:items-start sm:gap-3 min-w-0 flex-1">
+          <span
+            className={`flex h-12 w-12 sm:h-11 sm:w-11 items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.accent} text-white shrink-0 shadow-sm`}
+          >
+            <Icon path={item.iconPath} className="h-6 w-6 sm:h-5 sm:w-5" />
           </span>
-          <div className="min-w-0">
-            <div className="text-sm sm:text-base font-bold text-gray-900 truncate">{item.label}</div>
-            <div className="text-[11px] sm:text-xs text-gray-500 font-medium">Acesso frequente</div>
+          <div className="flex-1 min-w-0">
+            <div className="text-[15px] sm:text-base font-bold text-slate-900 truncate">{item.label}</div>
+            <div className="hidden sm:block text-xs text-slate-500 font-medium">Acesso frequente</div>
+            <div className="sm:hidden text-xs text-slate-500 truncate mt-0.5">{item.subtitle}</div>
           </div>
         </div>
-        <div className="mt-3 text-xs sm:text-sm leading-relaxed text-gray-600 line-clamp-2">{item.subtitle}</div>
+        <div className="hidden sm:block mt-3 text-sm leading-relaxed text-slate-600 line-clamp-2">
+          {item.subtitle}
+        </div>
       </div>
-      <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between text-xs sm:text-sm">
-        <span className="font-bold text-[#3558C8]">Abrir módulo</span>
-        <span className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#EEF2FF] text-[#3558C8] transition group-hover:bg-[#3558C8] group-hover:text-white">
-          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-          </svg>
+
+      {/* Seta circular direita no mobile | Rodapé completo no desktop */}
+      <div className="sm:mt-4 sm:pt-2 sm:border-t sm:border-slate-100 flex items-center justify-between shrink-0 sm:shrink">
+        <span className="hidden sm:inline text-sm font-bold text-[#2563EB]">Abrir módulo</span>
+        <span className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-blue-50 text-blue-600 transition-colors group-hover:bg-blue-600 group-hover:text-white">
+          <ChevronRight className="h-4 w-4" />
         </span>
       </div>
-    </>,
-  );
-
-const AcessoRapidoCard = ({ item }: { item: AtalhoOperacional }) =>
-  renderLink(
-    item,
-    'group flex items-start gap-3 rounded-2xl border border-[#E5E8F0] bg-white px-3.5 py-3 sm:px-4 sm:py-4 shadow-xs transition hover:border-[#4169E1]/30 hover:shadow-md min-h-[52px]',
-    <>
-      <span className={`mt-0.5 flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.accent} text-white shadow-2xs`}>
-        <Icon path={item.iconPath} className="h-4 w-4" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs sm:text-sm font-bold text-gray-900">{item.label}</span>
-        <span className="mt-0.5 block text-[11px] sm:text-xs leading-tight text-gray-500 truncate">{item.subtitle}</span>
-      </span>
     </>,
   );
 
@@ -137,14 +203,15 @@ const mapMenuItemToAtalho = (
   path: item.path,
   iconPath: item.iconPath,
   subtitle: moduleMeta[item.key]?.subtitle || 'Acesso rápido ao módulo.',
-  accent: moduleMeta[item.key]?.accent || 'from-[#3558C8] to-[#6B8CFF]',
+  accent: moduleMeta[item.key]?.accent || 'from-[#2563EB] to-[#60A5FA]',
+  stripColor: moduleMeta[item.key]?.stripColor || 'bg-[#2563EB]',
 });
 
 export default function AppHome() {
   const session = getSession();
   const role = session?.role as UserRole | undefined;
   const perfilAtual = roleName(role);
-  const [matrizContexto, setMatrizContexto] = useState(() => ({
+  const [, setMatrizContexto] = useState(() => ({
     nome: session?.matrizNome || '',
     gestorNome: session?.matrizGestorNome || '',
   }));
@@ -201,14 +268,16 @@ export default function AppHome() {
               key: 'compras',
               label: 'Solicitações',
               path: `/nova-solicitacao/${session.unidadeSlug}`,
-              iconPath: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+              iconPath:
+                'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
             }
           : !session?.unidadeSlug && hasModuleAccess(session, 'solicitacoes', 'read')
             ? {
                 key: 'solicitacoes',
                 label: 'Solicitações',
                 path: '/solicitacoes',
-                iconPath: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+                iconPath:
+                  'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
               }
             : null,
         session?.unidadeSlug && hasModuleAccess(session, 'estoque', 'read')
@@ -258,89 +327,127 @@ export default function AppHome() {
     : maisVisitadosBrutos
   ).map((item) => mapMenuItemToAtalho(item));
 
-  const acessosRapidos = useMemo(() => {
-    const seen = new Set<string>();
-    const ordered = [...rankingPorUso, ...atalhosBase.filter((item) => item.key !== 'inicio')];
-    return ordered
-      .filter((item) => {
-        if (item.key === 'inicio' || seen.has(item.key)) return false;
-        seen.add(item.key);
-        return true;
-      })
-      .slice(0, 6)
-      .map((item) => mapMenuItemToAtalho(item));
-  }, [atalhosBase, rankingPorUso]);
-
+  // Exibe os demais módulos acessíveis do perfil (excluindo apenas os 3 já destacados em "Mais acessadas")
   const demaisModulos = useMemo(() => {
-    const usados = new Set(acessosRapidos.map((item) => item.key));
-    return atalhosDisponiveis.filter((item) => !usados.has(item.key)).slice(0, 6);
-  }, [acessosRapidos, atalhosDisponiveis]);
+    const destacados = new Set(maisVisitados.map((item) => item.key));
+    return atalhosDisponiveis.filter((item) => !destacados.has(item.key)).slice(0, 9);
+  }, [maisVisitados, atalhosDisponiveis]);
 
   return (
-    <div className="space-y-4 sm:space-y-5">
-      <section className="rounded-2xl sm:rounded-[28px] border border-[#DCE5FF] bg-white p-4 sm:p-6 shadow-xs">
-        <div className="flex flex-col gap-3 sm:gap-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="max-w-3xl">
-            <div className="inline-flex items-center rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-semibold text-[#3558C8]">
-              Perfil ativo: {perfilAtual}
-            </div>
-            <h1 className="mt-2 sm:mt-3 text-xl sm:text-2xl md:text-3xl font-bold leading-tight text-gray-900">
-              NF System, Precisão em cada etapa da sua rotina.
-            </h1>
-            <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm md:text-base leading-relaxed text-gray-600">
-              Reunimos aqui os caminhos que você mais usa e os atalhos que ajudam no dia a dia,
-              para deixar a navegação mais prática, leve e natural.
-            </p>
-          </div>
+    <div className="space-y-5 w-full min-w-0">
+      {/* 1. HERO / CARD DE STATUS COMPACTO */}
+      <section className="rounded-2xl sm:rounded-[28px] border border-slate-100 sm:border-[#DCE5FF] bg-white p-4 sm:p-6 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.05),0_1px_3px_-1px_rgba(15,23,42,0.03)]">
+        <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-semibold border border-blue-100/80">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+            <span>Perfil ativo: {perfilAtual}</span>
+          </span>
+
+          <a
+            href={LAB_INFO.contato.whatsappUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 py-1 px-2 rounded-lg text-xs font-semibold text-blue-600 hover:text-blue-700 hover:bg-blue-50 active:opacity-70 transition"
+          >
+            <LifeBuoy className="w-3.5 h-3.5 shrink-0" />
+            <span>Suporte</span>
+          </a>
         </div>
+
+        <h1 className="text-lg sm:text-2xl md:text-3xl font-extrabold text-slate-900 tracking-tight leading-snug">
+          <span className="sm:hidden">NF System</span>
+          <span className="hidden sm:inline">NF System, Precisão em cada etapa da sua rotina.</span>
+        </h1>
+        <p className="mt-0.5 sm:mt-2 text-[13px] sm:text-sm md:text-base leading-relaxed text-slate-500 sm:text-slate-600 max-w-3xl">
+          <span className="sm:hidden">Precisão em cada etapa da sua rotina.</span>
+          <span className="hidden sm:inline">
+            Reunimos aqui os caminhos que você mais usa e os atalhos que ajudam no dia a dia,
+            para deixar a navegação mais prática, leve e natural.
+          </span>
+        </p>
       </section>
 
-      <section className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs">
-        <div>
-          <div>
-            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-gray-400 font-bold">Mais acessadas por você</div>
-            <h2 className="mt-1 text-base sm:text-xl font-bold text-gray-900">Páginas que acompanham sua rotina</h2>
-          </div>
+      {/* 2. SEÇÃO: MAIS ACESSADAS POR VOCÊ */}
+      <section className="sm:rounded-3xl sm:border sm:border-[#E5E8F0] sm:bg-white sm:p-5 sm:shadow-xs">
+        <div className="mb-3 px-0.5 sm:px-0 sm:mb-4">
+          <p className="text-[10px] sm:text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+            Mais acessadas por você
+          </p>
+          <h2 className="mt-0.5 text-base sm:text-xl font-bold text-slate-900 leading-snug">
+            Páginas que acompanham sua rotina
+          </h2>
         </div>
 
-        <div className="mt-4 sm:mt-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+        <div className="space-y-2.5 sm:space-y-0 sm:grid sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
           {maisVisitados.map((item) => (
             <MaisVisitadoCard key={item.key} item={item} />
           ))}
         </div>
       </section>
 
+      {/* 3. SEÇÃO: OUTROS ACESSOS DO SEU PERFIL */}
       {demaisModulos.length > 0 && (
-        <section className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-4 sm:p-5 shadow-xs">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <section className="sm:rounded-3xl sm:border sm:border-[#E5E8F0] sm:bg-white sm:p-5 sm:shadow-xs">
+          <div className="mb-3 px-0.5 sm:px-0 sm:mb-4 flex items-end justify-between gap-2">
             <div>
-              <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-gray-400 font-bold">Mais páginas disponíveis</div>
-              <h2 className="mt-1 text-base sm:text-xl font-bold text-gray-900">Outros acessos do seu perfil</h2>
+              <p className="text-[10px] sm:text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                Mais páginas disponíveis
+              </p>
+              <h2 className="mt-0.5 text-base sm:text-xl font-bold text-slate-900 leading-snug">
+                Outros acessos do seu perfil
+              </h2>
             </div>
+
             <a
               href={LAB_INFO.contato.whatsappUrl}
               target="_blank"
               rel="noreferrer"
-              className="text-xs sm:text-sm font-semibold text-[#3558C8] hover:underline"
+              className="hidden sm:inline-block text-xs sm:text-sm font-semibold text-[#2563EB] hover:underline shrink-0"
             >
               Abrir suporte rápido
             </a>
           </div>
 
-          <div className="mt-3.5 sm:mt-4 flex flex-wrap gap-2 sm:gap-3">
+          {/* Mobile: Grade simétrica 3 colunas (estilo app nativo) | Desktop: Chips horizontais */}
+          <div className="grid grid-cols-3 gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
             {demaisModulos.map((item) =>
               renderLink(
                 item,
-                'inline-flex items-center gap-2 rounded-2xl sm:rounded-full border border-[#DCE5FF] bg-[#F8FAFF] px-3.5 py-2 text-xs sm:text-sm font-semibold text-gray-700 transition hover:border-[#4169E1]/30 hover:text-[#3558C8] min-h-[44px] shadow-2xs',
+                'group bg-white rounded-2xl sm:rounded-full p-3 sm:px-3.5 sm:py-2 shadow-[0_2px_10px_-2px_rgba(15,23,42,0.05),0_1px_3px_-1px_rgba(15,23,42,0.03)] sm:shadow-2xs border border-slate-100 sm:border-[#DCE5FF] sm:bg-[#F8FAFF] hover:border-blue-200 active:scale-95 transition-all flex flex-col sm:flex-row items-center justify-center text-center sm:text-left gap-2 min-h-[94px] sm:min-h-[44px] min-w-0',
                 <>
-                  <span className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-xl sm:rounded-full bg-gradient-to-br ${item.accent} text-white shrink-0`}>
-                    <Icon path={item.iconPath} className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                  <span
+                    className={`flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-gradient-to-br ${item.accent} text-white shadow-sm shrink-0`}
+                  >
+                    <Icon path={item.iconPath} className="h-5 w-5 sm:h-4 sm:w-4" />
                   </span>
-                  <span className="truncate">{item.label}</span>
+                  <span className="text-[11px] sm:text-sm font-semibold text-slate-800 group-hover:text-blue-700 leading-tight line-clamp-2 sm:truncate">
+                    {item.label}
+                  </span>
                 </>,
               ),
             )}
           </div>
+
+          {/* Barra dedicada de Suporte Rápido no Mobile (conforme protótipo) */}
+          <a
+            href={LAB_INFO.contato.whatsappUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="sm:hidden mt-3 w-full bg-blue-50/90 hover:bg-blue-100/80 active:scale-[0.985] border border-blue-200/70 rounded-2xl p-3.5 flex items-center justify-between transition-all"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Headphones className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <p className="text-xs font-medium text-blue-700/80 leading-tight">Precisa de ajuda?</p>
+                <p className="text-[13px] font-bold text-blue-900 leading-tight mt-0.5">
+                  Abrir suporte rápido
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-5 h-5 text-blue-600 shrink-0" />
+          </a>
         </section>
       )}
     </div>

@@ -1,6 +1,6 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBottomNav } from './AppBottomNav';
 import type { LabMenuItem } from '../data/labMenu';
 
@@ -21,7 +21,11 @@ describe('AppBottomNav - Mobile Navigation Shell', () => {
     vi.clearAllMocks();
   });
 
-  it('renderiza os 5 atalhos principais da barra inferior móvel', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renderiza os 4 atalhos principais da barra inferior móvel sem o botão Mais', () => {
     render(
       <MemoryRouter initialEntries={['/app']}>
         <AppBottomNav
@@ -39,7 +43,7 @@ describe('AppBottomNav - Mobile Navigation Shell', () => {
     expect(screen.getByText('Coletas')).toBeInTheDocument();
     expect(screen.getByText('Agenda')).toBeInTheDocument();
     expect(screen.getByText('Estoque')).toBeInTheDocument();
-    expect(screen.getByText('Mais')).toBeInTheDocument();
+    expect(screen.queryByText('Mais')).not.toBeInTheDocument();
   });
 
   it('destaca o item ativo com base na rota atual', () => {
@@ -57,36 +61,6 @@ describe('AppBottomNav - Mobile Navigation Shell', () => {
     );
 
     const linkAgenda = screen.getByText('Agenda').closest('a');
-    expect(linkAgenda).toHaveClass('text-[#2952F3]');
-  });
-
-  it('abre o Drawer "Mais" com todos os módulos e botão de Sair ao clicar no menu', async () => {
-    render(
-      <MemoryRouter initialEntries={['/app']}>
-        <AppBottomNav
-          menu={menuMock}
-          sessionName="Dr. Alberto"
-          roleName="Gestor"
-          sessionContext="Matriz Central"
-          onSair={onSairMock}
-          onNavigateItem={onNavigateItemMock}
-        />
-      </MemoryRouter>
-    );
-
-    const botaoMais = screen.getByRole('button', { name: /abrir menu de módulos/i });
-    fireEvent.click(botaoMais);
-
-    await waitFor(() => {
-      expect(screen.getByText('NFSystem Menu')).toBeInTheDocument();
-      expect(screen.getByText('Encerrar Sessão')).toBeInTheDocument();
-      expect(screen.getByText('Financeiro')).toBeInTheDocument();
-      expect(screen.getByText('Cotação')).toBeInTheDocument();
-    });
-
-    // Clica em Encerrar Sessão
-    const botaoSair = screen.getByRole('button', { name: /encerrar sessão/i });
-    fireEvent.click(botaoSair);
-    expect(onSairMock).toHaveBeenCalledTimes(1);
+    expect(linkAgenda).toHaveClass('text-[#2563EB]');
   });
 });
