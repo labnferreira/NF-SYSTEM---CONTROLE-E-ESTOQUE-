@@ -106,8 +106,8 @@ app.use(
   "*",
   cors({
     origin: "*",
-    allowHeaders: ["Content-Type", "Authorization", "apikey", "x-user-role", "x-user-email", "x-user-name", "x-unidade-slug", "x-matriz-slug", "x-matriz-codigo"],
-    allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "apikey", "x-user-role", "x-user-email", "x-user-name", "x-unidade-slug", "x-matriz-slug", "x-matriz-codigo", "x-cron-secret"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
     maxAge: 600,
   }),
@@ -7273,8 +7273,8 @@ app.get("/server/notificacoes", async (c) => {
   }
 });
 
-// Marcar Notificações como Lidas
-app.patch("/server/notificacoes/lidas", async (c) => {
+// Marcar / Apagar Notificações Lidas (aceita PATCH e POST)
+const handleNotificacoesLidas = async (c: any) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
   const userId = actor?.email || emailHeader;
@@ -7300,7 +7300,10 @@ app.patch("/server/notificacoes/lidas", async (c) => {
   } catch (err: any) {
     return c.json({ error: String(err?.message || err) }, 500);
   }
-});
+};
+
+app.patch("/server/notificacoes/lidas", handleNotificacoesLidas);
+app.post("/server/notificacoes/lidas", handleNotificacoesLidas);
 
 // Envio Centralizado de Notificações
 app.post("/server/notificacoes/enviar", async (c) => {
