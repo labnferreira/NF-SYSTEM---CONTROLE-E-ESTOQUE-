@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   Printer,
   X,
@@ -8,110 +8,148 @@ import {
   Phone,
   User,
   FlaskConical,
-  AlertTriangle,
-  QrCode,
-  CheckCircle,
   Building2,
+  Calendar,
 } from 'lucide-react';
-import QRCode from 'qrcode';
-import type { AgendamentoColetaDomiciliar } from '../../../types/agendaColeta';
+import { LAB_INFO } from '../../../data/labInfo';
+import type {
+  AgendamentoColetaDomiciliar,
+  ColetadorResponsavel,
+} from '../../../types/agendaColeta';
+import { isMesmoColetador } from '../../../services/agendaColetaService';
 
 interface ComprovanteAgendamentoProps {
   agendamento: AgendamentoColetaDomiciliar | null;
+  coletadores?: ColetadorResponsavel[];
   onFechar: () => void;
 }
 
 export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
   agendamento,
+  coletadores = [],
   onFechar,
 }) => {
-  const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
-
-  useEffect(() => {
-    if (agendamento) {
-      const linkGps =
-        agendamento.endereco.linkGoogleMaps ||
-        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-          `${agendamento.endereco.logradouro}, ${agendamento.endereco.numero}, ${agendamento.endereco.bairro}, ${agendamento.endereco.cidade}`
-        )}`;
-
-      QRCode.toDataURL(linkGps, { width: 160, margin: 1 })
-        .then(setQrCodeUrl)
-        .catch(() => {});
-    }
-  }, [agendamento]);
-
   if (!agendamento) return null;
 
   const [ano, mes, dia] = agendamento.data.split('-');
   const dataFormatada = `${dia}/${mes}/${ano}`;
 
+  const isPresencial =
+    agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma';
+
   const tituloModalidade =
     agendamento.categoria === 'citologia'
-      ? 'CITOLOGIA (PREVENTIVO)'
+      ? 'Citologia (Preventivo)'
       : agendamento.categoria === 'eletrocardiograma'
-        ? 'ELETROCARDIOGRAMA (ECG)'
-        : 'COLETA DOMICILIAR';
+        ? 'Eletrocardiograma (ECG)'
+        : 'Coleta Domiciliar';
 
-  const rotuloProfissional =
-    agendamento.categoria === 'citologia'
-      ? 'Responsável'
-      : agendamento.categoria === 'eletrocardiograma'
-        ? 'Responsável'
-        : 'Coletador(a)';
+  const rotuloProfissional = isPresencial ? 'Responsável' : 'Coletador(a)';
+
+  const formatarExame = (ex: { codigo?: string; nome: string }) =>
+    ex.codigo ? `${ex.codigo} - ${ex.nome}` : ex.nome;
+
+  const enderecoFormatado = [
+    agendamento.endereco.logradouro,
+    agendamento.endereco.numero && agendamento.endereco.numero !== 'S/N'
+      ? `Nº ${agendamento.endereco.numero}`
+      : agendamento.endereco.numero || '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const bairroCidade = [agendamento.endereco.bairro, agendamento.endereco.cidade]
+    .filter(Boolean)
+    .join(' - ');
 
   // Enviar WhatsApp para Paciente
   const handleEnviarWhatsappPaciente = () => {
-    let msg = `🏥 *LABORATÓRIO NF - COMPROVANTE DE ${tituloModalidade}*\n`;
-    msg += `Olá, *${agendamento.paciente.nome}*! Seu agendamento de *${tituloModalidade}* foi confirmado com sucesso:\n\n`;
+    const listaExamesTexto =
+      agendamento.exames.length > 0
+        ? agendamento.exames.map((e) => `• ${formatarExame(e)}`).join('\n')
+        : '• A confirmar';
+
+    let msg = `🏥 *${LAB_INFO.nome} — Comprovante de Agendamento*\n`;
+    msg += `*Modalidade:* ${tituloModalidade}\n\n`;
+    msg += `👤 *Paciente:* ${agendamento.paciente.nome}\n`;
     msg += `📅 *Data:* ${dataFormatada} às ${agendamento.horario}\n`;
-    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
-      msg += `📍 *Local:* Atendimento Presencial — Laboratório Matriz (Sede)\n`;
+    if (isPresencial) {
+      msg += `📍 *Local:* Laboratório Matriz (Atendimento Presencial)\n`;
     } else {
-      msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
+      msg += `📍 *Endereço:* ${enderecoFormatado}${bairroCidade ? ` (${bairroCidade})` : ''}\n`;
       if (agendamento.endereco.pontoReferencia) {
-        msg += `📌 *Ponto de Ref:* ${agendamento.endereco.pontoReferencia}\n`;
+        msg += `📌 *Referência:* ${agendamento.endereco.pontoReferencia}\n`;
       }
     }
-    msg += `🧪 *Procedimentos/Exames:* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
-    msg += `⚠️ *Preparo:* ${agendamento.instrucoesPreparo || 'Orientações padrão'}\n`;
+    msg += `\n🧪 *Exames:*\n${listaExamesTexto}\n`;
+    if (agendamento.instrucoesPreparo) {
+      msg += `\n⚠️ *Preparo:* ${agendamento.instrucoesPreparo}\n`;
+    }
     msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
-    msg += `💰 *Valor Total:* R$ ${agendamento.valorTotal.toFixed(2)}\n\n`;
-    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
-      msg += `Aguardamos você na Matriz no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
-    } else {
-      msg += `Aguarde nosso profissional no horário agendado! Em caso de dúvidas, responda esta mensagem.`;
+    if (agendamento.valorTotal > 0) {
+      msg += `💰 *Valor Total:* R$ ${agendamento.valorTotal.toFixed(2)}\n`;
     }
 
-    const foneLimpo = agendamento.paciente.celular.replace(/\D/g, '');
+    const foneLimpo = (agendamento.paciente.celular || '').replace(/\D/g, '');
+    if (!foneLimpo) {
+      alert('Celular do paciente não cadastrado.');
+      return;
+    }
     const foneCompleto = foneLimpo.startsWith('55') ? foneLimpo : `55${foneLimpo}`;
-    window.open(`https://api.whatsapp.com/send?phone=${foneCompleto}&text=${encodeURIComponent(msg)}`, '_blank');
+    window.open(
+      `https://api.whatsapp.com/send?phone=${foneCompleto}&text=${encodeURIComponent(msg)}`,
+      '_blank'
+    );
   };
 
   // Enviar WhatsApp para Coletador / Responsável
   const handleEnviarWhatsappColetador = () => {
-    let msg = `🚨 *NOVO AGENDAMENTO ATRIBUÍDO A VOCÊ (${tituloModalidade})*\n`;
+    const coletadorEquipe = coletadores.find((c) =>
+      isMesmoColetador(c, agendamento.coletadorResponsavel)
+    );
+    const celularColetador =
+      String(coletadorEquipe?.celular || '').trim() ||
+      String(agendamento.coletadorResponsavel.celular || '').trim();
+
+    if (!celularColetador) {
+      alert(
+        `Celular do coletador (${agendamento.coletadorResponsavel.nome}) não cadastrado. Cadastre o WhatsApp em Configurações > Equipe > Configurar.`
+      );
+      return;
+    }
+
+    const listaExamesTexto =
+      agendamento.exames.length > 0
+        ? agendamento.exames.map((e) => `• ${formatarExame(e)}`).join('\n')
+        : '• Nenhum exame informado';
+
+    let msg = `🚨 *AGENDAMENTO (${tituloModalidade.toUpperCase()})*\n`;
     msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `📅 *Data:* ${dataFormatada} às *${agendamento.horario}*\n`;
     msg += `👤 *Paciente:* ${agendamento.paciente.nome}\n`;
-    msg += `📞 *Tel Paciente:* ${agendamento.paciente.celular}\n`;
-    if (agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma') {
-      msg += `📍 *Local:* Atendimento Presencial — Laboratório Matriz (Sede)\n`;
+    if (agendamento.paciente.celular) {
+      msg += `📞 *Tel:* ${agendamento.paciente.celular}\n`;
+    }
+    if (isPresencial) {
+      msg += `📍 *Local:* Laboratório Matriz (Atendimento Presencial)\n`;
     } else {
-      msg += `📍 *Endereço:* ${agendamento.endereco.logradouro}, ${agendamento.endereco.numero} - ${agendamento.endereco.bairro}\n`;
+      msg += `📍 *Endereço:* ${enderecoFormatado}${bairroCidade ? ` (${bairroCidade})` : ''}\n`;
       if (agendamento.endereco.pontoReferencia) {
         msg += `📌 *Ref:* ${agendamento.endereco.pontoReferencia}\n`;
       }
       if (agendamento.endereco.linkGoogleMaps) {
-        msg += `🗺️ *Link GPS:* ${agendamento.endereco.linkGoogleMaps}\n`;
+        msg += `🗺️ *GPS:* ${agendamento.endereco.linkGoogleMaps}\n`;
       }
     }
-    msg += `🧪 *Procedimentos/Exames (${agendamento.exames.length}):* ${agendamento.exames.map((e) => e.nome).join(', ')}\n`;
-    msg += `⚠️ *Jejum:* ${agendamento.jejumObrigatorio ? 'SIM (Jejum obrigatório)' : 'NÃO'}\n`;
+    msg += `\n🧪 *Exames (${agendamento.exames.length}):*\n${listaExamesTexto}\n`;
+    msg += `⚠️ *Jejum:* ${agendamento.jejumObrigatorio ? 'SIM (Obrigatório)' : 'NÃO'}\n`;
 
-    const foneLimpo = agendamento.coletadorResponsavel.celular.replace(/\D/g, '');
+    const foneLimpo = celularColetador.replace(/\D/g, '');
     const foneCompleto = foneLimpo.startsWith('55') ? foneLimpo : `55${foneLimpo}`;
-    window.open(`https://api.whatsapp.com/send?phone=${foneCompleto}&text=${encodeURIComponent(msg)}`, '_blank');
+    window.open(
+      `https://api.whatsapp.com/send?phone=${foneCompleto}&text=${encodeURIComponent(msg)}`,
+      '_blank'
+    );
   };
 
   const handleImprimir = () => {
@@ -145,21 +183,21 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
         }
       `}</style>
 
-      <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl w-full max-w-2xl overflow-hidden my-auto flex flex-col max-h-[92vh]">
+      <div className="bg-white rounded-3xl border border-gray-200 shadow-2xl w-full max-w-lg overflow-hidden my-auto flex flex-col max-h-[92vh]">
         {/* Barra Superior (Ações) */}
-        <div className="no-print flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gray-50/90">
-          <div className="flex items-center gap-2">
-            <Printer className="w-5 h-5 text-[#2952F3]" />
-            <h3 className="text-sm font-black text-gray-900">
+        <div className="no-print flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-gray-50/90">
+          <div className="flex items-center gap-2 min-w-0">
+            <Printer className="w-4 h-4 text-[#2952F3] shrink-0" />
+            <h3 className="text-sm font-black text-gray-900 truncate">
               Print / Comprovante do Agendamento
             </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleImprimir}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2952F3] hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2952F3] hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Imprimir
@@ -168,6 +206,7 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
             <button
               type="button"
               onClick={onFechar}
+              aria-label="Fechar comprovante"
               className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-200 rounded-xl transition cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -175,271 +214,210 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
           </div>
         </div>
 
-        {/* Voucher Imprimível */}
-        <div className="p-6 overflow-y-auto">
+        {/* Comprovante Simplificado (ideal para Print / WhatsApp / Impressão) */}
+        <div className="p-4 sm:p-5 overflow-y-auto">
           <div
             id="area-print-comprovante"
-            className="border-2 border-gray-800 rounded-2xl p-6 bg-white flex flex-col gap-5 text-gray-900 font-sans"
+            className="border border-slate-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col gap-4 text-slate-900 font-sans shadow-2xs"
           >
-            {/* Cabeçalho do Laboratório */}
-            <div className="flex items-start justify-between border-b-2 border-gray-800 pb-4">
-              <div>
-                <span className="text-[11px] font-black uppercase tracking-widest text-[#2952F3]">
-                  SISTEMA DE GESTÃO LABORATORIAL
-                </span>
-                <h1 className="text-xl font-black text-gray-900 uppercase">
-                  Laboratório NF - Matriz Central
-                </h1>
-                <p className="text-xs text-gray-600 font-medium">
-                  CNPJ: 00.000.000/0001-00 • Patos - PB • Tel: (83) 3421-0000
+            {/* Cabeçalho Limpo */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#2952F3]">
+                  {LAB_INFO.nome}
                 </p>
-                <div className="inline-block px-2 py-0.5 mt-2 bg-gray-900 text-white text-[11px] font-black uppercase rounded-md tracking-wider">
-                  {agendamento.categoria === 'citologia'
-                    ? 'Comprovante de Agendamento - Citologia (Preventivo)'
-                    : agendamento.categoria === 'eletrocardiograma'
-                      ? 'Comprovante de Agendamento - Eletrocardiograma (ECG)'
-                      : 'Comprovante de Agendamento Domiciliar'}
-                </div>
+                <h1 className="text-base sm:text-lg font-black text-slate-900 leading-tight mt-0.5">
+                  Comprovante de Agendamento
+                </h1>
+                <span
+                  className={`inline-block mt-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    agendamento.categoria === 'citologia'
+                      ? 'bg-purple-100 text-purple-800'
+                      : agendamento.categoria === 'eletrocardiograma'
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-blue-50 text-[#2952F3]'
+                  }`}
+                >
+                  {tituloModalidade}
+                </span>
               </div>
 
-              {qrCodeUrl && (
-                <div className="flex flex-col items-center">
-                  <img src={qrCodeUrl} alt="QR Code Localização GPS" className="w-20 h-20" />
-                  <span className="text-[9px] font-bold text-gray-500 mt-0.5">
-                    GPS / Waze
+              <div className="text-right shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                <div className="flex items-center justify-end gap-1 text-[11px] font-bold text-slate-500">
+                  <Calendar className="w-3 h-3 text-[#2952F3]" />
+                  <span>{dataFormatada}</span>
+                </div>
+                <div className="flex items-center justify-end gap-1 text-sm font-black text-[#2952F3] mt-0.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>
+                    {agendamento.horario} às {agendamento.horarioFim}
                   </span>
                 </div>
-              )}
-            </div>
-
-            {/* Protocolo e Horário */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200 text-xs">
-              <div>
-                <span className="text-gray-500 font-bold block text-[10px] uppercase">
-                  Protocolo
-                </span>
-                <span className="font-black text-gray-900">{agendamento.protocolo}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 font-bold block text-[10px] uppercase">
-                  Data da Coleta
-                </span>
-                <span className="font-black text-gray-900">{dataFormatada}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 font-bold block text-[10px] uppercase">
-                  Horário Previsto
-                </span>
-                <span className="font-black text-[#2952F3] text-sm">
-                  {agendamento.horario} às {agendamento.horarioFim}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-500 font-bold block text-[10px] uppercase">
-                  Status
-                </span>
-                <span className="font-black text-emerald-800 uppercase">
-                  {agendamento.status}
-                </span>
               </div>
             </div>
 
-            {/* Dados do Paciente */}
-            <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs">
-              <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
-                Dados do Paciente
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <span className="font-bold text-gray-700">Nome: </span>
-                  <span className="font-black text-gray-900 text-sm">
+            {/* Dados Simplificados do Paciente */}
+            <div className="flex flex-col gap-2.5 border-b border-slate-200 pb-3.5 text-xs">
+              <div className="flex items-start gap-2.5">
+                <User className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none">
+                    Paciente
+                  </span>
+                  <span className="text-sm font-black text-slate-900 break-words block mt-0.5">
                     {agendamento.paciente.nome}
                   </span>
                 </div>
+              </div>
+
+              {agendamento.paciente.celular && (
+                <div className="flex items-center gap-2.5">
+                  <Phone className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1.5">
+                      Telefone:
+                    </span>
+                    <span className="text-xs font-bold text-slate-800">
+                      {agendamento.paciente.celular}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isPresencial ? (
+                <div className="flex items-start gap-2.5 bg-purple-50/70 border border-purple-200/70 rounded-xl p-2.5">
+                  <Building2 className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block leading-none">
+                      Local de Atendimento
+                    </span>
+                    <span className="text-xs font-bold text-purple-950 block mt-0.5">
+                      Laboratório Matriz (Atendimento Presencial)
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2.5 bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                  <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none">
+                      Endereço
+                    </span>
+                    <span className="text-xs font-bold text-slate-900 break-words block mt-0.5">
+                      {enderecoFormatado}
+                      {agendamento.endereco.complemento
+                        ? ` (${agendamento.endereco.complemento})`
+                        : ''}
+                      {bairroCidade ? ` — ${bairroCidade}` : ''}
+                    </span>
+                    {agendamento.endereco.pontoReferencia && (
+                      <span className="text-[11px] font-semibold text-amber-900 block mt-1">
+                        Ref: {agendamento.endereco.pontoReferencia}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
                 <div>
-                  <span className="font-bold text-gray-700">Celular / WhatsApp: </span>
-                  <span className="font-black text-gray-900">
-                    {agendamento.paciente.celular}
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1.5">
+                    {rotuloProfissional}:
+                  </span>
+                  <span className="font-bold text-slate-800">
+                    {agendamento.coletadorResponsavel.nome}
                   </span>
                 </div>
-                {agendamento.paciente.cpfOuRg && (
-                  <div>
-                    <span className="font-bold text-gray-700">CPF: </span>
-                    <span className="font-semibold text-gray-800">
-                      {agendamento.paciente.cpfOuRg}
-                    </span>
-                  </div>
-                )}
-                {agendamento.paciente.fichario && (
-                  <div>
-                    <span className="font-bold text-gray-700">Fichário Worklab: </span>
-                    <span className="font-semibold text-gray-800">
-                      {agendamento.paciente.fichario}
-                    </span>
-                  </div>
+                {agendamento.valorTotal > 0 && (
+                  <span className="font-black text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 text-xs shrink-0">
+                    R$ {agendamento.valorTotal.toFixed(2)}
+                  </span>
                 )}
               </div>
             </div>
 
-            {/* Local da Coleta / Atendimento Presencial */}
-            {agendamento.categoria === 'citologia' || agendamento.categoria === 'eletrocardiograma' ? (
-              <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs bg-purple-50/70 p-3 rounded-xl border border-purple-200/70">
-                <span className="text-[10px] font-black uppercase text-purple-900 tracking-wider flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-purple-700" />
-                  Local de Atendimento Presencial
-                </span>
-                <p className="font-black text-purple-950 text-sm">
-                  Laboratório Matriz (Sede)
-                </p>
-                <p className="text-[11px] text-purple-800 font-medium">
-                  Procedimento realizado presencialmente nas instalações da Matriz.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1 border-b border-gray-200 pb-3 text-xs">
-                <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
-                  Endereço de Atendimento Domiciliar
-                </span>
-                <p className="font-black text-gray-900 text-sm">
-                  {agendamento.endereco.logradouro}, Nº {agendamento.endereco.numero}
-                  {agendamento.endereco.complemento ? ` (${agendamento.endereco.complemento})` : ''} -{' '}
-                  {agendamento.endereco.bairro}, {agendamento.endereco.cidade}
-                </p>
-
-                {agendamento.endereco.pontoReferencia && (
-                  <div className="mt-1 p-2 bg-amber-50 rounded-lg border border-amber-300 text-xs font-bold text-amber-900">
-                    <span className="uppercase text-[10px] text-amber-700 block">
-                      Ponto de Referência / Instruções de Acesso:
-                    </span>
-                    {agendamento.endereco.pontoReferencia}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Exames Solicitados */}
-            <div className="flex flex-col gap-1.5 border-b border-gray-200 pb-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider">
+            {/* Lista Completa e Exata de Exames (sem cortes / sem truncate) */}
+            <div className="flex flex-col gap-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <FlaskConical className="w-3.5 h-3.5 text-[#2952F3]" />
                   {agendamento.categoria === 'citologia'
-                    ? 'Procedimento / Citologia'
+                    ? 'Procedimento'
                     : agendamento.categoria === 'eletrocardiograma'
-                      ? 'Procedimento / Eletrocardiograma'
-                      : 'Exames a Coletar'}{' '}
+                      ? 'Procedimento'
+                      : 'Exames'}{' '}
                   ({agendamento.exames.length})
                 </span>
                 {agendamento.jejumObrigatorio ? (
-                  <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-black text-[10px] border border-rose-300">
-                    ⚠️ JEJUM OBRIGATÓRIO (8 a 12 HORAS)
+                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold text-[10px] border border-rose-200">
+                    Jejum obrigatório (8 a 12h)
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold text-[10px] border border-emerald-300">
-                    ✓ NÃO EXIGE JEJUM
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[10px] border border-emerald-200">
+                    Não exige jejum
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto pt-1">
-                {agendamento.exames.map((ex, idx) => (
-                  <div
-                    key={idx}
-                    className="p-1.5 bg-gray-50 rounded-lg border border-gray-200 text-[11px] font-bold text-gray-800 truncate"
-                  >
-                    {ex.codigo && (
-                      <span className="text-[#2952F3] font-black mr-1">{ex.codigo}:</span>
-                    )}
-                    {ex.nome}
-                  </div>
-                ))}
-              </div>
+              {agendamento.exames.length === 0 ? (
+                <p className="text-xs text-slate-500 italic py-1">Nenhum exame informado.</p>
+              ) : (
+                <ul className="flex flex-col gap-1.5">
+                  {agendamento.exames.map((ex, idx) => (
+                    <li
+                      key={`${ex.codigo || 'ex'}-${idx}`}
+                      className="flex items-start gap-2 px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 text-xs font-semibold text-slate-800 leading-snug"
+                    >
+                      <span className="text-[11px] font-black text-[#2952F3] shrink-0">
+                        {idx + 1}.
+                      </span>
+                      <span className="whitespace-normal break-words">
+                        {ex.codigo && (
+                          <span className="font-black text-slate-900 mr-1">{ex.codigo} -</span>
+                        )}
+                        {ex.nome}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
               {agendamento.instrucoesPreparo && (
-                <p className="text-[11px] text-gray-600 font-medium mt-1">
-                  <strong>Orientações:</strong> {agendamento.instrucoesPreparo}
+                <p className="text-[11px] text-slate-600 font-medium pt-1 leading-relaxed">
+                  <strong className="text-slate-800">Preparo:</strong>{' '}
+                  {agendamento.instrucoesPreparo}
                 </p>
               )}
-            </div>
-
-            {/* Profissional Coletador & Valores */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border-b border-gray-200 pb-3">
-              <div>
-                <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider block">
-                  Profissional Responsável
-                </span>
-                <span className="font-black text-gray-900 text-sm">
-                  {agendamento.coletadorResponsavel.nome}
-                </span>
-                <span className="text-gray-600 block text-[11px]">
-                  {agendamento.coletadorResponsavel.cargo || 'Técnico de Coleta'} • Contato:{' '}
-                  {agendamento.coletadorResponsavel.celular}
-                </span>
-              </div>
-
-              <div className="sm:text-right">
-                <span className="text-[10px] font-black uppercase text-gray-500 tracking-wider block">
-                  Valor Total / Pagamento
-                </span>
-                <span className="font-black text-emerald-800 text-base">
-                  R$ {agendamento.valorTotal.toFixed(2)}
-                </span>
-                <span className="text-gray-500 block text-[10px]">
-                  {agendamento.categoria === 'coleta_domiciliar'
-                    ? '(Taxa de deslocamento inclusa)'
-                    : '(Atendimento Presencial na Matriz)'}
-                </span>
-              </div>
-            </div>
-
-            {/* Termo de Ciência e Assinaturas */}
-            <div className="pt-2 flex flex-col gap-6 text-[10px] text-gray-500">
-              <p className="text-center italic">
-                Declaro estar ciente das orientações de preparo e autorizo a realização da coleta
-                domiciliar das amostras biológicas acima relacionadas.
-              </p>
-
-              <div className="grid grid-cols-2 gap-8 text-center pt-4">
-                <div className="border-t border-gray-400 pt-1">
-                  <span className="font-bold text-gray-800 block text-[11px]">
-                    Assinatura do Paciente / Responsável
-                  </span>
-                </div>
-                <div className="border-t border-gray-400 pt-1">
-                  <span className="font-bold text-gray-800 block text-[11px]">
-                    {agendamento.coletadorResponsavel.nome}
-                  </span>
-                  <span className="text-[9px]">Coletador(a) Responsável</span>
-                </div>
-              </div>
             </div>
           </div>
         </div>
 
         {/* Barra Inferior com Envio para WhatsApp */}
-        <div className="no-print flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-gray-100 bg-gray-50/90">
+        <div className="no-print flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 px-5 py-3.5 border-t border-gray-100 bg-gray-50/90">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleEnviarWhatsappPaciente}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
             >
-              <Share2 className="w-4 h-4" />
-              Enviar no WhatsApp do Paciente
+              <Share2 className="w-3.5 h-3.5" />
+              WhatsApp Paciente
             </button>
 
             <button
               type="button"
               onClick={handleEnviarWhatsappColetador}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
             >
-              <Share2 className="w-4 h-4" />
-              Enviar para o Coletador
+              <Share2 className="w-3.5 h-3.5" />
+              WhatsApp Coletador
             </button>
           </div>
 
           <button
             type="button"
             onClick={onFechar}
-            className="px-4 py-2 text-xs font-bold text-gray-600 hover:text-gray-900 rounded-xl transition cursor-pointer"
+            className="px-4 py-2 min-h-[40px] text-xs font-bold text-gray-600 hover:text-gray-900 rounded-xl transition cursor-pointer"
           >
             Fechar
           </button>

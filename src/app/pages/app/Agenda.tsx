@@ -738,6 +738,7 @@ export default function Agenda() {
       {/* Modal de Comprovante / Print do Agendamento */}
       <ComprovanteAgendamento
         agendamento={agendamentoParaComprovante}
+        coletadores={coletadores}
         onFechar={() => setAgendamentoParaComprovante(null)}
       />
 

@@ -167,6 +167,10 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
     await waitFor(() => {
       expect(screen.getByText('Print / Comprovante do Agendamento')).toBeInTheDocument();
       expect(screen.getAllByText(/Comprovante de Agendamento/i).length).toBeGreaterThan(0);
+      expect(screen.getByText(/Hemograma Completo/i)).toBeInTheDocument();
+      expect(screen.getByText(/TSH Tireoestimulante/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Fichário Worklab/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/CNPJ:/i)).not.toBeInTheDocument();
     });
   });
 
