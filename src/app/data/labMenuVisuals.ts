@@ -7,8 +7,8 @@ import {
   FileCheck2,
   FlaskConical,
   Home,
-  Microscope,
   Package,
+  Server,
   Settings,
   Tag,
   TestTube2,
@@ -59,7 +59,7 @@ export const LAB_MENU_VISUALS: Record<string, LabMenuVisual> = {
     subtitle: 'Revisões e entrega de resultados',
   },
   equipamentos: {
-    icon: Microscope,
+    icon: Server,
     softBgClass: 'bg-slate-100 text-slate-600',
     gradientClass: 'bg-gradient-to-br from-slate-500 to-slate-700',
     subtitle: 'Controle técnico e manutenção',
