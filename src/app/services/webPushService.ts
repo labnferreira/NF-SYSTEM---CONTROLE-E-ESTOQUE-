@@ -5,11 +5,16 @@ import { getSession } from '../utils/session';
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
 /**
- * Chave pública VAPID oficial padrão do NFSystem
+ * Chave pública VAPID padrão de fallback do NFSystem
  */
 export const DEFAULT_VAPID_PUBLIC_KEY =
   'BCGMagEkRQEmvGvrM5BgzdgPEbjer7KOZJhADa7SHqBl6802dACZPWV4iICyz70pq5Uy4TWOWW9TUtD5dRQdvw4';
 
+let cachedServerVapidPublicKey: string | null = null;
+
+export function limparCacheChaveVapid(): void {
+  cachedServerVapidPublicKey = null;
+}
 
 /**
  * Converte chave pública VAPID codificada em Base64 URL para Uint8Array
@@ -35,6 +40,98 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   }
 
   return new Uint8Array(0);
+}
+
+function uint8ArraysIguais(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Busca a chave pública VAPID efetivamente ativa no servidor para evitar divergência (403 VapidPkHashMismatch).
+ */
+export async function obterChavePublicaVapidAtiva(forcarAtualizacao = false): Promise<string> {
+  if (cachedServerVapidPublicKey && !forcarAtualizacao) {
+    return cachedServerVapidPublicKey;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/notificacoes/vapid-public-key`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+      },
+    });
+
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const serverKey = String(data?.publicKey || '').trim();
+      if (serverKey.length >= 60) {
+        cachedServerVapidPublicKey = serverKey;
+        return serverKey;
+      }
+    }
+  } catch (err) {
+    console.warn('[WebPush] Não foi possível consultar chave VAPID do servidor, usando fallback:', err);
+  }
+
+  return String(import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY).trim();
+}
+
+/**
+ * Obtém a assinatura atual do navegador ou renova automaticamente caso tenha sido
+ * criada com outra chave VAPID (auto-reparo contra VapidPkHashMismatch).
+ */
+async function obterOuRenovarSubscription(
+  pushManager: PushManager,
+  vapidPublicKey: string
+): Promise<{ subscription: PushSubscription; previousEndpoint?: string }> {
+  const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+  let subscription = await pushManager.getSubscription();
+  let previousEndpoint: string | undefined;
+
+  if (subscription) {
+    const existingSubJson = subscription.toJSON();
+    const chavesValidas = Boolean(
+      existingSubJson?.endpoint && existingSubJson?.keys?.p256dh && existingSubJson?.keys?.auth
+    );
+
+    let chaveVapidDivergente = false;
+    const existingKeyBuffer = subscription.options?.applicationServerKey;
+    if (existingKeyBuffer) {
+      const existingBytes = new Uint8Array(existingKeyBuffer);
+      if (existingBytes.length > 0 && !uint8ArraysIguais(existingBytes, applicationServerKey)) {
+        chaveVapidDivergente = true;
+      }
+    }
+
+    if (!chavesValidas || chaveVapidDivergente) {
+      previousEndpoint = existingSubJson?.endpoint || subscription.endpoint || undefined;
+      console.info(
+        `[WebPush] Renovando assinatura do dispositivo (${
+          chaveVapidDivergente ? 'chave VAPID divergente do servidor' : 'chaves incompletas'
+        }).`
+      );
+      try {
+        await subscription.unsubscribe();
+      } catch (unsubErr) {
+        console.warn('[WebPush] Falha ao remover assinatura antiga antes de renovar:', unsubErr);
+      }
+      subscription = null;
+    }
+  }
+
+  if (!subscription) {
+    subscription = await pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKey as unknown as BufferSource,
+    });
+  }
+
+  return { subscription, previousEndpoint };
 }
 
 /**
@@ -94,11 +191,8 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
       };
     }
 
-    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
+    const vapidPublicKey = await obterChavePublicaVapidAtiva(true);
     if (!vapidPublicKey) {
-      console.warn(
-        '[WebPush] Variável VITE_VAPID_PUBLIC_KEY não encontrada no ambiente. Configure no .env e no provedor de deploy.'
-      );
       return {
         sucesso: false,
         permissao,
@@ -106,38 +200,10 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
       };
     }
 
-    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-
-    // Obtém inscrição existente ou cria uma nova com a chave VAPID atual
-    let subscription = await reg.pushManager.getSubscription();
-    if (!subscription) {
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: applicationServerKey as unknown as BufferSource,
-      });
-    }
-
-    const subJson = subscription.toJSON();
-    const endpoint = subJson.endpoint;
-    const p256dh = subJson.keys?.p256dh;
-    const auth = subJson.keys?.auth;
-
-    if (!endpoint || !p256dh || !auth) {
-      // Se a assinatura existente estava corrompida, tenta renovar do zero
-      try {
-        if (subscription) await subscription.unsubscribe();
-        subscription = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: applicationServerKey as unknown as BufferSource,
-        });
-      } catch (subErr) {
-        return {
-          sucesso: false,
-          permissao,
-          motivo: 'Não foi possível gerar uma nova assinatura push no dispositivo.',
-        };
-      }
-    }
+    const { subscription, previousEndpoint } = await obterOuRenovarSubscription(
+      reg.pushManager,
+      vapidPublicKey
+    );
 
     const finalSubJson = subscription.toJSON();
     const finalEndpoint = finalSubJson.endpoint;
@@ -164,6 +230,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
       },
       body: JSON.stringify({
         endpoint: finalEndpoint,
+        previousEndpoint,
         keys: { p256dh: finalP256dh, auth: finalAuth },
         userAgent: navigator.userAgent,
         userId: destinatarioId,
@@ -193,7 +260,7 @@ export async function solicitarPermissaoEInscreverPush(): Promise<{
 
 /**
  * Garante que a assinatura push do dispositivo atual está sincronizada
- * com o backend caso o usuário já tenha concedido permissão anteriormente.
+ * com a chave VAPID ativa no backend caso o usuário já tenha concedido permissão.
  */
 export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
   if (!isWebPushSupported() || obterPermissaoNotificacao() !== 'granted') {
@@ -204,18 +271,13 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
     const reg = await navigator.serviceWorker.ready;
     if (!reg.pushManager) return false;
 
-    const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY;
+    const vapidPublicKey = await obterChavePublicaVapidAtiva();
     if (!vapidPublicKey) return false;
 
-    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-    let subscription = await reg.pushManager.getSubscription();
-
-    if (!subscription) {
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: applicationServerKey as unknown as BufferSource,
-      });
-    }
+    const { subscription, previousEndpoint } = await obterOuRenovarSubscription(
+      reg.pushManager,
+      vapidPublicKey
+    );
 
     const subJson = subscription.toJSON();
     const endpoint = subJson.endpoint;
@@ -235,6 +297,7 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
       },
       body: JSON.stringify({
         endpoint,
+        previousEndpoint,
         keys: { p256dh, auth },
         userAgent: navigator.userAgent,
         userId: destinatarioId,
@@ -247,4 +310,3 @@ export async function sincronizarInscricaoSePermitido(): Promise<boolean> {
     return false;
   }
 }
-

@@ -62,6 +62,7 @@ import {
 } from "./grupos_ia/metricas.ts";
 import {
   enviarNotificacaoCentralizada,
+  getVapidPublicKey,
   listarNotificacoesUsuario,
   marcarNotificacoesLidas,
   processarAlarmesColetas30Min,
@@ -7205,6 +7206,11 @@ app.delete("/server/equipamentos/:id", async (c) => {
 // Notificações e Web Push Centralizados
 // =============================================================================
 
+// Retorna a chave pública VAPID efetivamente ativa no servidor para sincronização do navegador
+app.get("/server/notificacoes/vapid-public-key", (c) => {
+  return c.json({ ok: true, publicKey: getVapidPublicKey() });
+});
+
 // Salvar / Atualizar Inscrição Push do Usuário Logado
 app.post("/server/notificacoes/subscribe", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
@@ -7226,6 +7232,7 @@ app.post("/server/notificacoes/subscribe", async (c) => {
     const p256dh = String(body?.keys?.p256dh || "").trim();
     const auth = String(body?.keys?.auth || "").trim();
     const userAgent = String(body?.userAgent || c.req.raw.headers.get("user-agent") || "");
+    const previousEndpoint = body?.previousEndpoint ? String(body.previousEndpoint).trim() : undefined;
 
     if (!endpoint || !p256dh || !auth) {
       return c.json({ error: "endpoint, keys.p256dh e keys.auth são obrigatórios." }, 400);
@@ -7238,6 +7245,7 @@ app.post("/server/notificacoes/subscribe", async (c) => {
         p256dh,
         auth,
         userAgent,
+        previousEndpoint,
       },
       hubKv
     );

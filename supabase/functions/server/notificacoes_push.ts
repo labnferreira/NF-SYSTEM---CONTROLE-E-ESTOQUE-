@@ -134,11 +134,15 @@ export const DEFAULT_VAPID_PUBLIC_KEY =
 export const DEFAULT_VAPID_PRIVATE_KEY =
   "szuyMa1Qc5YRZOxiqtxHt4cVosaRqeubkGHgP2OsUQg";
 
+// Retorna a chave pública VAPID efetivamente ativa no servidor (Secrets com fallback padrão)
+export const getVapidPublicKey = (): string =>
+  String(Deno.env.get("VAPID_PUBLIC_KEY") || DEFAULT_VAPID_PUBLIC_KEY).trim();
+
 // Inicializa VAPID com as chaves do ambiente ou chaves padrão oficiais do NFSystem
 const initVapid = () => {
-  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY") || DEFAULT_VAPID_PUBLIC_KEY;
-  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY") || DEFAULT_VAPID_PRIVATE_KEY;
-  const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:contato@nfsystem.com.br";
+  const publicKey = getVapidPublicKey();
+  const privateKey = String(Deno.env.get("VAPID_PRIVATE_KEY") || DEFAULT_VAPID_PRIVATE_KEY).trim();
+  const subject = String(Deno.env.get("VAPID_SUBJECT") || "mailto:contato@nfsystem.com.br").trim();
 
   if (publicKey && privateKey) {
     try {
@@ -276,14 +280,23 @@ export const salvarInscricaoPush = async (
     p256dh: string;
     auth: string;
     userAgent?: string;
+    previousEndpoint?: string;
   },
   hubKv?: KvStore
 ) => {
   const supabase = getSupabaseAdmin();
-  const { userId, endpoint, p256dh, auth, userAgent } = params;
+  const { userId, endpoint, p256dh, auth, userAgent, previousEndpoint } = params;
 
   if (!userId || !endpoint || !p256dh || !auth) {
     throw new Error("Dados incompletos para inscrição push (userId, endpoint, p256dh, auth são obrigatórios).");
+  }
+
+  // Se o aparelho renovou a assinatura (ex: troca de chave VAPID), remove o endpoint obsoleto
+  if (previousEndpoint && previousEndpoint.trim() && previousEndpoint.trim() !== endpoint.trim()) {
+    await supabase
+      .from("push_subscriptions")
+      .delete()
+      .eq("endpoint", previousEndpoint.trim());
   }
 
   const { canonicalUserId } = await resolverIdentificadoresUsuario(userId, hubKv);
@@ -505,6 +518,7 @@ export const enviarNotificacaoCentralizada = async (
 
   let pushEnviadosCount = 0;
   let inscricoesRemovidasCount = 0;
+  const pushErros: Array<{ statusCode: number; message: string }> = [];
   const vapidConfigurado = deps?.skipVapidInit ? true : initVapid();
 
   if (!vapidConfigurado) {
@@ -568,9 +582,21 @@ export const enviarNotificacaoCentralizada = async (
       pushEnviadosCount++;
     } catch (pushErr: any) {
       const statusCode = Number(pushErr?.statusCode ?? pushErr?.status ?? 0);
-      // Limpeza automática de inscrições expiradas ou revogadas (HTTP 404 / 410)
-      if (statusCode === 404 || statusCode === 410) {
-        console.info(`[WebPush] Inscrição inválida/expirada (${statusCode}). Removendo endpoint: ${sub.endpoint}`);
+      const errBody = String(pushErr?.body || pushErr?.message || "").trim();
+      const isVapidMismatch =
+        (statusCode === 403 || statusCode === 401 || statusCode === 400) &&
+        /VapidPkHashMismatch|public key|vapid/i.test(errBody);
+
+      pushErros.push({
+        statusCode,
+        message: errBody.slice(0, 180) || "Falha ao enviar push",
+      });
+
+      // Limpeza automática de inscrições expiradas, revogadas (HTTP 404 / 410) ou com chave VAPID antiga
+      if (statusCode === 404 || statusCode === 410 || isVapidMismatch) {
+        console.info(
+          `[WebPush] Inscrição inválida/expirada (${statusCode}${isVapidMismatch ? " - VAPID mismatch" : ""}). Removendo endpoint: ${sub.endpoint}`
+        );
         const { error: delErr } = await supabase
           .from("push_subscriptions")
           .delete()
@@ -581,7 +607,7 @@ export const enviarNotificacaoCentralizada = async (
           inscricoesRemovidasCount++;
         }
       } else {
-        console.warn(`[WebPush] Falha ao enviar para ${sub.user_id} (status ${statusCode || "desconhecido"}):`, pushErr?.message || pushErr);
+        console.warn(`[WebPush] Falha ao enviar para ${sub.user_id} (status ${statusCode || "desconhecido"}):`, errBody || pushErr);
       }
     }
   });
@@ -594,6 +620,7 @@ export const enviarNotificacaoCentralizada = async (
     pushEnviadosCount,
     inscricoesRemovidasCount,
     notificacoesSalvas: notificacoesCriadas?.length || 0,
+    ...(pushErros.length > 0 ? { pushErros } : {}),
   };
 };
 

@@ -93,7 +93,13 @@ export interface DispararNotificacaoPayload {
 
 export const dispararNotificacaoCentralizada = async (
   payload: DispararNotificacaoPayload
-): Promise<{ ok: boolean; destinatariosCount?: number; pushEnviadosCount?: number }> => {
+): Promise<{
+  ok: boolean;
+  destinatariosCount?: number;
+  pushEnviadosCount?: number;
+  inscricoesRemovidasCount?: number;
+  pushErros?: Array<{ statusCode: number; message: string }>;
+}> => {
   try {
     const res = await fetch(`${API_BASE}/notificacoes/enviar`, {
       method: 'POST',
@@ -112,6 +118,8 @@ export const dispararNotificacaoCentralizada = async (
       ok: Boolean(data?.ok),
       destinatariosCount: data?.destinatariosCount,
       pushEnviadosCount: data?.pushEnviadosCount,
+      inscricoesRemovidasCount: data?.inscricoesRemovidasCount,
+      pushErros: Array.isArray(data?.pushErros) ? data.pushErros : undefined,
     };
   } catch (err) {
     console.warn('[NotificacoesService] Falha de conexão ao disparar notificação:', err);

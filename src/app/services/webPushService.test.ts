@@ -6,12 +6,15 @@ import {
   obterPermissaoNotificacao,
   solicitarPermissaoEInscreverPush,
   sincronizarInscricaoSePermitido,
+  limparCacheChaveVapid,
+  DEFAULT_VAPID_PUBLIC_KEY,
 } from './webPushService';
 
 
 describe('webPushService', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    limparCacheChaveVapid();
   });
 
   it('converte string base64url para Uint8Array corretamente', () => {
@@ -87,11 +90,19 @@ describe('webPushService', () => {
     };
     (globalThis as any).PushManager = {};
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      json: async () => ({ ok: true }),
-      text: async () => JSON.stringify({ ok: true }),
-    } as any);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/notificacoes/vapid-public-key')) {
+        return {
+          ok: true,
+          json: async () => ({ ok: true, publicKey: DEFAULT_VAPID_PUBLIC_KEY }),
+        } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({ ok: true }),
+        text: async () => JSON.stringify({ ok: true }),
+      } as any;
+    });
 
     const res = await solicitarPermissaoEInscreverPush();
 
@@ -99,10 +110,85 @@ describe('webPushService', () => {
     expect(res.permissao).toBe('granted');
     expect(fetchSpy).toHaveBeenCalled();
 
-    const fetchCall = fetchSpy.mock.calls[0];
-    expect(fetchCall[0]).toContain('/notificacoes/subscribe');
-    const body = JSON.parse(fetchCall[1]?.body as string);
+    const subscribeCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes('/notificacoes/subscribe'));
+    expect(subscribeCall).toBeTruthy();
+    const body = JSON.parse(subscribeCall![1]?.body as string);
     expect(body.endpoint).toBe('https://fcm.googleapis.com/fcm/send/test-endpoint-123');
     expect(body.userId).toBe('tecnico.coleta@lab.com');
+  });
+
+  it('renova automaticamente a assinatura quando a chave VAPID do dispositivo difere da chave ativa no servidor', async () => {
+    setSession({
+      role: 'tecnico',
+      email: 'angelica@lab.com',
+      nome: 'Angelica',
+    });
+
+    const chaveAntigaBytes = urlBase64ToUint8Array(
+      'BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    );
+    const chaveServidor = DEFAULT_VAPID_PUBLIC_KEY;
+
+    const unsubscribeMock = vi.fn().mockResolvedValue(true);
+    const oldSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/old-endpoint',
+      options: { applicationServerKey: chaveAntigaBytes.buffer },
+      unsubscribe: unsubscribeMock,
+      toJSON: () => ({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/old-endpoint',
+        keys: { p256dh: 'old_p256dh', auth: 'old_auth' },
+      }),
+    };
+
+    const newSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/new-endpoint',
+      toJSON: () => ({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/new-endpoint',
+        keys: { p256dh: 'new_p256dh', auth: 'new_auth' },
+      }),
+    };
+
+    const mockPushManager = {
+      getSubscription: vi.fn().mockResolvedValue(oldSub),
+      subscribe: vi.fn().mockResolvedValue(newSub),
+    };
+
+    (globalThis as any).Notification = {
+      permission: 'granted',
+      requestPermission: vi.fn().mockResolvedValue('granted'),
+    };
+    (globalThis as any).navigator = {
+      userAgent: 'Mozilla/5.0 Android',
+      serviceWorker: {
+        ready: Promise.resolve({ pushManager: mockPushManager }),
+      },
+    };
+    (globalThis as any).PushManager = {};
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/notificacoes/vapid-public-key')) {
+        return {
+          ok: true,
+          json: async () => ({ ok: true, publicKey: chaveServidor }),
+        } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({ ok: true }),
+        text: async () => JSON.stringify({ ok: true }),
+      } as any;
+    });
+
+    const ok = await sincronizarInscricaoSePermitido();
+
+    expect(ok).toBe(true);
+    expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+    expect(mockPushManager.subscribe).toHaveBeenCalledTimes(1);
+
+    const subscribeCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes('/notificacoes/subscribe'));
+    expect(subscribeCall).toBeTruthy();
+    const body = JSON.parse(subscribeCall![1]?.body as string);
+    expect(body.endpoint).toBe('https://fcm.googleapis.com/fcm/send/new-endpoint');
+    expect(body.previousEndpoint).toBe('https://fcm.googleapis.com/fcm/send/old-endpoint');
   });
 });

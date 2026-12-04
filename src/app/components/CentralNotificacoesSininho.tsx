@@ -207,12 +207,17 @@ export default function CentralNotificacoesSininho() {
     setEnviandoTeste(true);
     setFeedbackTeste(null);
     try {
-      // 1. Garante que o aparelho está inscrito
+      // 1. Garante que o aparelho está inscrito com a chave VAPID ativa no servidor
       const subRes = await solicitarPermissaoEInscreverPush();
       setPermissaoPush(subRes.permissao);
 
+      if (!subRes.sucesso) {
+        setFeedbackTeste(`⚠️ ${subRes.motivo || 'Não foi possível inscrever este aparelho.'}`);
+        return;
+      }
+
       const session = getSession();
-      const meuEmail = session?.email || 'admin@lab.com';
+      const destinatarioId = session?.userId || session?.id || session?.email || 'admin@lab.com';
       const meuNome = session?.nome || 'Você';
 
       // 2. Dispara notificação de teste diretamente para o usuário com botões de ação nativos
@@ -227,17 +232,22 @@ export default function CentralNotificacoesSininho() {
           { action: 'rota', title: 'VER ROTA' },
           { action: 'abrir', title: 'ABRIR APP' },
         ],
-        userId: meuEmail,
+        userId: destinatarioId,
       });
 
       if (res.ok) {
         if (res.pushEnviadosCount && res.pushEnviadosCount > 0) {
           setFeedbackTeste(`✅ Push enviado para ${res.pushEnviadosCount} aparelho(s)! Feche o navegador para testar.`);
+        } else if (res.pushErros && res.pushErros.length > 0) {
+          const erro0 = res.pushErros[0];
+          setFeedbackTeste(
+            `⚠️ Erro no provedor Push (HTTP ${erro0.statusCode || '?'}): ${erro0.message}`
+          );
         } else {
           setFeedbackTeste('⚠️ Aviso salvo, mas este aparelho ainda não recebeu o push nativo. Verifique se o botão Ativar Notificações foi aceito.');
         }
         carregarNotificacoes();
-        setTimeout(() => setFeedbackTeste(null), 8000);
+        setTimeout(() => setFeedbackTeste(null), 10000);
       } else {
         setFeedbackTeste('⚠️ Falha ao disparar. Verifique a conexão.');
       }
