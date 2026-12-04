@@ -127,6 +127,9 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
     msg += `👩‍⚕️ *${rotuloProfissional}:* ${agendamento.coletadorResponsavel.nome}\n`;
     msg += `📅 *Data:* ${dataFormatada} às *${agendamento.horario}*\n`;
     msg += `👤 *Paciente:* ${agendamento.paciente.nome}\n`;
+    if (agendamento.paciente.cpfOuRg) {
+      msg += `🪪 *CPF:* ${agendamento.paciente.cpfOuRg}\n`;
+    }
     if (agendamento.paciente.celular) {
       msg += `📞 *Tel:* ${agendamento.paciente.celular}\n`;
     }
@@ -270,17 +273,29 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
                 </div>
               </div>
 
-              {agendamento.paciente.celular && (
-                <div className="flex items-center gap-2.5">
-                  <Phone className="w-4 h-4 text-slate-400 shrink-0" />
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1.5">
-                      Telefone:
-                    </span>
-                    <span className="text-xs font-bold text-slate-800">
-                      {agendamento.paciente.celular}
-                    </span>
-                  </div>
+              {(agendamento.paciente.cpfOuRg || agendamento.paciente.celular) && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-6">
+                  {agendamento.paciente.cpfOuRg && (
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1.5">
+                        CPF:
+                      </span>
+                      <span className="text-xs font-bold text-slate-800">
+                        {agendamento.paciente.cpfOuRg}
+                      </span>
+                    </div>
+                  )}
+                  {agendamento.paciente.celular && (
+                    <div className="inline-flex items-center gap-1.5 min-w-0">
+                      <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Telefone:
+                      </span>
+                      <span className="text-xs font-bold text-slate-800">
+                        {agendamento.paciente.celular}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
