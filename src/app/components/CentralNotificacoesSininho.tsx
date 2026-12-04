@@ -175,16 +175,19 @@ export default function CentralNotificacoesSininho() {
     }
   };
 
-  // Marca uma notificação como lida e navega para o destino
+  // Ao clicar para ler a mensagem, remove imediatamente do painel e apaga no servidor
   const handleItemClick = async (notif: NotificacaoItem) => {
-    if (!notif.lida) {
-      marcarNotificacaoLida(notif.id);
-      setNotificacoes((prev) =>
-        prev.map((item) => (item.id === notif.id ? { ...item, lida: true } : item))
-      );
-      setTotalNaoLidas((prev) => Math.max(0, prev - 1));
-    }
+    setNotificacoes((prev) => prev.filter((item) => item.id !== notif.id));
+    setTotalNaoLidas((prev) => Math.max(0, prev - 1));
+    void marcarNotificacaoLida(notif.id);
+  };
 
+  // Abre o link de destino e já apaga a notificação como lida
+  const handleAbrirDestino = (e: React.MouseEvent, notif: NotificacaoItem) => {
+    e.stopPropagation();
+    setNotificacoes((prev) => prev.filter((item) => item.id !== notif.id));
+    setTotalNaoLidas((prev) => Math.max(0, prev - 1));
+    void marcarNotificacaoLida(notif.id);
     setAberto(false);
 
     if (notif.url_destino) {
@@ -196,11 +199,11 @@ export default function CentralNotificacoesSininho() {
     }
   };
 
-  // Marcar todas como lidas
+  // Limpar / apagar todas as notificações
   const handleMarcarTodasLidas = async () => {
-    await marcarTodasNotificacoesLidas();
-    setNotificacoes((prev) => prev.map((item) => ({ ...item, lida: true })));
+    setNotificacoes([]);
     setTotalNaoLidas(0);
+    await marcarTodasNotificacoesLidas();
   };
 
   // Envia notificação de teste push para o dispositivo atual
@@ -321,15 +324,15 @@ export default function CentralNotificacoesSininho() {
                 </span>
               )}
             </div>
-            {totalNaoLidas > 0 && (
+            {notificacoes.length > 0 && (
               <button
                 type="button"
                 onClick={handleMarcarTodasLidas}
                 className="flex items-center gap-1 text-[11px] font-medium text-[#3558C8] hover:text-[#1F3C88] transition cursor-pointer"
-                title="Marcar todas como lidas"
+                title="Marcar todas como lidas e apagar"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
-                <span>Marcar lidas</span>
+                <span>Limpar todas</span>
               </button>
             )}
           </div>
@@ -385,10 +388,17 @@ export default function CentralNotificacoesSininho() {
                     <div className="flex items-center gap-2 mt-1.5 text-[10px] text-gray-400">
                       <span>{formatarTempoRelativo(item.created_at)}</span>
                       {item.url_destino && (
-                        <span className="flex items-center gap-0.5 text-blue-600 font-medium group-hover:underline">
+                        <button
+                          type="button"
+                          onClick={(e) => handleAbrirDestino(e, item)}
+                          className="flex items-center gap-0.5 text-blue-600 font-medium hover:underline cursor-pointer"
+                        >
                           Abrir <ExternalLink className="w-2.5 h-2.5" />
-                        </span>
+                        </button>
                       )}
+                      <span className="ml-auto text-[10px] text-gray-400 opacity-0 group-hover:opacity-100 transition">
+                        Clique para ler e apagar
+                      </span>
                     </div>
                   </div>
                 </div>

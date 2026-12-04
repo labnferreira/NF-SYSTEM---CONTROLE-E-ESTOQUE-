@@ -340,6 +340,7 @@ export const listarNotificacoesUsuario = async (
     .from("notificacoes")
     .select("*")
     .in("user_id", chavesBusca)
+    .eq("lida", false)
     .order("created_at", { ascending: false })
     .limit(limite);
 
@@ -347,16 +348,16 @@ export const listarNotificacoesUsuario = async (
     throw new Error(`Erro ao listar notificações: ${error.message}`);
   }
 
-  const totalNaoLidas = (data || []).filter((n) => !n.lida).length;
+  const lista = data || [];
 
   return {
-    notificacoes: data || [],
-    totalNaoLidas,
+    notificacoes: lista,
+    totalNaoLidas: lista.length,
   };
 };
 
 // =============================================================================
-// 3. Marcar Notificações como Lidas (PATCH /server/notificacoes/lidas)
+// 3. Ler e Apagar Notificações (PATCH /server/notificacoes/lidas)
 // =============================================================================
 export const marcarNotificacoesLidas = async (
   params: {
@@ -373,23 +374,22 @@ export const marcarNotificacoesLidas = async (
   if (params.todas) {
     const { error } = await supabase
       .from("notificacoes")
-      .update({ lida: true })
-      .in("user_id", chavesBusca)
-      .eq("lida", false);
+      .delete()
+      .in("user_id", chavesBusca);
 
-    if (error) throw new Error(`Erro ao marcar todas como lidas: ${error.message}`);
-    return { ok: true, todas: true };
+    if (error) throw new Error(`Erro ao apagar todas as notificações: ${error.message}`);
+    return { ok: true, todas: true, apagadas: true };
   }
 
   if (params.id) {
     const { error } = await supabase
       .from("notificacoes")
-      .update({ lida: true })
+      .delete()
       .in("user_id", chavesBusca)
       .eq("id", params.id);
 
-    if (error) throw new Error(`Erro ao marcar notificação como lida: ${error.message}`);
-    return { ok: true, id: params.id };
+    if (error) throw new Error(`Erro ao apagar notificação lida: ${error.message}`);
+    return { ok: true, id: params.id, apagada: true };
   }
 
   throw new Error("Parâmetro 'id' ou 'todas: true' é obrigatório.");
