@@ -11,7 +11,6 @@ vi.mock('../services/notificacoesService', async (importOriginal) => {
     buscarMinhasNotificacoes: vi.fn(),
     marcarNotificacaoLida: vi.fn().mockResolvedValue(true),
     marcarTodasNotificacoesLidas: vi.fn().mockResolvedValue(true),
-    dispararNotificacaoCentralizada: vi.fn().mockResolvedValue({ ok: true, pushEnviadosCount: 1 }),
   };
 });
 
@@ -72,6 +71,7 @@ describe('CentralNotificacoesSininho - apagar ao ler', () => {
       expect(screen.getByText('Coleta 08:30 - Rafael')).toBeInTheDocument();
       expect(screen.getByText('Coleta 09:00 - Maria')).toBeInTheDocument();
     });
+    expect(screen.queryByText(/Testar Notificação neste Celular/i)).not.toBeInTheDocument();
 
     // Clica para ler a primeira mensagem -> some imediatamente e chama o endpoint de remoção
     fireEvent.click(screen.getByText('Coleta 08:30 - Rafael'));

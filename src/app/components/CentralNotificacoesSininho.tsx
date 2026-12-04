@@ -3,10 +3,8 @@ import { useNavigate } from 'react-router';
 import {
   Bell,
   BellRing,
-  Check,
   ExternalLink,
   CheckCheck,
-  AlertCircle,
   Truck,
   DollarSign,
   ShieldAlert,
@@ -19,11 +17,8 @@ import {
   buscarMinhasNotificacoes,
   marcarNotificacaoLida,
   marcarTodasNotificacoesLidas,
-  dispararNotificacaoCentralizada,
   NotificacaoItem,
 } from '../services/notificacoesService';
-import { getSession } from '../utils/session';
-import { construirUrlCriarAlarmeApp } from '../utils/alarmeCelular';
 import {
   isWebPushSupported,
   obterPermissaoNotificacao,
@@ -97,8 +92,6 @@ export default function CentralNotificacoesSininho() {
   const [carregando, setCarregando] = useState(false);
   const [permissaoPush, setPermissaoPush] = useState<NotificationPermission>('default');
   const [ativandoPush, setAtivandoPush] = useState(false);
-  const [enviandoTeste, setEnviandoTeste] = useState(false);
-  const [feedbackTeste, setFeedbackTeste] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Carrega permissão inicial de Web Push e garante sincronização da assinatura
@@ -204,70 +197,6 @@ export default function CentralNotificacoesSininho() {
     setNotificacoes([]);
     setTotalNaoLidas(0);
     await marcarTodasNotificacoesLidas();
-  };
-
-  // Envia notificação de teste push para o dispositivo atual
-  const handleEnviarTeste = async () => {
-    setEnviandoTeste(true);
-    setFeedbackTeste(null);
-    try {
-      // 1. Garante que o aparelho está inscrito com a chave VAPID ativa no servidor
-      const subRes = await solicitarPermissaoEInscreverPush();
-      setPermissaoPush(subRes.permissao);
-
-      if (!subRes.sucesso) {
-        setFeedbackTeste(`⚠️ ${subRes.motivo || 'Não foi possível inscrever este aparelho.'}`);
-        return;
-      }
-
-      const session = getSession();
-      const destinatarioId = session?.userId || session?.id || session?.email || 'admin@lab.com';
-      const meuNome = session?.nome || 'Você';
-
-      const urlAlarmeTeste = construirUrlCriarAlarmeApp({
-        horario: '08:30',
-        paciente: 'Coleta Domiciliar (Teste)',
-        endereco: 'Centro',
-        categoria: 'coleta_domiciliar',
-      });
-
-      // 2. Dispara notificação de teste diretamente para o usuário com botões de ação nativos
-      const res = await dispararNotificacaoCentralizada({
-        tipo_evento: 'coleta_escalada',
-        titulo: 'NFSystem • Coleta Domiciliar',
-        mensagem: `${meuNome}, nova coleta agendada para às 08:30 no Centro. Toque abaixo para ver a rota ou criar alarme.`,
-        url_destino: 'https://maps.google.com',
-        url_rota: 'https://maps.google.com',
-        url_app: '/app/agenda',
-        url_alarme: urlAlarmeTeste,
-        actions: [
-          { action: 'rota', title: 'VER ROTA' },
-          { action: 'alarme', title: '⏰ CRIAR ALARME' },
-        ],
-        userId: destinatarioId,
-      });
-
-      if (res.ok) {
-        if (res.pushEnviadosCount && res.pushEnviadosCount > 0) {
-          setFeedbackTeste(`✅ Push enviado para ${res.pushEnviadosCount} aparelho(s)! Feche o navegador para testar.`);
-        } else if (res.pushErros && res.pushErros.length > 0) {
-          const erro0 = res.pushErros[0];
-          setFeedbackTeste(
-            `⚠️ Erro no provedor Push (HTTP ${erro0.statusCode || '?'}): ${erro0.message}`
-          );
-        } else {
-          setFeedbackTeste('⚠️ Aviso salvo, mas este aparelho ainda não recebeu o push nativo. Verifique se o botão Ativar Notificações foi aceito.');
-        }
-        carregarNotificacoes();
-        setTimeout(() => setFeedbackTeste(null), 10000);
-      } else {
-        setFeedbackTeste('⚠️ Falha ao disparar. Verifique a conexão.');
-      }
-    } catch (err: any) {
-      setFeedbackTeste(`Erro: ${err?.message || 'Falha de envio'}`);
-    } finally {
-      setEnviandoTeste(false);
-    }
   };
 
   return (
@@ -406,32 +335,14 @@ export default function CentralNotificacoesSininho() {
             )}
           </div>
 
-          {/* Rodapé com Botão de Teste Imediato */}
-          <div className="p-3 bg-gray-50/80 border-t border-[#F0F2F7]">
-            {permissaoPush === 'denied' ? (
+          {/* Aviso de permissão bloqueada */}
+          {permissaoPush === 'denied' && (
+            <div className="p-3 bg-gray-50/80 border-t border-[#F0F2F7]">
               <p className="text-[11px] text-red-600 font-medium text-center">
                 ⚠️ Notificações bloqueadas neste navegador. Toque no cadeado da barra de endereço para permitir.
               </p>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleEnviarTeste}
-                  disabled={enviandoTeste}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-white border border-[#DCE5FF] text-[#1F3C88] hover:bg-blue-50 text-xs font-semibold shadow-2xs transition cursor-pointer disabled:opacity-50"
-                  title="Dispara uma notificação para você testar como chega na tela de bloqueio"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  <span>{enviandoTeste ? 'Enviando teste...' : 'Testar Notificação neste Celular'}</span>
-                </button>
-                {feedbackTeste && (
-                  <p className="text-[11px] text-emerald-700 text-center font-medium animate-in fade-in">
-                    {feedbackTeste}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>
