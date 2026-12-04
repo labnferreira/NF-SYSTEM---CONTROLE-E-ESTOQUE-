@@ -7323,6 +7323,7 @@ app.post("/server/notificacoes/enviar", async (c) => {
         url_destino: body?.url_destino ? String(body.url_destino) : undefined,
         url_rota: body?.url_rota ? String(body.url_rota) : undefined,
         url_app: body?.url_app ? String(body.url_app) : undefined,
+        url_alarme: body?.url_alarme ? String(body.url_alarme) : undefined,
         actions: Array.isArray(body?.actions) ? body.actions : undefined,
         userId: body?.userId ? String(body.userId) : undefined,
         matrizSlug,

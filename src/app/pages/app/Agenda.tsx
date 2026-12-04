@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Calendar as CalendarIcon,
   Plus,
@@ -20,6 +20,7 @@ import type {
   CategoriaAgendamento,
 } from '../../types/agendaColeta';
 import {
+  AGENDA_COLETAS_UPDATED_EVENT,
   carregarAgendamentos,
   salvarAgendamento,
   excluirAgendamento,
@@ -27,30 +28,60 @@ import {
   gerarSlotsDoDia,
   isHorarioPassado,
   carregarColetadoresMatriz,
+  listarAgendamentosLocal,
+  obterDataEHoraAtual,
 } from '../../services/agendaColetaService';
 import { extrairArquivoOuTextoDoClipboard } from '../../services/agendaWorklabOcrService';
 import { AgendaCalendario } from './agenda/AgendaCalendario';
 import { GradeHorariosDia } from './agenda/GradeHorariosDia';
 import { ModalNovoAgendamento } from './agenda/ModalNovoAgendamento';
 import { ComprovanteAgendamento } from './agenda/ComprovanteAgendamento';
+import { ModalCriarAlarmeCelular } from '../../components/ModalCriarAlarmeCelular';
+import { lerDadosAlarmeDaQuery, type DadosAlarmeCelular } from '../../utils/alarmeCelular';
+
+const INTERVALO_AUTO_ATUALIZACAO_AGENDA_MS = 15000; // 15 segundos com aba visível
+const INTERVALO_RELOGIO_SLOTS_MS = 30000; // 30 segundos para atualizar virada de horários/dia
+
+const gerarAssinaturaAgendamentos = (lista: AgendamentoColetaDomiciliar[]): string => {
+  if (!Array.isArray(lista) || lista.length === 0) return '';
+  return lista
+    .map(
+      (a) =>
+        `${a.id}|${a.atualizadoEm || ''}|${a.status || ''}|${a.data || ''}|${a.horario || ''}|${
+          a.coletadorResponsavel?.id || ''
+        }|${a.paciente?.nome || ''}`
+    )
+    .sort()
+    .join(';;');
+};
 
 export default function Agenda() {
-  const hoje = new Date();
-  const hojeAno = hoje.getFullYear();
-  const hojeMes = String(hoje.getMonth() + 1).padStart(2, '0');
-  const hojeDia = String(hoje.getDate()).padStart(2, '0');
-  const hojeYMD = `${hojeAno}-${hojeMes}-${hojeDia}`;
+  const [relogioAtual, setRelogioAtual] = useState<{ hojeYMD: string; horaAtual: string }>(() =>
+    obterDataEHoraAtual()
+  );
+  const hojeYMD = relogioAtual.hojeYMD;
+  const [anoInicial, mesInicial] = hojeYMD.split('-').map(Number);
 
   // Estados principais
   const [dataSelecionada, setDataSelecionada] = useState<string>(hojeYMD);
   const [anoMesAtual, setAnoMesAtual] = useState<{ ano: number; mes: number }>({
-    ano: hoje.getFullYear(),
-    mes: hoje.getMonth() + 1,
+    ano: anoInicial,
+    mes: mesInicial,
   });
   const [coletadorFiltroId, setColetadorFiltroId] = useState<string>('');
   const [categoriaFiltro, setCategoriaFiltro] = useState<'todos' | CategoriaAgendamento>('todos');
   const [agendamentos, setAgendamentos] = useState<AgendamentoColetaDomiciliar[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
+  const assinaturaAgendamentosRef = useRef<string | null>(null);
+  const sincronizandoRef = useRef<boolean>(false);
+  const montadoRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   // Modais
   const [modalAgendamentoAberto, setModalAgendamentoAberto] = useState<boolean>(false);
@@ -60,45 +91,198 @@ export default function Agenda() {
   );
   const [agendamentoParaComprovante, setAgendamentoParaComprovante] =
     useState<AgendamentoColetaDomiciliar | null>(null);
+  const [dadosAlarmeCelular, setDadosAlarmeCelular] = useState<DadosAlarmeCelular | null>(() =>
+    typeof window !== 'undefined' ? lerDadosAlarmeDaQuery(window.location.search) : null
+  );
   const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
   const [textoPrintPasted, setTextoPrintPasted] = useState<string | null>(null);
 
   const [coletadores, setColetadores] = useState<ColetadorResponsavel[]>([]);
 
-  // Carrega perfis elegíveis cadastrados na Matriz (Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
-  useEffect(() => {
-    let ativo = true;
-    const prom = carregarColetadoresMatriz?.();
-    if (prom && typeof prom.then === 'function') {
-      prom
-        .then((lista) => {
-          if (ativo && Array.isArray(lista) && lista.length > 0) {
-            setColetadores(lista);
-          }
-        })
-        .catch(() => { });
+  const aplicarAgendamentosSeMudou = useCallback((lista: AgendamentoColetaDomiciliar[]) => {
+    if (!montadoRef.current) return;
+    const segura = Array.isArray(lista) ? lista : [];
+    const novaAssinatura = gerarAssinaturaAgendamentos(segura);
+    if (novaAssinatura === assinaturaAgendamentosRef.current) {
+      return;
     }
+    assinaturaAgendamentosRef.current = novaAssinatura;
+    setAgendamentos(segura);
+  }, []);
+
+  // Carrega coletadores elegíveis da Matriz (Técnico de Lab / Aux. Laboratório e Analista de Nível Superior)
+  const carregarColetadores = useCallback(async () => {
+    try {
+      const prom = carregarColetadoresMatriz?.();
+      if (prom && typeof prom.then === 'function') {
+        const lista = await prom;
+        if (montadoRef.current && Array.isArray(lista) && lista.length > 0) {
+          setColetadores(lista);
+        }
+      }
+    } catch {
+      // silencioso
+    }
+  }, []);
+
+  useEffect(() => {
+    void carregarColetadores();
+  }, [carregarColetadores]);
+
+  // Carrega agendamentos (suporta modo silencioso para auto-atualização sem piscar tela)
+  const carregarDados = useCallback(
+    async (opcoes?: { silencioso?: boolean }) => {
+      if (sincronizandoRef.current) return;
+      sincronizandoRef.current = true;
+      const silencioso = Boolean(opcoes?.silencioso);
+      if (!silencioso) {
+        setCarregando(true);
+      }
+      try {
+        const lista = await carregarAgendamentos();
+        aplicarAgendamentosSeMudou(lista);
+      } catch (err) {
+        if (!silencioso) {
+          console.error('Erro ao carregar agendamentos:', err);
+        }
+      } finally {
+        sincronizandoRef.current = false;
+        if (!silencioso && montadoRef.current) {
+          setCarregando(false);
+        }
+      }
+    },
+    [aplicarAgendamentosSeMudou]
+  );
+
+  // Detecta abertura via botão "CRIAR ALARME" da notificação (?criarAlarme=1&...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const verificarQueryAlarme = () => {
+      const dados = lerDadosAlarmeDaQuery(window.location.search);
+      if (dados) {
+        setDadosAlarmeCelular(dados);
+      }
+    };
+    verificarQueryAlarme();
+    window.addEventListener('popstate', verificarQueryAlarme);
     return () => {
-      ativo = false;
+      window.removeEventListener('popstate', verificarQueryAlarme);
     };
   }, []);
 
-  // Carrega agendamentos
-  const carregarDados = useCallback(async () => {
-    setCarregando(true);
-    try {
-      const lista = await carregarAgendamentos();
-      setAgendamentos(lista);
-    } catch (err) {
-      console.error('Erro ao carregar agendamentos:', err);
-    } finally {
-      setCarregando(false);
+  const handleFecharModalAlarmeCelular = useCallback(() => {
+    setDadosAlarmeCelular(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('criarAlarme=')) {
+      try {
+        const url = new URL(window.location.href);
+        ['criarAlarme', 'data', 'horario', 'paciente', 'endereco', 'categoria', 'antecedencia'].forEach(
+          (k) => url.searchParams.delete(k)
+        );
+        const novaUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', novaUrl);
+      } catch {
+        // ignora
+      }
     }
   }, []);
 
+  // Carga inicial
   useEffect(() => {
-    carregarDados();
+    void carregarDados();
   }, [carregarDados]);
+
+  // Auto-atualização contínua sempre que necessário:
+  // 1) Polling silencioso a cada 15s enquanto a aba estiver visível e online
+  // 2) Ao voltar para a aba / desbloquear celular (visibilitychange / focus)
+  // 3) Ao reconectar à internet (online)
+  // 4) Ao receber atualização local ou de outra aba (AGENDA_COLETAS_UPDATED_EVENT / storage)
+  // 5) Ao receber Web Push de coleta pelo Service Worker (AGENDA_PUSH_RECEIVED)
+  useEffect(() => {
+    const atualizarSeVisivel = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void carregarDados({ silencioso: true });
+    };
+
+    const intervalId = setInterval(atualizarSeVisivel, INTERVALO_AUTO_ATUALIZACAO_AGENDA_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        setRelogioAtual(obterDataEHoraAtual());
+        void carregarDados({ silencioso: true });
+      }
+    };
+
+    const handleFocus = () => {
+      setRelogioAtual(obterDataEHoraAtual());
+      void carregarDados({ silencioso: true });
+    };
+
+    const handleOnline = () => {
+      void carregarDados({ silencioso: true });
+      void carregarColetadores();
+    };
+
+    const handleAgendaLocalAtualizada = (event: Event) => {
+      const detail = (event as CustomEvent<AgendamentoColetaDomiciliar[]>)?.detail;
+      if (Array.isArray(detail)) {
+        aplicarAgendamentosSeMudou(detail);
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'nf_agenda_coletas_domiciliares_v1') {
+        aplicarAgendamentosSeMudou(listarAgendamentosLocal());
+      }
+    };
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'AGENDA_PUSH_RECEIVED') {
+        void carregarDados({ silencioso: true });
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener(AGENDA_COLETAS_UPDATED_EVENT, handleAgendaLocalAtualizada);
+    window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener(AGENDA_COLETAS_UPDATED_EVENT, handleAgendaLocalAtualizada);
+      window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, [carregarDados, carregarColetadores, aplicarAgendamentosSeMudou]);
+
+  // Atualiza automaticamente o relógio dos slots (horários passados e virada do dia)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const proximo = obterDataEHoraAtual();
+      setRelogioAtual((prev) => {
+        if (prev.hojeYMD === proximo.hojeYMD && prev.horaAtual === proximo.horaAtual) {
+          return prev;
+        }
+        // Se virou o dia e o usuário estava olhando "hoje", acompanha o novo dia automaticamente
+        if (prev.hojeYMD !== proximo.hojeYMD) {
+          setDataSelecionada((dataAtual) => (dataAtual === prev.hojeYMD ? proximo.hojeYMD : dataAtual));
+        }
+        return proximo;
+      });
+    }, INTERVALO_RELOGIO_SLOTS_MS);
+
+    return () => clearInterval(timer);
+  }, []);
 
   // Captura global de Ctrl+V na página para abrir o modal direto ao colar print ou texto
   useEffect(() => {
@@ -156,9 +340,11 @@ export default function Agenda() {
   };
 
   const handleIrParaHoje = () => {
-    const now = new Date();
-    setAnoMesAtual({ ano: now.getFullYear(), mes: now.getMonth() + 1 });
-    setDataSelecionada(now.toISOString().slice(0, 10));
+    const { hojeYMD: agoraYMD, horaAtual } = obterDataEHoraAtual();
+    const [ano, mes] = agoraYMD.split('-').map(Number);
+    setRelogioAtual({ hojeYMD: agoraYMD, horaAtual });
+    setAnoMesAtual({ ano, mes });
+    setDataSelecionada(agoraYMD);
   };
 
   // Lista filtrada por modalidade de atendimento (Coleta, Citologia, ECG)
@@ -167,10 +353,15 @@ export default function Agenda() {
     return agendamentos.filter((a) => (a.categoria || 'coleta_domiciliar') === categoriaFiltro);
   }, [agendamentos, categoriaFiltro]);
 
-  // Calcula os slots de 30 minutos do dia selecionado
+  // Calcula os slots de 30 minutos do dia selecionado (reativo ao relógio local)
   const slotsDoDia: SlotHorarioDia[] = useMemo(() => {
-    return gerarSlotsDoDia(dataSelecionada, agendamentosFiltrados, coletadorFiltroId);
-  }, [dataSelecionada, agendamentosFiltrados, coletadorFiltroId]);
+    return gerarSlotsDoDia(
+      dataSelecionada,
+      agendamentosFiltrados,
+      coletadorFiltroId,
+      relogioAtual.horaAtual
+    );
+  }, [dataSelecionada, agendamentosFiltrados, coletadorFiltroId, relogioAtual.horaAtual]);
 
   // Métricas do Topo
   const metricas = useMemo(() => {
@@ -215,26 +406,32 @@ export default function Agenda() {
     // Atualiza estado local imediatamente
     setAgendamentos((prev) => {
       const idx = prev.findIndex((item) => item.id === novo.id);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = novo;
-        return copy;
-      }
-      return [...prev, novo];
+      const proxima =
+        idx !== -1
+          ? prev.map((item, i) => (i === idx ? novo : item))
+          : [...prev, novo];
+      assinaturaAgendamentosRef.current = gerarAssinaturaAgendamentos(proxima);
+      return proxima;
     });
   };
 
   const handleExcluirAgendamento = async (id: string) => {
     await excluirAgendamento(id);
-    setAgendamentos((prev) => prev.filter((item) => item.id !== id));
+    setAgendamentos((prev) => {
+      const proxima = prev.filter((item) => item.id !== id);
+      assinaturaAgendamentosRef.current = gerarAssinaturaAgendamentos(proxima);
+      return proxima;
+    });
   };
 
   const handleAtualizarStatus = async (id: string, novoStatus: StatusAgendamentoColeta) => {
     const atualizado = await atualizarStatusAgendamento(id, novoStatus);
     if (atualizado) {
-      setAgendamentos((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, status: novoStatus } : item))
-      );
+      setAgendamentos((prev) => {
+        const proxima = prev.map((item) => (item.id === id ? { ...item, status: novoStatus } : item));
+        assinaturaAgendamentosRef.current = gerarAssinaturaAgendamentos(proxima);
+        return proxima;
+      });
     }
   };
 
@@ -491,6 +688,12 @@ export default function Agenda() {
       <ComprovanteAgendamento
         agendamento={agendamentoParaComprovante}
         onFechar={() => setAgendamentoParaComprovante(null)}
+      />
+
+      {/* Modal de Criação de Alarme Nativo no Celular (acionado pela notificação) */}
+      <ModalCriarAlarmeCelular
+        dados={dadosAlarmeCelular}
+        onFechar={handleFecharModalAlarmeCelular}
       />
     </div>
   );

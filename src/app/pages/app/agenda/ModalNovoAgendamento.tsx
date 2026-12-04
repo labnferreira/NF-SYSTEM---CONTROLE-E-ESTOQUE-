@@ -39,6 +39,7 @@ import {
 } from '../../../services/agendaColetaService';
 import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
 import { resolverDestinatarioColetador } from '../../../services/agendaAlertasService';
+import { construirUrlCriarAlarmeApp } from '../../../utils/alarmeCelular';
 
 import {
   extrairDadosWorklabPrint,
@@ -741,24 +742,34 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
               )}`
             : '/app/agenda');
 
+        const urlAlarme = construirUrlCriarAlarmeApp({
+          data,
+          horario,
+          paciente: pacienteNome.trim(),
+          endereco: enderecoFormatado,
+          categoria,
+        });
+
         // Personaliza título, mensagem e ações conforme a categoria do agendamento
         let tituloNotif = 'Coleta Domiciliar Escalada';
         let mensagemNotif = `${coletadorEscolhido.nome}, coleta agendada para às ${horario} na residência de ${pacienteNome.trim()} (${enderecoFormatado}).`;
         let actionsNotif = [
           { action: 'rota', title: 'VER ROTA' },
-          { action: 'abrir', title: 'ABRIR APP' },
+          { action: 'alarme', title: '⏰ CRIAR ALARME' },
         ];
 
         if (categoria === 'citologia') {
           tituloNotif = 'NFSystem • Citologia Agendada (Matriz)';
           mensagemNotif = `${coletadorEscolhido.nome}, exame citológico preventivo agendado para às ${horario} na Matriz (Paciente: ${pacienteNome.trim()}).`;
           actionsNotif = [
+            { action: 'alarme', title: '⏰ CRIAR ALARME' },
             { action: 'abrir', title: 'VER AGENDA' },
           ];
         } else if (categoria === 'eletrocardiograma') {
           tituloNotif = 'NFSystem • Eletrocardiograma (ECG) Agendado';
           mensagemNotif = `${coletadorEscolhido.nome}, eletrocardiograma (ECG) agendado para às ${horario} na Matriz (Paciente: ${pacienteNome.trim()}).`;
           actionsNotif = [
+            { action: 'alarme', title: '⏰ CRIAR ALARME' },
             { action: 'abrir', title: 'VER AGENDA' },
           ];
         }
@@ -773,6 +784,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
           url_destino: linkRotaMaps || '/app/agenda',
           url_rota: categoria === 'coleta_domiciliar' ? linkRotaMaps : undefined,
           url_app: '/app/agenda',
+          url_alarme: urlAlarme,
           actions: actionsNotif,
           userId: destinatarioUserId,
         }).catch((err) => {

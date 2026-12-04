@@ -76,9 +76,18 @@ export const MonitorAlarmeColetaGlobal: React.FC = () => {
       }
     };
 
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'AGENDA_PUSH_RECEIVED') {
+        void sincronizarAgendamentos();
+      }
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener(AGENDA_COLETAS_UPDATED_EVENT, handleAgendaAtualizada);
       window.addEventListener('storage', handleStorageChange);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+        navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      }
     }
 
     void sincronizarAgendamentos();
@@ -105,6 +114,9 @@ export const MonitorAlarmeColetaGlobal: React.FC = () => {
       if (typeof window !== 'undefined') {
         window.removeEventListener(AGENDA_COLETAS_UPDATED_EVENT, handleAgendaAtualizada);
         window.removeEventListener('storage', handleStorageChange);
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker) {
+          navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+        }
       }
       if (instanciaMonitorAtiva === meuToken) {
         instanciaMonitorAtiva = null;

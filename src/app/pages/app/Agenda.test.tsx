@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Agenda from './Agenda';
 import * as agendaColetaService from '../../services/agendaColetaService';
@@ -128,6 +128,7 @@ describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
   });
 
@@ -484,5 +485,104 @@ TOTAL R$ 465.00
 
     expect(agendaAlertasService.iniciarMonitoramentoAlarmes).not.toHaveBeenCalled();
     expect(screen.queryByText(/Alarme: Coleta em 30 Minutos!/i)).not.toBeInTheDocument();
+  });
+
+  it('atualiza agendamentos automaticamente ao focar a janela, reconectar ou receber polling periódico', async () => {
+    const inicial = getMockAgendamento();
+    const novoRemoto = {
+      ...inicial,
+      id: 'ag_remoto_02',
+      horario: '09:00',
+      horarioFim: '09:30',
+      paciente: {
+        ...inicial.paciente,
+        nome: 'Carlos Eduardo Remoto',
+      },
+      atualizadoEm: '2026-11-25T09:00:00Z',
+    };
+
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockResolvedValueOnce([inicial]);
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Carlos Eduardo Remoto')).not.toBeInTheDocument();
+
+    // Novo agendamento criado em outro aparelho
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockResolvedValue([inicial, novoRemoto]);
+
+    // Dispara foco da janela (ex: usuário retornou ao app)
+    fireEvent(window, new Event('focus'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Carlos Eduardo Remoto')).toBeInTheDocument();
+    });
+  });
+
+  it('atualiza agendamentos automaticamente no intervalo periódico de 15s', async () => {
+    const inicial = getMockAgendamento();
+    const novoPolling = {
+      ...inicial,
+      id: 'ag_polling_03',
+      horario: '10:00',
+      horarioFim: '10:30',
+      paciente: {
+        ...inicial.paciente,
+        nome: 'Fernanda Polling Automático',
+      },
+      atualizadoEm: '2026-11-25T10:00:00Z',
+    };
+
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockResolvedValueOnce([inicial]);
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockResolvedValue([inicial, novoPolling]);
+
+    // Avança 15 segundos no relógio para acionar o polling automático
+    await vi.advanceTimersByTimeAsync(15000);
+
+    await waitFor(() => {
+      expect(screen.getByText('Fernanda Polling Automático')).toBeInTheDocument();
+    });
+  });
+
+  it('abre automaticamente o modal de criar alarme no celular ao acessar via botão CRIAR ALARME da notificação', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/app/agenda?criarAlarme=1&data=2026-12-04&horario=08:30&paciente=Rafael+Soares&endereco=Centro'
+    );
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Criar Alarme \(08:30\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Rafael Soares')).toBeInTheDocument();
+      expect(screen.getByText(/Despertador às 08:30/i)).toBeInTheDocument();
+    });
+
+    const linkDespertador = screen.getByRole('link', {
+      name: /Abrir Relógio do Celular \(08:30\)/i,
+    });
+    expect(linkDespertador.getAttribute('href')).toContain(
+      'action=android.intent.action.SET_ALARM'
+    );
+    expect(linkDespertador.getAttribute('href')).toContain(
+      'i.android.intent.extra.alarm.HOUR=8;i.android.intent.extra.alarm.MINUTES=30;'
+    );
+
+    // Ao fechar o modal, limpa a query string da URL
+    fireEvent.click(screen.getByRole('button', { name: /Fechar modal de alarme/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/Criar Alarme \(08:30\)/i)).not.toBeInTheDocument();
+    });
+    expect(window.location.search).toBe('');
   });
 });

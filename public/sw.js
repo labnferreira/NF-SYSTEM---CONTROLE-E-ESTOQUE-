@@ -5,7 +5,7 @@
  * dados clínicos, financeiros, rotas privadas ou de autenticação.
  * ========================================================================= */
 
-const CACHE_NAME = 'nfsystem-static-v1.0.4';
+const CACHE_NAME = 'nfsystem-static-v1.0.6';
 
 // Arquivos base pré-cacheados para abertura instantânea do App Shell
 const PRECACHE_ASSETS = [
@@ -165,7 +165,7 @@ self.addEventListener('push', (event) => {
         ) {
           actions = [
             { action: 'rota', title: 'VER ROTA' },
-            { action: 'abrir', title: 'ABRIR APP' },
+            { action: 'alarme', title: '⏰ CRIAR ALARME' },
           ];
         } else {
           actions = [
@@ -179,6 +179,7 @@ self.addEventListener('push', (event) => {
         url_destino: urlDestino,
         url_rota: data.url_rota || (urlDestino.startsWith('http') ? urlDestino : undefined),
         url_app: data.url_app || '/app/agenda',
+        url_alarme: data.url_alarme || '/app/agenda?criarAlarme=1',
         dateOfArrival: Date.now(),
         primaryKey: data.id || 1,
       };
@@ -196,6 +197,27 @@ self.addEventListener('push', (event) => {
         actions: actions,
         data: notificationData,
       };
+
+      // Notifica abas/PWA abertos para atualizar /app/agenda imediatamente ao receber push de coleta
+      try {
+        const tipoEv = String(data.tipo_evento || '').toLowerCase();
+        if (
+          tipoEv.startsWith('coleta_') ||
+          data.url_app === '/app/agenda' ||
+          String(urlDestino || '').includes('/app/agenda')
+        ) {
+          const abertos = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+          for (const client of abertos) {
+            client.postMessage({
+              type: 'AGENDA_PUSH_RECEIVED',
+              tipo_evento: tipoEv || 'coleta_escalada',
+              timestamp: Date.now(),
+            });
+          }
+        }
+      } catch {
+        // Nunca interrompe a exibição da notificação caso postMessage falhe
+      }
 
       try {
         await self.registration.showNotification(title, options);
@@ -236,6 +258,8 @@ self.addEventListener('notificationclick', (event) => {
   // Trata clique nos botões de ação nativos (Android/Desktop) e fallback padrão do Safari/iOS (action vazio)
   if (!action) {
     targetUrl = data.url_destino || data.url || data.url_app || '/app/agenda';
+  } else if (action === 'alarme') {
+    targetUrl = data.url_alarme || '/app/agenda?criarAlarme=1';
   } else if (action === 'rota') {
     targetUrl = data.url_rota || data.url_destino || data.url || '/app/agenda';
   } else if (action === 'abrir') {

@@ -23,6 +23,7 @@ import {
   NotificacaoItem,
 } from '../services/notificacoesService';
 import { getSession } from '../utils/session';
+import { construirUrlCriarAlarmeApp } from '../utils/alarmeCelular';
 import {
   isWebPushSupported,
   obterPermissaoNotificacao,
@@ -220,17 +221,25 @@ export default function CentralNotificacoesSininho() {
       const destinatarioId = session?.userId || session?.id || session?.email || 'admin@lab.com';
       const meuNome = session?.nome || 'Você';
 
+      const urlAlarmeTeste = construirUrlCriarAlarmeApp({
+        horario: '08:30',
+        paciente: 'Coleta Domiciliar (Teste)',
+        endereco: 'Centro',
+        categoria: 'coleta_domiciliar',
+      });
+
       // 2. Dispara notificação de teste diretamente para o usuário com botões de ação nativos
       const res = await dispararNotificacaoCentralizada({
         tipo_evento: 'coleta_escalada',
         titulo: 'NFSystem • Coleta Domiciliar',
-        mensagem: `${meuNome}, nova coleta agendada para às 08:30 no Centro. Toque abaixo para ver a rota.`,
+        mensagem: `${meuNome}, nova coleta agendada para às 08:30 no Centro. Toque abaixo para ver a rota ou criar alarme.`,
         url_destino: 'https://maps.google.com',
         url_rota: 'https://maps.google.com',
         url_app: '/app/agenda',
+        url_alarme: urlAlarmeTeste,
         actions: [
           { action: 'rota', title: 'VER ROTA' },
-          { action: 'abrir', title: 'ABRIR APP' },
+          { action: 'alarme', title: '⏰ CRIAR ALARME' },
         ],
         userId: destinatarioId,
       });

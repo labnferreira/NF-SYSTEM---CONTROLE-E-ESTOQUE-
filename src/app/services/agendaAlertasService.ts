@@ -1,5 +1,6 @@
 import type { AgendamentoColetaDomiciliar, ColetadorResponsavel } from '../types/agendaColeta';
 import { getSession } from '../utils/session';
+import { construirUrlCriarAlarmeApp } from '../utils/alarmeCelular';
 
 export interface UsuarioAlarmeIdentidade {
   id?: string | null;
@@ -433,6 +434,14 @@ export function verificarDispararAlarmes30Min(
       }
 
       // 2. Dispara notificação nativa (Service Worker com fallback para Notification)
+      const urlAlarme = construirUrlCriarAlarmeApp({
+        data: ag.data,
+        horario: ag.horario,
+        paciente: ag.paciente.nome,
+        endereco: `${ag.endereco.logradouro}, ${ag.endereco.numero} - ${ag.endereco.bairro}`,
+        categoria: ag.categoria,
+      });
+
       void dispararNotificacaoNativa(
         `🚨 Coleta em 30 min: ${ag.paciente.nome}`,
         {
@@ -444,6 +453,7 @@ export function verificarDispararAlarmes30Min(
             url_destino: ag.endereco.linkGoogleMaps || '/app/agenda',
             url_rota: ag.endereco.linkGoogleMaps || undefined,
             url_app: '/app/agenda',
+            url_alarme: urlAlarme,
           },
         }
       );

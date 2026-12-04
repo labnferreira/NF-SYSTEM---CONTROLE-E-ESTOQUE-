@@ -405,6 +405,7 @@ export interface EnviarNotificacaoPayload {
   url_destino?: string;
   url_rota?: string;
   url_app?: string;
+  url_alarme?: string;
   actions?: Array<{ action: string; title: string; icon?: string }>;
   userId?: string; // Se fornecido, evento é estritamente direcionado (UUID prioritário, fallback e-mail)
   matrizSlug?: string;
@@ -425,7 +426,7 @@ export const enviarNotificacaoCentralizada = async (
   const sendPush =
     deps?.sendPushFn ||
     ((sub: any, body: string, opts?: any) => webpush.sendNotification(sub, body, opts));
-  const { tipo_evento, titulo, mensagem, url_destino, url_rota, url_app, actions, userId, matrizSlug } = payload;
+  const { tipo_evento, titulo, mensagem, url_destino, url_rota, url_app, url_alarme, actions, userId, matrizSlug } = payload;
 
   if (!tipo_evento || !titulo || !mensagem) {
     throw new Error("Campos tipo_evento, titulo e mensagem são obrigatórios.");
@@ -553,6 +554,7 @@ export const enviarNotificacaoCentralizada = async (
         url: url_destino || "/app",
         url_rota: url_rota || (url_destino?.startsWith("http") ? url_destino : undefined),
         url_app: url_app || "/app/agenda",
+        url_alarme: url_alarme || undefined,
         actions: actions || undefined,
         tipo_evento,
         tag: `${tipo_evento}_${Date.now()}`,
@@ -808,13 +810,25 @@ export const processarAlarmesColetas30Min = async (
         : undefined;
 
     const urlDestino = urlRota || "/app/agenda";
+    const alarmeParams = new URLSearchParams({
+      criarAlarme: "1",
+      data: ag.data || hojeYMD,
+      horario: ag.horario,
+      paciente: String(pacienteNome).slice(0, 120),
+      ...(enderecoResumo ? { endereco: enderecoResumo.slice(0, 180) } : {}),
+      categoria,
+    });
+    const urlAlarme = `/app/agenda?${alarmeParams.toString()}`;
     const actions =
       categoria === "coleta_domiciliar"
         ? [
             { action: "rota", title: "VER ROTA" },
-            { action: "abrir", title: "ABRIR APP" },
+            { action: "alarme", title: "⏰ CRIAR ALARME" },
           ]
-        : [{ action: "abrir", title: "VER AGENDA" }];
+        : [
+            { action: "alarme", title: "⏰ CRIAR ALARME" },
+            { action: "abrir", title: "VER AGENDA" },
+          ];
 
     const titulo = `🚨 Alarme: Coleta em 30 Minutos!`;
     const mensagem = `${pacienteNome} às ${ag.horario}${enderecoResumo ? ` • ${enderecoResumo}` : ""}${
@@ -830,6 +844,7 @@ export const processarAlarmesColetas30Min = async (
           url_destino: urlDestino,
           url_rota: urlRota,
           url_app: "/app/agenda",
+          url_alarme: urlAlarme,
           actions,
           userId: resolvido.canonicalUserId,
         },
