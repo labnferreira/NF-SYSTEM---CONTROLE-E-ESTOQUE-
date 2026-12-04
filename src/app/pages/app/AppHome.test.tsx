@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppHome from './AppHome';
 
 const getSessionMock = vi.fn();
@@ -59,6 +59,10 @@ describe('AppHome', () => {
     buscarContextoMinhaMatrizMock.mockReset();
     rankNavigationItemsByUsageMock.mockReset();
     registerNavigationVisitMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it('busca o contexto da matriz e atualiza o responsável exibido', async () => {
@@ -122,5 +126,34 @@ describe('AppHome', () => {
         path: '/nova-solicitacao/vista-serrana',
       }),
     );
+  });
+
+  it('aplica layout mobile-first com pb-24, cards em gradiente, grid 3 colunas e suporte rápido', () => {
+    getSessionMock.mockReturnValue({
+      role: 'tecnico',
+      nome: 'Rafael',
+      email: 'rafael@lab.com',
+      matrizGestorNome: 'Igor',
+    });
+    rankNavigationItemsByUsageMock.mockReturnValue([
+      { key: 'financeiro', label: 'Financeiro', path: '/app/financeiro', iconPath: 'M3 12', visits: 10 },
+      { key: 'amostras', label: 'Amostras', path: '/app/amostras', iconPath: 'M3 12', visits: 8 },
+      { key: 'cotacao', label: 'Cotação', path: '/app/cotacao', iconPath: 'M3 12', visits: 5 },
+    ]);
+
+    const { container } = renderPage();
+
+    expect(container.firstChild).toHaveClass('pb-24');
+    expect(screen.getByText('Perfil ativo: Técnico')).toBeInTheDocument();
+    expect(screen.getByText('Abrir suporte rápido')).toBeInTheDocument();
+
+    const financeiroLink = screen.getByText('Financeiro').closest('a');
+    expect(financeiroLink?.querySelector('.from-emerald-500.to-green-600')).toBeInTheDocument();
+
+    const amostrasLink = screen.getByText('Amostras').closest('a');
+    expect(amostrasLink?.querySelector('.from-pink-500.to-rose-600')).toBeInTheDocument();
+
+    const suporteGrid = container.querySelector('.grid-cols-3');
+    expect(suporteGrid).toBeInTheDocument();
   });
 });

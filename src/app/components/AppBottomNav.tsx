@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router';
-import { Home, Calendar, ClipboardList, Package } from 'lucide-react';
+import { Home, CalendarDays, ClipboardCheck, Package } from 'lucide-react';
 import { LabMenuItem } from '../data/labMenu';
 
 interface AppBottomNavProps {
@@ -36,14 +36,14 @@ export const AppBottomNav: React.FC<AppBottomNavProps> = ({
       key: 'coleta',
       label: 'Coletas',
       path: itemColeta?.path || '/app/coleta',
-      icon: ClipboardList,
+      icon: ClipboardCheck,
       menuItem: itemColeta,
     },
     {
       key: 'agenda',
       label: 'Agenda',
       path: itemAgenda?.path || '/app/agenda',
-      icon: Calendar,
+      icon: CalendarDays,
       menuItem: itemAgenda,
     },
     {
@@ -80,7 +80,7 @@ export const AppBottomNav: React.FC<AppBottomNavProps> = ({
                   onNavigateItem?.(aba.menuItem);
                 }
               }}
-              className={`flex flex-col items-center justify-center gap-1 py-1 rounded-xl transition-colors ${
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 py-1 rounded-xl active:scale-[0.98] transition ${
                 ativo
                   ? 'text-[#2563EB] font-bold'
                   : 'text-slate-500 hover:text-slate-800 font-medium'

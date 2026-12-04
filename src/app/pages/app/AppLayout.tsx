@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import { FlaskConical } from 'lucide-react';
 import { LAB_MENU, LabMenuItem } from '../../data/labMenu';
+import { getLabMenuVisual } from '../../data/labMenuVisuals';
 import { LAB_INFO } from '../../data/labInfo';
 import { setSession, getSession, UserRole } from '../../utils/session';
 import { canAccessAppHome, hasModuleAccess } from '../../utils/accessControl';
@@ -48,14 +50,6 @@ const roleLabel = (role: UserRole) => {
   if (role === 'recepcao') return 'Recepção';
   if (role === 'auditoria') return 'Auditoria';
   return 'Unidade';
-};
-
-const Icon = ({ path }: { path: string }) => {
-  return (
-    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={path} />
-    </svg>
-  );
 };
 
 const UNIDADE_MENU = {
@@ -352,9 +346,7 @@ function AppLayoutInner({
                   {logoUrl ? (
                     <img src={logoUrl} alt="Logo" className="h-full w-full rounded-full object-cover object-center" />
                   ) : (
-                    <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z" />
-                    </svg>
+                    <FlaskConical className="w-5 h-5 text-white" />
                   )}
                 </div>
                 <div className="min-w-0">
@@ -382,6 +374,8 @@ function AppLayoutInner({
               const active =
                 location.pathname === item.path ||
                 (item.path !== '/app' && location.pathname.startsWith(item.path));
+              const visual = getLabMenuVisual(item.key);
+              const IconComponent = visual.icon;
 
               return (
                 <SidebarMenuItem key={item.key}>
@@ -407,19 +401,21 @@ function AppLayoutInner({
                         </>
                       ),
                     }}
-                    className="rounded-xl px-3 text-gray-600 hover:text-gray-900 data-[active=true]:bg-[#EEF2FF] data-[active=true]:text-[#3558C8] data-[active=true]:shadow-sm"
+                    className="rounded-xl px-2.5 text-gray-600 hover:text-gray-900 data-[active=true]:bg-[#EEF2FF] data-[active=true]:text-[#3558C8] data-[active=true]:shadow-sm active:scale-[0.98] transition"
                   >
                     <Link
                       to={item.path}
-                      className="flex items-center gap-2"
+                      className="flex items-center gap-2.5 min-h-[44px]"
                       onClick={() => {
                         if (!item.path.startsWith('/app')) {
                           registerNavigationVisit(item);
                         }
                       }}
                     >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#F5F7FB] text-[#3558C8]">
-                        <Icon path={item.iconPath} />
+                      <span
+                        className={`rounded-xl h-9 w-9 flex items-center justify-center shrink-0 ${visual.softBgClass}`}
+                      >
+                        <IconComponent className="h-[18px] w-[18px]" />
                       </span>
                       <span className="truncate font-medium">{item.label}</span>
                     </Link>
@@ -518,7 +514,13 @@ function AppLayoutInner({
         </header>
 
         {/* Área de Conteúdo com 100dvh, padding seguro para Bottom Navigation e Safe Area */}
-        <div className="min-h-[calc(100dvh-56px)] md:min-h-[calc(100vh-77px)] w-full min-w-0 bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-2.5 sm:p-4 md:p-5 lg:p-6 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6">
+        <div
+          className={`min-h-[calc(100dvh-56px)] md:min-h-[calc(100vh-77px)] w-full min-w-0 bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-2.5 sm:p-4 md:p-5 lg:p-6 ${
+            location.pathname === '/app'
+              ? 'pb-[env(safe-area-inset-bottom)] md:pb-6'
+              : 'pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6'
+          }`}
+        >
           <div className="mx-auto max-w-7xl 2xl:max-w-[1700px] w-full min-w-0">
             <Outlet />
           </div>
