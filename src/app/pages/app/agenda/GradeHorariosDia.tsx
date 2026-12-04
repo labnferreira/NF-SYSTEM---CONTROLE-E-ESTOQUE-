@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlarmClock,
   Clock,
   Plus,
   MapPin,
@@ -31,6 +32,7 @@ interface GradeHorariosDiaProps {
   coletadorFiltroId: string;
   onAgendarNoSlot: (horario: string) => void;
   onVerComprovante: (agendamento: AgendamentoColetaDomiciliar) => void;
+  onCriarAlarme?: (agendamento: AgendamentoColetaDomiciliar) => void;
   onEditarAgendamento: (agendamento: AgendamentoColetaDomiciliar) => void;
   onExcluirAgendamento: (id: string) => void;
   onAtualizarStatus: (id: string, novoStatus: StatusAgendamentoColeta) => void;
@@ -68,6 +70,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
   coletadorFiltroId,
   onAgendarNoSlot,
   onVerComprovante,
+  onCriarAlarme,
   onEditarAgendamento,
   onExcluirAgendamento,
   onAtualizarStatus,
@@ -491,6 +494,19 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                           >
                             <Navigation className="w-4 h-4" />
                           </a>
+                        )}
+
+                        {/* Criar Alarme no Celular */}
+                        {!isCancelado && onCriarAlarme && (
+                          <button
+                            type="button"
+                            onClick={() => onCriarAlarme(ag)}
+                            className="min-w-[40px] min-h-[40px] flex items-center justify-center p-2 text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-xl border border-amber-200 transition shadow-2xs cursor-pointer"
+                            title="Criar Alarme no Relógio / Celular"
+                            aria-label="Criar Alarme no Celular"
+                          >
+                            <AlarmClock className="w-4 h-4" />
+                          </button>
                         )}
 
                         {/* Print / Comprovante */}

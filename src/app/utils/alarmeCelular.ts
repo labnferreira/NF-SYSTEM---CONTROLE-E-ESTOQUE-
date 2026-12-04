@@ -1,3 +1,30 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+export interface AlarmeRelogioPlugin {
+  criarAlarme(options: {
+    hora: number;
+    minuto: number;
+    mensagem?: string;
+    pularConfirmacao?: boolean;
+  }): Promise<{ ok: boolean; fallbackRelogio?: boolean }>;
+  abrirRelogio(): Promise<{ ok: boolean }>;
+}
+
+const AlarmeRelogioNative = registerPlugin<AlarmeRelogioPlugin>('AlarmeRelogio');
+
+export function isAndroidNativoCapacitor(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+export function isDispositivoIos(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+}
+
 export interface DadosAlarmeCelular {
   data?: string; // YYYY-MM-DD
   horario: string; // HH:mm
@@ -129,6 +156,48 @@ export function construirUrlAtalhoRelogioIos(
     text: horarioFormatado,
   });
   return `shortcuts://run-shortcut?${params.toString()}`;
+}
+
+/**
+ * Aciona o plugin nativo AlarmeRelogio (Capacitor Android APK) para abrir o app Relógio
+ * já preenchido com a hora, minuto e mensagem da coleta via AlarmClock.ACTION_SET_ALARM.
+ */
+export async function criarAlarmeNativoAndroid(
+  dados: DadosAlarmeCelular
+): Promise<{ ok: boolean; mensagemErro?: string }> {
+  if (!isAndroidNativoCapacitor()) {
+    return {
+      ok: false,
+      mensagemErro: 'Disponível apenas no aplicativo Android instalado (APK NFSystem).',
+    };
+  }
+
+  const antecedencia = typeof dados.antecedenciaMinutos === 'number' ? dados.antecedenciaMinutos : 0;
+  const { hora, minuto } = calcularHorarioAlarme(dados.horario, antecedencia);
+  const rotuloBase =
+    dados.categoria === 'citologia'
+      ? 'Citologia'
+      : dados.categoria === 'eletrocardiograma'
+        ? 'ECG'
+        : 'Coleta';
+  const mensagem = `${rotuloBase} ${dados.horario} - ${dados.paciente}${
+    dados.endereco ? ` (${dados.endereco})` : ''
+  }`.slice(0, 120);
+
+  try {
+    const res = await AlarmeRelogioNative.criarAlarme({
+      hora,
+      minuto,
+      mensagem,
+      pularConfirmacao: false,
+    });
+    return { ok: Boolean(res?.ok !== false) };
+  } catch (err: any) {
+    return {
+      ok: false,
+      mensagemErro: String(err?.message || 'Não foi possível abrir o Relógio do Android.'),
+    };
+  }
 }
 
 const resolverDataYMD = (data?: string): string => {

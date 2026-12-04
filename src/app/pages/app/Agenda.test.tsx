@@ -583,4 +583,20 @@ TOTAL R$ 465.00
     });
     expect(window.location.search).toBe('');
   });
+
+  it('permite abrir o modal de alarme direto do botão de despertador no card da agenda', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+
+    const botaoAlarmeCard = screen.getByRole('button', { name: /Criar Alarme no Celular/i });
+    fireEvent.click(botaoAlarmeCard);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Criar Alarme \(07:30\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Alerta às 07:30/i)).toBeInTheDocument();
+    });
+  });
 });

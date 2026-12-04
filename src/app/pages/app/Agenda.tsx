@@ -656,6 +656,21 @@ export default function Agenda() {
             coletadorFiltroId={coletadorFiltroId}
             onAgendarNoSlot={handleAbrirNovoAgendamentoNoSlot}
             onVerComprovante={(ag) => setAgendamentoParaComprovante(ag)}
+            onCriarAlarme={(ag) =>
+              setDadosAlarmeCelular({
+                data: ag.data,
+                horario: ag.horario,
+                paciente: ag.paciente.nome,
+                endereco:
+                  ag.categoria === 'citologia' || ag.categoria === 'eletrocardiograma'
+                    ? 'Laboratório Matriz'
+                    : [ag.endereco.logradouro, ag.endereco.numero, ag.endereco.bairro]
+                        .filter(Boolean)
+                        .join(', '),
+                categoria: ag.categoria,
+                antecedenciaMinutos: 0,
+              })
+            }
             onEditarAgendamento={handleAbrirEdicao}
             onExcluirAgendamento={handleExcluirAgendamento}
             onAtualizarStatus={handleAtualizarStatus}
