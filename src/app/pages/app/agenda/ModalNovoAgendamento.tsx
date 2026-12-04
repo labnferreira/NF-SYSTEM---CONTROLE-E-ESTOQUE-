@@ -36,6 +36,8 @@ import {
   gerarSlotsDoDia,
   isHorarioPassado,
   carregarColetadoresMatriz,
+  encontrarConflitoHorarioColetador,
+  obterAgendamentosAtivosNoHorario,
 } from '../../../services/agendaColetaService';
 import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
 import { resolverDestinatarioColetador } from '../../../services/agendaAlertasService';
@@ -56,6 +58,7 @@ interface ModalNovoAgendamentoProps {
   dataPadrao: string;
   horarioPadrao?: string;
   categoriaPadrao?: CategoriaAgendamento;
+  coletadorPadraoId?: string;
   coletadores?: ColetadorResponsavel[];
   agendamentosExistentes?: AgendamentoColetaDomiciliar[];
   agendamentoEdicao?: AgendamentoColetaDomiciliar | null;
@@ -70,6 +73,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   dataPadrao,
   horarioPadrao = '07:30',
   categoriaPadrao = 'coleta_domiciliar',
+  coletadorPadraoId = '',
   coletadores = [],
   agendamentosExistentes = [],
   agendamentoEdicao,
@@ -134,28 +138,61 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   const [correlacaoPaciente, setCorrelacaoPaciente] = useState<CorrelacaoPacienteResultado | null>(null);
   const [extracaoPadronizada, setExtracaoPadronizada] = useState<WorklabExtracaoPadronizada | null>(null);
 
-  // Calcula os slots de horários de 30 minutos disponíveis na data selecionada
+  const coletadoresAtivosLista = useMemo(
+    () => (listaColetadores.length > 0 ? listaColetadores : coletadores),
+    [listaColetadores, coletadores]
+  );
+
+  // Calcula os slots de horários de 30 minutos disponíveis na data selecionada.
+  // Permite agendar no mesmo horário enquanto houver pelo menos 1 coletador diferente livre.
   const slotsDisponiveis = useMemo(() => {
-    const todosSlots = gerarSlotsDoDia(data, agendamentosExistentes);
+    const agendamentosConsiderados = agendamentoEdicao?.id
+      ? agendamentosExistentes.filter((ag) => ag.id !== agendamentoEdicao.id)
+      : agendamentosExistentes;
+    const totalEquipe = coletadoresAtivosLista.length;
+    const todosSlots = gerarSlotsDoDia(
+      data,
+      agendamentosConsiderados,
+      undefined,
+      undefined,
+      totalEquipe
+    );
     return todosSlots.filter((slot) => {
-      // Se o slot estiver livre, permite
       if (slot.disponivel) return true;
-      // Se for o horário do próprio agendamento sendo editado, permite
       if (
         agendamentoEdicao &&
-        agendamentoEdicao.id &&
-        slot.agendamento?.id === agendamentoEdicao.id
+        agendamentoEdicao.data === data &&
+        slot.horario === agendamentoEdicao.horario?.slice(0, 5)
       ) {
         return true;
       }
       return false;
     });
-  }, [data, agendamentosExistentes, agendamentoEdicao]);
+  }, [data, agendamentosExistentes, agendamentoEdicao, coletadoresAtivosLista.length]);
+
+  // Agendamentos ativos de outros coletadores no horário atualmente selecionado
+  const agendamentosNoHorarioSelecionado = useMemo(
+    () =>
+      obterAgendamentosAtivosNoHorario(
+        data,
+        horario,
+        agendamentosExistentes,
+        agendamentoEdicao?.id
+      ),
+    [data, horario, agendamentosExistentes, agendamentoEdicao?.id]
+  );
 
   // Limpa todos os campos do formulário para valores padrão limpos
   const resetarFormulario = useCallback(() => {
     const dataInicial = !agendamentoEdicao && dataPadrao < hojeYMD ? hojeYMD : dataPadrao;
-    const todosSlots = gerarSlotsDoDia(dataInicial, agendamentosExistentes);
+    const equipeAtual = listaColetadores.length > 0 ? listaColetadores : coletadores;
+    const todosSlots = gerarSlotsDoDia(
+      dataInicial,
+      agendamentosExistentes,
+      undefined,
+      undefined,
+      equipeAtual.length
+    );
     const livres = todosSlots.filter((s) => s.disponivel);
     const padraoLivre = livres.some((s) => s.horario === horarioPadrao);
     const horarioInicial = padraoLivre ? horarioPadrao : (livres[0]?.horario || '');
@@ -201,7 +238,20 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setNovoExameNome('');
     setObservacoesAcesso('');
     setValorTotal(0.0);
-    setColetadorId(listaColetadores[0]?.id || coletadores[0]?.id || '');
+
+    // Seleciona automaticamente o coletador filtrado (se livre) ou o primeiro coletador livre no horário escolhido
+    const coletadorPreferido =
+      coletadorPadraoId
+        ? equipeAtual.find(
+            (c) =>
+              c.id === coletadorPadraoId &&
+              !encontrarConflitoHorarioColetador(dataInicial, horarioInicial, c, agendamentosExistentes)
+          )
+        : undefined;
+    const primeiroLivre = equipeAtual.find(
+      (c) => !encontrarConflitoHorarioColetador(dataInicial, horarioInicial, c, agendamentosExistentes)
+    );
+    setColetadorId(coletadorPreferido?.id || primeiroLivre?.id || equipeAtual[0]?.id || '');
     setCarregandoOcr(false);
     setFeedbackOcr(null);
     setErroOcr(null);
@@ -214,7 +264,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setSalvando(false);
     setCorrelacaoPaciente(null);
     setExtracaoPadronizada(null);
-  }, [dataPadrao, horarioPadrao, categoriaPadrao, coletadores, agendamentosExistentes]);
+  }, [dataPadrao, horarioPadrao, categoriaPadrao, coletadorPadraoId, coletadores, listaColetadores, agendamentosExistentes]);
 
   // Carrega lista de profissionais coletadores reais diretamente do Supabase
   useEffect(() => {
@@ -268,6 +318,40 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       setHorario(padraoDisponivel && horarioPadrao ? horarioPadrao : slotsDisponiveis[0].horario);
     }
   }, [aberto, slotsDisponiveis, horario, horarioPadrao]);
+
+  // Se o coletador selecionado estiver ocupado no horário atual, muda automaticamente para o primeiro coletador livre
+  useEffect(() => {
+    if (!aberto || !data || !horario || coletadoresAtivosLista.length === 0) return;
+
+    const atual = coletadoresAtivosLista.find((c) => c.id === coletadorId);
+    const atualOcupado =
+      !atual ||
+      Boolean(
+        encontrarConflitoHorarioColetador(
+          data,
+          horario,
+          atual,
+          agendamentosExistentes,
+          agendamentoEdicao?.id
+        )
+      );
+
+    if (atualOcupado) {
+      const primeiroLivre = coletadoresAtivosLista.find(
+        (c) =>
+          !encontrarConflitoHorarioColetador(
+            data,
+            horario,
+            c,
+            agendamentosExistentes,
+            agendamentoEdicao?.id
+          )
+      );
+      if (primeiroLivre && primeiroLivre.id !== coletadorId) {
+        setColetadorId(primeiroLivre.id);
+      }
+    }
+  }, [aberto, data, horario, coletadorId, coletadoresAtivosLista, agendamentosExistentes, agendamentoEdicao?.id]);
 
   // Inicializa dados se for edição ou reseta para novo agendamento ao abrir/fechar
   useEffect(() => {
@@ -641,6 +725,20 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
     if (!coletadorEscolhido) {
       alert('Selecione um profissional responsável cadastrado com o perfil exigido.');
+      return;
+    }
+
+    const conflitoColetador = encontrarConflitoHorarioColetador(
+      data,
+      horario,
+      coletadorEscolhido,
+      agendamentosExistentes,
+      agendamentoEdicao?.id
+    );
+    if (conflitoColetador) {
+      alert(
+        `${coletadorEscolhido.nome} já possui um agendamento ativo às ${horario} nesta data (${conflitoColetador.paciente.nome}). Escolha outro coletador disponível ou outro horário.`
+      );
       return;
     }
 
@@ -1145,16 +1243,28 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                       Nenhum horário livre nesta data
                     </option>
                   ) : (
-                    slotsDisponiveis.map((slot) => (
-                      <option key={slot.horario} value={slot.horario}>
-                        {slot.horario} às {slot.horarioFim} (Livre)
-                      </option>
-                    ))
+                    slotsDisponiveis.map((slot) => {
+                      const ocupados = (slot.agendamentos || []).filter(
+                        (ag) =>
+                          ag.status !== 'cancelado' &&
+                          (!agendamentoEdicao || ag.id !== agendamentoEdicao.id)
+                      ).length;
+                      const vagas = slot.vagasRestantes ?? 1;
+                      const rotuloDisponibilidade =
+                        ocupados === 0
+                          ? '(Livre)'
+                          : `(${ocupados} agendado${ocupados > 1 ? 's' : ''} • ${vagas} coletador${vagas > 1 ? 'es' : ''} livre${vagas > 1 ? 's' : ''})`;
+                      return (
+                        <option key={slot.horario} value={slot.horario}>
+                          {slot.horario} às {slot.horarioFim} {rotuloDisponibilidade}
+                        </option>
+                      );
+                    })
                   )}
                 </select>
                 {slotsDisponiveis.length === 0 && (
                   <p className="text-[10px] text-rose-600 font-bold mt-1">
-                    Não há horários disponíveis para agendamento nesta data (horários já encerrados ou ocupados). Escolha outra data.
+                    Não há horários disponíveis para agendamento nesta data (todos os coletadores ocupados ou horários encerrados). Escolha outra data.
                   </p>
                 )}
               </div>
@@ -1166,26 +1276,46 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                 <select
                   value={coletadorId}
                   onChange={(e) => setColetadorId(e.target.value)}
-                  disabled={carregandoColetadores || (listaColetadores.length === 0 && coletadores.length === 0)}
+                  disabled={carregandoColetadores || coletadoresAtivosLista.length === 0}
                   className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white disabled:bg-gray-100 disabled:text-gray-400"
                 >
                   {carregandoColetadores ? (
                     <option value="" disabled>
                       Carregando profissionais...
                     </option>
-                  ) : (listaColetadores.length === 0 && coletadores.length === 0) ? (
+                  ) : coletadoresAtivosLista.length === 0 ? (
                     <option value="" disabled>
                       Nenhum profissional cadastrado com esse perfil
                     </option>
                   ) : (
-                    (listaColetadores.length > 0 ? listaColetadores : coletadores).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nome} ({c.cargo || 'Coletador'})
-                      </option>
-                    ))
+                    coletadoresAtivosLista.map((c) => {
+                      const conflito = encontrarConflitoHorarioColetador(
+                        data,
+                        horario,
+                        c,
+                        agendamentosExistentes,
+                        agendamentoEdicao?.id
+                      );
+                      return (
+                        <option key={c.id} value={c.id} disabled={Boolean(conflito)}>
+                          {c.nome} ({c.cargo || 'Coletador'})
+                          {conflito ? ' — Ocupado neste horário' : ''}
+                        </option>
+                      );
+                    })
                   )}
                 </select>
-                {!carregandoColetadores && (listaColetadores.length === 0 && coletadores.length === 0) && (
+                {agendamentosNoHorarioSelecionado.length > 0 && (
+                  <p className="text-[10px] text-blue-700 font-semibold mt-1 leading-snug">
+                    Horário já ocupado por{' '}
+                    {agendamentosNoHorarioSelecionado
+                      .map((a) => a.coletadorResponsavel?.nome)
+                      .filter(Boolean)
+                      .join(', ')}
+                    . Você pode agendar no mesmo horário escolhendo outro coletador livre.
+                  </p>
+                )}
+                {!carregandoColetadores && coletadoresAtivosLista.length === 0 && (
                   <p className="text-[10px] text-amber-600 font-bold mt-1">
                     Nenhum profissional cadastrado com o perfil Técnico de Lab / Aux. Laboratório ou Analista de Nível Superior.
                   </p>

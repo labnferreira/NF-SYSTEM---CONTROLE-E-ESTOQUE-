@@ -5,7 +5,10 @@ import {
   isUsuarioDaMatriz,
   carregarColetadoresMatriz,
   COLETADORES_PADRAO,
+  encontrarConflitoHorarioColetador,
+  gerarSlotsDoDia,
 } from './agendaColetaService';
+import type { AgendamentoColetaDomiciliar } from '../types/agendaColeta';
 import * as equipeApi from '../utils/equipeApi';
 
 describe('Serviço de Coletadores da Matriz (agendaColetaService)', () => {
@@ -116,6 +119,87 @@ describe('Serviço de Coletadores da Matriz (agendaColetaService)', () => {
       expect(resultado).toBeDefined();
       expect(resultado).toEqual([]);
       global.fetch = originalFetch;
+    });
+  });
+
+  describe('Agendamentos simultâneos por coletadores diferentes', () => {
+    const criarAgendamentoMock = (
+      id: string,
+      coletadorId: string,
+      coletadorNome: string,
+      status: AgendamentoColetaDomiciliar['status'] = 'agendado'
+    ): AgendamentoColetaDomiciliar => ({
+      id,
+      protocolo: `CD-20991201-${id}`,
+      data: '2099-12-01',
+      horario: '07:30',
+      horarioFim: '08:00',
+      tipoColeta: 'domiciliar',
+      categoria: 'coleta_domiciliar',
+      paciente: { nome: `Paciente ${id}`, celular: '(83) 99999-0000' },
+      endereco: { logradouro: 'Rua A', numero: '10', bairro: 'Centro', cidade: 'Patos' },
+      exames: [],
+      jejumObrigatorio: false,
+      valorTaxaDeslocamento: 15,
+      valorTotalExames: 0,
+      valorTotal: 15,
+      coletadorResponsavel: {
+        id: coletadorId,
+        nome: coletadorNome,
+        celular: '(83) 98888-0000',
+      },
+      status,
+      criadoPor: 'Recepção',
+      criadoEm: '2099-11-30T10:00:00Z',
+      atualizadoEm: '2099-11-30T10:00:00Z',
+    });
+
+    it('permite agendar no mesmo horário quando o coletador é diferente e bloqueia quando é o mesmo', () => {
+      const lista = [criarAgendamentoMock('ag1', 'col_1', 'Ana Paula')];
+
+      expect(
+        encontrarConflitoHorarioColetador('2099-12-01', '07:30', { id: 'col_1', nome: 'Ana Paula' }, lista)
+      ).not.toBeNull();
+
+      expect(
+        encontrarConflitoHorarioColetador('2099-12-01', '07:30', { id: 'col_2', nome: 'Wellyson' }, lista)
+      ).toBeNull();
+
+      // Ignora o próprio agendamento em modo edição
+      expect(
+        encontrarConflitoHorarioColetador(
+          '2099-12-01',
+          '07:30',
+          { id: 'col_1', nome: 'Ana Paula' },
+          lista,
+          'ag1'
+        )
+      ).toBeNull();
+    });
+
+    it('mantém o horário disponível em gerarSlotsDoDia enquanto houver coletadores livres', () => {
+      const lista = [criarAgendamentoMock('ag1', 'col_1', 'Ana Paula')];
+
+      const slotsCom3Coletadores = gerarSlotsDoDia('2099-12-01', lista, undefined, '05:00', 3);
+      const slot0730 = slotsCom3Coletadores.find((s) => s.horario === '07:30');
+      expect(slot0730?.disponivel).toBe(true);
+      expect(slot0730?.vagasRestantes).toBe(2);
+
+      // Filtrado pelo coletador já ocupado -> indisponível
+      const slotsFiltradoCol1 = gerarSlotsDoDia('2099-12-01', lista, 'col_1', '05:00', 3);
+      const slot0730Col1 = slotsFiltradoCol1.find((s) => s.horario === '07:30');
+      expect(slot0730Col1?.disponivel).toBe(false);
+      expect(slot0730Col1?.vagasRestantes).toBe(0);
+
+      // Todos os coletadores ocupados no mesmo horário -> indisponível
+      const listaLotada = [
+        criarAgendamentoMock('ag1', 'col_1', 'Ana Paula'),
+        criarAgendamentoMock('ag2', 'col_2', 'Wellyson'),
+      ];
+      const slotsLotados = gerarSlotsDoDia('2099-12-01', listaLotada, undefined, '05:00', 2);
+      const slot0730Lotado = slotsLotados.find((s) => s.horario === '07:30');
+      expect(slot0730Lotado?.disponivel).toBe(false);
+      expect(slot0730Lotado?.vagasRestantes).toBe(0);
     });
   });
 });

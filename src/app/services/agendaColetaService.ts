@@ -462,14 +462,98 @@ export function isHorarioPassado(data: string, horario: string, horaReferencia?:
 }
 
 /**
+ * Verifica se duas referências de coletador representam o mesmo profissional
+ */
+export function isMesmoColetador(
+  coletadorA?: Partial<ColetadorResponsavel> | string | null,
+  coletadorB?: Partial<ColetadorResponsavel> | string | null
+): boolean {
+  if (!coletadorA || !coletadorB) return false;
+
+  const objA: Partial<ColetadorResponsavel> =
+    typeof coletadorA === 'string' ? { id: coletadorA } : coletadorA;
+  const objB: Partial<ColetadorResponsavel> =
+    typeof coletadorB === 'string' ? { id: coletadorB } : coletadorB;
+
+  const idA = String(objA.id || '').trim().toLowerCase();
+  const idB = String(objB.id || '').trim().toLowerCase();
+  if (idA && idB && idA === idB) return true;
+
+  const uuidA = extrairUuidValido(objA.user_id || objA.userId || objA.id);
+  const uuidB = extrairUuidValido(objB.user_id || objB.userId || objB.id);
+  if (uuidA && uuidB && uuidA === uuidB) return true;
+
+  const emailA = String(objA.email || '').trim().toLowerCase();
+  const emailB = String(objB.email || '').trim().toLowerCase();
+  if (emailA && emailB && emailA === emailB) return true;
+
+  // Fallback por nome normalizado quando não há IDs distintos conflitantes
+  const nomeA = normalizarTexto(objA.nome || '');
+  const nomeB = normalizarTexto(objB.nome || '');
+  if (nomeA && nomeB && nomeA === nomeB && (!idA || !idB)) {
+    return true;
+  }
+
+  return false;
+}
+
+const chaveUnicaColetador = (coletador?: Partial<ColetadorResponsavel> | null): string => {
+  if (!coletador) return '';
+  const uuid = extrairUuidValido(coletador.user_id || coletador.userId || coletador.id);
+  if (uuid) return `uuid:${uuid}`;
+  const id = String(coletador.id || '').trim().toLowerCase();
+  if (id) return `id:${id}`;
+  const email = String(coletador.email || '').trim().toLowerCase();
+  if (email) return `email:${email}`;
+  const nome = normalizarTexto(coletador.nome || '');
+  return nome ? `nome:${nome}` : '';
+};
+
+/**
+ * Retorna os agendamentos ativos (não cancelados) que ocupam uma data e horário específicos
+ */
+export function obterAgendamentosAtivosNoHorario(
+  data: string,
+  horario: string,
+  agendamentos: AgendamentoColetaDomiciliar[] = [],
+  ignorarAgendamentoId?: string
+): AgendamentoColetaDomiciliar[] {
+  if (!data || !horario) return [];
+  const horarioNorm = horario.slice(0, 5);
+  return (Array.isArray(agendamentos) ? agendamentos : []).filter((ag) => {
+    if (!ag || ag.status === 'cancelado') return false;
+    if (ignorarAgendamentoId && ag.id === ignorarAgendamentoId) return false;
+    return ag.data === data && ag.horario?.slice(0, 5) === horarioNorm;
+  });
+}
+
+/**
+ * Verifica se o coletador informado já possui um agendamento ativo naquela data e horário.
+ * Permite agendamentos simultâneos no mesmo horário desde que sejam coletadores diferentes.
+ */
+export function encontrarConflitoHorarioColetador(
+  data: string,
+  horario: string,
+  coletador: Partial<ColetadorResponsavel> | string | null | undefined,
+  agendamentos: AgendamentoColetaDomiciliar[] = [],
+  ignorarAgendamentoId?: string
+): AgendamentoColetaDomiciliar | null {
+  if (!coletador) return null;
+  const ativos = obterAgendamentosAtivosNoHorario(data, horario, agendamentos, ignorarAgendamentoId);
+  return ativos.find((ag) => isMesmoColetador(ag.coletadorResponsavel, coletador)) || null;
+}
+
+/**
  * Calcula os slots de 30 minutos das 06:00 às 18:00 para uma data específica,
- * identificando agendamentos existentes e bloqueando horários passados no dia de hoje.
+ * permitindo múltiplos agendamentos no mesmo horário desde que existam coletadores diferentes livres,
+ * e bloqueando horários passados no dia de hoje.
  */
 export function gerarSlotsDoDia(
   data: string,
   agendamentos: AgendamentoColetaDomiciliar[] = [],
   coletadorFiltroId?: string,
-  horaReferencia?: string
+  horaReferencia?: string,
+  totalColetadores?: number
 ): SlotHorarioDia[] {
   const listaAgendamentos = Array.isArray(agendamentos) ? agendamentos : [];
   const { hojeYMD, horaAtual } = obterDataEHoraAtual();
@@ -505,11 +589,20 @@ export function gerarSlotsDoDia(
     { inicio: '17:30', fim: '18:00' },
   ];
 
+  // Capacidade por horário: 1 se filtrado por coletador específico; senão quantidade de coletadores aptos
+  const capacidadePorHorario = coletadorFiltroId
+    ? 1
+    : typeof totalColetadores === 'number' && totalColetadores > 0
+      ? totalColetadores
+      : 1;
+
   // Filtra agendamentos do dia selecionado
   const agendamentosDoDia = listaAgendamentos.filter((ag) => {
     if (!ag || ag.data !== data) return false;
     // NÃO descarta cancelados: o agendamento cancelado deve continuar visível como cancelado sem ser excluído
-    if (coletadorFiltroId && ag.coletadorResponsavel?.id !== coletadorFiltroId) return false;
+    if (coletadorFiltroId && !isMesmoColetador(ag.coletadorResponsavel, coletadorFiltroId)) {
+      return false;
+    }
     return true;
   });
 
@@ -520,21 +613,29 @@ export function gerarSlotsDoDia(
       return agInicio === inicio;
     });
 
-    const agendadoAtivo = agendadosNesseHorario.find((ag) => ag.status !== 'cancelado');
+    const ativosNesseHorario = agendadosNesseHorario.filter((ag) => ag.status !== 'cancelado');
+    const agendadoAtivo = ativosNesseHorario[0];
     const primeiroAgendamento = agendadosNesseHorario[0];
 
-    // O horário só é considerado indisponível para novos agendamentos se houver agendamento ATIVO ou se já passou
-    const estaOcupadoAtivo = Boolean(agendadoAtivo);
+    // Conta coletadores únicos ocupados neste horário
+    const coletadoresOcupadosUnicos = new Set(
+      ativosNesseHorario.map((ag, idx) => chaveUnicaColetador(ag.coletadorResponsavel) || `ag_${ag.id || idx}`)
+    ).size;
+
+    const vagasRestantes = Math.max(0, capacidadePorHorario - coletadoresOcupadosUnicos);
+
+    // Só é indisponível se todos os coletadores considerados já estiverem ocupados OU se o horário já passou
+    const estaLotadoPorColetadores = vagasRestantes === 0;
     const jaPassou = isDataPassada || (isHoje && inicio <= horaCorte);
 
     let motivo: SlotHorarioDia['motivoIndisponibilidade'];
-    if (estaOcupadoAtivo) {
+    if (estaLotadoPorColetadores) {
       motivo = 'agendado';
     } else if (jaPassou) {
       motivo = 'horario_passado';
     }
 
-    const disponivel = !estaOcupadoAtivo && !jaPassou;
+    const disponivel = !estaLotadoPorColetadores && !jaPassou;
 
     return {
       horario: inicio,
@@ -544,6 +645,8 @@ export function gerarSlotsDoDia(
       agendamento: agendadoAtivo || primeiroAgendamento,
       agendamentos: agendadosNesseHorario,
       isPassado: jaPassou,
+      vagasRestantes: jaPassou ? 0 : vagasRestantes,
+      totalColetadoresConsiderados: capacidadePorHorario,
     };
   });
 }

@@ -555,6 +555,29 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                 );
               })}
 
+              {/* Botão para agendar outro coletador disponível no mesmo horário */}
+              {temAgendamentoAtivo &&
+                !isSlotPassado &&
+                slot.disponivel &&
+                (slot.vagasRestantes ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border border-dashed border-blue-200 bg-blue-50/60 text-xs shadow-2xs">
+                    <span className="text-[11px] font-bold text-blue-800 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+                      {slot.vagasRestantes}{' '}
+                      {slot.vagasRestantes === 1 ? 'coletador disponível' : 'coletadores disponíveis'} às{' '}
+                      {slot.horario}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onAgendarNoSlot(slot.horario)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] bg-white hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 hover:border-[#2952F3] rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Agendar outro coletador
+                    </button>
+                  </div>
+                )}
+
               {/* Botão para agendar novo paciente se o horário ficou livre devido ao cancelamento e não expirou */}
               {!temAgendamentoAtivo && !isSlotPassado && (
                 <div className="flex items-center justify-between p-2.5 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 text-xs shadow-2xs">

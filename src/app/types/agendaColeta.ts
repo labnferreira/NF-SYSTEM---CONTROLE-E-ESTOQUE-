@@ -88,6 +88,8 @@ export interface SlotHorarioDia {
   agendamento?: AgendamentoColetaDomiciliar;
   agendamentos?: AgendamentoColetaDomiciliar[];
   isPassado?: boolean;
+  vagasRestantes?: number;
+  totalColetadoresConsiderados?: number;
 }
 
 export interface LocalColetaExtraido {

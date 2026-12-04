@@ -599,4 +599,76 @@ TOTAL R$ 465.00
       expect(screen.getByText(/Alerta às 07:30/i)).toBeInTheDocument();
     });
   });
+
+  it('permite agendar no mesmo horário (07:30) para outro coletador disponível e bloqueia o coletador já ocupado', async () => {
+    vi.mocked(agendaColetaService.carregarColetadoresMatriz).mockResolvedValue([
+      {
+        id: 'col_01',
+        nome: 'Ana Paula Medeiros',
+        celular: '(83) 98844-1234',
+        cargo: 'Técnica de Coleta',
+      },
+      {
+        id: 'col_02',
+        nome: 'Wellyson Silva',
+        celular: '(83) 98844-5678',
+        cargo: 'Analista de Nível Superior',
+      },
+    ]);
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+      expect(screen.getByText(/1 coletador disponível às 07:30/i)).toBeInTheDocument();
+    });
+
+    // Clica em "Agendar outro coletador" diretamente no horário 07:30
+    fireEvent.click(screen.getByRole('button', { name: /Agendar outro coletador/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Novo Agendamento/i })).toBeInTheDocument();
+    });
+
+    // 07:30 deve continuar disponível no select de horário
+    const labelHorario = screen.getByText(/Horário \(Início\) \*/i);
+    const selectHorario = labelHorario.parentElement?.querySelector('select') as HTMLSelectElement;
+    expect(selectHorario.value).toBe('07:30');
+
+    // Coletador ocupado (Ana Paula) deve aparecer desabilitado e Wellyson selecionado automaticamente
+    const labelColetador = screen.getByText(/Profissional \/ Coletador\(a\) Responsável \*/i);
+    const selectColetador = labelColetador.parentElement?.querySelector('select') as HTMLSelectElement;
+    expect(selectColetador.value).toBe('col_02');
+
+    const optAna = Array.from(selectColetador.options).find((o) => o.value === 'col_01');
+    const optWellyson = Array.from(selectColetador.options).find((o) => o.value === 'col_02');
+    expect(optAna?.disabled).toBe(true);
+    expect(optAna?.text).toContain('Ocupado neste horário');
+    expect(optWellyson?.disabled).toBe(false);
+
+    // Preenche novo paciente e salva no mesmo horário 07:30 com Wellyson
+    fireEvent.change(screen.getByPlaceholderText('Ex: Nome Completo do Paciente'), {
+      target: { value: 'João Pedro Simultâneo' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Ex: (83) 99999-9999'), {
+      target: { value: '(83) 99111-2233' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Ex: Rua Jose Araujo Sobrinho'), {
+      target: { value: 'Rua das Flores' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar e Confirmar Agendamento/i }));
+
+    await waitFor(() => {
+      expect(agendaColetaService.salvarAgendamento).toHaveBeenCalledWith(
+        expect.objectContaining({
+          horario: '07:30',
+          paciente: expect.objectContaining({ nome: 'João Pedro Simultâneo' }),
+          coletadorResponsavel: expect.objectContaining({ id: 'col_02', nome: 'Wellyson Silva' }),
+        })
+      );
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+      expect(screen.getByText('João Pedro Simultâneo')).toBeInTheDocument();
+    });
+  });
 });

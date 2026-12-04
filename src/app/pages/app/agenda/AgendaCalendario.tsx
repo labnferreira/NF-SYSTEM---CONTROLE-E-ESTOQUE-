@@ -9,6 +9,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { AgendamentoColetaDomiciliar, ColetadorResponsavel } from '../../../types/agendaColeta';
+import { isMesmoColetador } from '../../../services/agendaColetaService';
 
 interface AgendaCalendarioProps {
   dataSelecionada: string; // YYYY-MM-DD
@@ -68,7 +69,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
     const lista = Array.isArray(agendamentos) ? agendamentos : [];
     lista.forEach((ag) => {
       if (!ag || ag.status === 'cancelado') return;
-      if (coletadorFiltroId && ag.coletadorResponsavel?.id !== coletadorFiltroId) return;
+      if (coletadorFiltroId && !isMesmoColetador(ag.coletadorResponsavel, coletadorFiltroId)) return;
       mapa.set(ag.data, (mapa.get(ag.data) || 0) + 1);
     });
     return mapa;
@@ -220,9 +221,11 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
           const isPassado = c.isoDate < hojeYMD;
           const temColetas = c.totalColetas > 0;
 
-          // Capacidade (24 slots de 30 min por dia)
-          const lotado = c.totalColetas >= 20;
-          const parcial = c.totalColetas >= 5 && c.totalColetas < 20;
+          // Capacidade (24 slots de 30 min por dia x número de coletadores considerados)
+          const multiplicadorEquipe = coletadorFiltroId ? 1 : Math.max(1, coletadores.length);
+          const capacidadeDia = 24 * multiplicadorEquipe;
+          const lotado = c.totalColetas >= Math.round(capacidadeDia * 0.85);
+          const parcial = c.totalColetas >= Math.max(5, Math.round(capacidadeDia * 0.2)) && !lotado;
 
           return (
             <button

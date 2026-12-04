@@ -353,21 +353,34 @@ export default function Agenda() {
     return agendamentos.filter((a) => (a.categoria || 'coleta_domiciliar') === categoriaFiltro);
   }, [agendamentos, categoriaFiltro]);
 
-  // Calcula os slots de 30 minutos do dia selecionado (reativo ao relógio local)
+  // Calcula os slots de 30 minutos do dia selecionado (reativo ao relógio local e tamanho da equipe)
   const slotsDoDia: SlotHorarioDia[] = useMemo(() => {
     return gerarSlotsDoDia(
       dataSelecionada,
       agendamentosFiltrados,
       coletadorFiltroId,
-      relogioAtual.horaAtual
+      relogioAtual.horaAtual,
+      coletadores.length
     );
-  }, [dataSelecionada, agendamentosFiltrados, coletadorFiltroId, relogioAtual.horaAtual]);
+  }, [
+    dataSelecionada,
+    agendamentosFiltrados,
+    coletadorFiltroId,
+    relogioAtual.horaAtual,
+    coletadores.length,
+  ]);
 
   // Métricas do Topo
   const metricas = useMemo(() => {
     const lista = Array.isArray(agendamentosFiltrados) ? agendamentosFiltrados : [];
     const coletasHoje = lista.filter((a) => a && a.data === hojeYMD && a.status !== 'cancelado');
-    const livresHoje = 24 - coletasHoje.length;
+    const slotsHojeLivres = gerarSlotsDoDia(
+      hojeYMD,
+      lista,
+      coletadorFiltroId,
+      relogioAtual.horaAtual,
+      coletadores.length
+    ).filter((s) => s.disponivel).length;
 
     const anoMesStr = `${anoMesAtual.ano}-${String(anoMesAtual.mes).padStart(2, '0')}`;
     const coletasMes = lista.filter(
@@ -377,10 +390,17 @@ export default function Agenda() {
     return {
       totalMes: coletasMes.length,
       hojeTotal: coletasHoje.length,
-      hojeLivres: Math.max(0, livresHoje),
+      hojeLivres: slotsHojeLivres,
       coletadoresAtivos: Array.isArray(coletadores) ? coletadores.length : 0,
     };
-  }, [agendamentosFiltrados, hojeYMD, anoMesAtual, coletadores]);
+  }, [
+    agendamentosFiltrados,
+    hojeYMD,
+    anoMesAtual,
+    coletadores,
+    coletadorFiltroId,
+    relogioAtual.horaAtual,
+  ]);
 
   // Handlers de Agendamento
   const handleAbrirNovoAgendamentoNoSlot = (horario: string) => {
@@ -691,6 +711,7 @@ export default function Agenda() {
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
         categoriaPadrao={categoriaFiltro !== 'todos' ? categoriaFiltro : 'coleta_domiciliar'}
+        coletadorPadraoId={coletadorFiltroId}
         coletadores={coletadores}
         agendamentosExistentes={agendamentos}
         agendamentoEdicao={agendamentoEmEdicao}
