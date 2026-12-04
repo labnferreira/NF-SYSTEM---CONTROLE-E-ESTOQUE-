@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import EstoqueCentral from './EstoqueCentral';
 import * as supabaseResilience from '../utils/supabaseResilience';
@@ -25,6 +25,10 @@ vi.mock('../utils/session', () => ({
 }));
 
 describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();

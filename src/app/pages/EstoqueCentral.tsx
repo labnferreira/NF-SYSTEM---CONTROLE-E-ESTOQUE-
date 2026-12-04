@@ -951,6 +951,24 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       const qtdTotalBaixada = itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0);
 
+      setItensSaidaLote([]);
+      setSaidaEtapa('edicao');
+      setProdutos(novaLista);
+      // Atualiza produtos e histórico sem recarregar a página bruscamente
+      await carregarProdutos();
+      await carregarHistorico();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
+      // Posiciona e atualiza a visão do sistema para o estoque imediatamente
+      trocarAba('estoque');
+      setSearch('');
+      setFiltroClassificacao('Todas');
+      setFiltroGrupo('Todos');
+      setStatusFiltro('Todos');
+      setProdutosDestaqueIds(itensParaProcessar.map((it) => it.produto.id));
+
       setModal(null);
       setProcessandoSaida(false);
 
@@ -973,16 +991,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         observacao: saidaObservacao,
         dataHora: new Date().toLocaleString('pt-BR'),
       });
-
-      setItensSaidaLote([]);
-      setSaidaEtapa('edicao');
-      // Atualiza produtos e histórico sem recarregar a página bruscamente
-      await carregarProdutos();
-      await carregarHistorico();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
-        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
-      }
     } catch (err) {
       console.error('[salvarSaidaEstoque] Erro:', err);
       setProcessandoSaida(false);
@@ -1966,6 +1974,33 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     }
     setAbaAtiva(abaDaUrl);
   }, [searchParams]);
+
+  // Auto-fechamento suave e não-bloqueante das notificações de confirmação de entrada e saída
+  useEffect(() => {
+    if (!modalConfirmacaoEntrada) return;
+    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') return;
+    const timer = setTimeout(() => {
+      try {
+        if (typeof window !== 'undefined' && window.document) {
+          setModalConfirmacaoEntrada(null);
+        }
+      } catch {}
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [modalConfirmacaoEntrada]);
+
+  useEffect(() => {
+    if (!modalConfirmacaoSaida) return;
+    if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') return;
+    const timer = setTimeout(() => {
+      try {
+        if (typeof window !== 'undefined' && window.document) {
+          setModalConfirmacaoSaida(null);
+        }
+      } catch {}
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [modalConfirmacaoSaida]);
 
   useEffect(() => {
     const modo = searchParams.get('adicionar') || searchParams.get('modal');
@@ -3187,6 +3222,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setResumoCadastro(null);
       setEmitenteAtual(undefined);
       setProcessandoEntrada(false);
+
+      // Posiciona e atualiza a visão do sistema para o estoque imediatamente
+      trocarAba('estoque');
+      setSearch('');
+      setFiltroClassificacao('Todas');
+      setFiltroGrupo('Todos');
+      setStatusFiltro('Todos');
+      const idsEntrada = novaListaProdutos
+        .filter((p) => itensResumo.some((it) => it.codigo === p.codigo || it.nome === p.nome || it.lote === p.lote))
+        .map((p) => p.id);
+      setProdutosDestaqueIds(idsEntrada);
 
       // 6. Abrir tela de confirmação de entrada
       setModalConfirmacaoEntrada({
@@ -7717,7 +7763,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal de Confirmação de Entrada Concluída */}
       {modalConfirmacaoEntrada && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalConfirmacaoEntrada(null);
+          }}
+          className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+        >
           <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[92vh] border border-[#E5E8F0] overflow-hidden animate-in zoom-in-95 duration-200">
             {/* Header com Sucesso */}
             <div className="px-6 pt-6 pb-4 border-b border-[#F1F5F9] flex items-start justify-between bg-gradient-to-b from-[#F0FDF4] to-white shrink-0">
@@ -7828,34 +7879,40 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             </div>
 
             {/* Footer com botões de ação */}
-            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex items-center justify-end gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setModalConfirmacaoEntrada(null);
-                  window.print();
-                }}
-                className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs"
-              >
-                <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                </svg>
-                Imprimir comprovante
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setModalConfirmacaoEntrada(null);
-                  trocarAba('estoque');
-                  setSearch('');
-                }}
-                className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                Concluir e Ver Estoque
-              </button>
+            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl font-medium">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Dados integrados no sistema</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalConfirmacaoEntrada(null);
+                    window.print();
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                  </svg>
+                  Imprimir comprovante
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalConfirmacaoEntrada(null);
+                    trocarAba('estoque');
+                    setSearch('');
+                  }}
+                  className="px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                  </svg>
+                  Concluir e Ver Estoque
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -7887,7 +7944,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Modal de Confirmação de Saída Concluída */}
       {modalConfirmacaoSaida && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalConfirmacaoSaida(null);
+          }}
+          className="fixed inset-0 bg-black/60 backdrop-blur-md z-[110] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+        >
           <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl flex flex-col max-h-[92vh] border border-[#E5E8F0] overflow-hidden animate-in zoom-in-95 duration-200">
             {/* Header com Sucesso da Saída */}
             <div className="px-6 pt-6 pb-4 border-b border-[#F1F5F9] flex items-start justify-between bg-gradient-to-b from-[#FFF5F5] to-white shrink-0">
@@ -8050,34 +8112,40 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             </div>
 
             {/* Footer com botões */}
-            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex items-center justify-end gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setModalConfirmacaoSaida(null);
-                  window.print();
-                }}
-                className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs"
-              >
-                <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                </svg>
-                Imprimir comprovante
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setModalConfirmacaoSaida(null);
-                  trocarAba('estoque');
-                  setSearch('');
-                }}
-                className="px-6 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                </svg>
-                Concluir e Ver Estoque
-              </button>
+            <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl font-medium">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Baixa registrada no sistema</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalConfirmacaoSaida(null);
+                    window.print();
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                  </svg>
+                  Imprimir comprovante
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalConfirmacaoSaida(null);
+                    trocarAba('estoque');
+                    setSearch('');
+                  }}
+                  className="px-6 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold shadow-sm transition inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                  </svg>
+                  Concluir e Ver Estoque
+                </button>
+              </div>
             </div>
           </div>
         </div>

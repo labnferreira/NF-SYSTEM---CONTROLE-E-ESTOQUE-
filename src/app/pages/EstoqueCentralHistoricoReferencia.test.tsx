@@ -233,8 +233,45 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       );
     });
 
-    // Deve exibir tela de comprovante sem tela branca ou reload súbito
+    // Deve exibir tela de comprovante sem tela branca ou reload súbito e com indicador de integração imediata
     expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
+    expect(screen.getByText('Baixa registrada no sistema')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Concluir e Ver Estoque/i })).toBeInTheDocument();
+  });
+
+  it('integra dados no sistema imediatamente sem exigir o clique em Concluir e Ver Estoque', async () => {
+    render(
+      <MemoryRouter initialEntries={['/estoque-central']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    // Abre a modal de saída a partir do estoque ou cabeçalho
+    const btnAbrirSaida = await screen.findByRole('button', { name: /Registrar Saída/i });
+    fireEvent.click(btnAbrirSaida);
+
+    expect(await screen.findByText('Registrar Saída / Baixa de Estoque')).toBeInTheDocument();
+
+    const inputQtd = screen.getByRole('spinbutton');
+    fireEvent.change(inputQtd, { target: { value: '5' } });
+
+    const btnVerificar = screen.getByRole('button', { name: /Verificar e Conferir/i });
+    fireEvent.click(btnVerificar);
+
+    const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
+    fireEvent.click(btnConfirmar);
+
+    // Modal de confirmação abre indicando que os dados já foram integrados no sistema
+    expect(await screen.findByText('Baixa registrada no sistema')).toBeInTheDocument();
+
+    // Fecha clicando no X (SEM clicar no botão "Concluir e Ver Estoque")
+    const btnFechar = screen.getByTitle('Fechar');
+    fireEvent.click(btnFechar);
+
+    // Verifica que o modal fechou e a tela de estoque está ativa com os dados refletidos
+    await waitFor(() => {
+      expect(screen.queryByText('Saída Registrada com Sucesso!')).not.toBeInTheDocument();
+      expect(screen.getByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
+    });
   });
 });
