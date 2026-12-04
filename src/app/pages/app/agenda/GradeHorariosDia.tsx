@@ -584,7 +584,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] bg-white hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 hover:border-[#2952F3] rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Agendar outro coletador
+                      Agendar outra coleta
                     </button>
                   </div>
                 )}

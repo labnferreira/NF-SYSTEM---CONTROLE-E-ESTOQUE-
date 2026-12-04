@@ -623,8 +623,8 @@ TOTAL R$ 465.00
       expect(screen.getByText(/1 coletador disponível às 07:30/i)).toBeInTheDocument();
     });
 
-    // Clica em "Agendar outro coletador" diretamente no horário 07:30
-    fireEvent.click(screen.getByRole('button', { name: /Agendar outro coletador/i }));
+    // Clica em "Agendar outra coleta" diretamente no horário 07:30
+    fireEvent.click(screen.getByRole('button', { name: /Agendar outra coleta/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Novo Agendamento/i })).toBeInTheDocument();
