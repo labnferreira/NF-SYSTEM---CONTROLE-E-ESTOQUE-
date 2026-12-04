@@ -11,6 +11,7 @@ export type CriarUsuarioUnidadePayload = {
   unidadeSlug: string;
   nome: string;
   email: string;
+  celular?: string;
   senha: string;
   role?: string;
   organizationalLevel?: string;
@@ -51,6 +52,7 @@ export type ConcluirConviteTerceirizadoResult = {
 export type EquipeUsuarioResumo = {
   nome: string;
   email: string;
+  celular?: string;
   role: string;
   unidadeSlug?: string;
   organizationalLevel?: string;
@@ -104,6 +106,7 @@ export const criarUsuarioUnidade = async (payload: CriarUsuarioUnidadePayload) =
     body: JSON.stringify({
       nome: payload.nome,
       email: payload.email,
+      ...(payload.celular ? { celular: payload.celular } : {}),
       senha: payload.senha,
       role: payload.role,
       organizationalLevel: payload.organizationalLevel,
@@ -211,6 +214,7 @@ export const atualizarPermissoesUsuario = async (
   email: string,
   payload: {
     organizationalLevel?: string;
+    celular?: string;
     rights?: Record<string, { read?: boolean; write?: boolean; delete?: boolean }>;
     manageStock?: boolean;
     canSendSameDayBox?: boolean;

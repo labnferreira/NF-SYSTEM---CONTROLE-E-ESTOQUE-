@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   X,
   Upload,
@@ -353,10 +353,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     }
   }, [aberto, data, horario, coletadorId, coletadoresAtivosLista, agendamentosExistentes, agendamentoEdicao?.id]);
 
+  const resetarFormularioRef = useRef(resetarFormulario);
+  resetarFormularioRef.current = resetarFormulario;
+
   // Inicializa dados se for edição ou reseta para novo agendamento ao abrir/fechar
   useEffect(() => {
     if (!aberto) {
-      resetarFormulario();
+      resetarFormularioRef.current();
       return;
     }
 
@@ -399,14 +402,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       setErroOcr(null);
       setCamposIdentificados([]);
     } else {
-      resetarFormulario();
+      resetarFormularioRef.current();
       if (imagemInicial) {
         processarArquivoImagem(imagemInicial);
       } else if (textoInicial) {
         processarTextoWorklab(textoInicial);
       }
     }
-  }, [aberto, agendamentoEdicao, resetarFormulario, imagemInicial, textoInicial]);
+  }, [aberto, agendamentoEdicao, imagemInicial, textoInicial]);
 
   // Altera categoria do agendamento e ajusta exames/orientações padrão inteligentemente
   const handleTrocarCategoria = (nova: CategoriaAgendamento) => {

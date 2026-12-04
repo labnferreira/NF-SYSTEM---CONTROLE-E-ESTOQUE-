@@ -1853,6 +1853,7 @@ app.get("/server/equipe/usuarios", async (c) => {
       .map((user: any) => ({
         nome: String(user?.nome || ""),
         email: String(user?.email || ""),
+        celular: user?.celular ? String(user.celular) : (user?.telefone ? String(user.telefone) : undefined),
         role: String(user?.role || ""),
         unidadeSlug: user?.unidadeSlug ? String(user.unidadeSlug) : undefined,
         organizationalLevel: user?.organizationalLevel ? String(user.organizationalLevel) : undefined,
@@ -1944,12 +1945,17 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
 
     const body = await c.req.json();
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
+    const hasCelularField = body?.celular !== undefined || body?.telefone !== undefined;
+    const celularNormalizado = hasCelularField
+      ? String(body?.celular ?? body?.telefone ?? "").trim()
+      : undefined;
     const rights = normalizeRights(body?.rights);
     const manageStock = Boolean(body?.manageStock || rights?.estoque?.write);
     const canSendSameDayBox = body?.canSendSameDayBox !== undefined ? Boolean(body?.canSendSameDayBox) : undefined;
 
     const atualizado = {
       ...usuario,
+      ...(hasCelularField ? { celular: celularNormalizado || undefined, telefone: celularNormalizado || undefined } : {}),
       organizationalLevel: organizationalLevel || undefined,
       permissions: {
         ...normalizePermissions(usuario?.permissions),
@@ -1980,6 +1986,7 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
       usuario: {
         nome: String(atualizado?.nome || ""),
         email,
+        celular: atualizado?.celular ? String(atualizado.celular) : (atualizado?.telefone ? String(atualizado.telefone) : undefined),
         role: String(atualizado?.role || ""),
         unidadeSlug: atualizado?.unidadeSlug ? String(atualizado.unidadeSlug) : undefined,
         organizationalLevel: atualizado?.organizationalLevel ? String(atualizado.organizationalLevel) : undefined,
@@ -4633,6 +4640,7 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
     const body = await c.req.json();
     const nome = String(body?.nome || "").trim();
     const email = normalizeEmail(String(body?.email || ""));
+    const celular = String(body?.celular || body?.telefone || "").trim();
     const senha = String(body?.senha || "");
     const initialRole = String(body?.role || "unidade").trim() || "unidade";
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
@@ -4666,6 +4674,7 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
     const usuario = {
       nome,
       email,
+      ...(celular ? { celular, telefone: celular } : {}),
       role,
       unidadeSlug: isMatriz ? undefined : slug,
       matrizId: actorUser?.matrizId,

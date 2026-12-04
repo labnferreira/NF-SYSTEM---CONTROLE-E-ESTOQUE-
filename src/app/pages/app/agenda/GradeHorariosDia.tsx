@@ -24,6 +24,7 @@ import type {
   ColetadorResponsavel,
 } from '../../../types/agendaColeta';
 import { enviarRoteiroVesperaWhatsApp } from '../../../services/agendaAlertasService';
+import { isMesmoColetador } from '../../../services/agendaColetaService';
 
 interface GradeHorariosDiaProps {
   dataSelecionada: string; // YYYY-MM-DD
@@ -123,21 +124,31 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
       return;
     }
 
-    // Coletador selecionado ou o primeiro encontrado
-    const coletadorAlvo =
-      coletadores.find((c) => c.id === coletadorFiltroId) ||
-      agendamentosAtivosDoDia[0]?.coletadorResponsavel ||
-      coletadores[0];
+    // Coletador selecionado ou do primeiro agendamento ativo (sempre buscando o cadastro mais recente da equipe)
+    const coletadorDoAgendamento = agendamentosAtivosDoDia[0]?.coletadorResponsavel;
+    const coletadorAtualizadoEquipe = coletadorFiltroId
+      ? coletadores.find((c) => isMesmoColetador(c, coletadorFiltroId))
+      : coletadorDoAgendamento
+        ? coletadores.find((c) => isMesmoColetador(c, coletadorDoAgendamento))
+        : coletadores[0];
 
-    if (!coletadorAlvo?.celular) {
-      alert('Celular do coletador não cadastrado.');
+    const coletadorAlvo = coletadorAtualizadoEquipe || coletadorDoAgendamento || coletadores[0];
+    const celularDestino =
+      String(coletadorAtualizadoEquipe?.celular || '').trim() ||
+      String(coletadorDoAgendamento?.celular || '').trim();
+
+    if (!celularDestino) {
+      const nomeExibicao = coletadorAlvo?.nome ? ` (${coletadorAlvo.nome})` : '';
+      alert(
+        `Celular do coletador${nomeExibicao} não cadastrado. Cadastre o WhatsApp em Configurações > Equipe > Configurar.`
+      );
       return;
     }
 
     enviarRoteiroVesperaWhatsApp(
-      coletadorAlvo.celular,
+      celularDestino,
       dataSelecionada,
-      coletadorAlvo.nome,
+      coletadorAlvo?.nome || 'Coletador',
       agendamentosAtivosDoDia
     );
   };

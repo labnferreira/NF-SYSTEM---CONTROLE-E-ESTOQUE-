@@ -233,9 +233,11 @@ export default function Equipe() {
   const [configTab, setConfigTab] = useState<(typeof DIREITOS_CATEGORIAS)[number]['key']>('cadastros');
   const [configUsuario, setConfigUsuario] = useState<EquipeUsuarioResumo | null>(null);
   const [configNivel, setConfigNivel] = useState('');
+  const [configCelular, setConfigCelular] = useState('');
   const [configDireitos, setConfigDireitos] = useState<DireitosPorModulo>({});
   const [configCanSendSameDayBox, setConfigCanSendSameDayBox] = useState(false);
   const [configErro, setConfigErro] = useState<string | null>(null);
+  const [configFeedback, setConfigFeedback] = useState<string | null>(null);
   const [configSalvando, setConfigSalvando] = useState(false);
   const [permissoesModalAberto, setPermissoesModalAberto] = useState(false);
 
@@ -248,6 +250,7 @@ export default function Equipe() {
   const [manualForm, setManualForm] = useState({
     nome: '',
     email: '',
+    celular: '',
     unidadeSlug: '',
     nivel: '',
     senha: '',
@@ -387,6 +390,7 @@ export default function Equipe() {
     const direitosExistentes = normalizarDireitos(usuario.permissions?.rights);
     setConfigUsuario(usuario);
     setConfigNivel(nivelTrim);
+    setConfigCelular(String(usuario.celular || '').trim());
     setConfigCanSendSameDayBox(Boolean(usuario.permissions?.canSendSameDayBox));
     if (userOverride && Object.keys(userOverride).length > 0) {
       setConfigDireitos(userOverride);
@@ -398,6 +402,7 @@ export default function Equipe() {
       setConfigDireitos(montarDireitosAutomaticosPorNivel(nivelTrim));
     }
     setConfigErro(null);
+    setConfigFeedback(null);
     setConfigTab('cadastros');
     setPermissoesModalAberto(false);
   };
@@ -405,6 +410,7 @@ export default function Equipe() {
   const fecharConfiguracao = () => {
     setConfigUsuario(null);
     setConfigErro(null);
+    setConfigFeedback(null);
     setPermissoesModalAberto(false);
   };
 
@@ -438,9 +444,12 @@ export default function Equipe() {
     try {
       setConfigSalvando(true);
       setConfigErro(null);
+      setConfigFeedback(null);
       const direitosNormalizados = normalizeFullPermissionsMap(configDireitos);
+      const celularTrim = String(configCelular || '').trim();
       const atualizado = await atualizarPermissoesUsuario(configUsuario.email, {
         organizationalLevel: configNivel || undefined,
+        celular: celularTrim,
         rights: direitosNormalizados,
         manageStock: Boolean(direitosNormalizados?.estoque?.write),
         canSendSameDayBox: configCanSendSameDayBox,
@@ -449,7 +458,9 @@ export default function Equipe() {
         setUsuarios((prev) => prev.map((item) => (item.email === atualizado.email ? atualizado : item)));
         setConfigUsuario(atualizado);
         setConfigNivel(String(atualizado.organizationalLevel || '').trim());
+        setConfigCelular(String(atualizado.celular || celularTrim).trim());
         setConfigCanSendSameDayBox(Boolean(atualizado.permissions?.canSendSameDayBox));
+        setConfigFeedback('Dados e permissões do colaborador salvos com sucesso.');
         setPermissoesModalAberto(false);
       }
     } catch (e) {
@@ -503,10 +514,12 @@ export default function Equipe() {
       setManualErro(null);
       setManualFeedback(null);
       setManualCreated(null);
+      const celularLimpo = String(manualForm.celular || '').trim();
       const user = await criarUsuarioUnidade({
         unidadeSlug: manualForm.unidadeSlug,
         nome: manualForm.nome,
         email: emailNormalizado,
+        ...(celularLimpo ? { celular: celularLimpo } : {}),
         senha: manualForm.senha,
         role: rolePorNivel(manualForm.nivel),
         organizationalLevel: manualForm.nivel,
@@ -515,12 +528,13 @@ export default function Equipe() {
       saveUserPermissionsOverride(emailNormalizado, direitosIniciais);
       void atualizarPermissoesUsuario(emailNormalizado, {
         organizationalLevel: manualForm.nivel,
+        ...(celularLimpo ? { celular: celularLimpo } : {}),
         rights: direitosIniciais,
         manageStock: Boolean(direitosIniciais?.estoque?.write),
       }).catch(() => null);
       if (user?.login && user?.usuario) setManualCreated({ login: user.login, usuario: user.usuario });
       setManualFeedback('Usuário criado com sucesso.');
-      setManualForm((prev) => ({ ...prev, nome: '', email: '', senha: '', confirmarSenha: '' }));
+      setManualForm((prev) => ({ ...prev, nome: '', email: '', celular: '', senha: '', confirmarSenha: '' }));
       carregarUsuarios();
     } catch (e) {
       setManualErro(formatarErro(e));
@@ -620,6 +634,17 @@ export default function Equipe() {
               </TabsList>
 
               <TabsContent value="informacoes" className="mt-5">
+                {configErro ? (
+                  <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+                    {configErro}
+                  </div>
+                ) : null}
+                {configFeedback ? (
+                  <div className="mb-4 px-5 py-3 rounded-lg text-sm font-medium bg-green-50 text-green-700 border border-green-200">
+                    {configFeedback}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.1fr_0.9fr]">
                   <div className="rounded-xl border border-[#E5E8F0] bg-white p-5">
                     <div className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Dados do colaborador</div>
@@ -635,6 +660,34 @@ export default function Equipe() {
                       <div className="rounded-xl border border-[#F1F3F9] bg-[#F8FAFC] px-4 py-3">
                         <div className="text-[11px] uppercase tracking-[0.12em] text-gray-400">E-mail</div>
                         <div className="mt-1 text-sm font-medium text-gray-900 break-all">{configUsuario.email}</div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 rounded-xl border border-[#E5E8F0] bg-[#F8FAFC] p-4">
+                      <label htmlFor="config-celular" className="block">
+                        <span className="text-sm font-medium text-gray-800">Celular / WhatsApp do colaborador</span>
+                        <input
+                          id="config-celular"
+                          type="tel"
+                          value={configCelular}
+                          onChange={(e) => setConfigCelular(e.target.value)}
+                          placeholder="(83) 99999-9999"
+                          disabled={configSalvando}
+                          className="mt-1.5 w-full px-3 py-2.5 border border-[#D7DCEC] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                        />
+                      </label>
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        Utilizado na Agenda de Coletas para enviar o roteiro diário diretamente no WhatsApp do coletador.
+                      </p>
+                      <div className="mt-3">
+                        <button
+                          type="button"
+                          onClick={salvarConfiguracao}
+                          disabled={configSalvando}
+                          className="inline-flex items-center justify-center rounded-xl bg-[#4169E1] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#3558C8] disabled:opacity-60 cursor-pointer"
+                        >
+                          {configSalvando ? 'Salvando...' : 'Salvar celular e dados'}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -740,6 +793,9 @@ export default function Equipe() {
                                 <div>
                                   <p className="font-medium text-gray-900">{usuario.nome || 'Sem nome'}</p>
                                   <p className="text-xs text-gray-500">{usuario.email}</p>
+                                  {usuario.celular ? (
+                                    <p className="text-xs text-emerald-700 font-medium mt-0.5">WhatsApp: {usuario.celular}</p>
+                                  ) : null}
                                 </div>
                               </td>
                               <td className="px-4 py-3 text-gray-700">{roleLabel(usuario.role)}</td>
@@ -842,6 +898,22 @@ export default function Equipe() {
                      Este e-mail será usado como identificador real do usuário no sistema.
                    </p>
                  </label>
+
+                <label htmlFor="manual-celular" className="block">
+                  <span className="text-sm text-gray-700">Celular / WhatsApp</span>
+                  <input
+                    id="manual-celular"
+                    type="tel"
+                    value={manualForm.celular}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, celular: e.target.value }))}
+                    placeholder="(83) 99999-9999"
+                    className="mt-1 w-full px-3 py-2.5 border border-[#E5E8F0] rounded-lg focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none bg-white text-sm transition"
+                    disabled={manualSalvando}
+                  />
+                  <p className="mt-2 text-xs text-gray-500">
+                    Usado para envio de roteiros de coleta.
+                  </p>
+                </label>
 
                 <div className="block">
                   <label htmlFor="manual-nivel" className="block text-sm text-gray-700">Nível</label>

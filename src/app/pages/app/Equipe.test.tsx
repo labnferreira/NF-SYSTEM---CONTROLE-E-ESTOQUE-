@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import Equipe from './Equipe';
 import * as equipeApi from '../../utils/equipeApi';
@@ -56,6 +56,10 @@ describe('Equipe', () => {
         'Recepcionista',
       ],
     } as any);
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it('ao selecionar Técnico de Unidade, remove a opção Matriz e vincula o usuário à unidade selecionada', async () => {
@@ -192,6 +196,53 @@ describe('Equipe', () => {
           canSendSameDayBox: true,
         })
       );
+    });
+  });
+
+  it('permite cadastrar e salvar o celular/WhatsApp de um colaborador na tela de configuração', async () => {
+    const atualizarPermissoesSpy = vi.spyOn(equipeApi, 'atualizarPermissoesUsuario').mockResolvedValue({
+      nome: 'Angelica',
+      email: 'angelica@lab.com',
+      celular: '(83) 99988-7766',
+      role: 'tecnico',
+      organizationalLevel: 'Técnico de Lab / Aux. Laboratório',
+      permissions: { rights: {} },
+    });
+
+    vi.mocked(equipeApi.listarUsuariosEquipe).mockResolvedValue([
+      {
+        nome: 'Angelica',
+        email: 'angelica@lab.com',
+        role: 'tecnico',
+        organizationalLevel: 'Técnico de Lab / Aux. Laboratório',
+        permissions: { rights: {} },
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <Equipe />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Angelica')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Configurar/i }));
+
+    const inputCelular = await screen.findByLabelText(/Celular \/ WhatsApp do colaborador/i);
+    fireEvent.change(inputCelular, { target: { value: '(83) 99988-7766' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar celular e dados/i }));
+
+    await waitFor(() => {
+      expect(atualizarPermissoesSpy).toHaveBeenCalledWith(
+        'angelica@lab.com',
+        expect.objectContaining({
+          celular: '(83) 99988-7766',
+        })
+      );
+      expect(
+        screen.getByText('Dados e permissões do colaborador salvos com sucesso.')
+      ).toBeInTheDocument();
     });
   });
 });
