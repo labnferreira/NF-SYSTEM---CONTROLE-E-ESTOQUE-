@@ -671,4 +671,73 @@ TOTAL R$ 465.00
       expect(screen.getByText('João Pedro Simultâneo')).toBeInTheDocument();
     });
   });
+
+  it('não permite agendar no mesmo horário para Citologia e Eletrocardiograma mesmo havendo outro profissional livre', async () => {
+    const base = getMockAgendamento();
+    const citologiaMock = {
+      ...base,
+      id: 'ag_cit_01',
+      horario: '08:00',
+      horarioFim: '08:30',
+      categoria: 'citologia' as const,
+      paciente: { ...base.paciente, nome: 'Maria Citologia' },
+    };
+    const ecgMock = {
+      ...base,
+      id: 'ag_ecg_01',
+      horario: '08:30',
+      horarioFim: '09:00',
+      categoria: 'eletrocardiograma' as const,
+      paciente: { ...base.paciente, nome: 'José ECG' },
+    };
+
+    vi.mocked(agendaColetaService.carregarAgendamentos).mockResolvedValue([citologiaMock, ecgMock]);
+    vi.mocked(agendaColetaService.carregarColetadoresMatriz).mockResolvedValue([
+      {
+        id: 'col_01',
+        nome: 'Ana Paula Medeiros',
+        celular: '(83) 98844-1234',
+        cargo: 'Técnica de Coleta',
+      },
+      {
+        id: 'col_02',
+        nome: 'Wellyson Silva',
+        celular: '(83) 98844-5678',
+        cargo: 'Analista de Nível Superior',
+      },
+    ]);
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Maria Citologia')).toBeInTheDocument();
+      expect(screen.getByText('José ECG')).toBeInTheDocument();
+    });
+
+    // Não deve exibir o botão "Agendar outra coleta" para Citologia nem ECG
+    expect(screen.queryByRole('button', { name: /Agendar outra coleta/i })).not.toBeInTheDocument();
+
+    // Na aba Citologias, 08:00 não pode estar disponível no modal
+    fireEvent.click(screen.getByRole('button', { name: /Citologias \(Preventivo\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /novo agendamento/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Citologia \(Preventivo\)/i)).toBeInTheDocument();
+    });
+
+    const selectHorarioCit = screen
+      .getByText(/Horário \(Início\) \*/i)
+      .parentElement?.querySelector('select') as HTMLSelectElement;
+    const opcoesCit = Array.from(selectHorarioCit.options).map((o) => o.value);
+    expect(opcoesCit).not.toContain('08:00');
+
+    // Ao alternar para Eletrocardiograma (ECG) no modal, 08:30 não pode estar disponível
+    const botoesECG = screen.getAllByRole('button', { name: /Eletrocardiograma \(ECG\)/i });
+    fireEvent.click(botoesECG[botoesECG.length - 1]);
+
+    await waitFor(() => {
+      const opcoesEcg = Array.from(selectHorarioCit.options).map((o) => o.value);
+      expect(opcoesEcg).not.toContain('08:30');
+    });
+  });
 });

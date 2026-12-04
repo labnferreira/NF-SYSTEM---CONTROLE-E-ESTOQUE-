@@ -6,6 +6,7 @@ import type {
   SlotHorarioDia,
   StatusAgendamentoColeta,
   ColetadorResponsavel,
+  CategoriaAgendamento,
 } from '../types/agendaColeta';
 
 const LOCAL_STORAGE_KEY = 'nf_agenda_coletas_domiciliares_v1';
@@ -544,8 +545,84 @@ export function encontrarConflitoHorarioColetador(
 }
 
 /**
+ * Apenas Coleta Domiciliar permite múltiplos agendamentos no mesmo horário (com coletadores diferentes).
+ * Citologia e Eletrocardiograma (ECG) são exclusivos (máximo 1 por horário).
+ */
+export function permiteMultiplosNoMesmoHorario(
+  categoria?: CategoriaAgendamento | 'todos' | null
+): boolean {
+  return !categoria || categoria === 'coleta_domiciliar';
+}
+
+/**
+ * Valida se há conflito para um novo agendamento ou edição:
+ * - Citologia e Eletrocardiograma: bloqueiam qualquer segundo agendamento da mesma modalidade no mesmo horário (mesmo com outro profissional).
+ * - Coleta Domiciliar: permite múltiplos agendamentos no mesmo horário desde que sejam coletadores diferentes.
+ * - Qualquer modalidade: bloqueia o mesmo coletador em dois agendamentos ativos no mesmo horário.
+ */
+export function validarConflitoAgendamento(
+  data: string,
+  horario: string,
+  categoria: CategoriaAgendamento,
+  coletador: Partial<ColetadorResponsavel> | string | null | undefined,
+  agendamentos: AgendamentoColetaDomiciliar[] = [],
+  ignorarAgendamentoId?: string
+): {
+  conflito: boolean;
+  tipo?: 'modalidade_exclusiva' | 'coletador_ocupado';
+  mensagem?: string;
+  agendamentoConflitante?: AgendamentoColetaDomiciliar;
+} {
+  const ativosNoHorario = obterAgendamentosAtivosNoHorario(
+    data,
+    horario,
+    agendamentos,
+    ignorarAgendamentoId
+  );
+
+  if (!permiteMultiplosNoMesmoHorario(categoria)) {
+    const conflitoModalidade = ativosNoHorario.find(
+      (ag) => (ag.categoria || 'coleta_domiciliar') === categoria
+    );
+    if (conflitoModalidade) {
+      const rotulo =
+        categoria === 'citologia' ? 'Citologia (Preventivo)' : 'Eletrocardiograma (ECG)';
+      return {
+        conflito: true,
+        tipo: 'modalidade_exclusiva',
+        agendamentoConflitante: conflitoModalidade,
+        mensagem: `Já existe um agendamento de ${rotulo} às ${horario} nesta data (${conflitoModalidade.paciente.nome}). Apenas Coletas Domiciliares podem ser marcadas no mesmo horário.`,
+      };
+    }
+  }
+
+  const conflitoColetador = encontrarConflitoHorarioColetador(
+    data,
+    horario,
+    coletador,
+    agendamentos,
+    ignorarAgendamentoId
+  );
+  if (conflitoColetador) {
+    const nomeCol =
+      typeof coletador === 'string'
+        ? conflitoColetador.coletadorResponsavel?.nome || 'Este coletador'
+        : coletador?.nome || conflitoColetador.coletadorResponsavel?.nome || 'Este coletador';
+    return {
+      conflito: true,
+      tipo: 'coletador_ocupado',
+      agendamentoConflitante: conflitoColetador,
+      mensagem: `${nomeCol} já possui um agendamento ativo às ${horario} nesta data (${conflitoColetador.paciente.nome}). Escolha outro coletador disponível ou outro horário.`,
+    };
+  }
+
+  return { conflito: false };
+}
+
+/**
  * Calcula os slots de 30 minutos das 06:00 às 18:00 para uma data específica,
- * permitindo múltiplos agendamentos no mesmo horário desde que existam coletadores diferentes livres,
+ * permitindo múltiplos agendamentos no mesmo horário apenas para Coleta Domiciliar (com coletadores diferentes),
+ * mantendo Citologia e Eletrocardiograma (ECG) limitados a 1 agendamento por horário,
  * e bloqueando horários passados no dia de hoje.
  */
 export function gerarSlotsDoDia(
@@ -553,7 +630,8 @@ export function gerarSlotsDoDia(
   agendamentos: AgendamentoColetaDomiciliar[] = [],
   coletadorFiltroId?: string,
   horaReferencia?: string,
-  totalColetadores?: number
+  totalColetadores?: number,
+  categoriaFiltro?: 'todos' | CategoriaAgendamento
 ): SlotHorarioDia[] {
   const listaAgendamentos = Array.isArray(agendamentos) ? agendamentos : [];
   const { hojeYMD, horaAtual } = obterDataEHoraAtual();
@@ -589,12 +667,18 @@ export function gerarSlotsDoDia(
     { inicio: '17:30', fim: '18:00' },
   ];
 
-  // Capacidade por horário: 1 se filtrado por coletador específico; senão quantidade de coletadores aptos
-  const capacidadePorHorario = coletadorFiltroId
-    ? 1
-    : typeof totalColetadores === 'number' && totalColetadores > 0
-      ? totalColetadores
-      : 1;
+  const isModalidadeExclusiva =
+    categoriaFiltro === 'citologia' || categoriaFiltro === 'eletrocardiograma';
+
+  // Capacidade por horário:
+  // - 1 para Citologia, Eletrocardiograma (ECG) ou quando filtrado por coletador específico
+  // - Quantidade de coletadores aptos para Coleta Domiciliar / visão geral
+  const capacidadePorHorario =
+    isModalidadeExclusiva || coletadorFiltroId
+      ? 1
+      : typeof totalColetadores === 'number' && totalColetadores > 0
+        ? totalColetadores
+        : 1;
 
   // Filtra agendamentos do dia selecionado
   const agendamentosDoDia = listaAgendamentos.filter((ag) => {

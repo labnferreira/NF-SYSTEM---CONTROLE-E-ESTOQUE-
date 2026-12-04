@@ -86,6 +86,7 @@ export default function Agenda() {
   // Modais
   const [modalAgendamentoAberto, setModalAgendamentoAberto] = useState<boolean>(false);
   const [slotHorarioSelecionado, setSlotHorarioSelecionado] = useState<string>('07:30');
+  const [categoriaModalForcada, setCategoriaModalForcada] = useState<CategoriaAgendamento | null>(null);
   const [agendamentoEmEdicao, setAgendamentoEmEdicao] = useState<AgendamentoColetaDomiciliar | null>(
     null
   );
@@ -353,14 +354,15 @@ export default function Agenda() {
     return agendamentos.filter((a) => (a.categoria || 'coleta_domiciliar') === categoriaFiltro);
   }, [agendamentos, categoriaFiltro]);
 
-  // Calcula os slots de 30 minutos do dia selecionado (reativo ao relógio local e tamanho da equipe)
+  // Calcula os slots de 30 minutos do dia selecionado (reativo ao relógio local, equipe e modalidade)
   const slotsDoDia: SlotHorarioDia[] = useMemo(() => {
     return gerarSlotsDoDia(
       dataSelecionada,
       agendamentosFiltrados,
       coletadorFiltroId,
       relogioAtual.horaAtual,
-      coletadores.length
+      coletadores.length,
+      categoriaFiltro
     );
   }, [
     dataSelecionada,
@@ -368,6 +370,7 @@ export default function Agenda() {
     coletadorFiltroId,
     relogioAtual.horaAtual,
     coletadores.length,
+    categoriaFiltro,
   ]);
 
   // Métricas do Topo
@@ -379,7 +382,8 @@ export default function Agenda() {
       lista,
       coletadorFiltroId,
       relogioAtual.horaAtual,
-      coletadores.length
+      coletadores.length,
+      categoriaFiltro
     ).filter((s) => s.disponivel).length;
 
     const anoMesStr = `${anoMesAtual.ano}-${String(anoMesAtual.mes).padStart(2, '0')}`;
@@ -400,10 +404,14 @@ export default function Agenda() {
     coletadores,
     coletadorFiltroId,
     relogioAtual.horaAtual,
+    categoriaFiltro,
   ]);
 
   // Handlers de Agendamento
-  const handleAbrirNovoAgendamentoNoSlot = (horario: string) => {
+  const handleAbrirNovoAgendamentoNoSlot = (
+    horario: string,
+    categoriaForcada?: CategoriaAgendamento
+  ) => {
     if (isHorarioPassado(dataSelecionada, horario)) {
       alert('Não é possível realizar agendamentos para horários que já passaram hoje.');
       return;
@@ -411,6 +419,7 @@ export default function Agenda() {
     setAgendamentoEmEdicao(null);
     setImagemPrintPasted(null);
     setTextoPrintPasted(null);
+    setCategoriaModalForcada(categoriaForcada || null);
     setSlotHorarioSelecionado(horario);
     setModalAgendamentoAberto(true);
   };
@@ -488,6 +497,7 @@ export default function Agenda() {
               setAgendamentoEmEdicao(null);
               setImagemPrintPasted(null);
               setTextoPrintPasted(null);
+              setCategoriaModalForcada(null);
               setSlotHorarioSelecionado('07:30');
               if (dataSelecionada < hojeYMD) {
                 setDataSelecionada(hojeYMD);
@@ -660,6 +670,7 @@ export default function Agenda() {
             agendamentos={agendamentosFiltrados}
             coletadores={coletadores}
             coletadorFiltroId={coletadorFiltroId}
+            categoriaFiltro={categoriaFiltro}
             onMudarColetadorFiltro={setColetadorFiltroId}
             anoMesAtual={anoMesAtual}
             onNavegarMes={handleNavegarMes}
@@ -674,6 +685,7 @@ export default function Agenda() {
             slots={slotsDoDia}
             coletadores={coletadores}
             coletadorFiltroId={coletadorFiltroId}
+            categoriaFiltro={categoriaFiltro}
             onAgendarNoSlot={handleAbrirNovoAgendamentoNoSlot}
             onVerComprovante={(ag) => setAgendamentoParaComprovante(ag)}
             onCriarAlarme={(ag) =>
@@ -707,10 +719,13 @@ export default function Agenda() {
           setImagemPrintPasted(null);
           setTextoPrintPasted(null);
           setAgendamentoEmEdicao(null);
+          setCategoriaModalForcada(null);
         }}
         dataPadrao={dataSelecionada}
         horarioPadrao={slotHorarioSelecionado}
-        categoriaPadrao={categoriaFiltro !== 'todos' ? categoriaFiltro : 'coleta_domiciliar'}
+        categoriaPadrao={
+          categoriaModalForcada || (categoriaFiltro !== 'todos' ? categoriaFiltro : 'coleta_domiciliar')
+        }
         coletadorPadraoId={coletadorFiltroId}
         coletadores={coletadores}
         agendamentosExistentes={agendamentos}

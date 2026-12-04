@@ -22,6 +22,7 @@ import type {
   SlotHorarioDia,
   StatusAgendamentoColeta,
   ColetadorResponsavel,
+  CategoriaAgendamento,
 } from '../../../types/agendaColeta';
 import { enviarRoteiroVesperaWhatsApp } from '../../../services/agendaAlertasService';
 import { isMesmoColetador } from '../../../services/agendaColetaService';
@@ -31,7 +32,8 @@ interface GradeHorariosDiaProps {
   slots: SlotHorarioDia[];
   coletadores: ColetadorResponsavel[];
   coletadorFiltroId: string;
-  onAgendarNoSlot: (horario: string) => void;
+  categoriaFiltro?: 'todos' | CategoriaAgendamento;
+  onAgendarNoSlot: (horario: string, categoriaForcada?: CategoriaAgendamento) => void;
   onVerComprovante: (agendamento: AgendamentoColetaDomiciliar) => void;
   onCriarAlarme?: (agendamento: AgendamentoColetaDomiciliar) => void;
   onEditarAgendamento: (agendamento: AgendamentoColetaDomiciliar) => void;
@@ -69,6 +71,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
   slots,
   coletadores,
   coletadorFiltroId,
+  categoriaFiltro = 'todos',
   onAgendarNoSlot,
   onVerComprovante,
   onCriarAlarme,
@@ -566,11 +569,18 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                 );
               })}
 
-              {/* Botão para agendar outro coletador disponível no mesmo horário */}
+              {/* Botão para agendar outra coleta domiciliar no mesmo horário (exclusivo para Coleta Domiciliar; Citologia e ECG não entram) */}
               {temAgendamentoAtivo &&
                 !isSlotPassado &&
                 slot.disponivel &&
-                (slot.vagasRestantes ?? 0) > 0 && (
+                (slot.vagasRestantes ?? 0) > 0 &&
+                categoriaFiltro !== 'citologia' &&
+                categoriaFiltro !== 'eletrocardiograma' &&
+                agendamentosNoSlot.some(
+                  (ag) =>
+                    ag.status !== 'cancelado' &&
+                    (!ag.categoria || ag.categoria === 'coleta_domiciliar')
+                ) && (
                   <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border border-dashed border-blue-200 bg-blue-50/60 text-xs shadow-2xs">
                     <span className="text-[11px] font-bold text-blue-800 flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
@@ -580,7 +590,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onAgendarNoSlot(slot.horario)}
+                      onClick={() => onAgendarNoSlot(slot.horario, 'coleta_domiciliar')}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] bg-white hover:bg-[#2952F3] text-[#2952F3] hover:text-white border border-blue-200 hover:border-[#2952F3] rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />

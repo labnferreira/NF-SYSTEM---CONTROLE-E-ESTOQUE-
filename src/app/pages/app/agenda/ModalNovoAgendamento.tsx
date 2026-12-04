@@ -38,6 +38,8 @@ import {
   carregarColetadoresMatriz,
   encontrarConflitoHorarioColetador,
   obterAgendamentosAtivosNoHorario,
+  permiteMultiplosNoMesmoHorario,
+  validarConflitoAgendamento,
 } from '../../../services/agendaColetaService';
 import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
 import { resolverDestinatarioColetador } from '../../../services/agendaAlertasService';
@@ -144,7 +146,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   );
 
   // Calcula os slots de horários de 30 minutos disponíveis na data selecionada.
-  // Permite agendar no mesmo horário enquanto houver pelo menos 1 coletador diferente livre.
+  // Apenas Coleta Domiciliar permite múltiplos agendamentos no mesmo horário (com coletadores diferentes).
+  // Citologia e Eletrocardiograma (ECG) permitem no máximo 1 agendamento da modalidade por horário.
   const slotsDisponiveis = useMemo(() => {
     const agendamentosConsiderados = agendamentoEdicao?.id
       ? agendamentosExistentes.filter((ag) => ag.id !== agendamentoEdicao.id)
@@ -155,10 +158,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       agendamentosConsiderados,
       undefined,
       undefined,
-      totalEquipe
+      totalEquipe,
+      categoria
     );
     return todosSlots.filter((slot) => {
-      if (slot.disponivel) return true;
       if (
         agendamentoEdicao &&
         agendamentoEdicao.data === data &&
@@ -166,9 +169,26 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       ) {
         return true;
       }
-      return false;
+
+      if (!permiteMultiplosNoMesmoHorario(categoria)) {
+        if (slot.isPassado) return false;
+        const ativosNoSlot = (slot.agendamentos || []).filter((ag) => ag.status !== 'cancelado');
+        const jaTemMesmaModalidade = ativosNoSlot.some(
+          (ag) => (ag.categoria || 'coleta_domiciliar') === categoria
+        );
+        if (jaTemMesmaModalidade) return false;
+        const temProfissionalLivre =
+          totalEquipe === 0 ||
+          coletadoresAtivosLista.some(
+            (c) =>
+              !encontrarConflitoHorarioColetador(data, slot.horario, c, agendamentosConsiderados)
+          );
+        return temProfissionalLivre;
+      }
+
+      return slot.disponivel;
     });
-  }, [data, agendamentosExistentes, agendamentoEdicao, coletadoresAtivosLista.length]);
+  }, [data, categoria, agendamentosExistentes, agendamentoEdicao, coletadoresAtivosLista]);
 
   // Agendamentos ativos de outros coletadores no horário atualmente selecionado
   const agendamentosNoHorarioSelecionado = useMemo(
@@ -185,13 +205,15 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
   // Limpa todos os campos do formulário para valores padrão limpos
   const resetarFormulario = useCallback(() => {
     const dataInicial = !agendamentoEdicao && dataPadrao < hojeYMD ? hojeYMD : dataPadrao;
+    const catInicial = categoriaPadrao || 'coleta_domiciliar';
     const equipeAtual = listaColetadores.length > 0 ? listaColetadores : coletadores;
     const todosSlots = gerarSlotsDoDia(
       dataInicial,
       agendamentosExistentes,
       undefined,
       undefined,
-      equipeAtual.length
+      equipeAtual.length,
+      catInicial
     );
     const livres = todosSlots.filter((s) => s.disponivel);
     const padraoLivre = livres.some((s) => s.horario === horarioPadrao);
@@ -200,7 +222,6 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     setData(dataInicial);
     setHorario(horarioInicial);
     setTipoColeta('domiciliar');
-    const catInicial = categoriaPadrao || 'coleta_domiciliar';
     setCategoria(catInicial);
     setPacienteNome('');
     setPacienteCpf('');
@@ -731,16 +752,18 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       return;
     }
 
-    const conflitoColetador = encontrarConflitoHorarioColetador(
+    const validacaoConflito = validarConflitoAgendamento(
       data,
       horario,
+      categoria,
       coletadorEscolhido,
       agendamentosExistentes,
       agendamentoEdicao?.id
     );
-    if (conflitoColetador) {
+    if (validacaoConflito.conflito) {
       alert(
-        `${coletadorEscolhido.nome} já possui um agendamento ativo às ${horario} nesta data (${conflitoColetador.paciente.nome}). Escolha outro coletador disponível ou outro horário.`
+        validacaoConflito.mensagem ||
+          'Conflito de horário detectado. Escolha outro horário ou outro coletador disponível.'
       );
       return;
     }
@@ -1254,7 +1277,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                       ).length;
                       const vagas = slot.vagasRestantes ?? 1;
                       const rotuloDisponibilidade =
-                        ocupados === 0
+                        ocupados === 0 || !permiteMultiplosNoMesmoHorario(categoria)
                           ? '(Livre)'
                           : `(${ocupados} agendado${ocupados > 1 ? 's' : ''} • ${vagas} coletador${vagas > 1 ? 'es' : ''} livre${vagas > 1 ? 's' : ''})`;
                       return (

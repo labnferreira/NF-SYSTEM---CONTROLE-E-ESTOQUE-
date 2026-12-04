@@ -7,6 +7,7 @@ import {
   COLETADORES_PADRAO,
   encontrarConflitoHorarioColetador,
   gerarSlotsDoDia,
+  validarConflitoAgendamento,
 } from './agendaColetaService';
 import type { AgendamentoColetaDomiciliar } from '../types/agendaColeta';
 import * as equipeApi from '../utils/equipeApi';
@@ -200,6 +201,59 @@ describe('Serviço de Coletadores da Matriz (agendaColetaService)', () => {
       const slot0730Lotado = slotsLotados.find((s) => s.horario === '07:30');
       expect(slot0730Lotado?.disponivel).toBe(false);
       expect(slot0730Lotado?.vagasRestantes).toBe(0);
+    });
+
+    it('bloqueia sobreposição no mesmo horário para Citologia e Eletrocardiograma mesmo com profissionais diferentes', () => {
+      const citologiaExistente: AgendamentoColetaDomiciliar = {
+        ...criarAgendamentoMock('cit1', 'col_1', 'Ana Paula'),
+        categoria: 'citologia',
+      };
+      const ecgExistente: AgendamentoColetaDomiciliar = {
+        ...criarAgendamentoMock('ecg1', 'col_1', 'Ana Paula'),
+        horario: '08:00',
+        horarioFim: '08:30',
+        categoria: 'eletrocardiograma',
+      };
+
+      const conflitoCitologia = validarConflitoAgendamento(
+        '2099-12-01',
+        '07:30',
+        'citologia',
+        { id: 'col_2', nome: 'Wellyson' },
+        [citologiaExistente]
+      );
+      expect(conflitoCitologia.conflito).toBe(true);
+      expect(conflitoCitologia.tipo).toBe('modalidade_exclusiva');
+
+      const conflitoEcg = validarConflitoAgendamento(
+        '2099-12-01',
+        '08:00',
+        'eletrocardiograma',
+        { id: 'col_2', nome: 'Wellyson' },
+        [ecgExistente]
+      );
+      expect(conflitoEcg.conflito).toBe(true);
+      expect(conflitoEcg.tipo).toBe('modalidade_exclusiva');
+
+      const slotsCitologia = gerarSlotsDoDia(
+        '2099-12-01',
+        [citologiaExistente],
+        undefined,
+        '05:00',
+        6,
+        'citologia'
+      );
+      expect(slotsCitologia.find((s) => s.horario === '07:30')?.disponivel).toBe(false);
+
+      const slotsEcg = gerarSlotsDoDia(
+        '2099-12-01',
+        [ecgExistente],
+        undefined,
+        '05:00',
+        6,
+        'eletrocardiograma'
+      );
+      expect(slotsEcg.find((s) => s.horario === '08:00')?.disponivel).toBe(false);
     });
   });
 });

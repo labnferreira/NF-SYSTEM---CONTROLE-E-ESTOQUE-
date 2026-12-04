@@ -8,7 +8,11 @@ import {
   Clock,
   UserCheck,
 } from 'lucide-react';
-import type { AgendamentoColetaDomiciliar, ColetadorResponsavel } from '../../../types/agendaColeta';
+import type {
+  AgendamentoColetaDomiciliar,
+  CategoriaAgendamento,
+  ColetadorResponsavel,
+} from '../../../types/agendaColeta';
 import { isMesmoColetador } from '../../../services/agendaColetaService';
 
 interface AgendaCalendarioProps {
@@ -17,6 +21,7 @@ interface AgendaCalendarioProps {
   agendamentos: AgendamentoColetaDomiciliar[];
   coletadores: ColetadorResponsavel[];
   coletadorFiltroId: string;
+  categoriaFiltro?: 'todos' | CategoriaAgendamento;
   onMudarColetadorFiltro: (id: string) => void;
   anoMesAtual: { ano: number; mes: number }; // mes: 1-12
   onNavegarMes: (delta: number) => void;
@@ -46,6 +51,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
   agendamentos,
   coletadores,
   coletadorFiltroId,
+  categoriaFiltro = 'todos',
   onMudarColetadorFiltro,
   anoMesAtual,
   onNavegarMes,
@@ -221,8 +227,11 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
           const isPassado = c.isoDate < hojeYMD;
           const temColetas = c.totalColetas > 0;
 
-          // Capacidade (24 slots de 30 min por dia x número de coletadores considerados)
-          const multiplicadorEquipe = coletadorFiltroId ? 1 : Math.max(1, coletadores.length);
+          // Capacidade (24 slots/dia para Citologia/ECG ou coletador filtrado; x equipe apenas para Coleta Domiciliar)
+          const isExclusivoPorHorario =
+            categoriaFiltro === 'citologia' || categoriaFiltro === 'eletrocardiograma';
+          const multiplicadorEquipe =
+            isExclusivoPorHorario || coletadorFiltroId ? 1 : Math.max(1, coletadores.length);
           const capacidadeDia = 24 * multiplicadorEquipe;
           const lotado = c.totalColetas >= Math.round(capacidadeDia * 0.85);
           const parcial = c.totalColetas >= Math.max(5, Math.round(capacidadeDia * 0.2)) && !lotado;
