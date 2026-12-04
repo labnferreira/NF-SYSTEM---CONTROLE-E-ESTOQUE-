@@ -64,6 +64,7 @@ import {
   enviarNotificacaoCentralizada,
   listarNotificacoesUsuario,
   marcarNotificacoesLidas,
+  processarAlarmesColetas30Min,
   salvarInscricaoPush,
 } from "./notificacoes_push.ts";
 
@@ -7230,13 +7231,16 @@ app.post("/server/notificacoes/subscribe", async (c) => {
       return c.json({ error: "endpoint, keys.p256dh e keys.auth são obrigatórios." }, 400);
     }
 
-    const inscricao = await salvarInscricaoPush({
-      userId,
-      endpoint,
-      p256dh,
-      auth,
-      userAgent,
-    });
+    const inscricao = await salvarInscricaoPush(
+      {
+        userId,
+        endpoint,
+        p256dh,
+        auth,
+        userAgent,
+      },
+      hubKv
+    );
 
     return c.json({ ok: true, inscricao });
   } catch (err: any) {
@@ -7254,7 +7258,7 @@ app.get("/server/notificacoes", async (c) => {
   }
 
   try {
-    const resultado = await listarNotificacoesUsuario(userId);
+    const resultado = await listarNotificacoesUsuario(userId, 50, hubKv);
     return c.json({ ok: true, ...resultado });
   } catch (err: any) {
     return c.json({ error: String(err?.message || err) }, 500);
@@ -7275,11 +7279,14 @@ app.patch("/server/notificacoes/lidas", async (c) => {
     const id = body?.id ? String(body.id) : undefined;
     const todas = Boolean(body?.todas);
 
-    const resultado = await marcarNotificacoesLidas({
-      userId,
-      id,
-      todas,
-    });
+    const resultado = await marcarNotificacoesLidas(
+      {
+        userId,
+        id,
+        todas,
+      },
+      hubKv
+    );
 
     return c.json({ ok: true, ...resultado });
   } catch (err: any) {
@@ -7315,6 +7322,33 @@ app.post("/server/notificacoes/enviar", async (c) => {
       hubKv
     );
 
+    return c.json(resultado);
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// Rotina Cron (pg_cron a cada 5 min): Dispara Web Push de alarme 30 min antes da coleta
+app.post("/server/notificacoes/cron/alarmes-coleta", async (c) => {
+  const authHeader = String(c.req.raw.headers.get("authorization") || "").trim();
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const cronSecretHeader = String(c.req.raw.headers.get("x-cron-secret") || "").trim();
+  const serviceRoleKey = String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
+  const expectedCronSecret = String(Deno.env.get("CRON_SECRET") || "").trim();
+  const actor = parsePrincipal(c.req.raw.headers);
+
+  const autorizadoServiceRole = Boolean(serviceRoleKey && bearerToken && bearerToken === serviceRoleKey);
+  const autorizadoCronSecret = Boolean(expectedCronSecret && cronSecretHeader && cronSecretHeader === expectedCronSecret);
+  const autorizadoGestor = Boolean(actor && (actor.role === "admin" || actor.role === "gestor"));
+
+  if (!autorizadoServiceRole && !autorizadoCronSecret && !autorizadoGestor) {
+    return c.json({ error: "Não autorizado para executar rotina de alarmes." }, 401);
+  }
+
+  try {
+    const resultado = await processarAlarmesColetas30Min(hubKv);
     return c.json(resultado);
   } catch (err: any) {
     return c.json({ error: String(err?.message || err) }, 500);

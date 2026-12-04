@@ -5,6 +5,7 @@ import Agenda from './Agenda';
 import * as agendaColetaService from '../../services/agendaColetaService';
 import * as agendaAlertasService from '../../services/agendaAlertasService';
 import * as agendaWorklabOcrService from '../../services/agendaWorklabOcrService';
+import { setSession } from '../../utils/session';
 
 const getMockAgendamento = () => {
   const d = new Date();
@@ -92,12 +93,16 @@ vi.mock('../../services/agendaWorklabOcrService', async (importOriginal) => {
   };
 });
 
-vi.mock('../../services/agendaAlertasService', () => ({
-  iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => { }),
-  solicitarPermissaoNotificacao: vi.fn().mockResolvedValue(true),
-  tocarSomAlarme: vi.fn(),
-  enviarRoteiroVesperaWhatsApp: vi.fn(),
-}));
+vi.mock('../../services/agendaAlertasService', async (importOriginal) => {
+  const actual = await importOriginal<typeof agendaAlertasService>();
+  return {
+    ...actual,
+    iniciarMonitoramentoAlarmes: vi.fn().mockReturnValue(() => { }),
+    solicitarPermissaoNotificacao: vi.fn().mockResolvedValue(true),
+    tocarSomAlarme: vi.fn(),
+    enviarRoteiroVesperaWhatsApp: vi.fn(),
+  };
+});
 
 describe('Página Agenda de Coletas Domiciliares (/app/agenda)', () => {
   beforeEach(() => {
@@ -468,5 +473,16 @@ TOTAL R$ 465.00
       expect(optionsAmanha).toContain('06:00');
       expect(optionsAmanha).toContain('08:00');
     });
+  });
+
+  it('delega o monitoramento de alarme 30 min para o AppLayout global sem duplicar instância em Agenda', async () => {
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+
+    expect(agendaAlertasService.iniciarMonitoramentoAlarmes).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Alarme: Coleta em 30 Minutos!/i)).not.toBeInTheDocument();
   });
 });

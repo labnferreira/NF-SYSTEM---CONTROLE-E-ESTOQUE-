@@ -75,6 +75,12 @@ export const MATRIZ_EVENTOS_CARGOS: Record<string, string[]> = {
     "Analista de Nível Superior",
     "Técnico de Unidade/Aux. Laboratório",
   ],
+  coleta_alarme_30min: [
+    "coletador",
+    "Técnico de Lab / Aux. Laboratório",
+    "Analista de Nível Superior",
+    "Técnico de Unidade/Aux. Laboratório",
+  ],
   coleta_alterada: [
     "coletador",
     "Técnico de Lab / Aux. Laboratório",
@@ -147,15 +153,132 @@ const initVapid = () => {
 };
 
 // =============================================================================
+// Padronização de Identificadores de Destinatário (UUID prioritário + fallback e-mail)
+// =============================================================================
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const isUuidValido = (valor?: unknown): boolean => {
+  const s = String(valor || "").trim().toLowerCase();
+  return UUID_REGEX.test(s);
+};
+
+const normalizarIdentificador = (valor?: unknown): string =>
+  String(valor || "").trim().toLowerCase();
+
+const normalizarNomeComparacao = (valor?: unknown): string =>
+  String(valor || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+export const extrairUuidUsuario = (usuario: any): string => {
+  const candidatos = [usuario?.user_id, usuario?.userId, usuario?.id];
+  for (const c of candidatos) {
+    const norm = normalizarIdentificador(c);
+    if (isUuidValido(norm)) return norm;
+  }
+  return "";
+};
+
+export interface IdentificadoresDestinatario {
+  canonicalUserId: string;
+  lookupKeys: string[];
+}
+
+export const carregarUsuariosKv = async (hubKv?: KvStore): Promise<any[]> => {
+  if (!hubKv) return [];
+  try {
+    const entries = await hubKv.getByPrefix("usuario:");
+    return (entries || [])
+      .map((entry) => {
+        if (!entry) return null;
+        if (typeof entry === "string") {
+          try {
+            return JSON.parse(entry);
+          } catch {
+            return null;
+          }
+        }
+        return entry;
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Resolve o destinatário de forma padronizada, priorizando `user_id` UUID
+ * quando disponível e mantendo o e-mail como fallback.
+ * Retorna `canonicalUserId` (para gravar 1 registro único) e `lookupKeys`
+ * (para localizar inscrições push e histórico antigo tanto por UUID quanto por e-mail).
+ */
+export const resolverIdentificadoresUsuario = async (
+  rawUserId: string,
+  hubKv?: KvStore,
+  usuariosPreCarregados?: any[],
+  nomeFallback?: string
+): Promise<IdentificadoresDestinatario> => {
+  const rawTarget = normalizarIdentificador(rawUserId);
+  const nomeNorm = normalizarNomeComparacao(nomeFallback);
+  const keys = new Set<string>();
+  if (rawTarget) keys.add(rawTarget);
+
+  const usuarios = usuariosPreCarregados ?? (await carregarUsuariosKv(hubKv));
+  let matchedUser: any = null;
+
+  for (const u of usuarios) {
+    const uEmail = normalizarIdentificador(u?.email);
+    const uUuid = extrairUuidUsuario(u);
+    const uId = normalizarIdentificador(u?.id);
+    if (rawTarget && (rawTarget === uUuid || rawTarget === uId || rawTarget === uEmail)) {
+      matchedUser = u;
+      break;
+    }
+  }
+
+  // Fallback por nome normalizado apenas se nenhum identificador direto bateu
+  if (!matchedUser && nomeNorm) {
+    matchedUser = usuarios.find((u) => normalizarNomeComparacao(u?.nome) === nomeNorm) || null;
+  }
+
+  if (matchedUser) {
+    const uUuid = extrairUuidUsuario(matchedUser);
+    const uEmail = normalizarIdentificador(matchedUser?.email);
+    const uId = normalizarIdentificador(matchedUser?.id);
+    if (uUuid) keys.add(uUuid);
+    if (uEmail) keys.add(uEmail);
+    if (uId) keys.add(uId);
+
+    const canonicalUserId = uUuid || uEmail || uId || rawTarget;
+    return {
+      canonicalUserId,
+      lookupKeys: Array.from(keys).filter(Boolean),
+    };
+  }
+
+  return {
+    canonicalUserId: rawTarget,
+    lookupKeys: Array.from(keys).filter(Boolean),
+  };
+};
+
+// =============================================================================
 // 1. Salvar ou Atualizar Inscrição Web Push (POST /server/notificacoes/subscribe)
 // =============================================================================
-export const salvarInscricaoPush = async (params: {
-  userId: string;
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-  userAgent?: string;
-}) => {
+export const salvarInscricaoPush = async (
+  params: {
+    userId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userAgent?: string;
+  },
+  hubKv?: KvStore
+) => {
   const supabase = getSupabaseAdmin();
   const { userId, endpoint, p256dh, auth, userAgent } = params;
 
@@ -163,11 +286,13 @@ export const salvarInscricaoPush = async (params: {
     throw new Error("Dados incompletos para inscrição push (userId, endpoint, p256dh, auth são obrigatórios).");
   }
 
+  const { canonicalUserId } = await resolverIdentificadoresUsuario(userId, hubKv);
+
   const { data, error } = await supabase
     .from("push_subscriptions")
     .upsert(
       {
-        user_id: userId.trim().toLowerCase(),
+        user_id: canonicalUserId || userId.trim().toLowerCase(),
         endpoint: endpoint.trim(),
         p256dh: p256dh.trim(),
         auth: auth.trim(),
@@ -189,14 +314,19 @@ export const salvarInscricaoPush = async (params: {
 // =============================================================================
 // 2. Listar Notificações do Usuário (GET /server/notificacoes)
 // =============================================================================
-export const listarNotificacoesUsuario = async (userId: string, limite = 50) => {
+export const listarNotificacoesUsuario = async (
+  userId: string,
+  limite = 50,
+  hubKv?: KvStore
+) => {
   const supabase = getSupabaseAdmin();
-  const normalizedUser = userId.trim().toLowerCase();
+  const { lookupKeys } = await resolverIdentificadoresUsuario(userId, hubKv);
+  const chavesBusca = lookupKeys.length > 0 ? lookupKeys : [userId.trim().toLowerCase()];
 
   const { data, error } = await supabase
     .from("notificacoes")
     .select("*")
-    .eq("user_id", normalizedUser)
+    .in("user_id", chavesBusca)
     .order("created_at", { ascending: false })
     .limit(limite);
 
@@ -215,19 +345,23 @@ export const listarNotificacoesUsuario = async (userId: string, limite = 50) => 
 // =============================================================================
 // 3. Marcar Notificações como Lidas (PATCH /server/notificacoes/lidas)
 // =============================================================================
-export const marcarNotificacoesLidas = async (params: {
-  userId: string;
-  id?: string;
-  todas?: boolean;
-}) => {
+export const marcarNotificacoesLidas = async (
+  params: {
+    userId: string;
+    id?: string;
+    todas?: boolean;
+  },
+  hubKv?: KvStore
+) => {
   const supabase = getSupabaseAdmin();
-  const normalizedUser = params.userId.trim().toLowerCase();
+  const { lookupKeys } = await resolverIdentificadoresUsuario(params.userId, hubKv);
+  const chavesBusca = lookupKeys.length > 0 ? lookupKeys : [params.userId.trim().toLowerCase()];
 
   if (params.todas) {
     const { error } = await supabase
       .from("notificacoes")
       .update({ lida: true })
-      .eq("user_id", normalizedUser)
+      .in("user_id", chavesBusca)
       .eq("lida", false);
 
     if (error) throw new Error(`Erro ao marcar todas como lidas: ${error.message}`);
@@ -238,7 +372,7 @@ export const marcarNotificacoesLidas = async (params: {
     const { error } = await supabase
       .from("notificacoes")
       .update({ lida: true })
-      .eq("user_id", normalizedUser)
+      .in("user_id", chavesBusca)
       .eq("id", params.id);
 
     if (error) throw new Error(`Erro ao marcar notificação como lida: ${error.message}`);
@@ -259,80 +393,82 @@ export interface EnviarNotificacaoPayload {
   url_rota?: string;
   url_app?: string;
   actions?: Array<{ action: string; title: string; icon?: string }>;
-  userId?: string; // Se fornecido, evento é estritamente direcionado
+  userId?: string; // Se fornecido, evento é estritamente direcionado (UUID prioritário, fallback e-mail)
   matrizSlug?: string;
+}
+
+export interface EnviarNotificacaoDeps {
+  supabaseClient?: any;
+  sendPushFn?: (subscription: any, payload: string, options?: any) => Promise<any>;
+  skipVapidInit?: boolean;
 }
 
 export const enviarNotificacaoCentralizada = async (
   payload: EnviarNotificacaoPayload,
-  hubKv: KvStore
+  hubKv: KvStore,
+  deps?: EnviarNotificacaoDeps
 ) => {
-  const supabase = getSupabaseAdmin();
+  const supabase = deps?.supabaseClient || getSupabaseAdmin();
+  const sendPush =
+    deps?.sendPushFn ||
+    ((sub: any, body: string, opts?: any) => webpush.sendNotification(sub, body, opts));
   const { tipo_evento, titulo, mensagem, url_destino, url_rota, url_app, actions, userId, matrizSlug } = payload;
 
   if (!tipo_evento || !titulo || !mensagem) {
     throw new Error("Campos tipo_evento, titulo e mensagem são obrigatórios.");
   }
 
-  // Identificar destinatários
-  let destinatariosEmails: string[] = [];
+  const usuariosKv = await carregarUsuariosKv(hubKv);
+
+  // Identificar destinatários canônicos (1 por usuário, priorizando UUID) e chaves de lookup para push_subscriptions
+  const destinatariosCanonicos = new Set<string>();
+  const chavesBuscaPush = new Set<string>();
 
   if (userId) {
-    // 1. Destinatário específico direto (busca e-mail e ID correspondentes no KV para cobrir ambos)
-    const rawTarget = userId.trim().toLowerCase();
-    destinatariosEmails = [rawTarget];
-
-    try {
-      const entries = await hubKv.getByPrefix("usuario:");
-      for (const entry of entries) {
-        const u = typeof entry === "string" ? JSON.parse(entry) : entry;
-        if (!u) continue;
-        const uEmail = String(u.email || "").trim().toLowerCase();
-        const uId = String(u.id || "").trim().toLowerCase();
-        if (rawTarget === uEmail && uId) {
-          destinatariosEmails.push(uId);
-        } else if (rawTarget === uId && uEmail) {
-          destinatariosEmails.push(uEmail);
-        }
-      }
-    } catch {
-      // Continua com rawTarget caso ocorra falha na consulta auxiliar
+    // 1. Destinatário específico direto (UUID prioritário + fallback e-mail)
+    const resolvido = await resolverIdentificadoresUsuario(userId, hubKv, usuariosKv);
+    if (resolvido.canonicalUserId) {
+      destinatariosCanonicos.add(resolvido.canonicalUserId);
     }
+    resolvido.lookupKeys.forEach((k) => chavesBuscaPush.add(k));
   } else {
     // 2. Destinatários resolvidos por cargo através da matriz oficial
     const cargosAlvo = MATRIZ_EVENTOS_CARGOS[tipo_evento] || [];
     if (cargosAlvo.length === 0) {
       console.warn(`[Notificacoes] Nenhum cargo mapeado para o evento '${tipo_evento}'.`);
-      return { ok: true, destinatariosCount: 0, pushEnviadosCount: 0 };
+      return { ok: true, destinatariosCount: 0, pushEnviadosCount: 0, inscricoesRemovidasCount: 0 };
     }
 
     const cargosAlvoLower = new Set(cargosAlvo.map((c) => c.toLowerCase()));
 
-    // Consulta os usuários na base do KV
-    const entries = await hubKv.getByPrefix("usuario:");
-    for (const entry of entries) {
-      const u = typeof entry === "string" ? JSON.parse(entry) : entry;
-      if (!u || !u.email) continue;
+    for (const u of usuariosKv) {
+      if (!u) continue;
+      const uEmail = normalizarIdentificador(u.email);
+      const uUuid = extrairUuidUsuario(u);
+      if (!uEmail && !uUuid) continue;
       if (matrizSlug && u.matrizSlug && String(u.matrizSlug).trim() !== String(matrizSlug).trim()) {
         continue;
       }
 
       const userCargo = String(u.organizationalLevel || u.cargo || "").trim().toLowerCase();
       if (cargosAlvoLower.has(userCargo)) {
-        destinatariosEmails.push(String(u.email).trim().toLowerCase());
+        const canonical = uUuid || uEmail;
+        destinatariosCanonicos.add(canonical);
+        if (uUuid) chavesBuscaPush.add(uUuid);
+        if (uEmail) chavesBuscaPush.add(uEmail);
       }
     }
   }
 
-  // Remove duplicidades
-  destinatariosEmails = Array.from(new Set(destinatariosEmails));
-  if (destinatariosEmails.length === 0) {
-    return { ok: true, destinatariosCount: 0, pushEnviadosCount: 0 };
+  const listaDestinatarios = Array.from(destinatariosCanonicos);
+  const listaChavesPush = Array.from(chavesBuscaPush);
+  if (listaDestinatarios.length === 0) {
+    return { ok: true, destinatariosCount: 0, pushEnviadosCount: 0, inscricoesRemovidasCount: 0 };
   }
 
-  // 1. Grava no banco de dados na tabela `notificacoes`
-  const linhasNotificacoes = destinatariosEmails.map((email) => ({
-    user_id: email,
+  // 1. Grava 1 registro por destinatário canônico na tabela `notificacoes`
+  const linhasNotificacoes = listaDestinatarios.map((canonicalId) => ({
+    user_id: canonicalId,
     tipo_evento,
     titulo,
     mensagem,
@@ -350,38 +486,49 @@ export const enviarNotificacaoCentralizada = async (
     console.error("[Notificacoes] Erro ao gravar notificações na tabela:", insertError);
   }
 
-  // 2. Busca inscrições ativas em `push_subscriptions`
+  // 2. Busca inscrições ativas em `push_subscriptions` (cobrindo UUID e e-mail)
   const { data: subscriptions, error: subsError } = await supabase
     .from("push_subscriptions")
     .select("*")
-    .in("user_id", destinatariosEmails);
+    .in("user_id", listaChavesPush.length > 0 ? listaChavesPush : listaDestinatarios);
 
   if (subsError) {
     console.error("[Notificacoes] Erro ao buscar inscrições push:", subsError);
     return {
       ok: true,
-      destinatariosCount: destinatariosEmails.length,
+      destinatariosCount: listaDestinatarios.length,
       pushEnviadosCount: 0,
+      inscricoesRemovidasCount: 0,
       notificacoesSalvas: notificacoesCriadas?.length || 0,
     };
   }
 
   let pushEnviadosCount = 0;
-  const vapidConfigurado = initVapid();
+  let inscricoesRemovidasCount = 0;
+  const vapidConfigurado = deps?.skipVapidInit ? true : initVapid();
 
   if (!vapidConfigurado) {
     console.warn("[WebPush] Chaves VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY não configuradas. Apenas gravação no banco realizada.");
     return {
       ok: true,
-      destinatariosCount: destinatariosEmails.length,
+      destinatariosCount: listaDestinatarios.length,
       pushEnviadosCount: 0,
+      inscricoesRemovidasCount: 0,
       notificacoesSalvas: notificacoesCriadas?.length || 0,
       aviso: "VAPID não configurado no Supabase Secrets.",
     };
   }
 
+  // Deduplica endpoints caso o mesmo aparelho esteja listado mais de uma vez
+  const endpointsUnicos = new Map<string, any>();
+  for (const sub of subscriptions || []) {
+    if (sub?.endpoint && !endpointsUnicos.has(sub.endpoint)) {
+      endpointsUnicos.set(sub.endpoint, sub);
+    }
+  }
+
   // Dispara Web Push para cada inscrição encontrada com prioridade máxima (acorda mobile em background)
-  const pushPromises = (subscriptions || []).map(async (sub) => {
+  const pushPromises = Array.from(endpointsUnicos.values()).map(async (sub) => {
     try {
       const payloadString = JSON.stringify({
         titulo,
@@ -406,7 +553,7 @@ export const enviarNotificacaoCentralizada = async (
         },
       };
 
-      await webpush.sendNotification(
+      await sendPush(
         {
           endpoint: sub.endpoint,
           keys: {
@@ -420,13 +567,21 @@ export const enviarNotificacaoCentralizada = async (
 
       pushEnviadosCount++;
     } catch (pushErr: any) {
-      const statusCode = pushErr?.statusCode || pushErr?.status;
-      // Trata inscrições expiradas ou canceladas pelo navegador
+      const statusCode = Number(pushErr?.statusCode ?? pushErr?.status ?? 0);
+      // Limpeza automática de inscrições expiradas ou revogadas (HTTP 404 / 410)
       if (statusCode === 404 || statusCode === 410) {
-        console.info(`[WebPush] Inscrição expirada (${statusCode}). Removendo endpoint: ${sub.endpoint}`);
-        await supabase.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+        console.info(`[WebPush] Inscrição inválida/expirada (${statusCode}). Removendo endpoint: ${sub.endpoint}`);
+        const { error: delErr } = await supabase
+          .from("push_subscriptions")
+          .delete()
+          .eq("endpoint", sub.endpoint);
+        if (delErr) {
+          console.error(`[WebPush] Erro ao deletar inscrição inválida (${sub.endpoint}):`, delErr);
+        } else {
+          inscricoesRemovidasCount++;
+        }
       } else {
-        console.warn(`[WebPush] Falha ao enviar para ${sub.user_id}:`, pushErr?.message || pushErr);
+        console.warn(`[WebPush] Falha ao enviar para ${sub.user_id} (status ${statusCode || "desconhecido"}):`, pushErr?.message || pushErr);
       }
     }
   });
@@ -435,8 +590,277 @@ export const enviarNotificacaoCentralizada = async (
 
   return {
     ok: true,
-    destinatariosCount: destinatariosEmails.length,
+    destinatariosCount: listaDestinatarios.length,
     pushEnviadosCount,
+    inscricoesRemovidasCount,
     notificacoesSalvas: notificacoesCriadas?.length || 0,
+  };
+};
+
+// =============================================================================
+// 5. Processamento em Segundo Plano (pg_cron a cada 5 min): Alarme 30 min antes
+// =============================================================================
+const obterDataEHoraNoFuso = (agora: Date, timeZone: string): { hojeYMD: string; horaAtual: string; minutosAtuais: number } => {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const parts = formatter.formatToParts(agora);
+  const getPart = (type: string) => parts.find((p) => p.type === type)?.value || "00";
+  const ano = getPart("year");
+  const mes = getPart("month");
+  const dia = getPart("day");
+  const horaNum = Number(getPart("hour")) % 24;
+  const minNum = Number(getPart("minute"));
+  const horaStr = `${String(horaNum).padStart(2, "0")}:${String(minNum).padStart(2, "0")}`;
+
+  return {
+    hojeYMD: `${ano}-${mes}-${dia}`,
+    horaAtual: horaStr,
+    minutosAtuais: horaNum * 60 + minNum,
+  };
+};
+
+export interface ProcessarAlarmes30MinOptions {
+  agora?: Date;
+  timeZone?: string;
+  supabaseClient?: any;
+  enviarFn?: (payload: EnviarNotificacaoPayload, hubKv: KvStore) => Promise<any>;
+}
+
+/**
+ * Busca agendamentos do dia com status pendente na janela de 25 a 32 minutos antes do horário,
+ * verifica a flag `alarme_30min_enviado`, dispara Web Push para o coletador responsável
+ * e persiste `alarme_30min_enviado = true` para evitar duplicidade.
+ */
+export const processarAlarmesColetas30Min = async (
+  hubKv: KvStore,
+  options?: ProcessarAlarmes30MinOptions
+) => {
+  const supabase = options?.supabaseClient || getSupabaseAdmin();
+  const enviarNotificacao = options?.enviarFn || enviarNotificacaoCentralizada;
+  const agora = options?.agora || new Date();
+  const timeZone = options?.timeZone || Deno.env.get("APP_TIMEZONE") || "America/Sao_Paulo";
+  const { hojeYMD, horaAtual, minutosAtuais } = obterDataEHoraNoFuso(agora, timeZone);
+
+  // 1. Carrega todos os registros de agendamentos no kv_store_6f68749b (paginado)
+  const PAGE_SIZE = 1000;
+  const rows: Array<{ key: string; value: any }> = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await supabase
+      .from("kv_store_6f68749b")
+      .select("key, value")
+      .like("key", "tenant:%:agenda:coletas_domiciliares:%")
+      .order("key", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`Erro ao consultar agendamentos no KV: ${error.message}`);
+    }
+
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  // 2. Agrupa por ID do agendamento (cobrindo replicação multi-tenant de escopos)
+  const mapaPorId = new Map<
+    string,
+    { keys: string[]; agendamento: any; jaEnviado: boolean }
+  >();
+
+  for (const row of rows) {
+    const ag = typeof row?.value === "string" ? (() => { try { return JSON.parse(row.value); } catch { return null; } })() : row?.value;
+    if (!ag || !ag.id) continue;
+
+    const enviadoNestaCopia = Boolean(
+      ag.alarme_30min_enviado === true || ag.notificacoes?.alarme30MinEnviadoEm
+    );
+
+    const existente = mapaPorId.get(ag.id);
+    if (!existente) {
+      mapaPorId.set(ag.id, {
+        keys: [row.key],
+        agendamento: ag,
+        jaEnviado: enviadoNestaCopia,
+      });
+    } else {
+      existente.keys.push(row.key);
+      if (enviadoNestaCopia) existente.jaEnviado = true;
+      const timeNovo = ag.atualizadoEm ? new Date(ag.atualizadoEm).getTime() : 0;
+      const timeAntigo = existente.agendamento?.atualizadoEm
+        ? new Date(existente.agendamento.atualizadoEm).getTime()
+        : 0;
+      if (timeNovo >= timeAntigo) {
+        existente.agendamento = ag;
+      }
+    }
+  }
+
+  const usuariosKv = await carregarUsuariosKv(hubKv);
+  const detalhes: Array<{
+    agendamentoId: string;
+    horario: string;
+    destinatario: string;
+    pushEnviadosCount: number;
+    status: "enviado" | "ignorado_sem_destinatario" | "erro";
+    erro?: string;
+  }> = [];
+
+  let totalNaJanela = 0;
+  let totalDisparados = 0;
+  let totalPushEnviados = 0;
+
+  for (const entry of mapaPorId.values()) {
+    const ag = entry.agendamento;
+    if (!ag || ag.data !== hojeYMD) continue;
+    if (ag.status === "cancelado" || ag.status === "realizado") continue;
+    if (entry.jaEnviado) continue;
+    if (!ag.horario || !String(ag.horario).includes(":")) continue;
+
+    const [h, m] = String(ag.horario).split(":").map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) continue;
+
+    const minutosAgendamento = h * 60 + m;
+    const diferencaMinutos = minutosAgendamento - minutosAtuais;
+
+    // Janela oficial de 25 a 32 minutos antes do horário marcado
+    if (diferencaMinutos < 25 || diferencaMinutos > 32) continue;
+
+    totalNaJanela++;
+
+    const coletador = ag.coletadorResponsavel;
+    const rawTarget =
+      extrairUuidUsuario(coletador) ||
+      normalizarIdentificador(coletador?.email) ||
+      normalizarIdentificador(coletador?.id);
+
+    const resolvido = await resolverIdentificadoresUsuario(
+      rawTarget,
+      hubKv,
+      usuariosKv,
+      coletador?.nome
+    );
+
+    if (!resolvido.canonicalUserId) {
+      detalhes.push({
+        agendamentoId: ag.id,
+        horario: ag.horario,
+        destinatario: "",
+        pushEnviadosCount: 0,
+        status: "ignorado_sem_destinatario",
+      });
+      continue;
+    }
+
+    const categoria = ag.categoria || "coleta_domiciliar";
+    const endereco = ag.endereco || {};
+    const pacienteNome = ag.paciente?.nome || "Paciente";
+    const enderecoResumo =
+      categoria === "coleta_domiciliar"
+        ? [endereco.logradouro, endereco.numero, endereco.bairro].filter(Boolean).join(", ")
+        : "Laboratório Matriz";
+
+    const urlRota =
+      categoria === "coleta_domiciliar"
+        ? endereco.linkGoogleMaps ||
+          (enderecoResumo
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                `${enderecoResumo}, ${endereco.cidade || "Patos"}`
+              )}`
+            : undefined)
+        : undefined;
+
+    const urlDestino = urlRota || "/app/agenda";
+    const actions =
+      categoria === "coleta_domiciliar"
+        ? [
+            { action: "rota", title: "VER ROTA" },
+            { action: "abrir", title: "ABRIR APP" },
+          ]
+        : [{ action: "abrir", title: "VER AGENDA" }];
+
+    const titulo = `🚨 Alarme: Coleta em 30 Minutos!`;
+    const mensagem = `${pacienteNome} às ${ag.horario}${enderecoResumo ? ` • ${enderecoResumo}` : ""}${
+      endereco.pontoReferencia ? ` (Ref: ${endereco.pontoReferencia})` : ""
+    }`;
+
+    try {
+      const resEnvio = await enviarNotificacao(
+        {
+          tipo_evento: "coleta_alarme_30min",
+          titulo,
+          mensagem,
+          url_destino: urlDestino,
+          url_rota: urlRota,
+          url_app: "/app/agenda",
+          actions,
+          userId: resolvido.canonicalUserId,
+        },
+        hubKv
+      );
+
+      // Marca alarme_30min_enviado = true em todas as chaves replicadas deste agendamento
+      const agoraIso = agora.toISOString();
+      const agAtualizado = {
+        ...ag,
+        alarme_30min_enviado: true,
+        notificacoes: {
+          ...(ag.notificacoes || {}),
+          alarme30MinEnviadoEm: agoraIso,
+        },
+        atualizadoEm: agoraIso,
+      };
+
+      const { error: upsertErr } = await supabase
+        .from("kv_store_6f68749b")
+        .upsert(entry.keys.map((key) => ({ key, value: agAtualizado })));
+
+      if (upsertErr) {
+        console.error(`[CronAlarmes30Min] Erro ao marcar alarme_30min_enviado para ${ag.id}:`, upsertErr);
+      }
+
+      const pushCount = Number(resEnvio?.pushEnviadosCount || 0);
+      totalDisparados++;
+      totalPushEnviados += pushCount;
+
+      detalhes.push({
+        agendamentoId: ag.id,
+        horario: ag.horario,
+        destinatario: resolvido.canonicalUserId,
+        pushEnviadosCount: pushCount,
+        status: "enviado",
+      });
+    } catch (err: any) {
+      detalhes.push({
+        agendamentoId: ag.id,
+        horario: ag.horario,
+        destinatario: resolvido.canonicalUserId,
+        pushEnviadosCount: 0,
+        status: "erro",
+        erro: String(err?.message || err),
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    timeZone,
+    dataReferencia: hojeYMD,
+    horaReferencia: horaAtual,
+    totalAnalisados: mapaPorId.size,
+    totalNaJanela,
+    totalDisparados,
+    totalPushEnviados,
+    detalhes,
   };
 };

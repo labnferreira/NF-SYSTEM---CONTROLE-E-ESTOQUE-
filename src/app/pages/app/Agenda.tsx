@@ -29,16 +29,10 @@ import {
   carregarColetadoresMatriz,
 } from '../../services/agendaColetaService';
 import { extrairArquivoOuTextoDoClipboard } from '../../services/agendaWorklabOcrService';
-import {
-  iniciarMonitoramentoAlarmes,
-  solicitarPermissaoNotificacao,
-  tocarSomAlarme,
-} from '../../services/agendaAlertasService';
 import { AgendaCalendario } from './agenda/AgendaCalendario';
 import { GradeHorariosDia } from './agenda/GradeHorariosDia';
 import { ModalNovoAgendamento } from './agenda/ModalNovoAgendamento';
 import { ComprovanteAgendamento } from './agenda/ComprovanteAgendamento';
-import { ModalAlarmeColeta } from './agenda/ModalAlarmeColeta';
 
 export default function Agenda() {
   const hoje = new Date();
@@ -65,8 +59,6 @@ export default function Agenda() {
     null
   );
   const [agendamentoParaComprovante, setAgendamentoParaComprovante] =
-    useState<AgendamentoColetaDomiciliar | null>(null);
-  const [agendamentoAlarmeAtivo, setAgendamentoAlarmeAtivo] =
     useState<AgendamentoColetaDomiciliar | null>(null);
   const [imagemPrintPasted, setImagemPrintPasted] = useState<File | Blob | null>(null);
   const [textoPrintPasted, setTextoPrintPasted] = useState<string | null>(null);
@@ -107,22 +99,6 @@ export default function Agenda() {
   useEffect(() => {
     carregarDados();
   }, [carregarDados]);
-
-  // Inicia monitoramento de alarmes 30 minutos antes
-  useEffect(() => {
-    const cancelarMonitoramento = iniciarMonitoramentoAlarmes(
-      () => agendamentos,
-      (ag) => {
-        setAgendamentoAlarmeAtivo(ag);
-      }
-    );
-
-    return () => {
-      if (typeof cancelarMonitoramento === 'function') {
-        cancelarMonitoramento();
-      }
-    };
-  }, [agendamentos]);
 
   // Captura global de Ctrl+V na página para abrir o modal direto ao colar print ou texto
   useEffect(() => {
@@ -515,19 +491,6 @@ export default function Agenda() {
       <ComprovanteAgendamento
         agendamento={agendamentoParaComprovante}
         onFechar={() => setAgendamentoParaComprovante(null)}
-      />
-
-      {/* Modal de Alarme Sonoro no Celular (30 min antes) */}
-      <ModalAlarmeColeta
-        agendamento={agendamentoAlarmeAtivo}
-        onFechar={() => setAgendamentoAlarmeAtivo(null)}
-        onAdiar={() => {
-          setAgendamentoAlarmeAtivo(null);
-          // Adia o alarme tocando novamente em 5 minutos
-          setTimeout(() => {
-            tocarSomAlarme(4);
-          }, 300000);
-        }}
       />
     </div>
   );

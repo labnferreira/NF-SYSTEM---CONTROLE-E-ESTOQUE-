@@ -40,6 +40,8 @@ export interface EnderecoColeta {
 
 export interface ColetadorResponsavel {
   id: string;
+  userId?: string;
+  user_id?: string;
   nome: string;
   celular: string;
   email?: string;
@@ -66,10 +68,12 @@ export interface AgendamentoColetaDomiciliar {
   valorTotal: number;
   coletadorResponsavel: ColetadorResponsavel;
   status: StatusAgendamentoColeta;
+  alarme_30min_enviado?: boolean;
   notificacoes?: {
     vesperaEnviadaEm?: string;
     diaEnviadaEm?: string;
     alarmeConfirmadoEm?: string;
+    alarme30MinEnviadoEm?: string;
   };
   criadoPor: string;
   criadoEm: string;

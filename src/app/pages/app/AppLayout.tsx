@@ -31,6 +31,7 @@ import { AppBottomNav } from '../../components/AppBottomNav';
 import { PwaOfflineBanner } from '../../components/PwaOfflineBanner';
 import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
 import CentralNotificacoesSininho from '../../components/CentralNotificacoesSininho';
+import { MonitorAlarmeColetaGlobal } from '../../components/MonitorAlarmeColetaGlobal';
 
 import {
   isSupervisorDeVendas,
@@ -547,6 +548,9 @@ function AppLayoutInner({
         onOpenChange={setModalSupervisorEstoqueAberto}
         relatorio={relatorioSupervisor}
       />
+
+      {/* Monitoramento global e modal único de alarme de coleta (30 min antes) */}
+      <MonitorAlarmeColetaGlobal />
     </>
   );
 }

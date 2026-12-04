@@ -38,6 +38,7 @@ import {
   carregarColetadoresMatriz,
 } from '../../../services/agendaColetaService';
 import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
+import { resolverDestinatarioColetador } from '../../../services/agendaAlertasService';
 
 import {
   extrairDadosWorklabPrint,
@@ -762,10 +763,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
           ];
         }
 
-        const destinatarioUserId =
-          (coletadorEscolhido.email && coletadorEscolhido.email.trim())
-            ? coletadorEscolhido.email.trim().toLowerCase()
-            : coletadorEscolhido.id;
+        // Padronização de destinatário: prioriza user_id UUID e usa e-mail como fallback
+        const destinatarioUserId = resolverDestinatarioColetador(coletadorEscolhido);
 
         dispararNotificacaoCentralizada({
           tipo_evento: 'coleta_escalada',

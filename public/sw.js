@@ -5,7 +5,7 @@
  * dados clínicos, financeiros, rotas privadas ou de autenticação.
  * ========================================================================= */
 
-const CACHE_NAME = 'nfsystem-static-v1.0.3';
+const CACHE_NAME = 'nfsystem-static-v1.0.4';
 
 // Arquivos base pré-cacheados para abertura instantânea do App Shell
 const PRECACHE_ASSETS = [
@@ -146,7 +146,7 @@ self.addEventListener('push', (event) => {
 
       const title = data.title || data.titulo || 'NFSystem';
       const body = data.body || data.mensagem || 'Você tem uma nova notificação no sistema.';
-      const urlDestino = data.url || data.url_destino || '/app';
+      const urlDestino = data.url_destino || data.url || '/app/agenda';
 
       // URLs absolutas garantidas para ícones (essenciais quando o app está fechado)
       const iconUrl = `${self.location.origin}/icons/icon-192x192.png`;
@@ -158,7 +158,11 @@ self.addEventListener('push', (event) => {
       // Botões de ação nativos
       let actions = Array.isArray(data.actions) && data.actions.length > 0 ? data.actions : [];
       if (actions.length === 0) {
-        if (data.tipo_evento === 'coleta_escalada' || data.url_rota) {
+        if (
+          data.tipo_evento === 'coleta_escalada' ||
+          data.tipo_evento === 'coleta_alarme_30min' ||
+          data.url_rota
+        ) {
           actions = [
             { action: 'rota', title: 'VER ROTA' },
             { action: 'abrir', title: 'ABRIR APP' },
@@ -169,6 +173,15 @@ self.addEventListener('push', (event) => {
           ];
         }
       }
+
+      const notificationData = {
+        url: urlDestino,
+        url_destino: urlDestino,
+        url_rota: data.url_rota || (urlDestino.startsWith('http') ? urlDestino : undefined),
+        url_app: data.url_app || '/app/agenda',
+        dateOfArrival: Date.now(),
+        primaryKey: data.id || 1,
+      };
 
       const options = {
         body: body,
@@ -181,13 +194,7 @@ self.addEventListener('push', (event) => {
         vibrate: [300, 100, 300, 100, 300],
         timestamp: Date.now(),
         actions: actions,
-        data: {
-          url: urlDestino,
-          url_rota: data.url_rota || (urlDestino.startsWith('http') ? urlDestino : undefined),
-          url_app: data.url_app || '/app/agenda',
-          dateOfArrival: Date.now(),
-          primaryKey: data.id || 1,
-        },
+        data: notificationData,
       };
 
       try {
@@ -195,12 +202,12 @@ self.addEventListener('push', (event) => {
       } catch (err) {
         console.warn('[SW Push] Falha ao exibir com opções avançadas, tentando fallback 1 (sem actions):', err);
         try {
-          // Fallback 1: sem botões de ação (para navegadores mobile que não suportam actions)
+          // Fallback 1: sem botões de ação (para navegadores mobile / iOS Safari que não suportam actions)
           await self.registration.showNotification(title, {
             body: body,
             icon: iconUrl,
             vibrate: [250, 100, 250],
-            data: { url: urlDestino },
+            data: notificationData,
           });
         } catch (err2) {
           console.warn('[SW Push] Falha no fallback 1, tentando fallback 2 essencial:', err2);
@@ -208,7 +215,7 @@ self.addEventListener('push', (event) => {
           try {
             await self.registration.showNotification(title, {
               body: body,
-              data: { url: urlDestino },
+              data: notificationData,
             });
           } catch (err3) {
             console.error('[SW Push] Erro crítico ao exibir notificação:', err3);
@@ -223,13 +230,18 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const data = event.notification.data || {};
-  let targetUrl = data.url || '/app';
+  const action = String(event.action || '').trim();
+  let targetUrl = '';
 
-  // Trata clique nos botões de ação nativos (VER ROTA / ABRIR APP)
-  if (event.action === 'rota') {
-    targetUrl = data.url_rota || data.url || '/app/agenda';
-  } else if (event.action === 'abrir') {
-    targetUrl = data.url_app || '/app/agenda';
+  // Trata clique nos botões de ação nativos (Android/Desktop) e fallback padrão do Safari/iOS (action vazio)
+  if (!action) {
+    targetUrl = data.url_destino || data.url || data.url_app || '/app/agenda';
+  } else if (action === 'rota') {
+    targetUrl = data.url_rota || data.url_destino || data.url || '/app/agenda';
+  } else if (action === 'abrir') {
+    targetUrl = data.url_app || data.url_destino || '/app/agenda';
+  } else {
+    targetUrl = data.url_destino || data.url || '/app/agenda';
   }
 
   // Se for link externo (ex: Google Maps, Waze, etc.), abre diretamente em nova janela
@@ -241,21 +253,32 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   // Converte para URL absoluta da mesma origem
-  const absoluteUrl = new URL(targetUrl, self.location.origin).href;
+  const absoluteUrl = new URL(targetUrl || '/app/agenda', self.location.origin).href;
 
-  // Se for rota interna do app (ex: /app/agenda)
+  // Se for rota interna do app (ex: /app/agenda), foca a aba já aberta (ou navega nela) antes de abrir nova janela
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      // Procura uma janela aberta que pertença à mesma origem
+      // 1. Prefere uma janela já aberta exatamente na rota destino
       for (const client of windowClients) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
+        if (client.url === absoluteUrl && 'focus' in client) {
+          return client.focus();
+        }
+      }
+
+      // 2. Caso contrário, reaproveita qualquer janela aberta da mesma origem
+      for (const client of windowClients) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           if ('navigate' in client) {
-            return client.navigate(absoluteUrl).then((c) => c?.focus());
+            return client
+              .navigate(absoluteUrl)
+              .then((navigatedClient) => (navigatedClient || client).focus())
+              .catch(() => client.focus());
           }
           return client.focus();
         }
       }
-      // Se não houver janela aberta (app fechado), abre uma nova
+
+      // 3. Se não houver janela aberta (app fechado), abre uma nova
       if (clients.openWindow) {
         return clients.openWindow(absoluteUrl);
       }

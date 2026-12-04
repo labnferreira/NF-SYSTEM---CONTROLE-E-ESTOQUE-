@@ -41,6 +41,16 @@ export const obterTodosEscoposAgenda = (): string[] => {
   );
 };
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const extrairUuidValido = (valor?: unknown): string => {
+  const s = String(valor || '').trim().toLowerCase();
+  return UUID_REGEX.test(s) ? s : '';
+};
+
+export const AGENDA_COLETAS_UPDATED_EVENT = 'nf_agenda_coletas_updated';
+
 /**
  * Normaliza string removendo acentuação e espaços extras
  */
@@ -164,13 +174,14 @@ export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[
           if (!isUsuarioDaMatriz(u.unidadeSlug, u.role)) continue;
           if (!isCargoAptoColetaDomiciliar(u.organizationalLevel)) continue;
 
+          const uuidUsuario = extrairUuidValido(u.user_id || u.userId || u.id);
           coletadoresEncontrados.push({
-            id: u.email || `col_${normalizarTexto(u.nome).replace(/\s+/g, '_')}`,
+            id: uuidUsuario || u.email || `col_${normalizarTexto(u.nome).replace(/\s+/g, '_')}`,
+            ...(uuidUsuario ? { userId: uuidUsuario, user_id: uuidUsuario } : {}),
             nome: u.nome,
             cargo: normalizarCargoExibicao(u.organizationalLevel),
             celular: u.celular || u.telefone || '',
             email: u.email || '',
-            ativo: true,
           });
         }
 
@@ -194,14 +205,17 @@ export async function carregarColetadoresMatriz(): Promise<ColetadorResponsavel[
             isUsuarioDaMatriz(u.unidadeSlug, u.role) &&
             isCargoAptoColetaDomiciliar(u.organizationalLevel)
         )
-        .map((u, idx) => ({
-          id: u.email || `col_matriz_${idx}`,
-          nome: u.nome,
-          cargo: normalizarCargoExibicao(u.organizationalLevel),
-          celular: (u as any).celular || (u as any).telefone || '',
-          email: u.email,
-          ativo: true,
-        }))
+        .map((u, idx) => {
+          const uuidUsuario = extrairUuidValido((u as any).user_id || (u as any).userId || (u as any).id);
+          return {
+            id: uuidUsuario || u.email || `col_matriz_${idx}`,
+            ...(uuidUsuario ? { userId: uuidUsuario, user_id: uuidUsuario } : {}),
+            nome: u.nome,
+            cargo: normalizarCargoExibicao(u.organizationalLevel),
+            celular: (u as any).celular || (u as any).telefone || '',
+            email: u.email,
+          };
+        })
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
       if (filtrados.length > 0) return filtrados;
@@ -236,6 +250,7 @@ export function salvarAgendamentosLocal(itens: AgendamentoColetaDomiciliar[]): v
   try {
     if (typeof window !== 'undefined') {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(itens));
+      window.dispatchEvent(new CustomEvent(AGENDA_COLETAS_UPDATED_EVENT, { detail: itens }));
     }
   } catch (err) {
     console.warn('Erro ao salvar agendamentos no localStorage:', err);

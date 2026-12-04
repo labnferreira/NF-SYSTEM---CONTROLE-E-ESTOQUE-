@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import {
   Bell,
+  BellRing,
   Check,
   ExternalLink,
   CheckCheck,
@@ -59,6 +60,8 @@ function formatarTempoRelativo(isoString: string): string {
  */
 function getIconeEvento(tipoEvento: string) {
   switch (tipoEvento) {
+    case 'coleta_alarme_30min':
+      return <BellRing className="w-4 h-4 text-rose-600" />;
     case 'coleta_escalada':
     case 'coleta_alterada':
     case 'coleta_cancelada':

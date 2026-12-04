@@ -12,6 +12,8 @@ export type UserPermissions = {
 };
 
 export type Session = {
+  id?: string;
+  userId?: string;
   role: UserRole;
   nome?: string;
   email?: string;

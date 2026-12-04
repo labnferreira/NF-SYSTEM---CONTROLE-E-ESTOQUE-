@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppLayout from './AppLayout';
+import { limparAlarmesTocados } from '../../services/agendaAlertasService';
 
 // Mock de matchMedia para ambiente JSDOM
 Object.defineProperty(window, 'matchMedia', {
@@ -21,6 +22,7 @@ Object.defineProperty(window, 'matchMedia', {
 const getSessionMock = vi.fn();
 const setSessionMock = vi.fn();
 const carregarRelatorioEstoqueSupervisorMock = vi.fn();
+const carregarAgendamentosMock = vi.fn().mockResolvedValue([]);
 
 vi.mock('../../data/labInfo', () => ({
   LAB_INFO: {
@@ -61,6 +63,15 @@ vi.mock('../../utils/equipeApi', () => ({
   listarUsuariosEquipe: vi.fn().mockResolvedValue([]),
 }));
 
+vi.mock('../../services/agendaColetaService', async () => {
+  const actual = await vi.importActual('../../services/agendaColetaService');
+  return {
+    ...actual,
+    carregarAgendamentos: () => carregarAgendamentosMock(),
+    listarAgendamentosLocal: () => [],
+  };
+});
+
 vi.mock('../../utils/supervisorEstoqueAlerta', async () => {
   const actual = await vi.importActual('../../utils/supervisorEstoqueAlerta');
   return {
@@ -73,6 +84,8 @@ describe('AppLayout - Notificação para Supervisor de Vendas', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
+    limparAlarmesTocados();
+    carregarAgendamentosMock.mockResolvedValue([]);
     window.matchMedia = vi.fn().mockImplementation((query) => ({
       matches: false,
       media: query,
@@ -83,6 +96,12 @@ describe('AppLayout - Notificação para Supervisor de Vendas', () => {
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
     }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    limparAlarmesTocados();
+    vi.useRealTimers();
   });
 
   it('exibe notificação de grupos abaixo do mínimo quando o colaborador logado é Supervisor de Vendas', async () => {
@@ -150,6 +169,65 @@ describe('AppLayout - Notificação para Supervisor de Vendas', () => {
     await waitFor(() => {
       expect(screen.queryByText('Grupos Abaixo do Mínimo em Cotação')).not.toBeInTheDocument();
       expect(screen.queryByText('Compras (Abaixo do Mínimo)')).not.toBeInTheDocument();
+    });
+  });
+
+  it('monitora e exibe o modal global de alarme de 30 minutos em outras telas apenas para o coletador selecionado', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 11, 4, 9, 0, 0)); // 09:00 -> 30 min antes de 09:30
+    localStorage.clear();
+
+    const agendamentoAngelica = {
+      id: 'ag_global_01',
+      protocolo: 'CD-20261204-001',
+      data: '2026-12-04',
+      horario: '09:30',
+      horarioFim: '10:00',
+      tipoColeta: 'domiciliar',
+      paciente: { nome: 'Rafael Soares', celular: '(83) 99999-0001' },
+      endereco: {
+        logradouro: 'Rua Peregrino Filho',
+        numero: '215',
+        bairro: 'Centro',
+        cidade: 'Patos',
+        pontoReferencia: 'nferreira',
+      },
+      exames: [{ nome: 'Hemograma' }],
+      jejumObrigatorio: false,
+      valorTaxaDeslocamento: 15,
+      valorTotalExames: 30,
+      valorTotal: 45,
+      coletadorResponsavel: {
+        id: 'angelica@lab.com',
+        nome: 'Angelica',
+        email: 'angelica@lab.com',
+        celular: '(83) 98888-0001',
+      },
+      status: 'agendado',
+      criadoPor: 'Recepção',
+      criadoEm: '2026-12-04T08:00:00Z',
+      atualizadoEm: '2026-12-04T08:00:00Z',
+    };
+
+    carregarAgendamentosMock.mockResolvedValue([agendamentoAngelica]);
+
+    getSessionMock.mockReturnValue({
+      role: 'tecnico',
+      nome: 'Angelica',
+      email: 'angelica@lab.com',
+      organizationalLevel: 'Técnico de Lab / Aux. Laboratório',
+    });
+
+    // Usuário navegando em outra tela (/app/cotacao) fora de /app/agenda
+    render(
+      <MemoryRouter initialEntries={['/app/cotacao']}>
+        <AppLayout />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Alarme: Coleta em 30 Minutos!/i)).toBeInTheDocument();
+      expect(screen.getByText('Rafael Soares')).toBeInTheDocument();
     });
   });
 });
