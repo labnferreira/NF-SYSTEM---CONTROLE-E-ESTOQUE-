@@ -436,24 +436,24 @@ export default function Agenda() {
   };
 
   return (
-    <div className="flex flex-col gap-6 p-4 md:p-8 max-w-7xl mx-auto w-full">
+    <div className="flex flex-col gap-4 sm:gap-5 p-0.5 sm:p-2 max-w-full mx-auto w-full min-w-0">
       {/* 1. Header Principal */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-4 sm:p-6 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2952F3] border border-blue-200 text-[11px] font-bold uppercase tracking-wider">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs min-w-0">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#2952F3] border border-blue-200 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
               Módulo Operacional
             </span>
             <span className="text-xs text-gray-400">•</span>
-            <span className="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-purple-600" />
+            <span className="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap">
+              <Sparkles className="w-3 h-3 text-purple-600 shrink-0" />
               Leitor OCR Worklab
             </span>
           </div>
 
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mt-1.5 flex items-center gap-2.5">
-            <CalendarIcon className="w-7 h-7 text-[#2952F3]" />
-            Agenda de Coletas, Citologias e ECG
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-gray-900 mt-1.5 flex items-center gap-2.5">
+            <CalendarIcon className="w-6 h-6 sm:w-7 sm:h-7 text-[#2952F3] shrink-0" />
+            <span className="leading-tight">Agenda de Coletas, Citologias e ECG</span>
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 font-medium">
             Agendamento de coletas domiciliares, citologias e eletrocardiogramas com horários, alarmes e roteiros
@@ -560,80 +560,80 @@ export default function Agenda() {
       </div>
 
       {/* 2. Cards de KPIs e Métricas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white p-4 rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-gray-500 uppercase">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 min-w-0">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
               Total no Mês
             </span>
             <div className="text-2xl font-black text-gray-900 mt-0.5">
               {metricas.totalMes}
             </div>
-            <span className="text-[10px] text-gray-400 font-medium">
+            <span className="text-[10px] text-gray-400 font-medium block truncate">
               Coletas agendadas
             </span>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#2952F3] border border-blue-200 flex items-center justify-center">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-2xl bg-blue-50 text-[#2952F3] border border-blue-200 flex items-center justify-center">
             <CalendarIcon className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-gray-500 uppercase">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
               Coletas de Hoje
             </span>
             <div className="text-2xl font-black text-gray-900 mt-0.5">
               {metricas.hojeTotal}
             </div>
-            <span className="text-[10px] text-emerald-800 font-bold">
+            <span className="text-[10px] text-emerald-800 font-bold block truncate">
               Rotas ativas
             </span>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center justify-center">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center justify-center">
             <CheckCircle2 className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-gray-500 uppercase">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
               Horários Livres Hoje
             </span>
             <div className="text-2xl font-black text-[#2952F3] mt-0.5">
               {metricas.hojeLivres}
             </div>
-            <span className="text-[10px] text-gray-400 font-medium">
+            <span className="text-[10px] text-gray-400 font-medium block truncate">
               de 24 slots (30 min)
             </span>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center">
             <Clock className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold text-gray-500 uppercase">
+        <div className="bg-white p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
               Equipe de Coleta
             </span>
             <div className="text-2xl font-black text-gray-900 mt-0.5">
               {metricas.coletadoresAtivos}
             </div>
-            <span className="text-[10px] text-purple-700 font-bold">
+            <span className="text-[10px] text-purple-700 font-bold block truncate">
               Profissionais aptos
             </span>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-2xl bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center">
             <Users className="w-5 h-5" />
           </div>
         </div>
       </div>
 
       {/* 3. Layout Principal: Calendário (Esquerda) + Grade de 30 Minutos (Direita) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-start min-w-0">
         {/* Coluna Esquerda: Cartela de Calendário Mensal */}
-        <div className="lg:col-span-5 w-full">
+        <div className="xl:col-span-5 w-full min-w-0">
           <AgendaCalendario
             dataSelecionada={dataSelecionada}
             onSelecionarData={setDataSelecionada}
@@ -648,7 +648,7 @@ export default function Agenda() {
         </div>
 
         {/* Coluna Direita: Grade de Horários de 30 Minutos */}
-        <div className="lg:col-span-7 w-full">
+        <div className="xl:col-span-7 w-full min-w-0">
           <GradeHorariosDia
             dataSelecionada={dataSelecionada}
             slots={slotsDoDia}

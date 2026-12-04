@@ -143,16 +143,18 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-3xl border border-gray-200 shadow-xs p-5 md:p-6 flex flex-col gap-5">
+    <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs p-3.5 sm:p-5 flex flex-col gap-4 sm:gap-5 w-full min-w-0 overflow-hidden">
       {/* Cabeçalho do Dia */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-        <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+      <div className="flex flex-wrap items-start sm:items-center justify-between gap-3 border-b border-gray-100 pb-3.5 min-w-0">
+        <div className="min-w-0">
+          <span className="inline-block whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
             Horários de 30 minutos
           </span>
-          <h2 className="text-xl sm:text-2xl font-black text-gray-900 mt-1.5 flex items-center gap-2">
-            <Clock className="w-5 h-5 text-[#2952F3]" />
-            {dataObj.diaSemana}, {dataObj.dia} de {dataObj.mesNome} de {dataObj.ano}
+          <h2 className="text-lg sm:text-xl font-black text-gray-900 mt-1.5 flex items-center gap-2 min-w-0">
+            <Clock className="w-5 h-5 text-[#2952F3] shrink-0" />
+            <span className="leading-snug">
+              {dataObj.diaSemana}, {dataObj.dia} de {dataObj.mesNome} de {dataObj.ano}
+            </span>
           </h2>
         </div>
 
@@ -217,7 +219,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
       )}
 
       {/* Lista de Slots de 30 Minutos */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 max-h-[740px] overflow-y-auto pr-2 pb-2">
+      <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3 max-h-[740px] overflow-y-auto pr-1 sm:pr-2 pb-2 min-w-0">
         {slots.map((slot) => {
           const agendamentosNoSlot =
             slot.agendamentos && slot.agendamentos.length > 0
@@ -235,19 +237,21 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
               return (
                 <div
                   key={slot.horario}
-                  className="flex items-center justify-between p-3.5 rounded-2xl border border-gray-200 bg-gray-100/60 transition-all shadow-2xs opacity-60"
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-3 sm:p-3.5 rounded-2xl border border-gray-200 bg-gray-100/60 transition-all shadow-2xs opacity-60 min-w-0"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-gray-200/80 border border-gray-300/80 flex items-center justify-center text-gray-400 shadow-2xs">
-                      <Clock className="w-5 h-5 text-gray-400" />
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                    <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-gray-200/80 border border-gray-300/80 flex items-center justify-center text-gray-400 shadow-2xs">
+                      <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-gray-400" />
                     </div>
-                    <div>
-                      <span className="text-sm font-bold text-gray-500">
+                    <div className="min-w-0">
+                      <span className="text-sm font-bold text-gray-500 block">
                         {slot.horario} às {slot.horarioFim}
                       </span>
-                      <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
-                        {isDataPassada ? 'Horário expirado (Data passada)' : 'Horário encerrado (Já passou)'}
+                      <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1 min-w-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-gray-400 shrink-0" />
+                        <span className="truncate">
+                          {isDataPassada ? 'Horário expirado (Data passada)' : 'Horário encerrado (Já passou)'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -255,7 +259,7 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                   <button
                     type="button"
                     disabled
-                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-gray-200 text-gray-400 border border-gray-300/70 rounded-xl text-xs font-bold cursor-not-allowed shadow-2xs"
+                    className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-gray-200 text-gray-400 border border-gray-300/70 rounded-xl text-xs font-bold cursor-not-allowed shadow-2xs"
                     title={isDataPassada ? 'Não é possível realizar agendamentos em datas passadas' : 'Não é possível realizar agendamentos para horários que já passaram hoje'}
                   >
                     <Clock className="w-3.5 h-3.5 text-gray-400" />

@@ -454,7 +454,7 @@ function AppLayoutInner({
         </SidebarFooter>
       </Sidebar>
 
-      <SidebarInset>
+      <SidebarInset className="min-w-0 overflow-x-clip">
         {/* Cabeçalho Responsivo (Desktop Preservado / Compacto e Seguro no Mobile) */}
         <header className="border-b border-[#E5E8F0] bg-white/85 backdrop-blur sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
           <div className="flex min-h-[56px] sm:min-h-[64px] md:min-h-[76px] items-center justify-between gap-3 px-3 sm:px-4 py-2 sm:py-3">
@@ -518,8 +518,8 @@ function AppLayoutInner({
         </header>
 
         {/* Área de Conteúdo com 100dvh, padding seguro para Bottom Navigation e Safe Area */}
-        <div className="min-h-[calc(100dvh-56px)] md:min-h-[calc(100vh-77px)] bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-3 sm:p-4 md:p-6 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6">
-          <div className="mx-auto max-w-7xl 2xl:max-w-[1700px] w-full">
+        <div className="min-h-[calc(100dvh-56px)] md:min-h-[calc(100vh-77px)] w-full min-w-0 bg-[radial-gradient(circle_at_top_left,_rgba(65,105,225,0.10),_transparent_32%),linear-gradient(180deg,#F8FAFF_0%,#F5F7FB_45%,#F7F8FC_100%)] p-2.5 sm:p-4 md:p-5 lg:p-6 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-6">
+          <div className="mx-auto max-w-7xl 2xl:max-w-[1700px] w-full min-w-0">
             <Outlet />
           </div>
         </div>

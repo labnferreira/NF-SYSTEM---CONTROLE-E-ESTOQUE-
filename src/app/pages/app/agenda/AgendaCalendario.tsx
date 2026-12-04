@@ -134,24 +134,26 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
   }, [ano, mes, primeiroDiaSemana, totalDiasMes, totalDiasMesAnterior, contagemPorData]);
 
   return (
-    <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs p-4 sm:p-6 flex flex-col gap-4 sm:gap-5">
+    <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200 shadow-xs p-3.5 sm:p-5 flex flex-col gap-4 w-full min-w-0 overflow-hidden">
       {/* Barra de Título e Navegação */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-        <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-[#2952F3] bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3.5 min-w-0">
+        <div className="min-w-0">
+          <span className="inline-block whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-[#2952F3] bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
             Cartela de Calendário
           </span>
-          <h2 className="text-xl font-black text-gray-900 mt-1.5 flex items-center gap-2">
-            <CalendarIcon className="w-5 h-5 text-[#2952F3]" />
-            {NOMES_MESES[mes - 1]} de {ano}
+          <h2 className="text-lg sm:text-xl font-black text-gray-900 mt-1.5 flex items-center gap-2 min-w-0">
+            <CalendarIcon className="w-5 h-5 text-[#2952F3] shrink-0" />
+            <span className="truncate">
+              {NOMES_MESES[mes - 1]} de {ano}
+            </span>
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onIrParaHoje}
-            className="px-3.5 py-2 min-h-[40px] text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer shadow-xs"
+            className="px-3 py-2 min-h-[38px] text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer shadow-xs"
           >
             Hoje
           </button>
@@ -159,7 +161,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
             <button
               type="button"
               onClick={() => onNavegarMes(-1)}
-              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
               title="Mês Anterior"
               aria-label="Mês Anterior"
             >
@@ -168,7 +170,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
             <button
               type="button"
               onClick={() => onNavegarMes(1)}
-              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
+              className="p-2 min-w-[38px] min-h-[38px] flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-white rounded-xl transition cursor-pointer"
               title="Próximo Mês"
               aria-label="Próximo Mês"
             >
@@ -179,15 +181,15 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
       </div>
 
       {/* Seletor de Coletador Responsável (Filtro) */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-gray-50/80 p-3 rounded-2xl border border-gray-200/70">
-        <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
-          <Filter className="w-4 h-4 text-[#2952F3]" />
-          <span>Filtrar Agenda por Coletador:</span>
+      <div className="flex flex-col gap-2 bg-gray-50/80 p-3 rounded-2xl border border-gray-200/70 w-full min-w-0">
+        <div className="flex items-center gap-2 text-xs font-bold text-gray-600 min-w-0">
+          <Filter className="w-4 h-4 text-[#2952F3] shrink-0" />
+          <span className="truncate">Filtrar Agenda por Coletador:</span>
         </div>
         <select
           value={coletadorFiltroId}
           onChange={(e) => onMudarColetadorFiltro(e.target.value)}
-          className="text-xs font-semibold text-gray-800 bg-white border border-gray-300 rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2952F3] shadow-xs cursor-pointer"
+          className="w-full min-w-0 max-w-full truncate text-xs font-semibold text-gray-800 bg-white border border-gray-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#2952F3] shadow-xs cursor-pointer"
         >
           <option value="">Todos os Coletadores (Visão Geral)</option>
           {coletadores.map((col) => (
@@ -199,11 +201,11 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
       </div>
 
       {/* Cabeçalho dos Dias da Semana */}
-      <div className="grid grid-cols-7 gap-1 text-center font-bold text-xs text-gray-500 uppercase tracking-wider">
+      <div className="grid grid-cols-7 gap-1 text-center font-bold text-[11px] sm:text-xs text-gray-500 uppercase tracking-wider">
         {DIAS_SEMANA.map((diaNome, idx) => (
           <div
             key={diaNome}
-            className={`py-1.5 ${idx === 0 || idx === 6 ? 'text-amber-600/80' : ''}`}
+            className={`py-1 min-w-0 truncate ${idx === 0 || idx === 6 ? 'text-amber-600/80' : ''}`}
           >
             {diaNome}
           </div>
@@ -211,7 +213,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
       </div>
 
       {/* Grade dos Dias */}
-      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+      <div className="grid grid-cols-7 gap-1 sm:gap-1.5 w-full min-w-0">
         {celulas.map((c) => {
           const isSelecionado = c.isoDate === dataSelecionada;
           const isHoje = c.isoDate === hojeYMD;
@@ -237,10 +239,10 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                   : 'Clique para ver ou agendar horários'
               }
               className={`
-                relative flex flex-col items-center justify-between p-1 sm:p-2 min-h-[54px] sm:min-h-[78px] rounded-xl sm:rounded-2xl transition-all cursor-pointer text-left
+                relative flex flex-col items-center justify-between p-1 sm:p-1.5 min-h-[56px] sm:min-h-[70px] w-full min-w-0 overflow-hidden rounded-xl sm:rounded-2xl transition-all cursor-pointer text-left
                 ${
                   isSelecionado
-                    ? 'bg-[#2952F3] text-white ring-3 ring-blue-300 shadow-md scale-[1.02]'
+                    ? 'bg-[#2952F3] text-white ring-2 ring-blue-300 shadow-md'
                     : isHoje
                     ? 'bg-blue-50/70 border-2 border-[#2952F3] text-gray-900'
                     : isPassado
@@ -254,9 +256,9 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
               `}
             >
               {/* Número do Dia */}
-              <div className="w-full flex items-center justify-between">
+              <div className="w-full flex items-center justify-between gap-0.5 min-w-0">
                 <span
-                  className={`text-xs sm:text-sm font-extrabold ${
+                  className={`text-xs sm:text-sm font-extrabold leading-none ${
                     isSelecionado
                       ? 'text-white'
                       : isHoje
@@ -270,18 +272,18 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                 </span>
 
                 {isHoje && !isSelecionado && (
-                  <span className="text-[9px] font-black uppercase text-[#2952F3] bg-white px-1 rounded-sm shadow-2xs">
+                  <span className="hidden sm:inline-block text-[8px] font-black uppercase text-[#2952F3] bg-white px-1 rounded-sm shadow-2xs shrink-0">
                     Hoje
                   </span>
                 )}
               </div>
 
               {/* Indicador de Coletas Agendadas */}
-              <div className="w-full flex items-center justify-center mt-1">
+              <div className="w-full min-w-0 flex items-center justify-center mt-1">
                 {temColetas ? (
                   <span
                     className={`
-                      inline-flex items-center justify-center gap-0.5 text-[10px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-full shadow-xs
+                      inline-flex items-center justify-center max-w-full truncate text-[9px] sm:text-[10px] font-black px-1 sm:px-1.5 py-0.5 rounded-full shadow-xs leading-tight
                       ${
                         isSelecionado
                           ? 'bg-white text-[#2952F3]'
@@ -295,11 +297,14 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                       }
                     `}
                   >
-                    {c.totalColetas} {c.totalColetas === 1 ? 'coleta' : 'coletas'}
+                    {c.totalColetas}
+                    <span className="hidden min-[440px]:inline ml-0.5">
+                      {c.totalColetas === 1 ? 'col.' : 'cols.'}
+                    </span>
                   </span>
                 ) : isPassado ? (
                   <span
-                    className={`text-[10px] font-medium ${
+                    className={`block max-w-full truncate text-[9px] sm:text-[10px] font-medium leading-tight ${
                       isSelecionado ? 'text-blue-100' : 'text-gray-400 italic'
                     }`}
                   >
@@ -307,7 +312,7 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
                   </span>
                 ) : (
                   <span
-                    className={`text-[10px] font-semibold ${
+                    className={`block max-w-full truncate text-[9px] sm:text-[10px] font-semibold leading-tight ${
                       isSelecionado ? 'text-blue-100' : 'text-gray-400'
                     }`}
                   >
