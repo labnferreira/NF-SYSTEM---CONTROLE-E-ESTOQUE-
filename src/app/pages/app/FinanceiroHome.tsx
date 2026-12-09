@@ -117,10 +117,10 @@ export default function FinanceiroHome() {
                 <FolderOpen className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
                   Arquivos Digitais
                 </span>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Boletos, notas fiscais e comprovantes
                 </span>
               </div>
@@ -133,10 +133,10 @@ export default function FinanceiroHome() {
                 <Receipt className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
                   Despesas
                 </span>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Contas a pagar e saídas operacionais
                 </span>
               </div>
@@ -149,10 +149,10 @@ export default function FinanceiroHome() {
                 <TrendingUp className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
                   Receita
                 </span>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Entradas, recebimentos e caixa
                 </span>
               </div>
@@ -169,10 +169,10 @@ export default function FinanceiroHome() {
                 <FileSpreadsheet className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
                   Faturamento
                 </span>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Convênios, guias e fechamento mensal
                 </span>
               </div>
@@ -214,15 +214,13 @@ export default function FinanceiroHome() {
                 <FolderArchive className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
-                    Contas a Pagar
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-semibold text-blue-700 uppercase tracking-wider shrink-0">
-                    Saídas
-                  </span>
-                </div>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-semibold text-blue-700 uppercase tracking-wider">
+                  Saídas
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  Contas a Pagar
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Boletos, arquivos digitais, depósitos e comprovantes
                 </span>
               </div>
@@ -235,15 +233,13 @@ export default function FinanceiroHome() {
                 <Wallet className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
-                    Despesas Previstas
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider shrink-0">
-                    Previsão
-                  </span>
-                </div>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
+                  Previsão
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  Despesas Previstas
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Previsão de despesas, faturas e saídas programadas
                 </span>
               </div>
@@ -285,15 +281,13 @@ export default function FinanceiroHome() {
                 <Landmark className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
-                    Faturamento das Prefeituras
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
-                    Público
-                  </span>
-                </div>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-700 uppercase tracking-wider">
+                  Público
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  Faturamento das Prefeituras
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Contratos, valores pagos e pendentes
                 </span>
               </div>
@@ -306,15 +300,13 @@ export default function FinanceiroHome() {
                 <Building2 className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
-                    Faturamento das Unidades
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-bold text-blue-700 uppercase tracking-wider shrink-0">
-                    Rede Própria
-                  </span>
-                </div>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-bold text-blue-700 uppercase tracking-wider">
+                  Rede Própria
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  Faturamento das Unidades
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Metas mensais, diárias e comparativos
                 </span>
               </div>
@@ -330,15 +322,13 @@ export default function FinanceiroHome() {
                 <CreditCard className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
-                    Faturamento dos Planos de Saúde
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider shrink-0">
-                    Convênios
-                  </span>
-                </div>
-                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
+                  Convênios
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  Faturamento dos Planos de Saúde
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Guias TISS, convênios e operadoras de saúde
                 </span>
               </div>

@@ -1122,6 +1122,89 @@ describe('FinanceiroContasPagar', () => {
       expect(screen.getByText(/contas salvas com segurança na nuvem Supabase/i)).toBeInTheDocument();
     });
   });
+
+  it('renderiza cards verticais, badges de vencimento e Bottom Sheet de filtros no modo mobile', async () => {
+    const larguraOriginal = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      writable: true,
+      configurable: true,
+      value: 390,
+    });
+
+    const ontem = new Date(hoje);
+    ontem.setDate(hoje.getDate() - 1);
+    const amanha = new Date(hoje);
+    amanha.setDate(hoje.getDate() + 1);
+
+    const contasMobile = [
+      { ...contaMock, id: 'cp-hoje', tipoConta: 'Energia Hoje', dataVencimento: hoje.toISOString().split('T')[0], valor: 150 },
+      { ...contaMock, id: 'cp-atrasada', tipoConta: 'Água Atrasada', dataVencimento: ontem.toISOString().split('T')[0], valor: 80 },
+      { ...contaMock, id: 'cp-futura', tipoConta: 'Internet Futura', dataVencimento: amanha.toISOString().split('T')[0], valor: 120 },
+      {
+        ...contaMock,
+        id: 'cp-paga',
+        tipoConta: 'Aluguel Pago',
+        status: 'PAGO' as const,
+        dataPagamento: hoje.toISOString().split('T')[0],
+        valorPago: 1500,
+        arquivoComprovante: { nome: 'comp_aluguel.pdf', url: '#' },
+      },
+    ];
+    salvarContasPagar(contasMobile);
+    vi.spyOn(supabaseService, 'carregarContasPagarDoSupabase').mockResolvedValue(contasMobile);
+
+    try {
+      render(
+        <MemoryRouter>
+          <FinanceiroContasPagar />
+        </MemoryRouter>
+      );
+
+      // No mobile não renderiza a tabela desktop, e sim os cards verticais
+      expect(await screen.findByText('Energia Hoje')).toBeInTheDocument();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+      // Exibe badges de vencimento e botões rápidos Boleto / Pagar
+      expect(screen.getByText('VENCE HOJE')).toBeInTheDocument();
+      expect(screen.getByText('ATRASADA')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /^Boleto$/i }).length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('button', { name: /^Pagar$/i }).length).toBeGreaterThan(0);
+
+      // Botão Filtros exibe badge com contagem ativa (Ano + Mês = 2) e abre o Bottom Sheet
+      const btnFiltros = screen.getByRole('button', { name: /Filtros\s*\(2\)/i });
+      expect(btnFiltros).toBeInTheDocument();
+      fireEvent.click(btnFiltros);
+
+      const dialogFiltros = await screen.findByRole('dialog', { name: /Filtros de Contas a Pagar/i });
+      expect(dialogFiltros).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Fechar filtros/i }));
+
+      // Alterna para Todas do Mês para ver a badge A VENCER
+      fireEvent.click(screen.getByRole('button', { name: /Todas do Mês/i }));
+      expect(await screen.findByText('A VENCER')).toBeInTheDocument();
+
+      // Alterna para Arquivos Digitais Pagos para ver badge PAGA e botão Comprovante
+      fireEvent.click(screen.getByRole('button', { name: /Arquivos Digitais Pagos/i }));
+      expect(await screen.findByText('Aluguel Pago')).toBeInTheDocument();
+      expect(screen.getByText('PAGA')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Comprovante$/i })).toBeInTheDocument();
+
+      // Busca sem resultados exibe estado vazio com botão rápido "Limpar filtros"
+      const inputBusca = screen.getByPlaceholderText(/Buscar por unidade, tipo.../i);
+      fireEvent.change(inputBusca, { target: { value: 'TERMO_INEXISTENTE_XYZ' } });
+      expect(await screen.findByText('Nenhum lançamento encontrado')).toBeInTheDocument();
+      const botoesLimpar = screen.getAllByRole('button', { name: /^Limpar filtros$/i });
+      expect(botoesLimpar.length).toBeGreaterThanOrEqual(2);
+      fireEvent.click(botoesLimpar[botoesLimpar.length - 1]);
+      expect(await screen.findByRole('button', { name: /Abrir Filtros/i })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: larguraOriginal,
+      });
+    }
+  });
 });
 
 

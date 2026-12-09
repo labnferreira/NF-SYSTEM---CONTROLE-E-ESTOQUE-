@@ -108,6 +108,11 @@ describe('FinanceiroHome', () => {
       'href',
       '/app/financeiro/faturamento-planos-saude',
     );
+
+    // Garante que nenhum título é truncado com reticências (...) no mobile
+    expect(screen.getByText('Faturamento das Prefeituras').className).not.toContain('truncate');
+    expect(screen.getByText('Faturamento das Unidades').className).not.toContain('truncate');
+    expect(screen.getByText('Faturamento dos Planos de Saúde').className).not.toContain('truncate');
   });
 
   it('carrega diretamente o Hub de Arquivos Digitais quando acessado com ?visao=contas', () => {

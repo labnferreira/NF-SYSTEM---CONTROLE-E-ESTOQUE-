@@ -18,6 +18,7 @@ import {
   Filter,
   FolderArchive,
   FolderOpen,
+  MoreHorizontal,
   Pencil,
   Plus,
   Receipt,
@@ -25,6 +26,7 @@ import {
   MoreVertical,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Trash2,
@@ -46,6 +48,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
 import { useSidebar } from '../../components/ui/sidebar';
+import { useIsMobile } from '../../components/ui/use-mobile';
 import {
   ContaPagarItem,
   MESES_NOMES,
@@ -226,6 +229,8 @@ export function salvarFiltrosSessionContasPagar(filtros: Partial<FiltrosSessionC
 export default function FinanceiroContasPagar() {
   const navigate = useNavigate();
   const sidebar = useSafeSidebar();
+  const isMobile = useIsMobile();
+  const [sheetFiltrosAberto, setSheetFiltrosAberto] = useState(false);
 
   // Estados principais e alternância entre Depósito (Pagamento) e Arquivos Digitais Pagos
   const [searchParams, setSearchParams] = useSearchParams();
@@ -2478,41 +2483,79 @@ export default function FinanceiroContasPagar() {
     );
   };
 
+  const qtdFiltrosAtivos = useMemo(() => {
+    let count = 0;
+    if (filtroAno !== 'todos') count += 1;
+    if (filtroMes !== 'todos') count += 1;
+    if (filtroUnidade !== 'todas') count += 1;
+    if (filtroTipoConta !== 'todos') count += 1;
+    if (abaAtiva === 'deposito' && filtroStatus !== 'todos') count += 1;
+    return count;
+  }, [filtroAno, filtroMes, filtroUnidade, filtroTipoConta, filtroStatus, abaAtiva]);
+
+  const caminhoPastaNuvem =
+    abaAtiva === 'deposito'
+      ? 'Depósito para pagamento / [Mês]'
+      : 'Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]';
+
+  const handleLimparFiltros = useCallback(() => {
+    setFiltroAno('todos');
+    setFiltroMes('todos');
+    setFiltroUnidade('todas');
+    setFiltroTipoConta('todos');
+    setFiltroStatus('todos');
+    setTermoBusca('');
+    setTempFiltroAno('todos');
+    setTempFiltroMes('todos');
+    setTempFiltroUnidade('todas');
+    setTempFiltroTipoConta('todos');
+    setTempFiltroStatus('todos');
+    setTempTermoBusca('');
+    salvarFiltrosSessionContasPagar({
+      filtroAno: 'todos',
+      filtroMes: 'todos',
+      filtroUnidade: 'todas',
+      filtroTipoConta: 'todos',
+      filtroStatus: 'todos',
+      termoBusca: '',
+    });
+  }, []);
+
   return (
-    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-      {/* CABEÇALHO */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
+    <div className="space-y-4 sm:space-y-5 pb-24">
+      {/* CABEÇALHO COMPACTO E AÇÕES PRINCIPAIS */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => navigate('/app/financeiro?visao=contas')}
-            className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer shadow-2xs"
+            className="p-2 sm:p-2.5 rounded-xl sm:rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer shadow-2xs shrink-0"
             title="Voltar ao Hub de Arquivos Digitais"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-2xl font-bold text-gray-900 tracking-tight leading-tight">
                 Contas a Pagar & Arquivos Digitais
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-[#2952F3]">
+              <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-blue-100 text-[#2952F3] shrink-0">
                 Multi-Matriz
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+            <p className="hidden sm:block text-xs sm:text-sm text-gray-500 mt-0.5">
               Gestão automatizada de boletos, depósitos de pagamentos e arquivamento seguro na nuvem Supabase.
             </p>
           </div>
         </div>
 
         {/* AÇÕES PRINCIPAIS */}
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 w-full md:w-auto md:flex-wrap">
           {/* INDICADOR DE AUTO-ATUALIZAÇÃO / SINCRONIZAÇÃO EM TEMPO REAL MULTI-PC */}
           <div
             onClick={() => void sincronizarSilenciosoComNuvem()}
             title={`Sincronização em tempo real ativa. Última atualização: ${ultimaSincronizacao.toLocaleTimeString('pt-BR')}. Clique para forçar verificação agora.`}
-            className="flex items-center gap-2 px-3 py-2 rounded-2xl border border-gray-200/80 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 transition shadow-2xs cursor-pointer select-none"
+            className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-2xl border border-gray-200/80 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 transition shadow-2xs cursor-pointer select-none shrink-0"
           >
             {sincronizandoFundo ? (
               <>
@@ -2525,16 +2568,16 @@ export default function FinanceiroContasPagar() {
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                 </span>
-                <span className="text-gray-600 font-medium hidden sm:inline">Ao vivo</span>
+                <span className="text-gray-600 font-medium hidden md:inline">Ao vivo</span>
               </>
             )}
           </div>
 
-          {/* BOTÃO MODO TELA DIVIDIDA (WHATSAPP) */}
+          {/* BOTÃO MODO TELA DIVIDIDA (WHATSAPP) - APENAS DESKTOP */}
           <button
             type="button"
             onClick={toggleModoTelaDividida}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer ${modoTelaDividida
+            className={`hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer shrink-0 ${modoTelaDividida
               ? 'border-[#2952F3] bg-[#2952F3] text-white shadow-blue-500/20'
               : 'border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100'
               }`}
@@ -2549,34 +2592,37 @@ export default function FinanceiroContasPagar() {
             {modoTelaDividida && <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />}
           </button>
 
+          {/* BOTÃO PRINCIPAL EM DESTAQUE */}
           <button
             type="button"
             onClick={handleAbrirNovaConta}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.02] active:scale-[0.98] transition cursor-pointer"
+            className="w-full md:w-auto flex-1 md:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-2xl bg-gradient-to-r from-[#2952F3] to-[#1D4ED8] text-xs font-bold text-white shadow-md shadow-blue-500/20 hover:scale-[1.01] active:scale-[0.98] transition cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            Nova Conta a Pagar
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Nova Conta a Pagar</span>
           </button>
 
-          {/* MENU DISCRETO (LOCAL ESCONDIDO) PARA BACKUP E UTILITÁRIOS */}
+          {/* MENU DROPDOWN DE 3 PONTINHOS (...) PARA AÇÕES SECUNDÁRIAS */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="p-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-500 hover:text-gray-700 transition cursor-pointer shadow-2xs"
+                className="p-2.5 min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 hover:text-gray-900 transition cursor-pointer shadow-2xs shrink-0"
                 title="Mais opções e utilitários"
                 aria-label="Mais opções"
               >
-                <MoreVertical className="w-4 h-4" />
+                <MoreHorizontal className="w-4 h-4 md:hidden" />
+                <MoreVertical className="w-4 h-4 hidden md:block" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64 p-1.5 rounded-2xl shadow-xl border border-gray-100">
               <DropdownMenuItem
-                onClick={handleRestaurarDoCofre}
-                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 rounded-xl cursor-pointer"
+                onClick={handleSincronizarTodasComDespesas}
+                disabled={sincronizandoDespesasLote}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-[#2952F3] hover:text-blue-800 hover:bg-blue-50 rounded-xl cursor-pointer"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Restaurar do Cofre no BD</span>
+                <RefreshCw className={`w-4 h-4 text-[#2952F3] ${sincronizandoDespesasLote ? 'animate-spin' : ''}`} />
+                <span>Sincronizar com Despesas</span>
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={handleBaixarBackup}
@@ -2584,6 +2630,13 @@ export default function FinanceiroContasPagar() {
               >
                 <Download className="w-4 h-4 text-[#2952F3]" />
                 <span>Backup dos Arquivos (JSON)</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={handleRestaurarDoCofre}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 rounded-xl cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>Restaurar do Cofre no BD</span>
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={handleResetarContas}
@@ -2599,27 +2652,27 @@ export default function FinanceiroContasPagar() {
 
       {/* FEEDBACK / ALERTA */}
       {feedback && (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4 text-xs font-bold text-emerald-900 flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-2">
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5 text-xs font-bold text-emerald-900 flex items-center justify-between gap-2 shadow-xs">
+          <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{feedback}</span>
+            <span className="leading-snug">{feedback}</span>
           </div>
-          <button type="button" onClick={() => setFeedback(null)} className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
+          <button type="button" onClick={() => setFeedback(null)} className="text-emerald-700 hover:text-emerald-900 cursor-pointer shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {erro && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-900 flex items-center justify-between shadow-xs">
-          <span>{erro}</span>
-          <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer">
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900 flex items-center justify-between gap-2 shadow-xs">
+          <span className="leading-snug">{erro}</span>
+          <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer shrink-0">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* CARDS DE KPIS - MODO DIVIDIDO COMPACTO vs MODO NORMAL EXPANDIDO */}
+      {/* CARDS DE KPIS - MODO DIVIDIDO COMPACTO vs CARROSSEL SNAP MOBILE / GRID DESKTOP */}
       {modoTelaDividida ? (
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-blue-200 bg-white shadow-xs text-xs overflow-x-auto">
           <div className="flex items-center gap-2 shrink-0">
@@ -2647,61 +2700,61 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="rounded-3xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 p-5 shadow-xs flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+        <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-3 md:overflow-visible">
+          <div className="min-w-[235px] md:min-w-0 snap-start shrink-0 md:shrink p-3.5 md:p-4 rounded-2xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-amber-900 leading-tight">
                 Depósito para Pagamento (Pendentes)
               </span>
-              <span className="p-2.5 rounded-2xl bg-amber-100 text-amber-700">
-                <Clock className="w-5 h-5" />
+              <span className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                <Clock className="w-4 h-4" />
               </span>
             </div>
-            <div className="mt-3">
-              <h3 className="text-2xl font-extrabold text-amber-950">
+            <div className="mt-2">
+              <h3 className="text-xl font-bold text-amber-950 leading-tight">
                 {formatMoney(kpis.totalPendente)}
               </h3>
-              <p className="text-xs text-amber-700 font-semibold mt-1">
+              <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
                 {kpis.qtdPendentes} conta(s) aguardando quitação
               </p>
             </div>
           </div>
 
-          <div className="rounded-3xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 p-5 shadow-xs flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+          <div className="min-w-[235px] md:min-w-0 snap-start shrink-0 md:shrink p-3.5 md:p-4 rounded-2xl border border-emerald-200 bg-linear-to-br from-emerald-50/90 via-white to-green-50/40 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-900 leading-tight">
                 Arquivos Digitais (Pagas & Quitado)
               </span>
-              <span className="p-2.5 rounded-2xl bg-emerald-100 text-emerald-700">
-                <CheckCircle2 className="w-5 h-5" />
+              <span className="p-2 rounded-xl bg-emerald-100 text-emerald-700 shrink-0">
+                <CheckCircle2 className="w-4 h-4" />
               </span>
             </div>
-            <div className="mt-3">
-              <h3 className="text-2xl font-extrabold text-emerald-950">
+            <div className="mt-2">
+              <h3 className="text-xl font-bold text-emerald-950 leading-tight">
                 {formatMoney(kpis.totalPago)}
               </h3>
-              <p className="text-xs text-emerald-700 font-semibold mt-1">
+              <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
                 {kpis.qtdPagas} conta(s) com comprovante arquivado
               </p>
             </div>
           </div>
 
-          <div className="rounded-3xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 p-5 shadow-xs flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+          <div className="min-w-[235px] md:min-w-0 snap-start shrink-0 md:shrink p-3.5 md:p-4 rounded-2xl border border-blue-200 bg-linear-to-br from-blue-50/90 via-white to-indigo-50/40 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-blue-900 leading-tight">
                 {filtroMes !== 'todos'
                   ? `Total do Mês (${MESES_NOMES[filtroMes] || filtroMes})`
-                  : 'Total do Período (Todos os Meses)'}
+                  : 'Total do Mês (Todos os Meses)'}
               </span>
-              <span className="p-2.5 rounded-2xl bg-blue-100 text-[#2952F3]">
-                <Receipt className="w-5 h-5" />
+              <span className="p-2 rounded-xl bg-blue-100 text-[#2952F3] shrink-0">
+                <Receipt className="w-4 h-4" />
               </span>
             </div>
-            <div className="mt-3">
-              <h3 className="text-2xl font-extrabold text-blue-950">
+            <div className="mt-2">
+              <h3 className="text-xl font-bold text-blue-950 leading-tight">
                 {formatMoney(kpis.totalGeralMes)}
               </h3>
-              <p className="text-xs text-blue-700 font-semibold mt-1">
+              <p className="text-[11px] text-blue-700 font-semibold mt-0.5">
                 {filtroMes !== 'todos'
                   ? `Competência ${filtroMes}/${filtroAno !== 'todos' ? filtroAno : 'Todos'}`
                   : `Lançamentos cadastrados: ${contas.length} no total`}
@@ -2711,22 +2764,26 @@ export default function FinanceiroContasPagar() {
         </div>
       )}
 
-      {/* ABAS: DEPÓSITO PARA PAGAMENTO vs ARQUIVOS DIGITAIS */}
-      <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 p-1 rounded-2xl bg-gray-100/80 border border-gray-200 max-w-fit">
+      {/* CONTAINER PRINCIPAL: ABAS, FILTROS E LISTAGEM */}
+      <div className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4">
+        {/* ABAS SEGMENTADAS + SUB-ABAS PILLS + TOOLTIP NUVEM */}
+        <div className="flex flex-col gap-2.5 border-b border-gray-100 pb-3.5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            {/* Abas Principais Segmentadas (grid-cols-2) */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-gray-100/90 border border-gray-200/80 w-full md:w-auto">
               <button
                 type="button"
                 onClick={() => alternarAba('deposito')}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${abaAtiva === 'deposito'
+                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-w-0 ${abaAtiva === 'deposito'
                   ? 'bg-white text-[#2952F3] shadow-xs'
                   : 'text-gray-600 hover:text-gray-900'
                   }`}
               >
-                <FolderOpen className="w-4 h-4" />
-                <span>Depósito para Pagamento</span>
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold">
+                <FolderOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">
+                  Depósito<span className="hidden sm:inline"> para Pagamento</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 font-extrabold shrink-0">
                   {kpis.qtdPendentes}
                 </span>
               </button>
@@ -2734,80 +2791,84 @@ export default function FinanceiroContasPagar() {
               <button
                 type="button"
                 onClick={() => alternarAba('arquivos_digitais')}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${abaAtiva === 'arquivos_digitais'
+                className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer min-w-0 ${abaAtiva === 'arquivos_digitais'
                   ? 'bg-white text-emerald-700 shadow-xs'
                   : 'text-gray-600 hover:text-emerald-700 hover:bg-white/60'
                   }`}
                 title="Acessar acervo de Arquivos Digitais Pagos"
               >
-                <FolderArchive className="w-4 h-4 text-emerald-600" />
-                <span>Arquivos Digitais Pagos</span>
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold">
+                <FolderArchive className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">
+                  Arquivos<span className="hidden sm:inline"> Digitais</span> Pagos
+                </span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-extrabold shrink-0">
                   {kpis.qtdPagas}
                 </span>
               </button>
             </div>
 
-            {/* SELETOR DE ESCOPO: PAGAR HOJE & ATRASADAS (PADRÃO) vs TODAS DO MÊS */}
-            {abaAtiva === 'deposito' && (
-              <div className="flex items-center p-1 rounded-2xl bg-gray-100/80 border border-gray-200">
+            {/* Ação desktop Sincronizar + Tooltip discreto do caminho da nuvem */}
+            <div className="hidden md:flex items-center gap-2 shrink-0">
+              {abaAtiva === 'arquivos_digitais' && (
                 <button
                   type="button"
-                  onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroEscopoVencimento === 'hoje_atrasadas'
-                    ? 'bg-rose-600 text-white shadow-xs'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  title="Exibe apenas contas que vencem hoje ou estão atrasadas"
+                  onClick={handleSincronizarTodasComDespesas}
+                  disabled={sincronizandoDespesasLote}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-2xs cursor-pointer disabled:opacity-50"
+                  title="Garante que todas as contas pagas estejam refletidas em /app/financeiro/despesas"
                 >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Pagar Hoje & Atrasadas ({contagemVencimentos.hojeEAtrasadas})</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoDespesasLote ? 'animate-spin' : ''}`} />
+                  <span>Sincronizar com Despesas</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFiltroEscopoVencimento('todas_mes')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${filtroEscopoVencimento === 'todas_mes'
-                    ? 'bg-white text-gray-900 shadow-xs'
-                    : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  title="Exibe todas as contas do mês"
-                >
-                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Todas do Mês ({contagemVencimentos.total})</span>
-                </button>
-              </div>
-            )}
+              )}
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] font-medium text-slate-500 cursor-help"
+                title={`Pastas na Nuvem: ${caminhoPastaNuvem}`}
+              >
+                <Cloud className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="hidden xl:inline max-w-[260px] truncate">{caminhoPastaNuvem}</span>
+                <span className="xl:hidden">Nuvem</span>
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            {abaAtiva === 'arquivos_digitais' && (
+          {/* Sub-abas compactas em pills (Pagar Hoje & Atrasadas | Todas do Mês) */}
+          {abaAtiva === 'deposito' && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
               <button
                 type="button"
-                onClick={handleSincronizarTodasComDespesas}
-                disabled={sincronizandoDespesasLote}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2952F3] text-xs font-bold hover:bg-blue-100 transition shadow-2xs cursor-pointer disabled:opacity-50"
-                title="Garante que todas as contas pagas estejam refletidas em /app/financeiro/despesas"
+                onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer shrink-0 border ${filtroEscopoVencimento === 'hoje_atrasadas'
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                title="Exibe apenas contas que vencem hoje ou estão atrasadas"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoDespesasLote ? 'animate-spin' : ''}`} />
-                <span>Sincronizar com Despesas</span>
+                <Clock className="w-3.5 h-3.5" />
+                <span>Pagar Hoje & Atrasadas ({contagemVencimentos.hojeEAtrasadas})</span>
               </button>
-            )}
-            <span className="text-gray-500 font-medium">
-              {abaAtiva === 'deposito' ? (
-                <span>Pastas na Nuvem: <strong className="text-gray-800">Depósito para pagamento / [Mês]</strong></span>
-              ) : (
-                <span>Pastas na Nuvem: <strong className="text-gray-800">Arquivos Digitais [ANO] / [Mês] / [Unidade] / [Tipo Conta]</strong></span>
-              )}
-            </span>
-          </div>
+
+              <button
+                type="button"
+                onClick={() => setFiltroEscopoVencimento('todas_mes')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition cursor-pointer shrink-0 border ${filtroEscopoVencimento === 'todas_mes'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                title="Exibe todas as contas do mês"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Todas do Mês ({contagemVencimentos.total})</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* BARRA DE FILTROS DIRETOS */}
-        <div className="space-y-3">
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-3">
-            {/* SELETORES DIRETOS NA BARRA */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 flex-1">
+        {/* BARRA DE FILTROS: MOBILE (Busca + Botão Filtros) / DESKTOP (Grade completa) */}
+        <div className="space-y-2.5">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-end gap-2.5">
+            {/* Seletores diretos visíveis apenas no Desktop */}
+            <div className="hidden md:grid md:grid-cols-4 gap-2.5 flex-1">
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
                 <select
@@ -2892,9 +2953,14 @@ export default function FinanceiroContasPagar() {
                   </button>
                 </div>
               </div>
+            </div>
 
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Busca Rápida</label>
+            {/* Busca Rápida (sempre visível) + Botão Filtros (Mobile) + Aplicar Filtros (Desktop) */}
+            <div className="flex items-end gap-2 w-full lg:w-auto">
+              <div className="flex-1 lg:w-56">
+                <label className="hidden md:block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                  Busca Rápida
+                </label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
@@ -2912,18 +2978,34 @@ export default function FinanceiroContasPagar() {
                       }
                     }}
                     placeholder="Buscar por unidade, tipo..."
-                    className="w-full pl-8 pr-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
+                    className="w-full pl-8 pr-3 py-2.5 md:py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium text-gray-900 focus:outline-none focus:border-[#2952F3]"
                   />
                 </div>
               </div>
-            </div>
 
-            {/* BOTÃO DE AÇÃO APLICAR FILTROS QUE ABRE O MODAL DE CARREGAMENTO */}
-            <div className="shrink-0">
+              {/* Botão Filtros com Badge (Mobile) */}
+              <button
+                type="button"
+                onClick={() => setSheetFiltrosAberto(true)}
+                className={`md:hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition active:scale-[0.98] cursor-pointer shrink-0 ${qtdFiltrosAtivos > 0
+                  ? 'border-blue-200 bg-blue-50 text-[#2952F3]'
+                  : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filtros</span>
+                {qtdFiltrosAtivos > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#2952F3] text-white text-[10px] font-extrabold leading-4">
+                    ({qtdFiltrosAtivos})
+                  </span>
+                )}
+              </button>
+
+              {/* Botão Aplicar Filtros (Desktop) */}
               <button
                 type="button"
                 onClick={() => handleAplicarFiltrosComCarregamento()}
-                className="w-full lg:w-auto flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                className="hidden md:inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
                 title="Aplicar filtros selecionados e carregar registros"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -2933,18 +3015,18 @@ export default function FinanceiroContasPagar() {
           </div>
         </div>
 
-        {/* INDICADOR DE FILTROS ATIVOS E ATALHO DO ESCOPO DE VENCIMENTO */}
+        {/* LINHA DISCRETA DE RESUMO DOS FILTROS ATIVOS */}
         {temFiltroAtivo && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
-              <span className="text-blue-900 font-semibold">
-                Filtro ativo: exibindo <strong>{contasDepositoFiltradas.length}</strong> conta(s)
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 border border-slate-200/70 text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2952F3] shrink-0" />
+              <span className="text-slate-600 font-medium">
+                Filtro ativo: exibindo <strong className="text-slate-900">{contasDepositoFiltradas.length}</strong> conta(s)
                 {abaAtiva === 'deposito' && filtroEscopoVencimento === 'hoje_atrasadas' && (
-                  <span className="text-rose-700 font-bold ml-1">(apenas vencendo hoje ou atrasadas)</span>
+                  <span className="text-rose-700 font-semibold ml-1 hidden sm:inline">(apenas vencendo hoje ou atrasadas)</span>
                 )}
                 {abaAtiva === 'deposito' && filtroEscopoVencimento === 'todas_mes' && (
-                  <span className="text-blue-700 font-bold ml-1">(todas as contas do mês)</span>
+                  <span className="text-blue-700 font-semibold ml-1 hidden sm:inline">(todas as contas do mês)</span>
                 )}
               </span>
 
@@ -2952,47 +3034,16 @@ export default function FinanceiroContasPagar() {
                 <button
                   type="button"
                   onClick={() => setFiltroEscopoVencimento('todas_mes')}
-                  className="ml-1 px-2 py-0.5 rounded-md bg-white border border-blue-200 text-[#2952F3] hover:bg-blue-100 font-bold text-[11px] transition cursor-pointer"
+                  className="px-2 py-0.5 rounded-md bg-white border border-blue-200 text-[#2952F3] hover:bg-blue-50 font-bold text-[11px] transition cursor-pointer"
                 >
-                  Ver todas as {contagemVencimentos.total} contas do mês ({contagemVencimentos.futuras} futuras) ↗
-                </button>
-              )}
-
-              {abaAtiva === 'deposito' && filtroEscopoVencimento === 'todas_mes' && (
-                <button
-                  type="button"
-                  onClick={() => setFiltroEscopoVencimento('hoje_atrasadas')}
-                  className="ml-1 px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-[11px] transition cursor-pointer"
-                >
-                  Filtrar apenas hoje & atrasadas ({contagemVencimentos.hojeEAtrasadas})
+                  +{contagemVencimentos.futuras} futura(s) ↗
                 </button>
               )}
             </div>
 
             <button
               type="button"
-              onClick={() => {
-                setFiltroAno('todos');
-                setFiltroMes('todos');
-                setFiltroUnidade('todas');
-                setFiltroTipoConta('todos');
-                setFiltroStatus('todos');
-                setTermoBusca('');
-                setTempFiltroAno('todos');
-                setTempFiltroMes('todos');
-                setTempFiltroUnidade('todas');
-                setTempFiltroTipoConta('todos');
-                setTempFiltroStatus('todos');
-                setTempTermoBusca('');
-                salvarFiltrosSessionContasPagar({
-                  filtroAno: 'todos',
-                  filtroMes: 'todos',
-                  filtroUnidade: 'todas',
-                  filtroTipoConta: 'todos',
-                  filtroStatus: 'todos',
-                  termoBusca: '',
-                });
-              }}
+              onClick={handleLimparFiltros}
               className="inline-flex items-center gap-1 text-[#2952F3] hover:text-blue-800 font-bold hover:underline cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
@@ -3001,105 +3052,107 @@ export default function FinanceiroContasPagar() {
           </div>
         )}
 
-        {/* TABELA DE CONTAS */}
-        <div className="rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs leading-tight">
-              <thead className="bg-[#F8FAFC] text-gray-700 font-bold border-b border-[#E5E8F0]">
-                <tr>
-                  <th className="py-3 px-3">Competência</th>
-                  <th className="py-3 px-3">Unidade</th>
-                  <th className="py-3 px-3">Tipo da Conta</th>
-                  <th className="py-3 px-3">Vencimento</th>
-                  <th className="py-3 px-3 text-right">Valor</th>
-                  {abaAtiva === 'arquivos_digitais' && (
-                    <>
-                      <th className="py-3 px-3">Data Pagamento</th>
-                      <th className="py-3 px-3 text-right">Valor Pago</th>
-                    </>
-                  )}
-                  <th className="py-3 px-3">Status</th>
-                  <th className="py-3 px-3">Arquivos</th>
-                  <th className="py-3 px-3 text-center">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
-                {!temFiltroAtivo ? (
-                  <tr>
-                    <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-14 px-4">
-                      <div className="flex flex-col items-center justify-center max-w-md mx-auto space-y-2.5">
-                        <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-[#2952F3] flex items-center justify-center shadow-2xs">
-                          <Filter className="w-6 h-6" />
+        {/* LISTAGEM: CARDS VERTICAIS NO MOBILE / TABELA COMPLETA NO DESKTOP */}
+        {isMobile ? (
+          <div className="md:hidden">
+            {!temFiltroAtivo ? (
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 py-10 px-4 text-center flex flex-col items-center justify-center space-y-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-200 text-[#2952F3] flex items-center justify-center">
+                  <Filter className="w-5 h-5" />
+                </div>
+                <h4 className="text-sm font-bold text-slate-900">
+                  Selecione algum dos filtros para exibir {abaAtiva === 'deposito' ? 'as contas a pagar' : 'os comprovantes'}
+                </h4>
+                <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
+                  Use a busca rápida acima ou abra os filtros para escolher ano, mês, unidade ou tipo.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSheetFiltrosAberto(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2952F3] text-white text-xs font-bold shadow-xs active:scale-[0.98] transition cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Abrir Filtros</span>
+                </button>
+              </div>
+            ) : contasDepositoFiltradas.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 py-10 px-4 text-center flex flex-col items-center justify-center space-y-2.5">
+                <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center">
+                  <Receipt className="w-5 h-5" />
+                </div>
+                <h4 className="text-sm font-bold text-slate-800">
+                  Nenhum lançamento encontrado
+                </h4>
+                <p className="text-xs text-slate-500 max-w-xs">
+                  Não há contas correspondentes aos filtros aplicados no momento.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleLimparFiltros}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold shadow-2xs active:scale-[0.98] transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Limpar filtros</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {contasDepositoFiltradas.map((conta) => {
+                  const isPaga = conta.status === 'PAGO';
+                  const isAtrasada = !isPaga && conta.dataVencimento < hojeIso;
+                  const isVenceHoje = !isPaga && conta.dataVencimento === hojeIso;
+                  const dataVencFormatada = conta.dataVencimento.split('-').reverse().join('/');
+                  const mesLabel = MESES_NOMES[conta.mesCompetencia] || conta.mesCompetencia;
+
+                  const statusBadge = isPaga
+                    ? { label: 'PAGA', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                    : isAtrasada
+                      ? { label: 'ATRASADA', cls: 'bg-red-100 text-red-800 border-red-200' }
+                      : isVenceHoje
+                        ? { label: 'VENCE HOJE', cls: 'bg-amber-100 text-amber-950 border-amber-300' }
+                        : { label: 'A VENCER', cls: 'bg-blue-50 text-blue-700 border-blue-200' };
+
+                  return (
+                    <div
+                      key={conta.id}
+                      className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs space-y-2.5"
+                    >
+                      {/* Topo: Tipo da Conta + Badge de status/vencimento */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-bold text-slate-900 leading-snug truncate">
+                            {conta.tipoConta}
+                          </h3>
                         </div>
-                        <h4 className="text-sm font-bold text-gray-900">
-                          Selecione algum dos filtros para exibir {abaAtiva === 'deposito' ? 'as contas a pagar' : 'os comprovantes'}
-                        </h4>
-                        <p className="text-xs text-gray-500 leading-relaxed">
-                          Escolha um <strong>Ano</strong>, <strong>Mês</strong>, <strong>Unidade</strong>, <strong>Tipo de Conta</strong> ou utilize a <strong>Busca Rápida</strong> para carregar os registros.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : contasDepositoFiltradas.length === 0 ? (
-                  <tr>
-                    <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-10 text-gray-400">
-                      Nenhum lançamento encontrado para os filtros selecionados.
-                    </td>
-                  </tr>
-                ) : (
-                  contasDepositoFiltradas.map((conta) => (
-                    <tr key={conta.id} className="hover:bg-blue-50/30 transition">
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="font-semibold text-gray-900">{MESES_NOMES[conta.mesCompetencia] || conta.mesCompetencia}</span>
-                        <span className="text-[10px] text-gray-500 block">{conta.anoCompetencia}</span>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap font-bold text-gray-900">
-                        {conta.unidadeNome}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 font-semibold text-[11px]">
-                          {conta.tipoConta}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
                         <span
-                          className={
-                            conta.status !== 'PAGO' && conta.dataVencimento < hojeIso
-                              ? 'text-red-700 font-bold'
-                              : conta.status !== 'PAGO' && conta.dataVencimento === hojeIso
-                                ? 'text-amber-900 font-bold'
-                                : 'text-gray-900 font-medium'
-                          }
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${statusBadge.cls}`}
                         >
-                          {conta.dataVencimento.split('-').reverse().join('/')}
+                          {statusBadge.label}
                         </span>
-                      </td>
-                      <td className="py-3 px-3 text-right font-extrabold text-gray-900 whitespace-nowrap">
-                        {formatMoney(conta.valor)}
-                      </td>
+                      </div>
 
-                      {abaAtiva === 'arquivos_digitais' && (
-                        <>
-                          <td className="py-3 px-3 whitespace-nowrap text-emerald-800 font-semibold">
-                            {conta.dataPagamento ? conta.dataPagamento.split('-').reverse().join('/') : '-'}
-                          </td>
-                          <td className="py-3 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
-                            {formatMoney(conta.valorPago || conta.valor)}
-                          </td>
-                        </>
-                      )}
-
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {conta.status === 'PAGO' ? (
-                          <div className="flex flex-col gap-1 items-start">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                              PAGO
-                            </span>
+                      {/* Meio: Unidade • Competência • Data de vencimento */}
+                      <div className="space-y-1">
+                        <p className="text-xs text-slate-500 font-medium leading-snug">
+                          <span className="font-semibold text-slate-700">{conta.unidadeNome}</span>
+                          {' • '}
+                          <span>{mesLabel}/{conta.anoCompetencia}</span>
+                          {' • '}
+                          <span className={isAtrasada ? 'text-red-700 font-bold' : isVenceHoje ? 'text-amber-900 font-bold' : 'text-slate-600'}>
+                            Venc. {dataVencFormatada}
+                          </span>
+                        </p>
+                        {isPaga && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {conta.dataPagamento && (
+                              <span className="text-emerald-700 font-semibold">
+                                Pago em {conta.dataPagamento.split('-').reverse().join('/')}
+                              </span>
+                            )}
                             {conta.despesaId ? (
                               <Link
                                 to="/app/financeiro/listagem?tab=despesas"
-                                className="inline-flex items-center gap-1 text-[9px] font-bold text-[#2952F3] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded-md transition"
-                                title="Lançamento automático refletido em /app/financeiro/despesas"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#2952F3] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-md"
                               >
                                 <span>Despesa #{conta.despesaId}</span>
                                 <ExternalLink className="w-2.5 h-2.5" />
@@ -3107,115 +3160,387 @@ export default function FinanceiroContasPagar() {
                             ) : (
                               <Link
                                 to={`/app/financeiro/despesas?contaId=${conta.id}`}
-                                className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-md transition"
-                                title="Pendente de conferência em /app/financeiro/despesas para você confirmar e cadastrar"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded-md"
                               >
                                 <Clock className="w-2.5 h-2.5 text-amber-600" />
                                 <span>Pendente Conferência</span>
                               </Link>
                             )}
                           </div>
-                        ) : conta.dataVencimento < hojeIso ? (
-                          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-200 inline-flex items-center gap-1 shadow-2xs">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
-                            ATRASADA
-                          </span>
-                        ) : conta.dataVencimento === hojeIso ? (
-                          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 inline-flex items-center gap-1 shadow-2xs">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
-                            VENCE HOJE
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
-                            PENDENTE
-                          </span>
                         )}
-                      </td>
+                      </div>
 
-                      <td className="py-3 px-3 min-w-[210px] max-w-[270px]">
-                        <div className="flex flex-col gap-1.5">
-                          {/* Boleto / Conta com Botão Verde Otimizado: Pagar & Escanear Direto */}
-                          <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 transition group shadow-2xs">
-                            <button
-                              type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
-                              className="flex items-center gap-2 text-xs font-bold text-emerald-950 truncate hover:underline text-left flex-1 cursor-pointer"
-                              title={`Pagar & Escanear ${conta.arquivoConta.nome}`}
-                            >
-                              <FileText className="w-4 h-4 shrink-0 text-emerald-700" />
-                              <span className="truncate">{conta.arquivoConta.nome}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
-                              className="p-1 rounded-lg text-emerald-800 hover:bg-emerald-200 transition shrink-0 cursor-pointer"
-                              title="Pagar & Escanear (Lado a Lado)"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                          </div>
+                      {/* Base: Valor em destaque à esquerda + ações rápidas à direita */}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <span
+                          className={`text-base font-extrabold tracking-tight ${isPaga ? 'text-emerald-700' : 'text-slate-900'}`}
+                        >
+                          {formatMoney(isPaga ? (conta.valorPago || conta.valor) : conta.valor)}
+                        </span>
 
-                          {/* Comprovante */}
-                          {conta.arquivoComprovante ? (
-                            <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition group">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isPaga ? (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
-                                className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-900 truncate hover:underline text-left flex-1 cursor-pointer"
-                                title={`Visualizar ${conta.arquivoComprovante.nome}`}
+                                onClick={() =>
+                                  handleVisualizarArquivo(
+                                    'Boleto / Fatura',
+                                    conta.arquivoConta.nome,
+                                    conta.arquivoConta.pathOneDrive,
+                                    conta.arquivoConta.url,
+                                    conta.arquivoConta.webUrl,
+                                    conta.id,
+                                    false,
+                                    conta,
+                                    false
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold active:scale-[0.98] transition cursor-pointer"
                               >
-                                <FileCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                                <span className="truncate">{conta.arquivoComprovante.nome}</span>
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Boleto</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
-                                className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-200/60 transition shrink-0 cursor-pointer"
-                                title="Visualizar Comprovante"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                              {conta.arquivoComprovante && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleVisualizarArquivo(
+                                      'Comprovante de Pagamento',
+                                      conta.arquivoComprovante!.nome,
+                                      conta.arquivoComprovante!.pathOneDrive,
+                                      conta.arquivoComprovante!.url,
+                                      conta.arquivoComprovante!.webUrl,
+                                      conta.id,
+                                      true,
+                                      conta
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-2xs active:scale-[0.98] transition cursor-pointer"
+                                >
+                                  <FileCheck className="w-3.5 h-3.5" />
+                                  <span>Comprovante</span>
+                                </button>
+                              )}
+                            </>
                           ) : (
-                            abaAtiva === 'arquivos_digitais' && (
-                              <span className="text-[10px] text-gray-400 italic px-1">Sem comprovante anexado</span>
-                            )
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleVisualizarArquivo(
+                                    'Boleto / Fatura',
+                                    conta.arquivoConta.nome,
+                                    conta.arquivoConta.pathOneDrive,
+                                    conta.arquivoConta.url,
+                                    conta.arquivoConta.webUrl,
+                                    conta.id,
+                                    false,
+                                    conta,
+                                    false
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold active:scale-[0.98] transition cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Boleto</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleVisualizarArquivo(
+                                    'Boleto / Fatura',
+                                    conta.arquivoConta.nome,
+                                    conta.arquivoConta.pathOneDrive,
+                                    conta.arquivoConta.url,
+                                    conta.arquivoConta.webUrl,
+                                    conta.id,
+                                    false,
+                                    conta,
+                                    true
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-2xs active:scale-[0.98] transition cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Pagar</span>
+                              </button>
+                            </>
                           )}
+
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Ações de ${conta.tipoConta}`}
+                                className="p-1.5 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-slate-700 cursor-pointer"
+                              >
+                                <MoreVertical className="w-4 h-4" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-44 p-1 rounded-xl shadow-lg border border-gray-100">
+                              <DropdownMenuItem
+                                onClick={() => handleAbrirEdicao(conta)}
+                                className="flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-blue-700 rounded-lg cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Editar Conta</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onClick={() => handleExcluir(conta.id)}
+                                className="flex items-center gap-2 px-2.5 py-2 text-xs font-semibold text-red-600 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remover Conta</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* TABELA COMPLETA DE CONTAS (DESKTOP) */
+          <div className="hidden md:block rounded-2xl border border-[#E5E8F0] bg-white overflow-hidden shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs leading-tight">
+                <thead className="bg-[#F8FAFC] text-gray-700 font-bold border-b border-[#E5E8F0]">
+                  <tr>
+                    <th className="py-3 px-3">Competência</th>
+                    <th className="py-3 px-3">Unidade</th>
+                    <th className="py-3 px-3">Tipo da Conta</th>
+                    <th className="py-3 px-3">Vencimento</th>
+                    <th className="py-3 px-3 text-right">Valor</th>
+                    {abaAtiva === 'arquivos_digitais' && (
+                      <>
+                        <th className="py-3 px-3">Data Pagamento</th>
+                        <th className="py-3 px-3 text-right">Valor Pago</th>
+                      </>
+                    )}
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Arquivos</th>
+                    <th className="py-3 px-3 text-center">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
+                  {!temFiltroAtivo ? (
+                    <tr>
+                      <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-14 px-4">
+                        <div className="flex flex-col items-center justify-center max-w-md mx-auto space-y-2.5">
+                          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-[#2952F3] flex items-center justify-center shadow-2xs">
+                            <Filter className="w-6 h-6" />
+                          </div>
+                          <h4 className="text-sm font-bold text-gray-900">
+                            Selecione algum dos filtros para exibir {abaAtiva === 'deposito' ? 'as contas a pagar' : 'os comprovantes'}
+                          </h4>
+                          <p className="text-xs text-gray-500 leading-relaxed">
+                            Escolha um <strong>Ano</strong>, <strong>Mês</strong>, <strong>Unidade</strong>, <strong>Tipo de Conta</strong> ou utilize a <strong>Busca Rápida</strong> para carregar os registros.
+                          </p>
                         </div>
                       </td>
-
-                      <td className="py-3 px-3 whitespace-nowrap text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                    </tr>
+                  ) : contasDepositoFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={abaAtiva === 'arquivos_digitais' ? 9 : 7} className="text-center py-12 px-4">
+                        <div className="flex flex-col items-center justify-center max-w-sm mx-auto space-y-2.5">
+                          <div className="w-11 h-11 rounded-2xl bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center">
+                            <Receipt className="w-5 h-5" />
+                          </div>
+                          <h4 className="text-sm font-bold text-slate-800">
+                            Nenhum lançamento encontrado
+                          </h4>
+                          <p className="text-xs text-slate-500">
+                            Nenhum lançamento encontrado para os filtros selecionados.
+                          </p>
                           <button
                             type="button"
-                            onClick={() => handleAbrirEdicao(conta)}
-                            className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition cursor-pointer"
-                            title="Editar Dados da Conta"
+                            onClick={handleLimparFiltros}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
                           >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleExcluir(conta.id)}
-                            className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition cursor-pointer"
-                            title="Remover Conta"
-                          >
-                            <Trash2 className="w-4 h-4" />
+                            <X className="w-3.5 h-3.5" />
+                            <span>Limpar filtros</span>
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                  ) : (
+                    contasDepositoFiltradas.map((conta) => (
+                      <tr key={conta.id} className="hover:bg-blue-50/30 transition">
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="font-semibold text-gray-900">{MESES_NOMES[conta.mesCompetencia] || conta.mesCompetencia}</span>
+                          <span className="text-[10px] text-gray-500 block">{conta.anoCompetencia}</span>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap font-bold text-gray-900">
+                          {conta.unidadeNome}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-800 font-semibold text-[11px]">
+                            {conta.tipoConta}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={
+                              conta.status !== 'PAGO' && conta.dataVencimento < hojeIso
+                                ? 'text-red-700 font-bold'
+                                : conta.status !== 'PAGO' && conta.dataVencimento === hojeIso
+                                  ? 'text-amber-900 font-bold'
+                                  : 'text-gray-900 font-medium'
+                            }
+                          >
+                            {conta.dataVencimento.split('-').reverse().join('/')}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-extrabold text-gray-900 whitespace-nowrap">
+                          {formatMoney(conta.valor)}
+                        </td>
 
-        {/* RODAPÉ DISCRETO (LOCAL ESCONDIDO) PARA BACKUP DOS ARQUIVOS */}
-        <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-400">
-          <span>Gestão Financeira & Arquivos Digitais</span>
+                        {abaAtiva === 'arquivos_digitais' && (
+                          <>
+                            <td className="py-3 px-3 whitespace-nowrap text-emerald-800 font-semibold">
+                              {conta.dataPagamento ? conta.dataPagamento.split('-').reverse().join('/') : '-'}
+                            </td>
+                            <td className="py-3 px-3 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              {formatMoney(conta.valorPago || conta.valor)}
+                            </td>
+                          </>
+                        )}
+
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {conta.status === 'PAGO' ? (
+                            <div className="flex flex-col gap-1 items-start">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                PAGO
+                              </span>
+                              {conta.despesaId ? (
+                                <Link
+                                  to="/app/financeiro/listagem?tab=despesas"
+                                  className="inline-flex items-center gap-1 text-[9px] font-bold text-[#2952F3] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded-md transition"
+                                  title="Lançamento automático refletido em /app/financeiro/despesas"
+                                >
+                                  <span>Despesa #{conta.despesaId}</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </Link>
+                              ) : (
+                                <Link
+                                  to={`/app/financeiro/despesas?contaId=${conta.id}`}
+                                  className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-md transition"
+                                  title="Pendente de conferência em /app/financeiro/despesas para você confirmar e cadastrar"
+                                >
+                                  <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                  <span>Pendente Conferência</span>
+                                </Link>
+                              )}
+                            </div>
+                          ) : conta.dataVencimento < hojeIso ? (
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-red-100 text-red-800 border border-red-200 inline-flex items-center gap-1 shadow-2xs">
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
+                              ATRASADA
+                            </span>
+                          ) : conta.dataVencimento === hojeIso ? (
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 inline-flex items-center gap-1 shadow-2xs">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                              VENCE HOJE
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                              PENDENTE
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 min-w-[210px] max-w-[270px]">
+                          <div className="flex flex-col gap-1.5">
+                            {/* Boleto / Conta com Botão Verde Otimizado: Pagar & Escanear Direto */}
+                            <div className="flex items-center justify-between gap-1.5 p-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 transition group shadow-2xs">
+                              <button
+                                type="button"
+                                onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
+                                className="flex items-center gap-2 text-xs font-bold text-emerald-950 truncate hover:underline text-left flex-1 cursor-pointer"
+                                title={`Pagar & Escanear ${conta.arquivoConta.nome}`}
+                              >
+                                <FileText className="w-4 h-4 shrink-0 text-emerald-700" />
+                                <span className="truncate">{conta.arquivoConta.nome}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleVisualizarArquivo('Boleto / Fatura', conta.arquivoConta.nome, conta.arquivoConta.pathOneDrive, conta.arquivoConta.url, conta.arquivoConta.webUrl, conta.id, false, conta, true)}
+                                className="p-1 rounded-lg text-emerald-800 hover:bg-emerald-200 transition shrink-0 cursor-pointer"
+                                title="Pagar & Escanear (Lado a Lado)"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {/* Comprovante */}
+                            {conta.arquivoComprovante ? (
+                              <div className="flex items-center justify-between gap-1 p-1.5 rounded-xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition group">
+                                <button
+                                  type="button"
+                                  onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
+                                  className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-900 truncate hover:underline text-left flex-1 cursor-pointer"
+                                  title={`Visualizar ${conta.arquivoComprovante.nome}`}
+                                >
+                                  <FileCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                  <span className="truncate">{conta.arquivoComprovante.nome}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleVisualizarArquivo('Comprovante de Pagamento', conta.arquivoComprovante!.nome, conta.arquivoComprovante!.pathOneDrive, conta.arquivoComprovante!.url, conta.arquivoComprovante!.webUrl, conta.id, true, conta)}
+                                  className="p-1 rounded-lg text-emerald-600 hover:bg-emerald-200/60 transition shrink-0 cursor-pointer"
+                                  title="Visualizar Comprovante"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              abaAtiva === 'arquivos_digitais' && (
+                                <span className="text-[10px] text-gray-400 italic px-1">Sem comprovante anexado</span>
+                              )
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 whitespace-nowrap text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirEdicao(conta)}
+                              className="p-1.5 rounded-lg text-blue-600 hover:text-blue-800 hover:bg-blue-50 transition cursor-pointer"
+                              title="Editar Dados da Conta"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleExcluir(conta.id)}
+                              className="p-1.5 rounded-lg text-red-500 hover:text-red-700 hover:bg-red-50 transition cursor-pointer"
+                              title="Remover Conta"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* RODAPÉ DISCRETO (DESKTOP) PARA BACKUP DOS ARQUIVOS */}
+        <div className="hidden md:flex pt-3 border-t border-gray-100 items-center justify-between gap-3 text-xs text-gray-400">
+          <span className="inline-flex items-center gap-1.5" title={`Pastas na Nuvem: ${caminhoPastaNuvem}`}>
+            <Cloud className="w-3.5 h-3.5 text-gray-400" />
+            <span>Gestão Financeira & Arquivos Digitais</span>
+          </span>
           <button
             type="button"
             onClick={handleBaixarBackup}
@@ -3227,6 +3552,144 @@ export default function FinanceiroContasPagar() {
           </button>
         </div>
       </div>
+
+      {/* BOTTOM SHEET DE FILTROS (MOBILE) */}
+      {sheetFiltrosAberto && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex items-end bg-slate-900/50 backdrop-blur-[1px]"
+          onClick={() => setSheetFiltrosAberto(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filtros de Contas a Pagar"
+        >
+          <div
+            className="w-full bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 max-h-[85dvh] overflow-y-auto animate-in slide-in-from-bottom duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1.5 bg-slate-200 rounded-full mx-auto" />
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#2952F3]" />
+                <h3 className="text-base font-bold text-slate-900">Filtros</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetFiltrosAberto(false)}
+                aria-label="Fechar filtros"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Ano
+                  </label>
+                  <select
+                    value={tempFiltroAno}
+                    onChange={(e) => setTempFiltroAno(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#2952F3]"
+                  >
+                    <option value="todos">Todos os Anos</option>
+                    <option value="2026">2026</option>
+                    <option value="2025">2025</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Mês
+                  </label>
+                  <select
+                    value={tempFiltroMes}
+                    onChange={(e) => setTempFiltroMes(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#2952F3]"
+                  >
+                    <option value="todos">Todos os Meses</option>
+                    {Object.entries(MESES_NOMES).map(([cod, nome]) => (
+                      <option key={cod} value={cod}>{nome}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Unidade
+                </label>
+                <select
+                  value={tempFiltroUnidade}
+                  onChange={(e) => setTempFiltroUnidade(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todas">Todas as Unidades</option>
+                  {unidadesNomes.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Tipo de Conta
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheetFiltrosAberto(false);
+                      setErroNovoTipo(null);
+                      setNovoTipoNome('');
+                      setModalNovoTipoAberto(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#2952F3] hover:text-blue-800 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Novo</span>
+                  </button>
+                </div>
+                <select
+                  value={tempFiltroTipoConta}
+                  onChange={(e) => setTempFiltroTipoConta(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#2952F3]"
+                >
+                  <option value="todos">Todos os Tipos</option>
+                  {tiposConta.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  handleLimparFiltros();
+                  setSheetFiltrosAberto(false);
+                }}
+                className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 active:scale-[0.98] transition cursor-pointer"
+              >
+                Limpar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetFiltrosAberto(false);
+                  handleAplicarFiltrosComCarregamento();
+                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#2952F3] hover:bg-blue-700 text-white text-xs font-bold shadow-sm active:scale-[0.98] transition cursor-pointer"
+              >
+                Aplicar Filtros
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: CADASTRAR NOVA CONTA (DEPÓSITO PARA PAGAMENTO / SUPORTE A MÚLTIPLOS PDFS EM LOTE) */}
       <Dialog
@@ -4372,9 +4835,18 @@ export default function FinanceiroContasPagar() {
                     {arquivoVisualizando?.titulo || 'Visualização do Arquivo'}
                   </DialogTitle>
                   <DialogDescription className="text-xs text-gray-500">
-                    {modoDivididoBoletoBaixa
-                      ? 'Escaneie o código de barras no celular e anexe o comprovante à direita.'
-                      : 'Visualização ampliada do documento, detalhes e caminho de arquivamento.'}
+                    {modoDivididoBoletoBaixa ? (
+                      <>
+                        <span className="md:hidden">
+                          Escaneie o código de barras no celular e anexe o comprovante abaixo.
+                        </span>
+                        <span className="hidden md:inline">
+                          Escaneie o código de barras no celular e anexe o comprovante à direita.
+                        </span>
+                      </>
+                    ) : (
+                      'Visualização ampliada do documento, detalhes e caminho de arquivamento.'
+                    )}
                   </DialogDescription>
                 </div>
               </div>
@@ -4385,14 +4857,14 @@ export default function FinanceiroContasPagar() {
             <div className="flex-1 min-h-0 overflow-hidden py-1">
               {modoDivididoBoletoBaixa ? (
                 /* MODO LADO A LADO: BOLETO NA ESQUERDA (7 cols) + FORMULÁRIO NA DIREITA (5 cols) */
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full min-h-0">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
                   {/* ESQUERDA: BOLETO DIRETO E COMPLETO */}
-                  <div className="lg:col-span-7 min-w-0 h-full flex flex-col overflow-hidden">
+                  <div className="lg:col-span-7 min-w-0 min-h-[380px] lg:min-h-0 lg:h-full flex flex-col overflow-hidden">
                     {renderVisualizadorDocumento()}
                   </div>
 
                   {/* DIREITA: FORMULÁRIO DE BAIXA (RESPONSIVO E COM BOTÃO SEMPRE ACESSÍVEL) */}
-                  <div className="lg:col-span-5 min-w-0 h-full flex flex-col justify-between rounded-2xl border-2 border-emerald-300 bg-white p-3 sm:p-4 shadow-sm overflow-hidden">
+                  <div className="lg:col-span-5 min-w-0 lg:h-full flex flex-col justify-between rounded-2xl border-2 border-emerald-300 bg-white p-3 sm:p-4 shadow-sm overflow-hidden">
                     <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-2.5">
                       <div className="flex items-center gap-2.5 pb-2 border-b border-gray-100">
                         <div className="p-2 rounded-xl bg-emerald-600 text-white shadow-2xs shrink-0">
