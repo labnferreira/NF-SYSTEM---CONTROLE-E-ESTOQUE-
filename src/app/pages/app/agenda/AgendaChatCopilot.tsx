@@ -38,7 +38,7 @@ import {
   gerarLinksGps,
 } from '../../../services/agendaWorklabOcrService';
 import { TelaCarregandoLeituraWorklab } from './TelaCarregandoLeituraWorklab';
-import { isHorarioPassado } from '../../../services/agendaColetaService';
+import { isHorarioPassado, obterNomeUsuarioAgendamento } from '../../../services/agendaColetaService';
 
 export interface AnexoPrintChat {
   id: string;
@@ -322,7 +322,7 @@ export const AgendaChatCopilot: React.FC<AgendaChatCopilotProps> = ({
       valorTotal: valorTotalFinal,
       coletadorResponsavel: coletadorEscolhido,
       status: 'agendado',
-      criadoPor: 'Copilot Chat IA',
+      criadoPor: obterNomeUsuarioAgendamento('Copilot Chat IA'),
       criadoEm: new Date().toISOString(),
       atualizadoEm: new Date().toISOString(),
     };

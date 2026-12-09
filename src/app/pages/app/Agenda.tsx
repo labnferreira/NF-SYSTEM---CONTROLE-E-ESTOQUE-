@@ -49,7 +49,7 @@ const gerarAssinaturaAgendamentos = (lista: AgendamentoColetaDomiciliar[]): stri
       (a) =>
         `${a.id}|${a.atualizadoEm || ''}|${a.status || ''}|${a.data || ''}|${a.horario || ''}|${
           a.coletadorResponsavel?.id || ''
-        }|${a.paciente?.nome || ''}`
+        }|${a.paciente?.nome || ''}|${a.criadoPor || ''}`
     )
     .sort()
     .join(';;');

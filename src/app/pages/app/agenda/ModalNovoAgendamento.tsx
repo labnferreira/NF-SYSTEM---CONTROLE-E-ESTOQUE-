@@ -38,6 +38,7 @@ import {
   carregarColetadoresMatriz,
   encontrarConflitoHorarioColetador,
   obterAgendamentosAtivosNoHorario,
+  obterNomeUsuarioAgendamento,
   permiteMultiplosNoMesmoHorario,
   validarConflitoAgendamento,
 } from '../../../services/agendaColetaService';
@@ -843,7 +844,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         exames.reduce((acc, it) => acc + (it.preco || 0), 0),
       coletadorResponsavel: coletadorEscolhido,
       status: agendamentoEdicao?.status || 'agendado',
-      criadoPor: agendamentoEdicao?.criadoPor || 'Recepção Matriz',
+      criadoPor: String(agendamentoEdicao?.criadoPor || '').trim() || obterNomeUsuarioAgendamento(),
       criadoEm: agendamentoEdicao?.criadoEm || new Date().toISOString(),
       atualizadoEm: new Date().toISOString(),
     };

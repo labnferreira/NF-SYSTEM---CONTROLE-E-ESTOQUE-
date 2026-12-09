@@ -337,6 +337,18 @@ export async function carregarAgendamentos(
 }
 
 /**
+ * Retorna o nome do usuário logado responsável por marcar o agendamento
+ */
+export function obterNomeUsuarioAgendamento(fallback = 'Recepção Matriz'): string {
+  const session = getSession();
+  const nome = String(session?.nome || '').trim();
+  if (nome) return nome;
+  const email = String(session?.email || '').trim();
+  if (email) return email;
+  return fallback;
+}
+
+/**
  * Salva ou atualiza um agendamento no Supabase (em todos os escopos) e no cache local
  */
 export async function salvarAgendamento(
@@ -347,6 +359,7 @@ export async function salvarAgendamento(
 
   const agendamentoAtualizado: AgendamentoColetaDomiciliar = {
     ...agendamento,
+    criadoPor: String(agendamento.criadoPor || '').trim() || obterNomeUsuarioAgendamento(),
     atualizadoEm: agora,
     criadoEm: agendamento.criadoEm || agora,
   };

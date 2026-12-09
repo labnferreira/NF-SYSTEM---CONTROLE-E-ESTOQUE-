@@ -4,9 +4,9 @@ import {
   ChevronRight,
   Calendar as CalendarIcon,
   Filter,
-  CheckCircle2,
-  Clock,
-  UserCheck,
+  FileDown,
+  FileText,
+  Loader2,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -14,6 +14,12 @@ import type {
   ColetadorResponsavel,
 } from '../../../types/agendaColeta';
 import { isMesmoColetador } from '../../../services/agendaColetaService';
+import {
+  baixarResumoMensalColetasPdf,
+  calcularResumoMensalColetas,
+  formatarMoedaAgendaPdf,
+  obterRotuloCategoriaAgenda,
+} from '../../../utils/agendaColetasMensalPdf';
 
 interface AgendaCalendarioProps {
   dataSelecionada: string; // YYYY-MM-DD
@@ -68,6 +74,50 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
   const primeiroDiaSemana = new Date(ano, mes - 1, 1).getDay(); // 0 = Domingo
   const totalDiasMes = new Date(ano, mes, 0).getDate();
   const totalDiasMesAnterior = new Date(ano, mes - 1, 0).getDate();
+
+  const [gerandoPdf, setGerandoPdf] = React.useState(false);
+
+  // Consolida o resumo de todas as coletas do mês atualmente exibido
+  const resumoMensal = React.useMemo(
+    () =>
+      calcularResumoMensalColetas({
+        ano,
+        mes,
+        agendamentos,
+        coletadorFiltroId,
+        categoriaFiltro,
+      }),
+    [ano, mes, agendamentos, coletadorFiltroId, categoriaFiltro]
+  );
+
+  const coletadorFiltradoNome = React.useMemo(() => {
+    if (!coletadorFiltroId) return '';
+    return (
+      coletadores.find((c) => isMesmoColetador(c, coletadorFiltroId))?.nome ||
+      resumoMensal.agendamentosMes[0]?.coletadorResponsavel?.nome ||
+      ''
+    );
+  }, [coletadorFiltroId, coletadores, resumoMensal.agendamentosMes]);
+
+  const handleGerarPdfMensal = () => {
+    if (gerandoPdf) return;
+    setGerandoPdf(true);
+    try {
+      baixarResumoMensalColetasPdf({
+        ano,
+        mes,
+        agendamentos,
+        coletadores,
+        coletadorFiltroId,
+        categoriaFiltro,
+      });
+    } catch (err) {
+      console.error('Erro ao gerar PDF mensal de coletas:', err);
+      alert('Não foi possível gerar o PDF do resumo mensal. Tente novamente.');
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
 
   // Mapeia coletas por data
   const contagemPorData = React.useMemo(() => {
@@ -354,6 +404,129 @@ export const AgendaCalendario: React.FC<AgendaCalendarioProps> = ({
             </button>
           );
         })}
+      </div>
+
+      {/* Resumo Mensal e Geração de PDF */}
+      <div className="bg-slate-50/90 rounded-2xl border border-slate-200/80 p-3.5 flex flex-col gap-3 w-full min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+          <div className="flex items-start gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-blue-100/80 text-[#2952F3] flex items-center justify-center shrink-0 mt-0.5">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-xs sm:text-sm font-black text-gray-900 leading-tight truncate">
+                Resumo de {resumoMensal.mesAnoRotulo}
+              </h3>
+              <p className="text-[11px] font-medium text-gray-500 truncate mt-0.5">
+                {coletadorFiltradoNome ? coletadorFiltradoNome : 'Todos os coletadores'}
+                {categoriaFiltro !== 'todos'
+                  ? ` • ${obterRotuloCategoriaAgenda(categoriaFiltro)}`
+                  : ''}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleGerarPdfMensal}
+            disabled={gerandoPdf || resumoMensal.totalRegistros === 0}
+            title={
+              resumoMensal.totalRegistros === 0
+                ? `Nenhuma coleta registrada em ${resumoMensal.mesAnoRotulo}`
+                : `Baixar PDF com todas as coletas de ${resumoMensal.mesAnoRotulo}`
+            }
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[36px] bg-[#2952F3] hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
+          >
+            {gerandoPdf ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileDown className="w-3.5 h-3.5" />
+            )}
+            <span>Gerar PDF do Mês</span>
+          </button>
+        </div>
+
+        {/* Mini-métricas do mês */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="bg-white rounded-xl border border-blue-200/70 px-2.5 py-2 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-blue-700 block truncate">
+              Ativas
+            </span>
+            <span className="text-base font-black text-gray-900 leading-tight block mt-0.5">
+              {resumoMensal.totalAtivas}
+            </span>
+            <span className="text-[10px] font-medium text-gray-400 block truncate">
+              {resumoMensal.diasComColeta} {resumoMensal.diasComColeta === 1 ? 'dia' : 'dias'}
+            </span>
+          </div>
+
+          <div className="bg-white rounded-xl border border-purple-200/70 px-2.5 py-2 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-purple-700 block truncate">
+              Realizadas
+            </span>
+            <span className="text-base font-black text-gray-900 leading-tight block mt-0.5">
+              {resumoMensal.totalRealizadas}
+            </span>
+            <span className="text-[10px] font-medium text-gray-400 block truncate">
+              {resumoMensal.totalAtivas > 0
+                ? `${Math.round((resumoMensal.totalRealizadas / resumoMensal.totalAtivas) * 100)}% concluído`
+                : '0% concluído'}
+            </span>
+          </div>
+
+          <div className="bg-white rounded-xl border border-amber-200/70 px-2.5 py-2 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-amber-700 block truncate">
+              Pendentes
+            </span>
+            <span className="text-base font-black text-gray-900 leading-tight block mt-0.5">
+              {resumoMensal.totalPendentes}
+            </span>
+            <span className="text-[10px] font-medium text-gray-400 block truncate">
+              Agend./Em rota
+            </span>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 px-2.5 py-2 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-600 block truncate">
+              Canceladas
+            </span>
+            <span className="text-base font-black text-gray-900 leading-tight block mt-0.5">
+              {resumoMensal.totalCanceladas}
+            </span>
+            <span className="text-[10px] font-medium text-gray-400 block truncate">
+              Total: {resumoMensal.totalRegistros}
+            </span>
+          </div>
+        </div>
+
+        {/* Rodapé financeiro + distribuição por coletador */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+          <div className="text-xs font-semibold text-gray-600">
+            Valor total (ativas):{' '}
+            <strong className="font-black text-emerald-700">
+              {formatarMoedaAgendaPdf(resumoMensal.valorTotalAtivas)}
+            </strong>
+          </div>
+
+          {resumoMensal.porColetador.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {resumoMensal.porColetador.slice(0, 4).map((col) => (
+                <span
+                  key={col.nome}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-700"
+                >
+                  <span className="truncate max-w-[100px]">{col.nome}</span>
+                  <span className="text-[#2952F3] font-black">{col.totalAtivas}</span>
+                </span>
+              ))}
+              {resumoMensal.porColetador.length > 4 && (
+                <span className="text-[10px] font-bold text-slate-500">
+                  +{resumoMensal.porColetador.length - 4}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Legenda de Ocupação */}

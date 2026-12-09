@@ -5,6 +5,7 @@ import Agenda from './Agenda';
 import * as agendaColetaService from '../../services/agendaColetaService';
 import * as agendaAlertasService from '../../services/agendaAlertasService';
 import * as agendaWorklabOcrService from '../../services/agendaWorklabOcrService';
+import * as agendaColetasMensalPdf from '../../utils/agendaColetasMensalPdf';
 import { setSession } from '../../utils/session';
 
 const getMockAgendamento = () => {
@@ -744,5 +745,115 @@ TOTAL R$ 465.00
       const opcoesEcg = Array.from(selectHorarioCit.options).map((o) => o.value);
       expect(opcoesEcg).not.toContain('08:30');
     });
+  });
+
+  it('exibe no card da agenda quem marcou a coleta e grava o usuário logado ao criar novo agendamento', async () => {
+    setSession({ role: 'recepcao', nome: 'Mariana Souza', email: 'mariana@lab.com' });
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+      expect(screen.getByText(/Marcado por:/i)).toBeInTheDocument();
+      expect(screen.getByText('Recepção')).toBeInTheDocument();
+    });
+
+    // Cria um novo agendamento estando logado como Mariana Souza
+    fireEvent.click(screen.getByRole('button', { name: /novo agendamento/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Agendamento: Coleta Domiciliar/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('Ex: Nome Completo do Paciente'), {
+      target: { value: 'Carlos Henrique' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Ex: (83) 99999-9999'), {
+      target: { value: '(83) 99888-7766' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Ex: Rua Jose Araujo Sobrinho'), {
+      target: { value: 'Av. Solon de Lucena' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar e Confirmar Agendamento/i }));
+
+    await waitFor(() => {
+      expect(agendaColetaService.salvarAgendamento).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paciente: expect.objectContaining({ nome: 'Carlos Henrique' }),
+          criadoPor: 'Mariana Souza',
+        })
+      );
+      expect(screen.getByText('Carlos Henrique')).toBeInTheDocument();
+      expect(screen.getByText('Mariana Souza')).toBeInTheDocument();
+    });
+
+    setSession(null);
+  });
+
+  it('preserva quem marcou a coleta originalmente ao editar um agendamento existente', async () => {
+    setSession({ role: 'gestor', nome: 'Outro Usuário', email: 'outro@lab.com' });
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Valquiria Alves Duarte')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle('Editar Agendamento'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Editar Coleta Domiciliar/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar e Confirmar Agendamento/i }));
+
+    await waitFor(() => {
+      expect(agendaColetaService.salvarAgendamento).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'ag_teste_01',
+          criadoPor: 'Recepção',
+        })
+      );
+    });
+
+    setSession(null);
+  });
+
+  it('exibe resumo mensal no calendário e gera o PDF com todas as coletas do mês', async () => {
+    const spyDownloadPdf = vi
+      .spyOn(agendaColetasMensalPdf, 'baixarResumoMensalColetasPdf')
+      .mockReturnValue('resumo-coletas-2026-11.pdf');
+
+    render(<Agenda />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Resumo de Novembro de 2026/i)).toBeInTheDocument();
+      expect(screen.getByText(/Valor total \(ativas\):/i)).toBeInTheDocument();
+    });
+
+    const botaoPdf = screen.getByRole('button', { name: /Gerar PDF do Mês/i });
+    expect(botaoPdf).toBeEnabled();
+    fireEvent.click(botaoPdf);
+
+    expect(spyDownloadPdf).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ano: 2026,
+        mes: 11,
+        agendamentos: expect.arrayContaining([
+          expect.objectContaining({ id: 'ag_teste_01' }),
+        ]),
+      })
+    );
+
+    // Ao navegar para o mês seguinte (sem agendamentos), o botão de PDF fica desabilitado
+    fireEvent.click(screen.getByRole('button', { name: /Próximo Mês/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Resumo de Dezembro de 2026/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Gerar PDF do Mês/i })).toBeDisabled();
+    });
+
+    spyDownloadPdf.mockRestore();
   });
 });

@@ -3,10 +3,12 @@ import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   Building2,
+  ChevronRight,
   Clock,
   CreditCard,
-  FileText,
+  FileSpreadsheet,
   FolderArchive,
+  FolderOpen,
   Landmark,
   Receipt,
   Sparkles,
@@ -20,6 +22,12 @@ type ModuloEmBreve =
   | 'faturamento_unidades'
   | 'faturamento_planos'
   | null;
+
+const CARD_BASE_CLASS =
+  'w-full min-h-[76px] bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5 text-left active:scale-[0.98] hover:border-slate-300 hover:shadow-md transition cursor-pointer group';
+
+const ICON_BOX_BASE_CLASS =
+  'h-12 w-12 shrink-0 rounded-2xl flex items-center justify-center text-white shadow-sm';
 
 export default function FinanceiroHome() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -56,22 +64,16 @@ export default function FinanceiroHome() {
     });
   };
 
-  const handleModuloClick = (modulo: ModuloEmBreve) => {
-    setModuloEmBreve(modulo);
-  };
-
   return (
-    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+    <div className="max-w-2xl mx-auto pt-1 sm:pt-4 pb-24 space-y-4 sm:space-y-6">
       {moduloEmBreve ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 flex items-center justify-between shadow-sm animate-in fade-in duration-200">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-amber-100 text-amber-700">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900 flex items-center justify-between gap-3 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
               <Clock className="w-5 h-5" />
             </div>
-            <div>
-              <p className="font-semibold text-amber-950">
-                Módulo em desenvolvimento
-              </p>
+            <div className="min-w-0">
+              <p className="font-semibold text-amber-950">Módulo em desenvolvimento</p>
               <p className="text-xs text-amber-800">
                 Esta funcionalidade estará disponível em breve no fluxo financeiro do laboratório.
               </p>
@@ -80,284 +82,271 @@ export default function FinanceiroHome() {
           <button
             type="button"
             onClick={() => setModuloEmBreve(null)}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium text-amber-800 hover:bg-amber-100 transition cursor-pointer"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium text-amber-800 hover:bg-amber-100 transition cursor-pointer shrink-0"
           >
             Fechar
           </button>
         </div>
       ) : null}
 
-      <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 sm:p-10 lg:p-14 shadow-sm">
-        <div className="max-w-4xl mx-auto flex flex-col items-center justify-center space-y-8">
-          {visao === 'principal' ? (
-            <>
-              <div className="text-center space-y-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-xs font-medium">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Gestão Financeira
+      {visao === 'principal' ? (
+        <>
+          {/* Cabeçalho Compacto */}
+          <header className="space-y-1.5 px-0.5 text-left md:text-center">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-[11px] font-semibold">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>Gestão Financeira</span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+              Painel Financeiro
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 leading-snug max-w-lg md:mx-auto">
+              Selecione o fluxo operacional para gerenciar despesas, arquivos digitais, receitas e faturamento do laboratório.
+            </p>
+          </header>
+
+          {/* Lista Vertical Limpa (Mobile) / Grid 2 colunas (Desktop) */}
+          <div className="flex flex-col gap-3 md:grid md:grid-cols-2 md:gap-4 w-full">
+            {/* 1. Arquivos Digitais (Abre HUB de Arquivos Digitais / Contas) */}
+            <button
+              type="button"
+              onClick={() => mudarVisao('contas')}
+              className={CARD_BASE_CLASS}
+            >
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-blue-500 to-indigo-600`}>
+                <FolderOpen className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                  Arquivos Digitais
+                </span>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Boletos, notas fiscais e comprovantes
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </button>
+
+            {/* 2. Despesas -> /app/financeiro/despesas */}
+            <Link to="/app/financeiro/despesas" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-rose-500 to-red-600`}>
+                <Receipt className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                  Despesas
+                </span>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Contas a pagar e saídas operacionais
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+
+            {/* 3. Receita -> /app/financeiro/receita */}
+            <Link to="/app/financeiro/receita" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-emerald-500 to-green-600`}>
+                <TrendingUp className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                  Receita
+                </span>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Entradas, recebimentos e caixa
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+
+            {/* 4. Faturamento -> Abre HUB de Faturamento */}
+            <button
+              type="button"
+              onClick={() => mudarVisao('faturamento')}
+              className={CARD_BASE_CLASS}
+            >
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-amber-500 to-orange-600`}>
+                <FileSpreadsheet className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="block font-semibold text-slate-900 text-base leading-tight truncate">
+                  Faturamento
+                </span>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Convênios, guias e fechamento mensal
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </button>
+          </div>
+        </>
+      ) : visao === 'contas' ? (
+        <>
+          {/* SUB-HUB DE ARQUIVOS DIGITAIS / CONTAS */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => mudarVisao('principal')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] transition shadow-xs cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#2952F3]" />
+              Voltar ao Painel Financeiro
+            </button>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-[11px] font-semibold">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>Módulo de Arquivos Digitais</span>
+            </div>
+          </div>
+
+          <header className="space-y-1 px-0.5 text-left md:text-center">
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+              Hub de Arquivos Digitais
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 leading-snug max-w-lg md:mx-auto">
+              Selecione a operação para gerenciar contas a pagar, arquivos digitais ou despesas previstas.
+            </p>
+          </header>
+
+          <div className="flex flex-col gap-3 md:grid md:grid-cols-2 md:gap-4 w-full">
+            {/* 1. Contas a Pagar -> /app/financeiro/contas-a-pagar */}
+            <Link to="/app/financeiro/contas-a-pagar" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-blue-500 to-indigo-600`}>
+                <FolderArchive className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
+                    Contas a Pagar
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-semibold text-blue-700 uppercase tracking-wider shrink-0">
+                    Saídas
+                  </span>
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-[#1D2939]">
-                  Painel Financeiro
-                </h2>
-                <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Selecione o fluxo operacional para gerenciar despesas, arquivos digitais, receitas e faturamento do laboratório.
-                </p>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Boletos, arquivos digitais, depósitos e comprovantes
+                </span>
               </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 w-full max-w-4xl">
-                {/* ARQUIVOS DIGITAIS (Abre HUB de Arquivos Digitais / Contas) */}
-                <button
-                  type="button"
-                  onClick={() => mudarVisao('contas')}
-                  aria-label="ARQUIVOS DIGITAIS"
-                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                    <FolderArchive className="w-6 h-6" />
-                  </div>
-                  <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
-                      ARQUIVOS DIGITAIS
-                    </span>
-                  </div>
-                  <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
-                </button>
-
-                {/* DESPESAS -> /app/financeiro/despesas */}
-                <Link
-                  to="/app/financeiro/despesas"
-                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                    <Receipt className="w-6 h-6" />
-                  </div>
-                  <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
-                      DESPESAS
-                    </span>
-                  </div>
-                  <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
-                </Link>
-
-                {/* RECEITA -> /app/financeiro/receita */}
-                <Link
-                  to="/app/financeiro/receita"
-                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                    <TrendingUp className="w-6 h-6" />
-                  </div>
-                  <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
-                      RECEITA
-                    </span>
-                  </div>
-                  <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
-                </Link>
-
-                {/* FATURAMENTO -> Abre HUB de Faturamento */}
-                <button
-                  type="button"
-                  onClick={() => mudarVisao('faturamento')}
-                  className="w-full h-32 sm:h-36 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex items-center px-6 sm:px-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                    <Building2 className="w-6 h-6" />
-                  </div>
-                  <div className="flex-1 text-center px-2">
-                    <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-white">
-                      FATURAMENTO
-                    </span>
-                  </div>
-                  <div className="w-12 shrink-0 opacity-0 pointer-events-none" aria-hidden="true" />
-                </button>
+            {/* 2. Despesas Previstas -> /app/financeiro/contas-a-receber */}
+            <Link to="/app/financeiro/contas-a-receber" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-emerald-500 to-teal-600`}>
+                <Wallet className="h-5 w-5" />
               </div>
-            </>
-          ) : visao === 'contas' ? (
-            <>
-              {/* SUB-HUB DE CONTAS */}
-              <div className="w-full flex items-center justify-between pb-2 border-b border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => mudarVisao('principal')}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#E5E8F0] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition shadow-xs cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4 text-[#2952F3]" />
-                  Voltar ao Painel Financeiro
-                </button>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-xs font-medium">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Módulo de Arquivos Digitais
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
+                    Despesas Previstas
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider shrink-0">
+                    Previsão
+                  </span>
                 </div>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Previsão de despesas, faturas e saídas programadas
+                </span>
               </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* SUB-HUB DE FATURAMENTO */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+            <button
+              type="button"
+              onClick={() => mudarVisao('principal')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] transition shadow-xs cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#2952F3]" />
+              Voltar ao Painel Financeiro
+            </button>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-[11px] font-semibold">
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>Módulo de Faturamento</span>
+            </div>
+          </div>
 
-              <div className="text-center space-y-2">
-                <h2 className="text-2xl sm:text-3xl font-bold text-[#1D2939]">
-                  Hub de Arquivos Digitais
-                </h2>
-                <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Selecione a operação para gerenciar contas a pagar, arquivos digitais ou despesas previstas.
-                </p>
+          <header className="space-y-1 px-0.5 text-left md:text-center">
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+              Hub de Faturamento
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 leading-snug max-w-lg md:mx-auto">
+              Selecione o canal de faturamento para acompanhar convênios, contratos públicos e faturamento de unidades.
+            </p>
+          </header>
+
+          <div className="flex flex-col gap-3 md:grid md:grid-cols-2 md:gap-4 w-full">
+            {/* 1. Faturamento das Prefeituras -> /app/financeiro/faturamento-prefeituras */}
+            <Link to="/app/financeiro/faturamento-prefeituras" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-amber-500 to-orange-600`}>
+                <Landmark className="h-5 w-5" />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6 w-full max-w-3xl">
-                {/* 1. Contas a Pagar -> /app/financeiro/contas-a-pagar */}
-                <Link
-                  to="/app/financeiro/contas-a-pagar"
-                  className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                      <FolderArchive className="w-5 h-5" />
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[10px] font-semibold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
-                      Saídas
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Contas a Pagar
-                    </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-1">
-                      Boletos, arquivos digitais, depósitos e comprovantes
-                    </span>
-                  </div>
-                </Link>
-
-                {/* 2. Despesas Previstas */}
-                <Link
-                  to="/app/financeiro/contas-a-receber"
-                  className="w-full h-36 sm:h-40 rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition">
-                      <Wallet className="w-5 h-5" />
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-400/30 text-[10px] font-bold text-emerald-100 uppercase tracking-wider backdrop-blur-xs border border-emerald-300/30">
-                      Previsão
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Despesas Previstas
-                    </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-1">
-                      Previsão de despesas, faturas e saídas programadas
-                    </span>
-                  </div>
-                </Link>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* SUB-HUB DE FATURAMENTO */}
-              <div className="w-full flex items-center justify-between pb-2 border-b border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => mudarVisao('principal')}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#E5E8F0] bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition shadow-xs cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4 text-[#2952F3]" />
-                  Voltar ao Painel Financeiro
-                </button>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[#2952F3] text-xs font-medium">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Módulo de Faturamento
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
+                    Faturamento das Prefeituras
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
+                    Público
+                  </span>
                 </div>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Contratos, valores pagos e pendentes
+                </span>
               </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
 
-              <div className="text-center space-y-2">
-                <h2 className="text-2xl sm:text-3xl font-bold text-[#1D2939]">
-                  Hub de Faturamento
-                </h2>
-                <p className="text-sm text-gray-500 max-w-md mx-auto">
-                  Selecione o canal de faturamento para acompanhar convênios, contratos públicos e faturamento de unidades.
-                </p>
+            {/* 2. Faturamento das Unidades -> /app/financeiro/faturamento/unidades */}
+            <Link to="/app/financeiro/faturamento/unidades" className={CARD_BASE_CLASS}>
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-blue-500 to-indigo-600`}>
+                <Building2 className="h-5 w-5" />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 w-full max-w-4xl">
-                {/* 1. Faturamento das Prefeituras -> /app/financeiro/faturamento-prefeituras */}
-                <Link
-                  to="/app/financeiro/faturamento-prefeituras"
-                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
-                      <Landmark className="w-5 h-5" />
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
-                      Público
-                    </span>
-                  </div>
-                  <div className="mt-4">
-                    <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Faturamento das Prefeituras
-                    </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
-                      Contratos, valores pagos e pendentes
-                    </span>
-                  </div>
-                </Link>
-
-                {/* 2. Faturamento das Unidades -> /app/financeiro/faturamento/unidades */}
-                <Link
-                  to="/app/financeiro/faturamento/unidades"
-                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
-                      <Building2 className="w-5 h-5" />
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
-                      Rede Própria
-                    </span>
-                  </div>
-                  <div className="mt-4">
-                    <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Faturamento das Unidades
-                    </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
-                      Metas mensais, diárias e comparativos
-                    </span>
-                  </div>
-                </Link>
-
-                {/* 3. Faturamento dos Planos de Saúde -> /app/financeiro/faturamento-planos-saude */}
-                <Link
-                  to="/app/financeiro/faturamento-planos-saude"
-                  className="w-full min-h-[240px] sm:min-h-[260px] rounded-3xl bg-gradient-to-br from-[#4175FC] via-[#2D5BF6] to-[#1D4ED8] text-white flex flex-col justify-between p-6 sm:p-7 pb-7 sm:pb-8 shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 cursor-pointer group relative overflow-hidden border border-blue-300/40 ring-2 ring-blue-400/20 text-left sm:col-span-2 lg:col-span-1"
-                >
-                  <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  <div className="flex items-center justify-between w-full">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm text-white group-hover:bg-white/25 transition shadow-xs">
-                      <CreditCard className="w-5 h-5" />
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full bg-white/15 text-[10px] font-bold text-blue-100 uppercase tracking-wider backdrop-blur-xs">
-                      Convênios
-                    </span>
-                  </div>
-                  <div className="mt-4">
-                    <span className="text-lg sm:text-xl font-extrabold tracking-wide text-white block leading-snug">
-                      Faturamento dos Planos de Saúde
-                    </span>
-                    <span className="text-xs text-blue-100/90 font-medium block mt-2 leading-relaxed">
-                      Guias TISS, convênios e operadoras de saúde
-                    </span>
-                  </div>
-                </Link>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
+                    Faturamento das Unidades
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[10px] font-bold text-blue-700 uppercase tracking-wider shrink-0">
+                    Rede Própria
+                  </span>
+                </div>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Metas mensais, diárias e comparativos
+                </span>
               </div>
-            </>
-          )}
-        </div>
-      </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+
+            {/* 3. Faturamento dos Planos de Saúde -> /app/financeiro/faturamento-planos-saude */}
+            <Link
+              to="/app/financeiro/faturamento-planos-saude"
+              className={`${CARD_BASE_CLASS} md:col-span-2`}
+            >
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-emerald-500 to-green-600`}>
+                <CreditCard className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-900 text-base leading-tight truncate">
+                    Faturamento dos Planos de Saúde
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-bold text-emerald-700 uppercase tracking-wider shrink-0">
+                    Convênios
+                  </span>
+                </div>
+                <span className="block text-xs text-slate-500 truncate mt-0.5">
+                  Guias TISS, convênios e operadoras de saúde
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+          </div>
+        </>
+      )}
     </div>
   );
 }

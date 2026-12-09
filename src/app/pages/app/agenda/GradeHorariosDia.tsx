@@ -14,6 +14,7 @@ import {
   Edit2,
   Send,
   User,
+  UserCheck,
   FlaskConical,
   Building2,
 } from 'lucide-react';
@@ -475,6 +476,20 @@ export const GradeHorariosDia: React.FC<GradeHorariosDiaProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {/* Pessoa que marcou a coleta */}
+                      {ag.criadoPor?.trim() && (
+                        <div
+                          className="flex items-center gap-1.5 text-[11px] font-medium text-gray-500 px-1"
+                          title={`Marcado por ${ag.criadoPor}`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                          <span className="truncate">
+                            Marcado por:{' '}
+                            <strong className="font-bold text-gray-700">{ag.criadoPor}</strong>
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Barra de Ações Inferior com Espaçamento Adequado */}
