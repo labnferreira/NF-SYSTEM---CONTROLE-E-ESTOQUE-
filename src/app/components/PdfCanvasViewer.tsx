@@ -12,6 +12,7 @@ interface PdfCanvasViewerProps {
   zoom?: number;
   className?: string;
   onPageCount?: (total: number) => void;
+  onDocumentLoaded?: (pdfDoc: any) => void;
 }
 
 export function PdfCanvasViewer({
@@ -20,6 +21,7 @@ export function PdfCanvasViewer({
   zoom = 100,
   className = '',
   onPageCount,
+  onDocumentLoaded,
 }: PdfCanvasViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -53,6 +55,7 @@ export function PdfCanvasViewer({
         setPdfDoc(doc);
         setNumPages(doc.numPages);
         if (onPageCount) onPageCount(doc.numPages);
+        if (onDocumentLoaded) onDocumentLoaded(doc);
         setPageNumber(1);
       } catch (err: any) {
         if (cancelado) return;

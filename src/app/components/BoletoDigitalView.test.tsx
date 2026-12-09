@@ -1,10 +1,19 @@
+import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { BoletoDigitalView } from './BoletoDigitalView';
 import type { ContaPagarItem } from '../types/contasPagar';
 
 vi.mock('./PdfCanvasViewer', () => ({
-  PdfCanvasViewer: ({ url }: { url: string }) => <div data-testid="pdf-canvas-mock">{url}</div>,
+  PdfCanvasViewer: ({ url, onDocumentLoaded }: { url: string; onDocumentLoaded?: (doc: any) => void }) => {
+    React.useEffect(() => {
+      const mockPdf = (globalThis as any).__MOCK_PDF_DOC_BOLETO__;
+      if (mockPdf && onDocumentLoaded) {
+        onDocumentLoaded(mockPdf);
+      }
+    }, [url]);
+    return <div data-testid="pdf-canvas-mock">{url}</div>;
+  },
 }));
 
 const contaMock: ContaPagarItem = {
@@ -37,6 +46,7 @@ describe('BoletoDigitalView - Compartilhar para app do banco', () => {
   afterEach(() => {
     cleanup();
     global.fetch = originalFetch;
+    delete (globalThis as any).__MOCK_PDF_DOC_BOLETO__;
     vi.restoreAllMocks();
   });
 
@@ -175,5 +185,58 @@ describe('BoletoDigitalView - Compartilhar para app do banco', () => {
       await screen.findByText(/Compartilhamento direto indisponível neste navegador/i)
     ).toBeInTheDocument();
     expect(createObjectURLMock).toHaveBeenCalled();
+  });
+
+  it('extrai automaticamente o código do boleto do PDF, exibe Copiar Código e copia os 47 dígitos limpos', async () => {
+    const linhaLimpa = '23793381286000000003000000004008184340000004990';
+    // Monta linha válida via cálculo do utilitário para o mock do PDF
+    const { calcularModulo10 } = await import('../utils/boletoLinhaDigitavel');
+    const c1 = '237933812';
+    const c2 = '6000000003';
+    const c3 = '0000000400';
+    const codigoValido = `${c1}${calcularModulo10(c1)}${c2}${calcularModulo10(c2)}${c3}${calcularModulo10(c3)}184340000004990`;
+
+    (globalThis as any).__MOCK_PDF_DOC_BOLETO__ = {
+      numPages: 1,
+      getPage: async () => ({
+        getTextContent: async () => ({
+          items: [{ str: `Linha digitável: ${codigoValido}`, transform: [1, 0, 0, 1, 10, 700] }],
+        }),
+      }),
+    };
+
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+      writable: true,
+    });
+
+    const onSalvarLinhaMock = vi.fn();
+
+    render(
+      <BoletoDigitalView
+        conta={contaMock}
+        nomeArquivo="boleto_energia.pdf"
+        urlOriginal={contaMock.arquivoConta.url}
+        onSalvarLinhaDigitavel={onSalvarLinhaMock}
+      />
+    );
+
+    const btnCopiarCodigo = await screen.findByRole('button', { name: /Copiar Código/i });
+    expect(btnCopiarCodigo).toBeInTheDocument();
+
+    // Deve persistir automaticamente a linha extraída na conta
+    await waitFor(() => {
+      expect(onSalvarLinhaMock).toHaveBeenCalledWith('cp-1', codigoValido, true);
+    });
+
+    // Ao clicar em Copiar Código, copia os dígitos limpos prontos para o banco
+    fireEvent.click(btnCopiarCodigo);
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith(codigoValido);
+      expect(screen.getByText('✓ Código copiado!')).toBeInTheDocument();
+    });
+    expect(linhaLimpa.length).toBe(47);
   });
 });

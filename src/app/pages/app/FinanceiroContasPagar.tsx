@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
+  Barcode,
   Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   Cloud,
-  Columns,
   Copy,
   Download,
   ExternalLink,
@@ -103,6 +103,10 @@ import {
   hidratarUrlsContasComIndexedDb,
 } from '../../utils/contasPagarIndexedDb';
 import { BoletoDigitalView } from '../../components/BoletoDigitalView';
+import {
+  ModalBoletoParaPdf,
+  type DadosLancamentoBoletoGerado,
+} from '../../components/ModalBoletoParaPdf';
 
 // Hook com fallback seguro caso o componente seja montado fora de um SidebarProvider (ex: testes)
 function useSafeSidebar() {
@@ -334,14 +338,8 @@ export default function FinanceiroContasPagar() {
   const [tempFiltroStatus, setTempFiltroStatus] = useState<string>(() => filtrosIniciais.filtroStatus);
   const [tempTermoBusca, setTempTermoBusca] = useState<string>(() => filtrosIniciais.termoBusca);
 
-  // Modo Tela Dividida (Otimizado para Meia-Tela ao lado do WhatsApp Web)
-  const [modoTelaDividida, setModoTelaDividida] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('modo_tela_dividida_contas_pagar') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // Modal Gerar PDF de Boleto (substitui o antigo Modo Dividido)
+  const [modalBoletoPdfAberto, setModalBoletoPdfAberto] = useState(false);
 
   // Modais de Operação
   const [modalNovaContaAberto, setModalNovaContaAberto] = useState(false);
@@ -502,28 +500,76 @@ export default function FinanceiroContasPagar() {
     hoje,
   ]);
 
-  // Alternar Modo Tela Dividida e recolher/abrir a Sidebar automaticamente
-  const toggleModoTelaDividida = () => {
-    setModoTelaDividida((prev) => {
-      const proximo = !prev;
-      try {
-        localStorage.setItem('modo_tela_dividida_contas_pagar', String(proximo));
-      } catch { }
-      if (proximo) {
-        sidebar.setOpen(false);
-      } else {
-        sidebar.setOpen(true);
-      }
-      return proximo;
-    });
-  };
+  // Lança uma conta diretamente a partir do modal Gerar PDF de Boleto (FEBRABAN)
+  const handleLancarBoletoPdfGerado = useCallback(
+    async (dados: DadosLancamentoBoletoGerado) => {
+      const { arquivoPdf, boleto, unidadeNome: unidadeRaw, tipoConta: tipoRaw, dataVencimento, valor, beneficiario, observacoes } = dados;
+      const unidadeFinal = unidadeRaw.toUpperCase().includes('PATOS') ? 'Matriz' : (unidadeRaw.trim() || 'Matriz');
+      const tipoFinal = tipoRaw.trim() || boleto.tipoContaSugerido || 'Fornecedores / Insumos';
+      const dataVencFinal = dataVencimento || hojeIso;
+      const [anoComp, mesComp] = dataVencFinal.split('-');
+      const novaContaId = `cp-${crypto.randomUUID()}`;
 
-  // Se o usuário entrou com o modo de tela dividida ativo, fecha a sidebar automaticamente
-  useEffect(() => {
-    if (modoTelaDividida) {
-      sidebar.setOpen(false);
-    }
-  }, [modoTelaDividida]);
+      let urlLocalTemp = '#';
+      try {
+        urlLocalTemp = URL.createObjectURL(arquivoPdf);
+      } catch {
+        urlLocalTemp = '#';
+      }
+
+      try {
+        registrarArquivoNoCacheMemoria(arquivoPdf.name, arquivoPdf);
+        await salvarArquivoIndexedDb(novaContaId, 'conta', arquivoPdf);
+      } catch {
+        // ignora falha de cache local
+      }
+
+      const partesObs = [
+        beneficiario ? `Beneficiário: ${beneficiario}` : '',
+        observacoes,
+        boleto.linhaDigitavelLimpa ? `LINHA: ${boleto.linhaDigitavelLimpa}` : '',
+      ].filter(Boolean);
+
+      const nova: ContaPagarItem = {
+        id: novaContaId,
+        matrizId: obterEscopoMatrizTenant(),
+        unidadeId: `u-${unidadeFinal.toLowerCase().replace(/\s+/g, '-')}`,
+        unidadeNome: unidadeFinal,
+        tipoConta: tipoFinal,
+        mesCompetencia: mesComp || mesAtualStr,
+        anoCompetencia: anoComp || anoAtualStr,
+        dataVencimento: dataVencFinal,
+        dataEmissao: hojeIso,
+        valor: Number(valor) || 0,
+        status: 'PENDENTE',
+        linhaDigitavel: boleto.linhaDigitavelLimpa,
+        arquivoConta: {
+          nome: arquivoPdf.name,
+          url: urlLocalTemp,
+          pathOneDrive: `Depósito para pagamento/${MESES_NOMES[mesComp || mesAtualStr] || mesAtualStr}/${arquivoPdf.name}`,
+          tamanhoBytes: arquivoPdf.size,
+          tipoMime: 'application/pdf',
+        },
+        observacoes: partesObs.join(' • '),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const listaLocal = listarContasPagar();
+      listaLocal.unshift(nova);
+      salvarContasPagar(listaLocal);
+      setContas([...listaLocal]);
+      notificarOutrasAbas();
+
+      setFeedback(`Boleto em PDF de ${nova.tipoConta} (${nova.unidadeNome}) lançado em Contas a Pagar!`);
+      setTimeout(() => setFeedback(null), 3500);
+
+      void salvarContaPagarNoSupabase(nova, arquivoPdf).catch((err) => {
+        console.warn('Falha ao sincronizar boleto gerado com a nuvem:', err);
+      });
+    },
+    [anoAtualStr, hojeIso, mesAtualStr, notificarOutrasAbas]
+  );
 
   // Limpeza de memory leak do URL blob do preview do comprovante
   useEffect(() => {
@@ -2410,24 +2456,32 @@ export default function FinanceiroContasPagar() {
     }
   };
 
-  const handleSalvarLinhaDigitavel = async (contaId: string, linha: string) => {
+  const handleSalvarLinhaDigitavel = async (
+    contaId: string,
+    linha: string,
+    silencioso = false
+  ) => {
     try {
       const contaAlvo = contas.find((c) => c.id === contaId) || arquivoVisualizando?.conta;
       if (!contaAlvo) return;
+      if (contaAlvo.linhaDigitavel === linha) return;
       const obsAtual = contaAlvo.observacoes || '';
       const novaObs = obsAtual.includes('LINHA:')
         ? obsAtual.replace(/LINHA:\s*[0-9\s.-]+/, `LINHA: ${linha}`)
         : `${obsAtual} LINHA: ${linha}`.trim();
       const contaAtualizada: ContaPagarItem = {
         ...contaAlvo,
+        linhaDigitavel: linha,
         observacoes: novaObs,
       };
       await salvarContaPagarNoSupabase(contaAtualizada);
       setContas(listarContasPagar());
       notificarOutrasAbas();
       setArquivoVisualizando((prev) => (prev ? { ...prev, conta: contaAtualizada } : null));
-      setFeedback('Linha digitável real salva com sucesso!');
-      setTimeout(() => setFeedback(null), 2500);
+      if (!silencioso) {
+        setFeedback('Linha digitável real salva com sucesso!');
+        setTimeout(() => setFeedback(null), 2500);
+      }
     } catch (e) {
       console.warn('Erro ao salvar linha digitável:', e);
     }
@@ -2573,23 +2627,15 @@ export default function FinanceiroContasPagar() {
             )}
           </div>
 
-          {/* BOTÃO MODO TELA DIVIDIDA (WHATSAPP) - APENAS DESKTOP */}
+          {/* BOTÃO GERAR PDF DE BOLETO (NO LUGAR DO MODO DIVIDIDO) */}
           <button
             type="button"
-            onClick={toggleModoTelaDividida}
-            className={`hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition shadow-2xs cursor-pointer shrink-0 ${modoTelaDividida
-              ? 'border-[#2952F3] bg-[#2952F3] text-white shadow-blue-500/20'
-              : 'border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100'
-              }`}
-            title={
-              modoTelaDividida
-                ? 'Voltar ao modo padrão (expandido)'
-                : 'Ativar Modo Tela Dividida (otimizado para usar lado a lado com WhatsApp Web, recolhe a barra lateral e compacta visual)'
-            }
+            onClick={() => setModalBoletoPdfAberto(true)}
+            className="hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-blue-200 bg-blue-50/80 text-[#2952F3] hover:bg-blue-100 active:scale-[0.98] text-xs font-bold transition shadow-2xs cursor-pointer shrink-0"
+            title="Converter linha digitável ou código de barras em boleto PDF (padrão FEBRABAN)"
           >
-            <Columns className="w-4 h-4" />
-            <span>{modoTelaDividida ? 'Modo Dividido: Ativo' : 'Modo Tela Dividida (WhatsApp)'}</span>
-            {modoTelaDividida && <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />}
+            <Barcode className="w-4 h-4" />
+            <span>Gerar PDF de Boleto</span>
           </button>
 
           {/* BOTÃO PRINCIPAL EM DESTAQUE */}
@@ -2616,6 +2662,13 @@ export default function FinanceiroContasPagar() {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64 p-1.5 rounded-2xl shadow-xl border border-gray-100">
+              <DropdownMenuItem
+                onClick={() => setModalBoletoPdfAberto(true)}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-[#2952F3] hover:text-blue-800 hover:bg-blue-50 rounded-xl cursor-pointer md:hidden"
+              >
+                <Barcode className="w-4 h-4 text-[#2952F3]" />
+                <span>Gerar PDF de Boleto</span>
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={handleSincronizarTodasComDespesas}
                 disabled={sincronizandoDespesasLote}
@@ -2672,35 +2725,8 @@ export default function FinanceiroContasPagar() {
         </div>
       )}
 
-      {/* CARDS DE KPIS - MODO DIVIDIDO COMPACTO vs CARROSSEL SNAP MOBILE / GRID DESKTOP */}
-      {modoTelaDividida ? (
-        <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-blue-200 bg-white shadow-xs text-xs overflow-x-auto">
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-            <span className="font-semibold text-gray-500 text-[11px] uppercase">A Pagar (Pendentes):</span>
-            <strong className="text-amber-950 font-extrabold">{formatMoney(kpis.totalPendente)}</strong>
-            <span className="text-[10px] text-gray-500">({kpis.qtdPendentes} contas)</span>
-          </div>
-
-          <div className="h-4 w-px bg-gray-200 shrink-0" />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-            <span className="font-semibold text-gray-500 text-[11px] uppercase">Quitadas:</span>
-            <strong className="text-emerald-950 font-extrabold">{formatMoney(kpis.totalPago)}</strong>
-            <span className="text-[10px] text-gray-500">({kpis.qtdPagas} contas)</span>
-          </div>
-
-          <div className="h-4 w-px bg-gray-200 shrink-0" />
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#2952F3] shrink-0" />
-            <span className="font-semibold text-gray-500 text-[11px] uppercase">Total Período:</span>
-            <strong className="text-blue-950 font-extrabold">{formatMoney(kpis.totalGeralMes)}</strong>
-          </div>
-        </div>
-      ) : (
-        <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-3 md:overflow-visible">
+      {/* CARDS DE KPIS - CARROSSEL SNAP MOBILE / GRID DESKTOP */}
+      <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 -mx-4 px-4 md:mx-0 md:px-0 md:pb-0 md:grid md:grid-cols-3 md:overflow-visible">
           <div className="min-w-[235px] md:min-w-0 snap-start shrink-0 md:shrink p-3.5 md:p-4 rounded-2xl border border-amber-200 bg-linear-to-br from-amber-50/90 via-white to-yellow-50/40 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wide text-amber-900 leading-tight">
@@ -2762,7 +2788,6 @@ export default function FinanceiroContasPagar() {
             </div>
           </div>
         </div>
-      )}
 
       {/* CONTAINER PRINCIPAL: ABAS, FILTROS E LISTAGEM */}
       <div className="rounded-2xl sm:rounded-3xl border border-[#E5E8F0] bg-white p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4">
@@ -5034,6 +5059,15 @@ export default function FinanceiroContasPagar() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL GERAR PDF DE BOLETO (FEBRABAN) */}
+      <ModalBoletoParaPdf
+        open={modalBoletoPdfAberto}
+        onOpenChange={setModalBoletoPdfAberto}
+        unidadesNomes={unidadesNomes}
+        tiposConta={tiposConta}
+        onLancarContaPagar={handleLancarBoletoPdfGerado}
+      />
 
     </div>
   );

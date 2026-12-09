@@ -404,29 +404,22 @@ describe('FinanceiroContasPagar', () => {
     expect(datas[2].textContent).toContain(`25/${mesCompetencia}/${anoCompetencia}`);
   });
 
-  it('permite alternar para o Modo Tela Dividida (WhatsApp) e exibir barra de KPIs compacta', async () => {
+  it('exibe o botão Gerar PDF de Boleto no lugar do Modo Dividido e abre o modal conversor FEBRABAN', async () => {
     render(
       <MemoryRouter>
         <FinanceiroContasPagar />
       </MemoryRouter>
     );
 
-    const btnModoDividido = await screen.findByRole('button', { name: /Modo Tela Dividida/i });
-    expect(btnModoDividido).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Modo Tela Dividida/i })).not.toBeInTheDocument();
 
-    // Clica para ativar o modo dividido
-    fireEvent.click(btnModoDividido);
+    const btnGerarBoleto = await screen.findByRole('button', { name: /Gerar PDF de Boleto/i });
+    expect(btnGerarBoleto).toBeInTheDocument();
 
-    // O botão deve indicar ativo
-    expect(screen.getByText(/Modo Dividido: Ativo/i)).toBeInTheDocument();
+    fireEvent.click(btnGerarBoleto);
 
-    // A barra compacta de KPIs deve ser exibida
-    expect(screen.getByText(/A Pagar \(Pendentes\):/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Modo Normal ↗/i)).not.toBeInTheDocument();
-
-    // Clica novamente no botão de alternância para voltar ao modo normal
-    fireEvent.click(btnModoDividido);
-    expect(screen.getByText(/Modo Tela Dividida \(WhatsApp\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Gerar PDF de Boleto \(FEBRABAN\)/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Linha Digitável ou Código de Barras/i)).toBeInTheDocument();
   });
 
   it('exibe a dropzone com suporte a Ctrl+V no modal de dar baixa', async () => {

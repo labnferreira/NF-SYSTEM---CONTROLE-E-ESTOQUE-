@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Barcode,
   Copy,
   Check,
   Download,
@@ -13,13 +14,18 @@ import {
 } from 'lucide-react';
 import { ContaPagarItem } from '../types/contasPagar';
 import { PdfCanvasViewer } from './PdfCanvasViewer';
+import {
+  CodigoBoletoExtraido,
+  extrairCodigoBoletoDePdfDoc,
+  extrairCodigoSalvoDaConta,
+} from '../utils/boletoLinhaDigitavel';
 
 export interface BoletoDigitalViewProps {
   conta?: ContaPagarItem | null;
   nomeArquivo: string;
   urlOriginal?: string;
   onReanexar?: (file: File) => void;
-  onSalvarLinhaDigitavel?: (linha: string) => void | Promise<void>;
+  onSalvarLinhaDigitavel?: (contaId: string, linha: string, silencioso?: boolean) => void | Promise<void>;
   modoDividido?: boolean;
 }
 
@@ -51,18 +57,63 @@ const garantirExtensaoNomeArquivo = (nomeArquivo: string, mimeType: string): str
   return `${limpo}${extEsperada}`;
 };
 
+const copiarTextoParaAreaTransferencia = async (texto: string): Promise<boolean> => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch {
+    // cai no fallback
+  }
+
+  try {
+    if (typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = texto;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    }
+  } catch {
+    // ignora
+  }
+  return false;
+};
+
 export function BoletoDigitalView({
   conta,
   nomeArquivo,
   urlOriginal,
   onReanexar,
+  onSalvarLinhaDigitavel,
 }: BoletoDigitalViewProps) {
   const [rotacao, setRotacao] = useState(0);
   const [zoom, setZoom] = useState(100);
   const [copiado, setCopiado] = useState(false);
+  const [valorCopiado, setValorCopiado] = useState(false);
   const [compartilhando, setCompartilhando] = useState(false);
   const [avisoCompartilhamento, setAvisoCompartilhamento] = useState<string | null>(null);
+  const [codigoBoleto, setCodigoBoleto] = useState<CodigoBoletoExtraido | null>(() =>
+    extrairCodigoSalvoDaConta(conta)
+  );
+  const [extraindoCodigo, setExtraindoCodigo] = useState(false);
   const containerFolhaRef = useRef<HTMLDivElement>(null);
+  const ultimoCodigoSalvoRef = useRef<string | null>(
+    extrairCodigoSalvoDaConta(conta)?.codigoLimpo || null
+  );
+
+  // Atualiza código salvo quando trocar a conta ou o arquivo visualizado
+  useEffect(() => {
+    const salvo = extrairCodigoSalvoDaConta(conta);
+    setCodigoBoleto(salvo);
+    ultimoCodigoSalvoRef.current = salvo?.codigoLimpo || null;
+  }, [conta?.id, conta?.linhaDigitavel, conta?.observacoes, urlOriginal]);
 
   // INTERCEPTA ZOOM DO SCROLL (Ctrl + Wheel ou pinch no touchpad) DENTRO DA ÁREA DO DOCUMENTO
   // Impede que a tela do navegador dê zoom e amplia ESTRITAMENTE a foto/PDF da conta
@@ -106,6 +157,33 @@ export function BoletoDigitalView({
       (urlOriginal.startsWith('data:image/') || /\.(png|jpg|jpeg|webp)$/i.test(nomeArquivo))
   );
 
+  // Extrai automaticamente a linha digitável / PIX assim que o PdfCanvasViewer carrega o PDF
+  const handlePdfDocumentLoaded = useCallback(
+    async (pdfDoc: any) => {
+      if (!pdfDoc) return;
+      setExtraindoCodigo(true);
+      try {
+        const extraido = await extrairCodigoBoletoDePdfDoc(pdfDoc);
+        if (extraido) {
+          setCodigoBoleto(extraido);
+          if (
+            conta?.id &&
+            onSalvarLinhaDigitavel &&
+            ultimoCodigoSalvoRef.current !== extraido.codigoLimpo
+          ) {
+            ultimoCodigoSalvoRef.current = extraido.codigoLimpo;
+            void onSalvarLinhaDigitavel(conta.id, extraido.codigoLimpo, true);
+          }
+        }
+      } catch {
+        // silencioso — mantém fallback para copiar valor
+      } finally {
+        setExtraindoCodigo(false);
+      }
+    },
+    [conta?.id, onSalvarLinhaDigitavel]
+  );
+
   const mostrarAvisoTemporario = (mensagem: string) => {
     setAvisoCompartilhamento(mensagem);
     setTimeout(() => {
@@ -113,12 +191,17 @@ export function BoletoDigitalView({
     }, 4000);
   };
 
-  const handleCopiarValor = () => {
-    try {
-      navigator.clipboard.writeText(valorPuro);
-      setCopiado(true);
-      setTimeout(() => setCopiado(false), 2000);
-    } catch {}
+  const handleCopiarPrincipal = async () => {
+    const textoAlvo = codigoBoleto ? codigoBoleto.codigoLimpo : valorPuro;
+    await copiarTextoParaAreaTransferencia(textoAlvo);
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 2000);
+  };
+
+  const handleCopiarValorSecundario = async () => {
+    await copiarTextoParaAreaTransferencia(valorPuro);
+    setValorCopiado(true);
+    setTimeout(() => setValorCopiado(false), 2000);
   };
 
   const handleGirar = () => {
@@ -216,6 +299,20 @@ export function BoletoDigitalView({
     }
   };
 
+  const rotuloBotaoCopiar = copiado
+    ? codigoBoleto
+      ? codigoBoleto.tipo === 'pix'
+        ? '✓ PIX copiado!'
+        : '✓ Código copiado!'
+      : '✓ Copiado!'
+    : codigoBoleto
+      ? codigoBoleto.tipo === 'pix'
+        ? 'Copiar PIX'
+        : 'Copiar Código'
+      : extraindoCodigo
+        ? 'Lendo código...'
+        : `Copiar ${valorFormatado}`;
+
   return (
     <div className="flex flex-col w-full h-full bg-white rounded-xl border border-gray-200 overflow-hidden">
       {/* BARRA SUPERIOR: DADOS BÁSICOS + AÇÕES RÁPIDAS + CONTROLES DE ZOOM ACESSÍVEIS */}
@@ -253,18 +350,30 @@ export function BoletoDigitalView({
           </div>
         </div>
 
-        {/* LINHA 2: AÇÕES PRINCIPAIS (COPIAR VALOR + COMPARTILHAR PARA APP DO BANCO) + CONTROLES */}
+        {/* LINHA 2: AÇÕES PRINCIPAIS (COPIAR CÓDIGO DO BOLETO + COMPARTILHAR PARA APP DO BANCO) + CONTROLES */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-2 border-t border-gray-200/70">
-          {/* LINHA DE 2 COLUNAS: COPIAR VALOR + COMPARTILHAR */}
+          {/* LINHA DE 2 COLUNAS: COPIAR CÓDIGO (com fallback para valor) + COMPARTILHAR */}
           <div className="grid grid-cols-2 gap-2.5 w-full md:w-auto">
             <button
               type="button"
-              onClick={handleCopiarValor}
+              onClick={() => void handleCopiarPrincipal()}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-full py-2.5 px-4 flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition text-xs sm:text-sm cursor-pointer min-w-0"
-              title="Copiar valor exato para o aplicativo do seu banco"
+              title={
+                codigoBoleto
+                  ? `Copiar código do boleto para colar no aplicativo do banco (${codigoBoleto.codigoFormatado})`
+                  : 'Copiar valor exato para o aplicativo do seu banco'
+              }
             >
-              {copiado ? <Check className="w-4 h-4 text-white shrink-0" /> : <Copy className="w-4 h-4 shrink-0" />}
-              <span className="truncate">{copiado ? '✓ Copiado!' : `Copiar ${valorFormatado}`}</span>
+              {copiado ? (
+                <Check className="w-4 h-4 text-white shrink-0" />
+              ) : extraindoCodigo && !codigoBoleto ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : codigoBoleto ? (
+                <Barcode className="w-4 h-4 shrink-0" />
+              ) : (
+                <Copy className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">{rotuloBotaoCopiar}</span>
             </button>
 
             <button
@@ -361,6 +470,30 @@ export function BoletoDigitalView({
           </div>
         </div>
 
+        {/* FAIXA DISCRETA COM O CÓDIGO DETECTADO + ATALHO OPCIONAL PARA COPIAR VALOR */}
+        {codigoBoleto && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 text-[11px]">
+            <button
+              type="button"
+              onClick={() => void handleCopiarPrincipal()}
+              className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-emerald-950 font-mono font-semibold hover:underline cursor-pointer"
+              title="Clique para copiar o código"
+            >
+              <Barcode className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="truncate">{codigoBoleto.codigoFormatado}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopiarValorSecundario()}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 hover:bg-emerald-100 font-bold text-[10px] shrink-0 cursor-pointer transition"
+              title="Copiar apenas o valor numérico"
+            >
+              {valorCopiado ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{valorCopiado ? 'Valor copiado' : valorFormatado}</span>
+            </button>
+          </div>
+        )}
+
         {avisoCompartilhamento && (
           <p className="text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-xl px-3 py-1.5">
             {avisoCompartilhamento}
@@ -401,6 +534,7 @@ export function BoletoDigitalView({
                 rotacao={rotacao}
                 zoom={zoom}
                 className="w-full"
+                onDocumentLoaded={handlePdfDocumentLoaded}
               />
             </div>
           )

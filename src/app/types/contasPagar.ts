@@ -30,6 +30,7 @@ export type ContaPagarItem = {
   arquivoComprovante?: ContaPagarArquivo | null;
   despesaId?: number | string; // ID da despesa vinculada no módulo /app/financeiro/despesas
   contaReceberVinculadaId?: string; // ID da despesa prevista vinculada em /app/financeiro/contas-a-receber
+  linhaDigitavel?: string; // Linha digitável (47/48 dígitos) ou PIX Copia e Cola extraído do boleto
   observacoes?: string;
   createdAt: string;
   updatedAt: string;
