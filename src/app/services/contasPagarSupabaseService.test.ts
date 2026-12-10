@@ -2,6 +2,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   obterEscopoMatrizTenant,
   salvarContaPagarNoSupabase,
+  salvarContaPagarNoSupabaseComStatus,
+  salvarLoteContasPagarNoSupabase,
+  sanitizarPathStorage,
   liquidarContaPagarNoSupabase,
   carregarContasPagarDoSupabase,
   excluirContaPagarDoSupabase,
@@ -341,5 +344,100 @@ describe('contasPagarSupabaseService', () => {
     const resultado = await restaurarContasPagasDoCofrePermanente();
     expect(resultado.totalRestauradas).toBeGreaterThanOrEqual(1);
     expect(resultado.contas.some((c) => c.id === 'cp-recup-1')).toBe(true);
+  });
+
+  it('sanitiza o caminho do Storage preservando barras de pasta e removendo acentos/vírgulas', () => {
+    expect(
+      sanitizarPathStorage('contas_pagar/deposito/2027/01/01.07 - ENERGIA ELÉTRICA - 2784,60.pdf')
+    ).toBe('contas_pagar/deposito/2027/01/01.07_-_ENERGIA_ELETRICA_-_2784_60.pdf');
+  });
+
+  it('salva conta nova apenas no tenant principal (sem replicar 5x nem mandar DELETE inútil) e faz retry em falha transitória', async () => {
+    let tentativasPost = 0;
+    const fetchMock = vi.fn().mockImplementation(async (_url: any, opts?: any) => {
+      if (opts?.method === 'POST') {
+        tentativasPost += 1;
+        if (tentativasPost === 1) {
+          return { ok: false, status: 522, json: async () => ({}) };
+        }
+        return { ok: true, status: 201, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    global.fetch = fetchMock as any;
+
+    const conta: ContaPagarItem = {
+      id: 'cp-retry-1',
+      matrizId: '8188',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
+      tipoConta: 'Energia',
+      mesCompetencia: '01',
+      anoCompetencia: '2027',
+      dataVencimento: '2027-01-07',
+      dataEmissao: '2026-12-10',
+      valor: 320,
+      status: 'PENDENTE',
+      arquivoConta: { nome: '01.07 - ENERGIA.pdf', url: '#' },
+      createdAt: '2026-12-10T10:00:00Z',
+      updatedAt: '2026-12-10T10:00:00Z',
+    };
+
+    const res = await salvarContaPagarNoSupabaseComStatus(conta);
+    expect(res.salvoNaNuvem).toBe(true);
+    expect(tentativasPost).toBe(2);
+    // Nenhum DELETE de tombstone deve ser enviado para conta nova
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === 'DELETE')).toBe(false);
+  });
+
+  it('processa lote com concorrência limitada (máx 2) e reporta falhas reais da nuvem sem engolir erros', async () => {
+    let ativos = 0;
+    let picoAtivos = 0;
+
+    global.fetch = vi.fn().mockImplementation(async (_url: any, opts?: any) => {
+      if (opts?.method === 'POST') {
+        ativos += 1;
+        picoAtivos = Math.max(picoAtivos, ativos);
+        await new Promise((r) => setTimeout(r, 15));
+        ativos -= 1;
+        const body = JSON.parse(String(opts.body || '{}'));
+        if (String(body.key || '').includes('cp-lote-falha')) {
+          return { ok: false, status: 522, json: async () => ({}) };
+        }
+        return { ok: true, status: 201, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    }) as any;
+
+    const criar = (id: string): ContaPagarItem => ({
+      id,
+      matrizId: '8188',
+      unidadeId: 'u-matriz',
+      unidadeNome: 'Matriz',
+      tipoConta: 'Fornecedores',
+      mesCompetencia: '01',
+      anoCompetencia: '2027',
+      dataVencimento: '2027-01-10',
+      valor: 100,
+      status: 'PENDENTE',
+      arquivoConta: { nome: `${id}.pdf`, url: '#' },
+      createdAt: '2026-12-10T10:00:00Z',
+      updatedAt: '2026-12-10T10:00:00Z',
+    });
+
+    const itens = [
+      { conta: criar('cp-lote-1') },
+      { conta: criar('cp-lote-2') },
+      { conta: criar('cp-lote-falha') },
+      { conta: criar('cp-lote-4') },
+      { conta: criar('cp-lote-5') },
+    ];
+
+    const res = await salvarLoteContasPagarNoSupabase(itens, { concorrencia: 2 });
+    expect(picoAtivos).toBeLessThanOrEqual(2);
+    expect(res.total).toBe(5);
+    expect(res.salvasNuvem).toBe(4);
+    expect(res.falhas).toHaveLength(1);
+    expect(res.falhas[0].conta.id).toBe('cp-lote-falha');
   });
 });

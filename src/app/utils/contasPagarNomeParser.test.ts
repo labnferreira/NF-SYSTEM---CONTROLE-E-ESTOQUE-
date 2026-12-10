@@ -119,4 +119,39 @@ describe('extrairDadosDoNomeArquivoConta', () => {
     expect(dados4.tipoConta).toBe('Transporte');
     expect(dados4.regraAplicada).toBe('uber');
   });
+
+  it('ajusta automaticamente para o próximo ano (2027) quando o mês do boleto MM.DD é anterior ao mês atual (virada de ano)', () => {
+    // Em Dezembro/2026 (mês 12), boletos de Janeiro (01.07, 01.10) pertencem a 2027
+    const boletoJan = extrairDadosDoNomeArquivoConta(
+      '01.07 - DIAGFARMA - MATRIZ - 2784,60.pdf',
+      unidades,
+      tipos,
+      2026,
+      undefined,
+      12
+    );
+    expect(boletoJan.dataVencimento).toBe('2027-01-07');
+
+    // Já um boleto de Dezembro (12.15) enviado em Dezembro/2026 permanece em 2026
+    const boletoDez = extrairDadosDoNomeArquivoConta(
+      '12.15 - ENERGIA - MATRIZ - 450,00.pdf',
+      unidades,
+      tipos,
+      2026,
+      undefined,
+      12
+    );
+    expect(boletoDez.dataVencimento).toBe('2026-12-15');
+
+    // Ano explícito no nome sempre prevalece
+    const boletoExplicito = extrairDadosDoNomeArquivoConta(
+      '12.10 - 2027 - ENERGIA - MATRIZ - 450,00.pdf',
+      unidades,
+      tipos,
+      2026,
+      undefined,
+      12
+    );
+    expect(boletoExplicito.dataVencimento).toBe('2027-12-10');
+  });
 });

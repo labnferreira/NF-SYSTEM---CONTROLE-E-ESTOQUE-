@@ -72,6 +72,9 @@ import {
   carregarContasPagarDoSupabase,
   obterContaPagarDoSupabase,
   salvarContaPagarNoSupabase,
+  salvarLoteContasPagarNoSupabase,
+  possuiContasEmSincronizacao,
+  obterUltimoStatusPersistenciaNuvem,
   liquidarContaPagarNoSupabase,
   excluirContaPagarDoSupabase,
   resetarContasPagarDoSistema,
@@ -96,6 +99,8 @@ import {
 import { listarUnidades, UnidadeResumo } from '../../utils/unidadesApi';
 import { UNIDADES_OFICIAIS, deduplicarUnidades, normalizarNomeUnidade } from '../../utils/unidadesOficiais';
 import { extrairDadosDoNomeArquivoConta, resolverTipoContaDeRegra } from '../../utils/contasPagarNomeParser';
+import { extrairCodigoBoletoDeArquivoPdf } from '../../utils/boletoLinhaDigitavel';
+import { decodificarBoletoFebraban } from '../../utils/boletoFebrabanParser';
 import { encontrarRegraAplicavel } from '../../utils/financeiroImportRulesDefaults';
 import {
   salvarArquivoIndexedDb,
@@ -277,6 +282,8 @@ export default function FinanceiroContasPagar() {
   const [loading, setLoading] = useState<boolean>(contasIniciaisSessao.length === 0);
   const [sincronizandoNuvem, setSincronizandoNuvem] = useState(false);
   const [sincronizandoFundo, setSincronizandoFundo] = useState(false);
+  const [sincronizandoLoteNuvem, setSincronizandoLoteNuvem] = useState(false);
+  const [loteFalhasNuvem, setLoteFalhasNuvem] = useState<Array<{ conta: ContaPagarItem; file?: File | Blob; erro: string }>>([]);
   const [ultimaSincronizacao, setUltimaSincronizacao] = useState<Date>(new Date());
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -601,8 +608,26 @@ export default function FinanceiroContasPagar() {
       unidadesNomes,
       tiposConta,
       Number(anoAtualStr),
-      regrasImportacao
+      regrasImportacao,
+      Number(mesAtualStr)
     );
+
+    // Enriquecimento assíncrono via leitura da linha digitável FEBRABAN do próprio PDF (garante ano/vencimento oficial ex.: 2027)
+    if (fileParaUsar.type === 'application/pdf' || fileParaUsar.name.toLowerCase().endsWith('.pdf')) {
+      void extrairCodigoBoletoDeArquivoPdf(fileParaUsar)
+        .then((extraidoPdf) => {
+          if (!extraidoPdf?.codigoLimpo) return;
+          const decod = decodificarBoletoFebraban(extraidoPdf.codigoLimpo);
+          if (decod.valido && decod.dataVencimento && decod.dataVencimento >= dataMinimaPermitida) {
+            setFormNovaConta((prev) =>
+              prev.arquivoNome === fileParaUsar.name
+                ? { ...prev, dataVencimento: decod.dataVencimento! }
+                : prev
+            );
+          }
+        })
+        .catch(() => {});
+    }
 
     // Se o tipo extraído for novo e ainda não constar na lista local, adiciona e sincroniza
     if (dadosExtraidos.tipoConta && !tiposConta.includes(dadosExtraidos.tipoConta)) {
@@ -705,7 +730,8 @@ export default function FinanceiroContasPagar() {
         unidadesNomes,
         tiposConta,
         Number(anoAtualStr),
-        regrasImportacao
+        regrasImportacao,
+        Number(mesAtualStr)
       );
 
       if (dadosExtraidos.tipoConta && !tiposConta.includes(dadosExtraidos.tipoConta)) {
@@ -739,6 +765,28 @@ export default function FinanceiroContasPagar() {
     setArquivosLote(loteCompleto);
     setArquivoContaFile(null);
     setCamposDetectadosArquivo([]);
+
+    // Enriquecimento assíncrono dos boletos PDF do lote com o vencimento real do código de barras FEBRABAN (ex.: 2027)
+    novosItens.forEach((itemLote) => {
+      if (
+        itemLote.file.type === 'application/pdf' ||
+        itemLote.nomeArquivo.toLowerCase().endsWith('.pdf')
+      ) {
+        void extrairCodigoBoletoDeArquivoPdf(itemLote.file)
+          .then((extraidoPdf) => {
+            if (!extraidoPdf?.codigoLimpo) return;
+            const decod = decodificarBoletoFebraban(extraidoPdf.codigoLimpo);
+            if (decod.valido && decod.dataVencimento && decod.dataVencimento >= dataMinimaPermitida) {
+              setArquivosLote((prev) =>
+                prev.map((it) =>
+                  it.id === itemLote.id ? { ...it, dataVencimento: decod.dataVencimento! } : it
+                )
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    });
     setFeedback(`Lote com ${loteCompleto.length} contas pronto! Confira os dados antes de cadastrar.`);
     setTimeout(() => {
       setFeedback((prev) => (prev?.includes('Lote') ? null : prev));
@@ -975,7 +1023,14 @@ export default function FinanceiroContasPagar() {
   // Sincronização silenciosa em segundo plano com a nuvem Supabase
   const sincronizarSilenciosoComNuvem = useCallback(async () => {
     // Não interfere se o usuário estiver ativamente com modais de preenchimento abertos
-    if (modalNovaContaAberto || modalEditarContaAberto || modalBaixaAberto) {
+    // ou enquanto um lote/conta estiver sendo enviado para a nuvem (evita sobrescrever contas em upload)
+    if (
+      modalNovaContaAberto ||
+      modalEditarContaAberto ||
+      modalBaixaAberto ||
+      sincronizandoLoteNuvem ||
+      possuiContasEmSincronizacao()
+    ) {
       return;
     }
 
@@ -1029,7 +1084,7 @@ export default function FinanceiroContasPagar() {
     } finally {
       setSincronizandoFundo(false);
     }
-  }, [modalNovaContaAberto, modalEditarContaAberto, modalBaixaAberto]);
+  }, [modalNovaContaAberto, modalEditarContaAberto, modalBaixaAberto, sincronizandoLoteNuvem]);
 
   // Loop de auto-atualização periódica (a cada 5 segundos), no foco da janela e cross-tab via BroadcastChannel
   useEffect(() => {
@@ -1380,18 +1435,36 @@ export default function FinanceiroContasPagar() {
         setFeedback(`Lote de ${qtdLote} contas cadastradas com sucesso no Depósito para Pagamento!`);
         notificarOutrasAbas();
 
-        // 2. SINCRONIZAÇÃO EM SEGUNDO PLANO COM O SUPABASE
-        Promise.allSettled(
-          loteParaSalvar.map(({ conta, file }) => salvarContaPagarNoSupabase(conta, file))
-        )
-          .then((resultados) => {
-            const sucessos = resultados.filter((r) => r.status === 'fulfilled').length;
+        // 2. SINCRONIZAÇÃO CONTROLADA EM FILA (2 por vez) COM O SUPABASE — evita sobrecarga/522 e race condition
+        setSincronizandoLoteNuvem(true);
+        setLoteFalhasNuvem([]);
+        void salvarLoteContasPagarNoSupabase(loteParaSalvar, {
+          concorrencia: 2,
+          salvarItemFn: (c, f) => salvarContaPagarNoSupabase(c, f),
+          onProgresso: ({ concluidas, total }) => {
+            if (concluidas < total) {
+              setFeedback(`Enviando lote para a nuvem Supabase: ${concluidas} de ${total} conta(s)...`);
+            }
+          },
+        })
+          .then((resultado) => {
             setContas(listarContasPagar());
             notificarOutrasAbas();
-            setFeedback(`${sucessos} de ${qtdLote} contas salvas com segurança na nuvem Supabase!`);
+            if (resultado.falhas.length === 0) {
+              setFeedback(`${resultado.salvasNuvem} de ${qtdLote} contas salvas com segurança na nuvem Supabase!`);
+            } else {
+              setLoteFalhasNuvem(resultado.falhas);
+              setErro(
+                `${resultado.falhas.length} de ${resultado.total} conta(s) não confirmaram salvamento na nuvem (${resultado.salvasNuvem} salvas). Elas seguem salvas localmente — clique em "Reenviar pendentes".`
+              );
+            }
           })
           .catch((syncErr) => {
             console.warn('Sincronização em lote no Supabase falhou, mantida localmente:', syncErr);
+            setErro('Falha ao enviar o lote para a nuvem Supabase. As contas foram mantidas localmente.');
+          })
+          .finally(() => {
+            setSincronizandoLoteNuvem(false);
           });
 
         return;
@@ -1502,6 +1575,21 @@ export default function FinanceiroContasPagar() {
         .then((contaSalvaNaNuvem) => {
           setContas(listarContasPagar());
           notificarOutrasAbas();
+          const statusReal = obterUltimoStatusPersistenciaNuvem(contaSalvaNaNuvem.id);
+          if (statusReal && !statusReal.salvoNaNuvem) {
+            setLoteFalhasNuvem((prev) => [
+              ...prev.filter((x) => x.conta.id !== contaSalvaNaNuvem.id),
+              {
+                conta: contaSalvaNaNuvem,
+                file: arquivoParaUpload || undefined,
+                erro: statusReal.erroNuvem || 'Falha na nuvem',
+              },
+            ]);
+            setErro(
+              `Conta de ${contaSalvaNaNuvem.tipoConta} salva localmente, mas a nuvem Supabase retornou erro (${statusReal.erroNuvem || 'timeout'}). Clique em "Reenviar pendentes".`
+            );
+            return;
+          }
           setFeedback(`Conta de ${contaSalvaNaNuvem.tipoConta} (${contaSalvaNaNuvem.unidadeNome}) salva na nuvem Supabase com segurança!`);
         })
         .catch((syncErr) => {
@@ -2537,6 +2625,23 @@ export default function FinanceiroContasPagar() {
     );
   };
 
+  const anosDisponiveis = useMemo(() => {
+    const anoBase = Number(anoAtualStr) || new Date().getFullYear();
+    const setAnos = new Set<string>([
+      String(anoBase + 1),
+      String(anoBase),
+      String(anoBase - 1),
+    ]);
+    contas.forEach((c) => {
+      if (c?.anoCompetencia && /^\d{4}$/.test(c.anoCompetencia)) {
+        setAnos.add(c.anoCompetencia);
+      }
+    });
+    if (filtroAno !== 'todos' && /^\d{4}$/.test(filtroAno)) setAnos.add(filtroAno);
+    if (tempFiltroAno !== 'todos' && /^\d{4}$/.test(tempFiltroAno)) setAnos.add(tempFiltroAno);
+    return Array.from(setAnos).sort((a, b) => Number(b) - Number(a));
+  }, [anoAtualStr, contas, filtroAno, tempFiltroAno]);
+
   const qtdFiltrosAtivos = useMemo(() => {
     let count = 0;
     if (filtroAno !== 'todos') count += 1;
@@ -2717,11 +2822,55 @@ export default function FinanceiroContasPagar() {
       )}
 
       {erro && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900 flex items-center justify-between gap-2 shadow-xs">
-          <span className="leading-snug">{erro}</span>
-          <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer shrink-0">
-            <X className="w-4 h-4" />
-          </button>
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-xs font-bold text-red-900 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <span className="leading-snug flex-1 min-w-0">{erro}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {loteFalhasNuvem.length > 0 && (
+              <button
+                type="button"
+                disabled={sincronizandoLoteNuvem}
+                onClick={() => {
+                  const pendentes = [...loteFalhasNuvem];
+                  setErro(null);
+                  setSincronizandoLoteNuvem(true);
+                  setLoteFalhasNuvem([]);
+                  void salvarLoteContasPagarNoSupabase(
+                    pendentes.map((p) => ({ conta: p.conta, file: p.file })),
+                    {
+                      concorrencia: 2,
+                      salvarItemFn: (c, f) => salvarContaPagarNoSupabase(c, f),
+                      onProgresso: ({ concluidas, total }) => {
+                        setFeedback(`Reenviando pendentes para a nuvem: ${concluidas} de ${total}...`);
+                      },
+                    }
+                  )
+                    .then((res) => {
+                      setContas(listarContasPagar());
+                      notificarOutrasAbas();
+                      if (res.falhas.length === 0) {
+                        setFeedback(`${res.salvasNuvem} conta(s) reenviadas e salvas na nuvem Supabase!`);
+                        setTimeout(() => setFeedback(null), 4000);
+                      } else {
+                        setLoteFalhasNuvem(res.falhas);
+                        setErro(
+                          `${res.falhas.length} conta(s) ainda não puderam ser enviadas à nuvem (${res.falhas[0]?.erro || 'erro de rede'}). Tente novamente em instantes.`
+                        );
+                      }
+                    })
+                    .finally(() => {
+                      setSincronizandoLoteNuvem(false);
+                    });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold transition cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sincronizandoLoteNuvem ? 'animate-spin' : ''}`} />
+                <span>Reenviar pendentes ({loteFalhasNuvem.length})</span>
+              </button>
+            )}
+            <button type="button" onClick={() => setErro(null)} className="text-red-700 hover:text-red-900 cursor-pointer shrink-0">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -2902,8 +3051,9 @@ export default function FinanceiroContasPagar() {
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                 >
                   <option value="todos">Todos os Anos</option>
-                  <option value="2026">2026</option>
-                  <option value="2025">2025</option>
+                  {anosDisponiveis.map((anoOpt) => (
+                    <option key={anoOpt} value={anoOpt}>{anoOpt}</option>
+                  ))}
                 </select>
               </div>
 
@@ -3620,8 +3770,9 @@ export default function FinanceiroContasPagar() {
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#2952F3]"
                   >
                     <option value="todos">Todos os Anos</option>
-                    <option value="2026">2026</option>
-                    <option value="2025">2025</option>
+                    {anosDisponiveis.map((anoOpt) => (
+                      <option key={anoOpt} value={anoOpt}>{anoOpt}</option>
+                    ))}
                   </select>
                 </div>
 

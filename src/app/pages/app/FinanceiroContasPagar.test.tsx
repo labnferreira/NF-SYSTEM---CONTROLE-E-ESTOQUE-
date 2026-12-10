@@ -1198,6 +1198,35 @@ describe('FinanceiroContasPagar', () => {
       });
     }
   });
+
+  it('preenche vencimento com o próximo ano (2027) ao anexar boletos de janeiro em lote no mês de dezembro e oferece 2027 no filtro de Ano', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroContasPagar />
+      </MemoryRouter>
+    );
+
+    // O filtro de Ano deve disponibilizar o próximo ano (ex.: 2027)
+    const proximoAno = String(hoje.getFullYear() + 1);
+    expect(await screen.findByRole('option', { name: proximoAno })).toBeInTheDocument();
+
+    // Abre Nova Conta a Pagar e envia 2 boletos de janeiro quando mês atual > 1
+    if (hoje.getMonth() + 1 > 1) {
+      fireEvent.click(screen.getByRole('button', { name: /Nova Conta a Pagar/i }));
+      expect(await screen.findByText(/Lance o boleto\/fatura/i)).toBeInTheDocument();
+
+      const f1 = new File(['pdf1'], '01.07 - DIAGFARMA - MATRIZ - 2784,60.pdf', { type: 'application/pdf' });
+      const f2 = new File(['pdf2'], '01.10 - INTERNET - SERRA NEGRA - 79,90.pdf', { type: 'application/pdf' });
+
+      const dropZone = screen.getByText(/Arraste o arquivo da conta ou clique para selecionar/i);
+      fireEvent.drop(dropZone, { dataTransfer: { files: [f1, f2] } });
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue(`${proximoAno}-01-07`)).toBeInTheDocument();
+        expect(screen.getByDisplayValue(`${proximoAno}-01-10`)).toBeInTheDocument();
+      });
+    }
+  });
 });
 
 

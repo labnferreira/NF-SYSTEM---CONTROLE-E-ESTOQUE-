@@ -34,6 +34,116 @@ const BUCKET_NAME = 'financeiro-documentos';
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 const SUPABASE_STORAGE_URL = `https://${projectId}.supabase.co/storage/v1/object/${BUCKET_NAME}`;
 
+// Registro em memória das contas que estão atualmente em processo de envio para a nuvem
+// Impede que o polling silencioso de 5s sobrescreva/apague contas que ainda estão subindo em lote
+const contasEmEnvioParaNuvem = new Map<string, ContaPagarItem>();
+
+export const obterQuantidadeContasEmSincronizacao = (): number => contasEmEnvioParaNuvem.size;
+export const possuiContasEmSincronizacao = (): boolean => contasEmEnvioParaNuvem.size > 0;
+
+/**
+ * Sanitiza cada segmento do caminho preservando as barras `/` de pastas.
+ * Evita erro 400 InvalidKey do Supabase Storage causado por acentos, vírgulas ou `%2F`.
+ */
+export const sanitizarPathStorage = (caminhoRelativo: string): string => {
+  return String(caminhoRelativo || '')
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean)
+    .map((segmento) =>
+      segmento
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'arquivo'
+    )
+    .join('/');
+};
+
+const aguardarMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Executa fetch com timeout seguro sem estourar TypeError em ambientes de teste (jsdom/undici)
+ */
+const fetchComTimeoutSeguro = async (
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> => {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    try {
+      controller.abort();
+    } catch { }
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err: any) {
+    // Em alguns ambientes de teste, AbortSignal do jsdom é rejeitado pelo undici fetch
+    if (err?.name === 'TypeError' && String(err?.message || '').toLowerCase().includes('signal')) {
+      clearTimeout(timer);
+      return await fetch(url, init);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
+ * Persiste uma chave no kv_store_6f68749b verificando res.ok com retry e backoff exponencial
+ */
+const persistirNoKvComRetry = async (
+  chave: string,
+  valor: unknown,
+  tentativas = 3
+): Promise<{ ok: boolean; status?: number; erro?: string }> => {
+  let ultimoStatus: number | undefined;
+  let ultimoErro = 'Falha ao conectar com Supabase';
+
+  for (let tentativa = 1; tentativa <= tentativas; tentativa += 1) {
+    try {
+      const res = await fetchComTimeoutSeguro(
+        SUPABASE_REST_URL,
+        {
+          method: 'POST',
+          headers: {
+            apikey: publicAnonKey,
+            Authorization: `Bearer ${publicAnonKey}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify({ key: chave, value: valor }),
+        },
+        15000
+      );
+
+      ultimoStatus = res?.status;
+      if (res && res.ok) {
+        return { ok: true, status: res.status };
+      }
+      ultimoErro = `HTTP ${res?.status || 'desconhecido'}`;
+      // Não insiste em 413 (payload grande demais — o chamador fará fallback sem base64)
+      if (res?.status === 413) {
+        return { ok: false, status: 413, erro: ultimoErro };
+      }
+    } catch (err: any) {
+      ultimoErro = err?.message || String(err);
+    }
+
+    if (tentativa < tentativas) {
+      await aguardarMs(tentativa * 500);
+    }
+  }
+
+  return { ok: false, status: ultimoStatus, erro: ultimoErro };
+};
+
 /**
  * Retorna o prefixo do escopo da matriz atual para isolamento multi-tenant.
  * Se o usuário não tiver matriz explicitamente definida ou estiver como matriz-padrao,
@@ -155,63 +265,41 @@ export const uploadArquivoParaSupabaseNuvem = async (
   arquivo: File | Blob
 ): Promise<{ url: string; tamanhoBytes: number }> => {
   const tamanhoBytes = arquivo.size;
-  const pathLimpo = caminhoRelativo.replace(/^\/+|\/+$/g, '');
+  const pathSanitizado = sanitizarPathStorage(caminhoRelativo);
+  const pathEncoded = pathSanitizado
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
 
   try {
-    const authHeaders = buildAuthHeaders();
     const headers: Record<string, string> = {
       apikey: publicAnonKey,
       Authorization: `Bearer ${publicAnonKey}`,
       'Content-Type': arquivo.type || 'application/octet-stream',
       'x-upsert': 'true',
-      ...authHeaders,
     };
 
-    const fetchOptions: RequestInit = {
-      method: 'POST',
-      headers,
-      body: arquivo,
-    };
+    const res = await fetchComTimeoutSeguro(
+      `${SUPABASE_STORAGE_URL}/${pathEncoded}`,
+      {
+        method: 'POST',
+        headers,
+        body: arquivo,
+      },
+      12000
+    );
 
-    // Timeout de segurança compatível
-    if (typeof AbortController !== 'undefined') {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => {
-          try { controller.abort(); } catch { }
-        }, 4000);
-        fetchOptions.signal = controller.signal;
-        const res = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, fetchOptions);
-        clearTimeout(timeoutId);
-
-        if (res.ok) {
-          const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
-            pathLimpo
-          )}`;
-          return { url: publicUrl, tamanhoBytes };
-        }
-      } catch (innerErr) {
-        // Fallback para envio sem signal se o ambiente rejeitar signal
-        const resFallback = await fetch(`${SUPABASE_STORAGE_URL}/${encodeURIComponent(pathLimpo)}`, {
-          method: 'POST',
-          headers,
-          body: arquivo,
-        }).catch(() => null);
-
-        if (resFallback && resFallback.ok) {
-          const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${encodeURIComponent(
-            pathLimpo
-          )}`;
-          return { url: publicUrl, tamanhoBytes };
-        }
-      }
+    if (res && res.ok) {
+      const publicUrl = `https://${projectId}.supabase.co/storage/v1/object/public/${BUCKET_NAME}/${pathEncoded}`;
+      return { url: publicUrl, tamanhoBytes };
     }
   } catch (storageError) {
     console.warn('Supabase Storage direto indisponível, utilizando persistência em nuvem segura:', storageError);
   }
 
-  // Fallback 1: se o arquivo for até 3.5MB, converte para DataURL para salvar no banco/KV
-  if (tamanhoBytes <= 3.5 * 1024 * 1024) {
+  // Fallback 1: se o arquivo for até 2MB, converte para DataURL para salvar no banco/KV
+  // (limite mais seguro para não estourar o Postgres/PostgREST em lotes)
+  if (tamanhoBytes <= 2 * 1024 * 1024) {
     try {
       const dataUrl = await arquivoParaDataUrl(arquivo);
       return { url: dataUrl, tamanhoBytes };
@@ -231,6 +319,163 @@ export const uploadArquivoParaSupabaseNuvem = async (
   return { url: '#', tamanhoBytes };
 };
 
+export interface ResultadoPersistenciaContaNuvem {
+  conta: ContaPagarItem;
+  salvoNaNuvem: boolean;
+  erroNuvem?: string;
+}
+
+/**
+ * Salva uma conta no Supabase retornando explicitamente se a persistência em nuvem foi confirmada.
+ * Grava no tenant principal (evitando replicação 5x que saturava o Postgres) com retry + fallback sem base64.
+ */
+export const salvarContaPagarNoSupabaseComStatus = async (
+  conta: ContaPagarItem,
+  arquivoReal?: File | Blob
+): Promise<ResultadoPersistenciaContaNuvem> => {
+  const tenant = obterEscopoMatrizTenant();
+  const uNorm = conta.unidadeNome?.toUpperCase().includes('PATOS')
+    ? 'Matriz'
+    : (normalizarNomeUnidade(conta.unidadeNome) || conta.unidadeNome || 'Matriz');
+  const contaAtualizada: ContaPagarItem = {
+    ...conta,
+    unidadeNome: uNorm,
+  };
+
+  contasEmEnvioParaNuvem.set(contaAtualizada.id, contaAtualizada);
+
+  try {
+    // 1. Persiste imediatamente no IndexedDB permanente para garantir retenção no F5 sem limite de 5MB
+    if (arquivoReal) {
+      const nomeArquivo =
+        contaAtualizada.arquivoConta?.nome ||
+        (arquivoReal instanceof File ? arquivoReal.name : 'conta.pdf');
+      void salvarArquivoIndexedDb(contaAtualizada.id, 'conta', arquivoReal, nomeArquivo).catch(() => { });
+    }
+
+    // 2. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
+    const listaLocal = listarContasPagar();
+    const index = listaLocal.findIndex((c) => c.id === contaAtualizada.id);
+    if (index !== -1) {
+      listaLocal[index] = contaAtualizada;
+    } else {
+      listaLocal.unshift(contaAtualizada);
+    }
+    salvarContasPagar(listaLocal);
+
+    // Se houver arquivo real, faz upload para o Supabase Storage (com caminho sanitizado)
+    if (arquivoReal) {
+      const nomeSeguro = contaAtualizada.arquivoConta?.nome || 'conta.pdf';
+      const { url, tamanhoBytes } = await uploadArquivoParaSupabaseNuvem(
+        `contas_pagar/deposito/${contaAtualizada.anoCompetencia || '2026'}/${contaAtualizada.mesCompetencia}/${contaAtualizada.id}_${nomeSeguro}`,
+        arquivoReal
+      );
+      if (url && url !== '#') {
+        contaAtualizada.arquivoConta = {
+          ...contaAtualizada.arquivoConta,
+          url,
+          tamanhoBytes,
+        };
+        contasEmEnvioParaNuvem.set(contaAtualizada.id, contaAtualizada);
+        const listaAtualizada = listarContasPagar();
+        const idx = listaAtualizada.findIndex((c) => c.id === contaAtualizada.id);
+        if (idx !== -1) {
+          listaAtualizada[idx] = contaAtualizada;
+          salvarContasPagar(listaAtualizada);
+        }
+      }
+    }
+
+    // 3. Só remove tombstone se essa conta constava na lista de excluídos (evita DELETE inútil em contas novas)
+    const eraExcluida = obterExcluidosLocais().has(contaAtualizada.id);
+    if (eraExcluida) {
+      removerExcluidoLocal(contaAtualizada.id);
+      const chaveExcluido = `tenant:${tenant}:financeiro:contas_pagar_excluidos:${contaAtualizada.id}`;
+      void fetchComTimeoutSeguro(
+        `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chaveExcluido)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            apikey: publicAnonKey,
+            Authorization: `Bearer ${publicAnonKey}`,
+          },
+        },
+        8000
+      ).catch(() => { });
+    }
+
+    // 4. Persiste no tenant principal no Supabase com verificação real de res.ok + retry
+    const chaveSupabase = `tenant:${tenant}:financeiro:contas_pagar:${contaAtualizada.id}`;
+    // Evita enviar URLs blob: temporárias do navegador para a nuvem (não funcionam em outros aparelhos)
+    const payloadNuvem: ContaPagarItem = {
+      ...contaAtualizada,
+      arquivoConta: {
+        ...contaAtualizada.arquivoConta,
+        url: contaAtualizada.arquivoConta?.url?.startsWith('blob:')
+          ? '#'
+          : contaAtualizada.arquivoConta?.url || '#',
+      },
+      arquivoComprovante: contaAtualizada.arquivoComprovante
+        ? {
+            ...contaAtualizada.arquivoComprovante,
+            url: contaAtualizada.arquivoComprovante.url?.startsWith('blob:')
+              ? '#'
+              : contaAtualizada.arquivoComprovante.url || '#',
+          }
+        : contaAtualizada.arquivoComprovante,
+    };
+
+    let resultadoKv = await persistirNoKvComRetry(chaveSupabase, payloadNuvem, 3);
+
+    // Se falhou e o payload continha DataURL base64 pesado, tenta salvar ao menos os metadados da conta
+    // (o PDF completo permanece preservado no IndexedDB local) para nunca perder o lançamento!
+    const possuiDataUrlPesado =
+      String(payloadNuvem.arquivoConta?.url || '').startsWith('data:') ||
+      String(payloadNuvem.arquivoComprovante?.url || '').startsWith('data:');
+
+    if (!resultadoKv.ok && possuiDataUrlPesado) {
+      const payloadLeve: ContaPagarItem = {
+        ...payloadNuvem,
+        arquivoConta: {
+          ...payloadNuvem.arquivoConta,
+          url: String(payloadNuvem.arquivoConta?.url || '').startsWith('data:')
+            ? '#'
+            : payloadNuvem.arquivoConta?.url || '#',
+        },
+        arquivoComprovante: payloadNuvem.arquivoComprovante
+          ? {
+              ...payloadNuvem.arquivoComprovante,
+              url: String(payloadNuvem.arquivoComprovante.url || '').startsWith('data:')
+                ? '#'
+                : payloadNuvem.arquivoComprovante.url || '#',
+            }
+          : payloadNuvem.arquivoComprovante,
+      };
+      resultadoKv = await persistirNoKvComRetry(chaveSupabase, payloadLeve, 2);
+    }
+
+    // 5. Se a conta estiver como PAGA e já possuir despesaId vinculada, atualiza a despesa existente.
+    if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante && contaAtualizada.despesaId) {
+      void sincronizarComprovanteComDespesas(contaAtualizada).catch((err) => {
+        console.warn('Falha ao atualizar despesa vinculada existente:', err);
+      });
+    }
+
+    return {
+      conta: contaAtualizada,
+      salvoNaNuvem: resultadoKv.ok,
+      erroNuvem: resultadoKv.ok ? undefined : resultadoKv.erro,
+    };
+  } finally {
+    contasEmEnvioParaNuvem.delete(contaAtualizada.id);
+  }
+};
+
+const ultimoStatusPersistenciaNuvem = new Map<string, { salvoNaNuvem: boolean; erroNuvem?: string }>();
+
+export const obterUltimoStatusPersistenciaNuvem = (contaId: string) =>
+  ultimoStatusPersistenciaNuvem.get(contaId);
+
 /**
  * Salva ou atualiza uma conta a pagar no Supabase com garantia de persistência
  */
@@ -238,104 +483,97 @@ export const salvarContaPagarNoSupabase = async (
   conta: ContaPagarItem,
   arquivoReal?: File | Blob
 ): Promise<ContaPagarItem> => {
-  const tenant = obterEscopoMatrizTenant();
-  const uNorm = conta.unidadeNome?.toUpperCase().includes('PATOS') ? 'Matriz' : (normalizarNomeUnidade(conta.unidadeNome) || conta.unidadeNome || 'Matriz');
-  const contaAtualizada: ContaPagarItem = {
-    ...conta,
-    unidadeNome: uNorm,
-  };
+  const res = await salvarContaPagarNoSupabaseComStatus(conta, arquivoReal);
+  ultimoStatusPersistenciaNuvem.set(res.conta.id, {
+    salvoNaNuvem: res.salvoNaNuvem,
+    erroNuvem: res.erroNuvem,
+  });
+  return res.conta;
+};
 
-  // 1. Persiste imediatamente no IndexedDB permanente para garantir retenção no F5 sem limite de 5MB
-  if (arquivoReal) {
-    const nomeArquivo = contaAtualizada.arquivoConta?.nome || (arquivoReal instanceof File ? arquivoReal.name : 'conta.pdf');
-    void salvarArquivoIndexedDb(contaAtualizada.id, 'conta', arquivoReal, nomeArquivo).catch(() => { });
+export interface ResultadoLoteContasPagar {
+  total: number;
+  salvasNuvem: number;
+  falhas: Array<{ conta: ContaPagarItem; file?: File | Blob; erro: string }>;
+}
+
+/**
+ * Salva um lote de contas com fila controlada (concorrência limitada a 2 por vez),
+ * evitando tempestade de requisições e protegendo todo o lote contra sobrescrita do polling de 5s.
+ */
+export const salvarLoteContasPagarNoSupabase = async (
+  itens: Array<{ conta: ContaPagarItem; file?: File | Blob }>,
+  options?: {
+    concorrencia?: number;
+    salvarItemFn?: (conta: ContaPagarItem, file?: File | Blob) => Promise<ContaPagarItem>;
+    onProgresso?: (info: { concluidas: number; total: number; salvasNuvem: number; falhas: number }) => void;
+  }
+): Promise<ResultadoLoteContasPagar> => {
+  const total = itens.length;
+  if (total === 0) {
+    return { total: 0, salvasNuvem: 0, falhas: [] };
   }
 
-  // 2. Salva localmente IMEDIATAMENTE (carregamento instantâneo em 0ms)
-  const listaLocal = listarContasPagar();
-  const index = listaLocal.findIndex((c) => c.id === contaAtualizada.id);
-  if (index !== -1) {
-    listaLocal[index] = contaAtualizada;
-  } else {
-    listaLocal.unshift(contaAtualizada);
-  }
-  salvarContasPagar(listaLocal);
+  const concorrencia = Math.max(1, Math.min(options?.concorrencia ?? 2, total));
+  const salvarFn = options?.salvarItemFn || salvarContaPagarNoSupabase;
+  let proximoIndice = 0;
+  let concluidas = 0;
+  let salvasNuvem = 0;
+  const falhas: Array<{ conta: ContaPagarItem; file?: File | Blob; erro: string }> = [];
 
-  // Se houver arquivo real, faz upload para o Supabase
-  if (arquivoReal) {
-    const { url, tamanhoBytes } = await uploadArquivoParaSupabaseNuvem(
-      `contas_pagar/deposito/${conta.mesCompetencia}/${conta.arquivoConta.nome}`,
-      arquivoReal
-    );
-    if (url && url !== '#') {
-      contaAtualizada.arquivoConta = {
-        ...contaAtualizada.arquivoConta,
-        url,
-        tamanhoBytes,
-      };
-      // Atualiza o registro local com a URL definitiva da nuvem
-      const listaAtualizada = listarContasPagar();
-      const idx = listaAtualizada.findIndex((c) => c.id === contaAtualizada.id);
-      if (idx !== -1) {
-        listaAtualizada[idx] = contaAtualizada;
-        salvarContasPagar(listaAtualizada);
+  // Registra TODAS as contas do lote como "em envio" imediatamente antes de começar os workers
+  itens.forEach(({ conta }) => {
+    ultimoStatusPersistenciaNuvem.delete(conta.id);
+    contasEmEnvioParaNuvem.set(conta.id, conta);
+  });
+
+  const worker = async () => {
+    while (proximoIndice < total) {
+      const idx = proximoIndice;
+      proximoIndice += 1;
+      const { conta, file } = itens[idx];
+
+      try {
+        const contaSalva = await salvarFn(conta, file);
+        const statusReal = ultimoStatusPersistenciaNuvem.get(contaSalva.id);
+        // Se statusReal existir (execução real), respeita salvoNaNuvem; se mockado em teste, considera sucesso
+        if (!statusReal || statusReal.salvoNaNuvem) {
+          salvasNuvem += 1;
+        } else {
+          falhas.push({
+            conta: contaSalva,
+            file,
+            erro: statusReal.erroNuvem || 'Falha ao persistir na nuvem',
+          });
+        }
+      } catch (err: any) {
+        falhas.push({
+          conta,
+          file,
+          erro: err?.message || 'Erro inesperado ao salvar na nuvem',
+        });
+      } finally {
+        concluidas += 1;
+        options?.onProgresso?.({
+          concluidas,
+          total,
+          salvasNuvem,
+          falhas: falhas.length,
+        });
       }
     }
-  }
-
-  // 3. Persiste na nuvem do Supabase em todos os escopos e remove qualquer tombstone de exclusão
-  const escopos = obterTodosEscoposContasPagar();
-  removerExcluidoLocal(contaAtualizada.id);
+  };
 
   try {
-    // Remove tombstone de exclusão se existia anteriormente (reativação/recriação)
-    const removeTombstones = escopos.map((esc) => {
-      const chaveExcluido = `tenant:${esc}:financeiro:contas_pagar_excluidos:${contaAtualizada.id}`;
-      return fetch(`${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(chaveExcluido)}`, {
-        method: 'DELETE',
-        headers: {
-          apikey: publicAnonKey,
-          Authorization: `Bearer ${publicAnonKey}`,
-          ...buildAuthHeaders(),
-        },
-      }).catch(() => { });
-    });
-
-    // Salva nos escopos conhecidos para sincronização instantânea com todos os PCs
-    const saveCalls = escopos.map((esc) => {
-      const chaveSupabase = `tenant:${esc}:financeiro:contas_pagar:${contaAtualizada.id}`;
-      return fetch(SUPABASE_REST_URL, {
-        method: 'POST',
-        headers: {
-          apikey: publicAnonKey,
-          Authorization: `Bearer ${publicAnonKey}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates',
-          ...buildAuthHeaders(),
-        },
-        body: JSON.stringify({
-          key: chaveSupabase,
-          value: contaAtualizada,
-        }),
-      });
-    });
-
-    await Promise.allSettled([...removeTombstones, ...saveCalls]);
-  } catch (err) {
-    console.warn('Falha ao persistir no Supabase KV Store, mantido no backup local e IndexedDB:', err);
-  }
-
-  // 4. Se a conta estiver como PAGA e já possuir despesaId vinculada, atualiza a despesa existente.
-  // REGRA: Ao pagar, a despesa NÃO é cadastrada automaticamente. Ela fica pendente de conferência em /app/financeiro/despesas
-  if (contaAtualizada.status === 'PAGO' && contaAtualizada.arquivoComprovante && contaAtualizada.despesaId) {
-    void sincronizarComprovanteComDespesas(contaAtualizada).catch((err) => {
-      console.warn('Falha ao atualizar despesa vinculada existente:', err);
+    await Promise.all(Array.from({ length: concorrencia }, () => worker()));
+  } finally {
+    // Garante limpeza de qualquer item remanescente no mapa de voo
+    itens.forEach(({ conta }) => {
+      contasEmEnvioParaNuvem.delete(conta.id);
     });
   }
 
-  // 5. Desvinculado temporariamente de contas a receber
-
-  return contaAtualizada;
+  return { total, salvasNuvem, falhas };
 };
 
 /**
@@ -766,30 +1004,44 @@ export const sincronizarTodasContasPagasComDespesas = async (): Promise<{ totalP
 // Cache de promessa em andamento para deduplicar requisições concorrentes
 let promessaCarregamentoEmAndamento: Promise<ContaPagarItem[]> | null = null;
 
+const mesclarComContasEmEnvio = (
+  contasNuvem: ContaPagarItem[],
+  excluidos: Set<string>
+): ContaPagarItem[] => {
+  if (contasEmEnvioParaNuvem.size === 0) return contasNuvem;
+  const mapa = new Map<string, ContaPagarItem>();
+  contasNuvem.forEach((c) => mapa.set(c.id, c));
+  contasEmEnvioParaNuvem.forEach((contaEmVoo, id) => {
+    if (!excluidos.has(id) && !mapa.has(id)) {
+      mapa.set(id, contaEmVoo);
+    }
+  });
+  return Array.from(mapa.values());
+};
+
 /**
  * Consulta registros de contas a pagar de um tenant específico com detecção explícita de sucesso da nuvem
  */
 const consultarContasPorTenant = async (
   tenant: string,
-  timeoutMs = 3500
+  timeoutMs = 8000
 ): Promise<{ ok: boolean; itens: ContaPagarItem[] }> => {
   const prefix = `tenant:${tenant}:financeiro:contas_pagar:`;
   const url = `${SUPABASE_REST_URL}?key=ilike.${encodeURIComponent(prefix)}%25&select=value&order=key.asc`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        apikey: publicAnonKey,
-        Authorization: `Bearer ${publicAnonKey}`,
-        'Range-Unit': 'items',
-        Range: '0-999',
+    const res = await fetchComTimeoutSeguro(
+      url,
+      {
+        headers: {
+          apikey: publicAnonKey,
+          Authorization: `Bearer ${publicAnonKey}`,
+          'Range-Unit': 'items',
+          Range: '0-999',
+        },
       },
-    });
-    clearTimeout(timer);
+      timeoutMs
+    );
 
     if (!res.ok) return { ok: false, itens: [] };
 
@@ -802,7 +1054,6 @@ const consultarContasPorTenant = async (
     }
     return { ok: true, itens: [] };
   } catch {
-    clearTimeout(timer);
     return { ok: false, itens: [] };
   }
 };
@@ -823,7 +1074,7 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
       // 1. Busca lista de excluídos na nuvem e contas do tenant principal em paralelo
       const [excluidosNuvem, resultadoPrincipal] = await Promise.all([
         consultarExcluidosSupabase(escopos),
-        consultarContasPorTenant(tenantPrincipal, 3500),
+        consultarContasPorTenant(tenantPrincipal, 8000),
       ]);
 
       const todosExcluidos = new Set([
@@ -833,9 +1084,12 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
 
       // 2. Se o tenant principal respondeu com sucesso e retornou contas
       if (resultadoPrincipal.ok && resultadoPrincipal.itens.length > 0) {
-        const contasValidas = resultadoPrincipal.itens
-          .filter((c) => !todosExcluidos.has(c.id))
-          .map((c) => (c.unidadeNome?.toUpperCase().includes('PATOS') ? { ...c, unidadeNome: 'Matriz' } : c));
+        const contasValidas = mesclarComContasEmEnvio(
+          resultadoPrincipal.itens
+            .filter((c) => !todosExcluidos.has(c.id))
+            .map((c) => (c.unidadeNome?.toUpperCase().includes('PATOS') ? { ...c, unidadeNome: 'Matriz' } : c)),
+          todosExcluidos
+        );
         try {
           salvarContasPagar(contasValidas);
         } catch {
@@ -897,8 +1151,13 @@ export const carregarContasPagarDoSupabase = async (): Promise<ContaPagarItem[]>
       }
 
       // 4. Se a consulta à nuvem teve sucesso e a nuvem está 100% vazia (0 contas):
-      // A nuvem é a autoridade máxima. Limpa cache local e retorna vazio!
+      // Respeita eventuais contas que ainda estão em envio neste exato momento
       if (algumaConsultaOk) {
+        if (contasEmEnvioParaNuvem.size > 0) {
+          const emVoo = mesclarComContasEmEnvio([], todosExcluidos);
+          salvarContasPagar(emVoo);
+          return await hidratarUrlsContasComIndexedDb(emVoo);
+        }
         salvarContasPagar([]);
         void limparTodosArquivosIndexedDb().catch(() => { });
         return [];

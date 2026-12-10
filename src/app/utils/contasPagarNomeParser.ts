@@ -93,7 +93,8 @@ export function extrairDadosDoNomeArquivoConta(
   unidadesDisponiveis: string[] = [],
   tiposContaDisponiveis: string[] = [],
   anoReferencia: number = new Date().getFullYear(),
-  regrasImportacao?: FinanceiroRegraImportacao[]
+  regrasImportacao?: FinanceiroRegraImportacao[],
+  mesReferencia?: number
 ): DadosArquivoContaExtraidos {
   if (!nomeArquivo || typeof nomeArquivo !== 'string') {
     return { detectados: [] };
@@ -114,8 +115,10 @@ export function extrairDadosDoNomeArquivoConta(
   const matchDataIso = nomeSemExt.match(/(?:^|[\s\-_])(20\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:[\s\-_]|$)/);
   // Padrão 2: DD-MM-YYYY ou DD/MM/YYYY ou DD.MM.YYYY
   const matchDataBrCompleta = nomeSemExt.match(/(?:^|[\s\-_])(\d{1,2})[-./](\d{1,2})[-./](20\d{2})(?:[\s\-_]|$)/);
-  // Padrão 3: Formato oficial MM.DD (ex: 10.15 ou 09.28)
+  // Padrão 3: Formato oficial MM.DD (ex: 10.15 ou 01.07)
   const matchDataMesDia = nomeSemExt.match(/(?:^|[\s\-_])(\d{1,2})[.](\d{1,2})(?:[\s\-_]|$)/);
+  // Ano explícito isolado no nome do arquivo (ex: "01.07 - 2027 - DIAGFARMA.pdf")
+  const matchAnoExplicito = nomeSemExt.match(/(?:^|[\s\-_./])(20[2-9]\d)(?:[\s\-_./]|$)/);
 
   if (matchDataIso) {
     const ano = matchDataIso[1];
@@ -145,7 +148,24 @@ export function extrairDadosDoNomeArquivoConta(
     if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) {
       const mesStr = String(mes).padStart(2, '0');
       const diaStr = String(dia).padStart(2, '0');
-      resultado.dataVencimento = `${anoReferencia}-${mesStr}-${diaStr}`;
+
+      // Determina o ano correto:
+      // 1) Se o nome do arquivo mencionar explicitamente um ano (ex: 2027), usa-o;
+      // 2) Se mesReferencia foi informado (ex: Dezembro = 12) e o mês do boleto é menor (ex: Janeiro = 01),
+      //    avança automaticamente para o próximo ano (anoReferencia + 1, ex: 2027).
+      let anoFinal = anoReferencia;
+      if (matchAnoExplicito?.[1]) {
+        anoFinal = parseInt(matchAnoExplicito[1], 10);
+      } else if (
+        typeof mesReferencia === 'number' &&
+        mesReferencia >= 1 &&
+        mesReferencia <= 12 &&
+        mes < mesReferencia
+      ) {
+        anoFinal = anoReferencia + 1;
+      }
+
+      resultado.dataVencimento = `${anoFinal}-${mesStr}-${diaStr}`;
       detectados.push('Data de Vencimento');
     }
   }
