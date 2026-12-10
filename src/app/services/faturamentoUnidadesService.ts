@@ -370,6 +370,7 @@ export interface UnidadeDivisaoConfig {
   ordem?: number;
   temMeta?: boolean;
   temFaturamento?: boolean;
+  participaSupervisorVendas?: boolean; // Se esta divisão participa do faturamento/comissão do supervisor de vendas
   observacao?: string;
 }
 

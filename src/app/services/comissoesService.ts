@@ -256,6 +256,8 @@ export const isUnidadeMatriz = (nome: string): boolean => {
 
 export interface ItemApuracaoUnidadeSupervisor {
   unidadeNome: string;
+  divisaoId?: string;
+  divisaoNome?: string;
   faturamento: number;
   meta: number;
   bateuMeta: boolean;
@@ -274,6 +276,8 @@ export interface ResultadoApuracaoSupervisorVendas {
 export function calcularApuracaoSupervisorVendas(
   unidades: Array<{
     unidade: string;
+    divisaoId?: string;
+    divisaoNome?: string;
     meta: number;
     faturamentoAtual: number;
     metaBatida?: boolean;
@@ -319,6 +323,8 @@ export function calcularApuracaoSupervisorVendas(
 
     return {
       unidadeNome: u.unidade,
+      divisaoId: u.divisaoId,
+      divisaoNome: u.divisaoNome,
       faturamento: fat,
       meta: m,
       bateuMeta: bateu,

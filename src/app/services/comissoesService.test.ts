@@ -740,4 +740,54 @@ describe('comissoesService', () => {
     // Salário Total: Salário Base (1000) + Bônus Meta (300) + Ajuda (200) = 1500
     expect(res.salarioPrevisaoTotal).toBe(1500);
   });
+
+  it('calcularApuracaoSupervisorVendas preserva divisaoId e divisaoNome e respeita participaSupervisorVendas por divisão', () => {
+    const unidades = [
+      { unidade: 'Matriz', meta: 50000, faturamentoAtual: 60000, participaSupervisorVendas: false },
+      {
+        unidade: 'Serra Negra',
+        divisaoId: 'div_1',
+        divisaoNome: 'Geral',
+        meta: 20000,
+        faturamentoAtual: 25000,
+        participaSupervisorVendas: true,
+      },
+      {
+        unidade: 'Serra Negra',
+        divisaoId: 'div_2',
+        divisaoNome: 'Atendente',
+        meta: 10000,
+        faturamentoAtual: 12000,
+        participaSupervisorVendas: false,
+      },
+      {
+        unidade: 'Serra Negra',
+        divisaoId: 'div_3',
+        divisaoNome: 'Coleta',
+        meta: 15000,
+        faturamentoAtual: 10000,
+        participaSupervisorVendas: true,
+      },
+    ];
+
+    const apuracao = calcularApuracaoSupervisorVendas(unidades, 1.0, 0.5);
+
+    expect(apuracao.itens).toHaveLength(2);
+    expect(apuracao.itens[0]).toMatchObject({
+      unidadeNome: 'Serra Negra',
+      divisaoId: 'div_1',
+      divisaoNome: 'Geral',
+      bateuMeta: true,
+      valorComissao: 250,
+    });
+    expect(apuracao.itens[1]).toMatchObject({
+      unidadeNome: 'Serra Negra',
+      divisaoId: 'div_3',
+      divisaoNome: 'Coleta',
+      bateuMeta: false,
+      valorComissao: 50,
+    });
+    expect(apuracao.totalFaturamento).toBe(35000);
+    expect(apuracao.totalComissao).toBe(300);
+  });
 });

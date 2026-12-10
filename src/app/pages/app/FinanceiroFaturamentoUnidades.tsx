@@ -1357,6 +1357,7 @@ export default function FinanceiroFaturamentoUnidades() {
         divisaoIndex: number;
         temMeta: boolean;
         temFaturamento: boolean;
+        participaSupervisorVendas: boolean;
       }
 
       let divisoes: DefDivisao[] = [];
@@ -1372,13 +1373,23 @@ export default function FinanceiroFaturamentoUnidades() {
         cfgUnidade.divisoes &&
         cfgUnidade.divisoes.length > 0
       ) {
-        divisoes = cfgUnidade.divisoes.map((d, idx) => ({
-          divisaoId: d.id || `div_${idx + 1}`,
-          divisaoNome: d.nome || (idx === 0 ? 'Geral' : `Atendente ${idx}`),
-          divisaoIndex: idx,
-          temMeta: d.temMeta !== false && temMetaUnidade,
-          temFaturamento: d.temFaturamento !== false && temFaturamentoUnidade,
-        }));
+        divisoes = cfgUnidade.divisoes.map((d, idx) => {
+          const temMetaDiv = d.temMeta !== false && temMetaUnidade;
+          const participaDiv =
+            d.participaSupervisorVendas !== undefined
+              ? d.participaSupervisorVendas
+              : cfgUnidade.participaSupervisorVendas !== undefined
+                ? cfgUnidade.participaSupervisorVendas
+                : !isUnidadeMatriz(uCanonico) && temMetaDiv;
+          return {
+            divisaoId: d.id || `div_${idx + 1}`,
+            divisaoNome: d.nome || (idx === 0 ? 'Geral' : `Atendente ${idx}`),
+            divisaoIndex: idx,
+            temMeta: temMetaDiv,
+            temFaturamento: d.temFaturamento !== false && temFaturamentoUnidade,
+            participaSupervisorVendas: participaDiv,
+          };
+        });
       } else if (!foiConfiguradaExplicitamenteSemDivisao && itensDoEnvelopeAtual.length > 1) {
         divisoes = itensDoEnvelopeAtual.map((it, idx) => ({
           divisaoId: it.divisaoId || `div_${idx + 1}`,
@@ -1386,6 +1397,7 @@ export default function FinanceiroFaturamentoUnidades() {
           divisaoIndex: it.divisaoIndex !== undefined ? it.divisaoIndex : idx,
           temMeta: temMetaUnidade,
           temFaturamento: temFaturamentoUnidade,
+          participaSupervisorVendas,
         }));
       } else {
         divisoes = [
@@ -1395,6 +1407,7 @@ export default function FinanceiroFaturamentoUnidades() {
             divisaoIndex: 0,
             temMeta: temMetaUnidade,
             temFaturamento: temFaturamentoUnidade,
+            participaSupervisorVendas,
           },
         ];
       }
@@ -1695,7 +1708,7 @@ export default function FinanceiroFaturamentoUnidades() {
           temFaturamento,
           temMeta,
           visivelNoFaturamento,
-          participaSupervisorVendas,
+          participaSupervisorVendas: div.participaSupervisorVendas,
           faturamentoAtual,
           formasPagamento,
           temDetalhesFormas,
@@ -1842,11 +1855,27 @@ export default function FinanceiroFaturamentoUnidades() {
       const uCanonico = obterNomeCanonicoUnidade(u);
       const chaveNorm = normalizarTexto(uCanonico);
       const existente = configUnidades[chaveNorm];
-      const qtdDivisoes = existente?.qtdDivisoes && existente.qtdDivisoes > 1 ? existente.qtdDivisoes : 1;
+      const statsDaUnidade = (dadosFaturamento.unidadesStats || []).filter(
+        (s) => normalizarTexto(obterNomeCanonicoUnidade(s.unidade)) === chaveNorm
+      );
+      const foiConfiguradaUnica = existente?.qtdDivisoes === 1;
+      const qtdDivisoes =
+        existente?.qtdDivisoes && existente.qtdDivisoes > 1
+          ? existente.qtdDivisoes
+          : (!foiConfiguradaUnica && statsDaUnidade.length > 1 ? statsDaUnidade.length : 1);
       let divisoes: UnidadeDivisaoConfig[] = [];
 
       if (existente?.divisoes && existente.divisoes.length > 0) {
         divisoes = JSON.parse(JSON.stringify(existente.divisoes));
+      } else if (!foiConfiguradaUnica && statsDaUnidade.length > 1) {
+        divisoes = statsDaUnidade.map((s, i) => ({
+          id: s.divisaoId || `div_${i + 1}`,
+          nome: s.divisaoNome || (i === 0 ? 'Geral' : (i === 1 ? 'Atendente' : `Atendente ${i}`)),
+          ordem: i + 1,
+          temMeta: s.temMeta !== false,
+          temFaturamento: s.temFaturamento !== false,
+          participaSupervisorVendas: s.participaSupervisorVendas,
+        }));
       } else {
         for (let i = 0; i < qtdDivisoes; i++) {
           divisoes.push({
@@ -1864,6 +1893,7 @@ export default function FinanceiroFaturamentoUnidades() {
         temFaturamento: existente?.temFaturamento !== false,
         temMeta: existente?.temMeta !== false,
         visivelNoFaturamento: existente?.visivelNoFaturamento !== false,
+        participaSupervisorVendas: existente?.participaSupervisorVendas,
         qtdDivisoes,
         divisoes,
         observacao: existente?.observacao || '',
@@ -1899,6 +1929,9 @@ export default function FinanceiroFaturamentoUnidades() {
             ordem: i + 1,
             temMeta: true,
             temFaturamento: true,
+            ...(item.participaSupervisorVendas !== undefined
+              ? { participaSupervisorVendas: item.participaSupervisorVendas }
+              : {}),
           });
         }
       }
@@ -2112,6 +2145,37 @@ export default function FinanceiroFaturamentoUnidades() {
     });
   };
 
+  const handleToggleParticipaSupervisorDivisao = (
+    chaveNorm: string,
+    divisaoIndex: number
+  ) => {
+    setConfigUnidadesRascunho((prev) => {
+      const item = prev[chaveNorm];
+      if (!item || !item.divisoes || !item.divisoes[divisaoIndex]) return prev;
+      const isMatriz = isUnidadeMatriz(item.unidadeNome || chaveNorm);
+      const novas = [...item.divisoes];
+      const div = novas[divisaoIndex];
+      const temMetaDiv = div.temMeta !== false && item.temMeta !== false;
+      const valorAtual =
+        div.participaSupervisorVendas !== undefined
+          ? div.participaSupervisorVendas
+          : item.participaSupervisorVendas !== undefined
+            ? item.participaSupervisorVendas
+            : !isMatriz && temMetaDiv;
+      novas[divisaoIndex] = {
+        ...div,
+        participaSupervisorVendas: !valorAtual,
+      };
+      return {
+        ...prev,
+        [chaveNorm]: {
+          ...item,
+          divisoes: novas,
+        },
+      };
+    });
+  };
+
   const handleAcaoEmLoteConfig = (
     acao:
       | 'todas_com_meta'
@@ -2140,13 +2204,56 @@ export default function FinanceiroFaturamentoUnidades() {
             temMeta: true,
             visivelNoFaturamento: true,
             participaSupervisorVendas: !isMatriz,
+            ...(item.divisoes
+              ? {
+                divisoes: item.divisoes.map((d) => ({
+                  ...d,
+                  temFaturamento: true,
+                  temMeta: true,
+                  participaSupervisorVendas: !isMatriz,
+                })),
+              }
+              : {}),
           };
         } else if (acao === 'supervisor_todas_filiais') {
-          proximo[k] = { ...item, participaSupervisorVendas: !isMatriz };
+          proximo[k] = {
+            ...item,
+            participaSupervisorVendas: !isMatriz,
+            ...(item.divisoes
+              ? {
+                divisoes: item.divisoes.map((d) => ({
+                  ...d,
+                  participaSupervisorVendas: !isMatriz,
+                })),
+              }
+              : {}),
+          };
         } else if (acao === 'supervisor_apenas_com_meta') {
-          proximo[k] = { ...item, participaSupervisorVendas: !isMatriz && item.temMeta !== false };
+          proximo[k] = {
+            ...item,
+            participaSupervisorVendas: !isMatriz && item.temMeta !== false,
+            ...(item.divisoes
+              ? {
+                divisoes: item.divisoes.map((d) => ({
+                  ...d,
+                  participaSupervisorVendas: !isMatriz && item.temMeta !== false && d.temMeta !== false,
+                })),
+              }
+              : {}),
+          };
         } else if (acao === 'supervisor_nenhuma') {
-          proximo[k] = { ...item, participaSupervisorVendas: false };
+          proximo[k] = {
+            ...item,
+            participaSupervisorVendas: false,
+            ...(item.divisoes
+              ? {
+                divisoes: item.divisoes.map((d) => ({
+                  ...d,
+                  participaSupervisorVendas: false,
+                })),
+              }
+              : {}),
+          };
         }
       });
       return proximo;
@@ -10701,14 +10808,18 @@ export default function FinanceiroFaturamentoUnidades() {
 
                 {/* Barra de Busca, Resumo de Métricas e Tabela de Correção */}
                 {(() => {
-                  const statsMap = new Map(
-                    (dadosFaturamento.unidadesStats || []).map((s) => [
-                      normalizarTexto(obterNomeCanonicoUnidade(s.unidade)),
-                      s,
-                    ])
-                  );
+                  const statsPorUnidade = new Map<string, typeof dadosFaturamento.unidadesStats>();
+                  (dadosFaturamento.unidadesStats || []).forEach((s) => {
+                    const chave = normalizarTexto(obterNomeCanonicoUnidade(s.unidade));
+                    const listaAtual = statsPorUnidade.get(chave) || [];
+                    listaAtual.push(s);
+                    statsPorUnidade.set(chave, listaAtual);
+                  });
 
-                  const unidadesSupervisorTotal = nomesUnidades.map((u) => {
+                  const normalizarDivId = (id?: string) =>
+                    (id || '').trim().toLowerCase().replace(/-/g, '_');
+
+                  const unidadesSupervisorTotal = nomesUnidades.flatMap((u) => {
                     const uCanonico = obterNomeCanonicoUnidade(u);
                     const chaveNorm = normalizarTexto(uCanonico);
                     const cfg = configUnidadesRascunho[chaveNorm] || {
@@ -10717,23 +10828,103 @@ export default function FinanceiroFaturamentoUnidades() {
                       temMeta: true,
                       visivelNoFaturamento: true,
                     };
-                    const stat = statsMap.get(chaveNorm);
+                    const statsDaUnidade = statsPorUnidade.get(chaveNorm) || [];
                     const isMatriz = isUnidadeMatriz(uCanonico);
+
+                    const temDivisoesAtivas =
+                      Boolean(cfg.qtdDivisoes && cfg.qtdDivisoes > 1) &&
+                      Array.isArray(cfg.divisoes) &&
+                      cfg.divisoes.length > 1;
+
+                    if (temDivisoesAtivas && cfg.divisoes) {
+                      return cfg.divisoes.map((div, dIdx) => {
+                        const divId = div.id || `div_${dIdx + 1}`;
+                        const divIdNorm = normalizarDivId(divId);
+                        const divNome =
+                          (div.nome || '').trim() ||
+                          (dIdx === 0 ? 'Geral' : dIdx === 1 ? 'Atendente' : `Atendente ${dIdx}`);
+
+                        let stat = statsDaUnidade.find(
+                          (s) => s.divisaoId && normalizarDivId(s.divisaoId) === divIdNorm
+                        );
+                        if (!stat) {
+                          if (statsDaUnidade.length > 1) {
+                            stat =
+                              statsDaUnidade.find((s) => s.divisaoIndex === dIdx) ||
+                              statsDaUnidade[dIdx];
+                          } else if (statsDaUnidade.length === 1 && !statsDaUnidade[0].isDivisao) {
+                            stat = dIdx === 0 ? statsDaUnidade[0] : undefined;
+                          }
+                        }
+
+                        const temMetaDiv = div.temMeta !== false && cfg.temMeta !== false;
+                        const participa =
+                          div.participaSupervisorVendas !== undefined
+                            ? div.participaSupervisorVendas
+                            : cfg.participaSupervisorVendas !== undefined
+                              ? cfg.participaSupervisorVendas
+                              : !isMatriz && temMetaDiv;
+
+                        return {
+                          chaveLinha: `${chaveNorm}__${divId}`,
+                          uCanonico,
+                          chaveNorm,
+                          cfg,
+                          isMatriz,
+                          isDivisao: true,
+                          divisaoId: divId,
+                          divisaoNome: divNome,
+                          divisaoIndex: dIdx,
+                          totalDivisoes: cfg.divisoes!.length,
+                          participa,
+                          faturamentoAtual: stat?.faturamentoAtual || 0,
+                          meta: stat?.meta || 0,
+                          metaBatida: Boolean(stat?.metaBatida),
+                        };
+                      });
+                    }
+
+                    const statUnico = statsDaUnidade.length === 1 ? statsDaUnidade[0] : undefined;
+                    const faturamentoConsolidado =
+                      statUnico !== undefined
+                        ? statUnico.faturamentoAtual || 0
+                        : Math.round(
+                          statsDaUnidade.reduce((acc, s) => acc + (s.faturamentoAtual || 0), 0) * 100
+                        ) / 100;
+                    const metaConsolidada =
+                      statUnico !== undefined
+                        ? statUnico.meta || 0
+                        : Math.round(
+                          statsDaUnidade.reduce((acc, s) => acc + (s.meta || 0), 0) * 100
+                        ) / 100;
+                    const metaBatidaConsolidada =
+                      statUnico !== undefined
+                        ? Boolean(statUnico.metaBatida)
+                        : metaConsolidada > 0 && faturamentoConsolidado >= metaConsolidada - 0.009;
+
                     const participa =
                       cfg.participaSupervisorVendas !== undefined
                         ? cfg.participaSupervisorVendas
                         : !isMatriz && cfg.temMeta !== false;
 
-                    return {
-                      uCanonico,
-                      chaveNorm,
-                      cfg,
-                      isMatriz,
-                      participa,
-                      faturamentoAtual: stat?.faturamentoAtual || 0,
-                      meta: stat?.meta || 0,
-                      metaBatida: Boolean(stat?.metaBatida),
-                    };
+                    return [
+                      {
+                        chaveLinha: chaveNorm,
+                        uCanonico,
+                        chaveNorm,
+                        cfg,
+                        isMatriz,
+                        isDivisao: false,
+                        divisaoId: undefined as string | undefined,
+                        divisaoNome: undefined as string | undefined,
+                        divisaoIndex: undefined as number | undefined,
+                        totalDivisoes: 1,
+                        participa,
+                        faturamentoAtual: faturamentoConsolidado,
+                        meta: metaConsolidada,
+                        metaBatida: metaBatidaConsolidada,
+                      },
+                    ];
                   });
 
                   const totalParticipantes = unidadesSupervisorTotal.filter((u) => u.participa).length;
@@ -10745,7 +10936,10 @@ export default function FinanceiroFaturamentoUnidades() {
                   const filtradas = unidadesSupervisorTotal.filter((u) => {
                     if (!termoBuscaConfigUnidades.trim()) return true;
                     const t = termoBuscaConfigUnidades.toLowerCase().trim();
-                    return u.uCanonico.toLowerCase().includes(t);
+                    return (
+                      u.uCanonico.toLowerCase().includes(t) ||
+                      (u.divisaoNome ? u.divisaoNome.toLowerCase().includes(t) : false)
+                    );
                   });
 
                   return (
@@ -10773,7 +10967,7 @@ export default function FinanceiroFaturamentoUnidades() {
                             type="text"
                             value={termoBuscaConfigUnidades}
                             onChange={(e) => setTermoBuscaConfigUnidades(e.target.value)}
-                            placeholder="Buscar unidade na lista..."
+                            placeholder="Buscar unidade ou divisão..."
                             className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-200 text-xs focus:ring-1 focus:ring-purple-600 outline-none"
                           />
                           {termoBuscaConfigUnidades && (
@@ -10810,17 +11004,38 @@ export default function FinanceiroFaturamentoUnidades() {
                                 </tr>
                               ) : (
                                 filtradas.map((item) => {
-                                  const { uCanonico, chaveNorm, isMatriz, participa, faturamentoAtual, meta, metaBatida } = item;
+                                  const {
+                                    chaveLinha,
+                                    uCanonico,
+                                    chaveNorm,
+                                    isMatriz,
+                                    isDivisao,
+                                    divisaoNome,
+                                    divisaoIndex,
+                                    totalDivisoes,
+                                    participa,
+                                    faturamentoAtual,
+                                    meta,
+                                    metaBatida,
+                                  } = item;
                                   return (
                                     <tr
-                                      key={chaveNorm}
+                                      key={chaveLinha}
                                       className={`transition ${participa ? 'hover:bg-purple-50/20' : 'bg-gray-50/40 hover:bg-gray-50 text-gray-500'
-                                        }`}
+                                        } ${isDivisao ? 'border-l-2 border-l-indigo-400' : ''}`}
                                     >
                                       <td className="py-3 px-4 font-bold text-gray-900">
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-2 flex-wrap">
                                           <Building2 className={`w-4 h-4 ${participa ? 'text-purple-600' : 'text-gray-400'} shrink-0`} />
                                           <span>{uCanonico}</span>
+                                          {isDivisao && divisaoNome && (
+                                            <span
+                                              className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-extrabold"
+                                              title={`Divisão ${(divisaoIndex ?? 0) + 1} de ${totalDivisoes} de ${uCanonico}`}
+                                            >
+                                              {divisaoNome}
+                                            </span>
+                                          )}
                                           {isMatriz ? (
                                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 font-extrabold">
                                               Matriz
@@ -10855,15 +11070,23 @@ export default function FinanceiroFaturamentoUnidades() {
                                       <td className="py-3 px-4 text-center">
                                         <button
                                           type="button"
-                                          onClick={() => handleTogglePropUnidade(chaveNorm, 'participaSupervisorVendas')}
+                                          onClick={() =>
+                                            isDivisao && divisaoIndex !== undefined
+                                              ? handleToggleParticipaSupervisorDivisao(chaveNorm, divisaoIndex)
+                                              : handleTogglePropUnidade(chaveNorm, 'participaSupervisorVendas')
+                                          }
                                           className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer inline-flex items-center gap-1.5 shadow-2xs hover:scale-105 active:scale-95 ${participa
                                             ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                             : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
                                             }`}
                                           title={
                                             participa
-                                              ? 'Clique para desativar esta unidade do rateio do supervisor'
-                                              : 'Clique para incluir esta unidade no faturamento do supervisor'
+                                              ? isDivisao
+                                                ? `Clique para desativar a divisão ${divisaoNome} do rateio do supervisor`
+                                                : 'Clique para desativar esta unidade do rateio do supervisor'
+                                              : isDivisao
+                                                ? `Clique para incluir a divisão ${divisaoNome} no faturamento do supervisor`
+                                                : 'Clique para incluir esta unidade no faturamento do supervisor'
                                           }
                                         >
                                           {participa ? (
@@ -10884,7 +11107,11 @@ export default function FinanceiroFaturamentoUnidades() {
                                         {participa ? (
                                           <span className="text-emerald-700 font-semibold flex items-center gap-1">
                                             <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                            <span>Faturamento entra na base de apuração do supervisor</span>
+                                            <span>
+                                              {isDivisao
+                                                ? 'Faturamento desta divisão entra na base de apuração do supervisor'
+                                                : 'Faturamento entra na base de apuração do supervisor'}
+                                            </span>
                                           </span>
                                         ) : isMatriz ? (
                                           <span className="text-amber-700 font-medium">
@@ -10892,7 +11119,9 @@ export default function FinanceiroFaturamentoUnidades() {
                                           </span>
                                         ) : (
                                           <span className="text-gray-400">
-                                            Unidade desmarcada / faturamento desconsiderado no supervisor
+                                            {isDivisao
+                                              ? 'Divisão desmarcada / faturamento desconsiderado no supervisor'
+                                              : 'Unidade desmarcada / faturamento desconsiderado no supervisor'}
                                           </span>
                                         )}
                                       </td>
@@ -13435,9 +13664,16 @@ export default function FinanceiroFaturamentoUnidades() {
                                       </tr>
                                     ) : (
                                       apuracao.itens.map((filial, fIdx) => (
-                                        <tr key={`${filial.unidadeNome}_${fIdx}`} className="hover:bg-indigo-50/40 transition-colors">
+                                        <tr key={`${filial.unidadeNome}_${filial.divisaoId || fIdx}`} className="hover:bg-indigo-50/40 transition-colors">
                                           <td className="py-2.5 px-3.5 font-bold text-gray-900">
-                                            {filial.unidadeNome}
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span>{filial.unidadeNome}</span>
+                                              {filial.divisaoNome && (
+                                                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
+                                                  {filial.divisaoNome}
+                                                </span>
+                                              )}
+                                            </div>
                                           </td>
                                           <td className="py-2.5 px-3 text-right font-semibold text-gray-900">
                                             {formatMoney(filial.faturamento)}
