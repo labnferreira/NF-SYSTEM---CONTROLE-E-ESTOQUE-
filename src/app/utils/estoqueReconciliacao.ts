@@ -360,3 +360,171 @@ export const contarDivergenciasEventoHistorico = <T extends ProdutoReconciliacao
     (d) => d.status === 'divergente',
   ).length;
 };
+
+/**
+ * Versão otimizada em lote (indexada por Map) para calcular o número de divergências
+ * de todos os eventos da aba Histórico em uma única passagem sem travar a UI.
+ */
+export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
+  eventos: EstoqueHistoricoEvento[],
+  produtos: T[],
+): Map<string, number> => {
+  const resultado = new Map<string, number>();
+  if (!eventos.length) return resultado;
+
+  // 1. Indexa produtos em O(P)
+  const porId = new Map<string, T>();
+  const porCod = new Map<string, T[]>();
+  const porCodLote = new Map<string, T[]>();
+  for (const p of produtos) {
+    if (p.id) porId.set(p.id, p);
+    const cod = norm(p.codigo);
+    if (cod) {
+      const arr = porCod.get(cod);
+      if (arr) arr.push(p);
+      else porCod.set(cod, [p]);
+      const lote = norm(p.lote);
+      if (lote) {
+        const key = `${cod}|${lote}`;
+        const arrL = porCodLote.get(key);
+        if (arrL) arrL.push(p);
+        else porCodLote.set(key, [p]);
+      }
+    }
+  }
+
+  const localizarRapido = (item: EstoqueHistoricoItem): T | null => {
+    const idIt = String(item.id || '').trim();
+    if (idIt && porId.has(idIt)) return porId.get(idIt) || null;
+    const codIt = norm(item.codigo);
+    const loteIt = norm(item.lote);
+    if (codIt) {
+      if (loteIt) {
+        const listL = porCodLote.get(`${codIt}|${loteIt}`);
+        if (listL && listL.length > 0) return listL[0];
+      } else {
+        const listC = porCod.get(codIt);
+        if (listC && listC.length > 0) return listC[0];
+      }
+    }
+    return localizarProdutoNoEstoquePorItem(item, produtos);
+  };
+
+  // 2. Coleta todos os marcadores [RECONCILIACAO:...] e timestamps máximos de saída/entrada por chave
+  const marcadoresPresentes = new Set<string>();
+  const maxTsSaidaPorChave = new Map<string, number>();
+  const maxTsEntradaPorChave = new Map<string, number>();
+
+  const registrarChavesTs = (mapa: Map<string, number>, item: EstoqueHistoricoItem, prod: T | null, ts: number) => {
+    const chaves: string[] = [];
+    if (prod?.id) chaves.push(`id:${prod.id}`);
+    if (item.id) chaves.push(`id:${String(item.id).trim()}`);
+    const cod = norm(item.codigo || prod?.codigo);
+    const lote = norm(item.lote || prod?.lote);
+    if (cod && lote) chaves.push(`cl:${cod}|${lote}`);
+    else if (cod) chaves.push(`c:${cod}`);
+    for (const k of chaves) {
+      const prev = mapa.get(k) || 0;
+      if (ts > prev) mapa.set(k, ts);
+    }
+  };
+
+  const temTsPosterior = (mapa: Map<string, number>, item: EstoqueHistoricoItem, prod: T | null, ts: number) => {
+    if (prod?.id && (mapa.get(`id:${prod.id}`) || 0) > ts) return true;
+    if (item.id && (mapa.get(`id:${String(item.id).trim()}`) || 0) > ts) return true;
+    const cod = norm(item.codigo || prod?.codigo);
+    const lote = norm(item.lote || prod?.lote);
+    if (cod && lote && (mapa.get(`cl:${cod}|${lote}`) || 0) > ts) return true;
+    if (cod && (mapa.get(`c:${cod}`) || 0) > ts) return true;
+    return false;
+  };
+
+  const regexMarcador = /\[RECONCILIACAO:[^\]]+\]/g;
+  const itensNormalizadosPorEvento = new Map<string, EstoqueHistoricoItem[]>();
+
+  for (const ev of eventos) {
+    const evId = String(ev.id || `${ev.type}-${ev.at}`);
+    const just = String(ev.justificativa || '');
+    if (just.includes('[RECONCILIACAO:')) {
+      const matches = just.match(regexMarcador);
+      if (matches) {
+        for (const m of matches) marcadoresPresentes.add(m);
+      }
+    }
+
+    const itens = normalizarItensHistorico(ev.itens);
+    itensNormalizadosPorEvento.set(evId, itens);
+    const ts = Date.parse(String(ev.at || '')) || 0;
+    const isSaidaLike = ev.movimento === 'saida' || ev.movimento === 'transferencia' || ev.movimento === 'ajuste';
+    const isEntradaLike = ev.type === 'estoque_entrada_registrada' || ev.movimento === 'entrada' || ev.movimento === 'ajuste';
+
+    if (isSaidaLike) {
+      if (itens.length === 0 && ev.produtoId) {
+        const prev = maxTsSaidaPorChave.get(`id:${ev.produtoId}`) || 0;
+        if (ts > prev) maxTsSaidaPorChave.set(`id:${ev.produtoId}`, ts);
+      } else {
+        for (const it of itens) {
+          registrarChavesTs(maxTsSaidaPorChave, it, localizarRapido(it), ts);
+        }
+      }
+    }
+    if (isEntradaLike) {
+      if (itens.length === 0 && ev.produtoId) {
+        const prev = maxTsEntradaPorChave.get(`id:${ev.produtoId}`) || 0;
+        if (ts > prev) maxTsEntradaPorChave.set(`id:${ev.produtoId}`, ts);
+      } else {
+        for (const it of itens) {
+          registrarChavesTs(maxTsEntradaPorChave, it, localizarRapido(it), ts);
+        }
+      }
+    }
+  }
+
+  // 3. Conta divergências por evento em O(H)
+  for (const ev of eventos) {
+    const tipo = classificarTipoEventoReconciliacao(ev);
+    if (tipo === 'outro') continue;
+    const evId = String(ev.id || `${ev.type}-${ev.at}`);
+    const itens = itensNormalizadosPorEvento.get(evId) || [];
+    const ts = Date.parse(String(ev.at || '')) || 0;
+    let count = 0;
+
+    for (let i = 0; i < itens.length; i++) {
+      const item = itens[i];
+      const qtd = Number(item.quantidade ?? 0) || 0;
+      if (qtd <= 0) continue;
+      const itemKey = construirChaveItemReconciliacao(item, i);
+      if (marcadoresPresentes.has(construirMarcadorReconciliacao(evId, itemKey))) continue;
+
+      const prod = localizarRapido(item);
+      const saldoAtual = prod ? Number(prod.qtdDisponivel ?? 0) || 0 : 0;
+
+      if (tipo === 'entrada') {
+        if (!prod) {
+          count += 1;
+        } else if (saldoAtual < qtd && !temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
+          count += 1;
+        }
+      } else {
+        const saldoAnt = item.quantidadeAnterior !== undefined ? Number(item.quantidadeAnterior) : undefined;
+        const saldoEsp = item.quantidadeAtual !== undefined ? Number(item.quantidadeAtual) : undefined;
+        if (
+          prod &&
+          saldoAnt !== undefined &&
+          saldoEsp !== undefined &&
+          Number.isFinite(saldoAnt) &&
+          Number.isFinite(saldoEsp) &&
+          Math.abs(saldoAtual - saldoAnt) < 0.0001 &&
+          saldoAtual > saldoEsp &&
+          !temTsPosterior(maxTsEntradaPorChave, item, prod, ts)
+        ) {
+          count += 1;
+        }
+      }
+    }
+
+    if (count > 0) resultado.set(evId, count);
+  }
+
+  return resultado;
+};

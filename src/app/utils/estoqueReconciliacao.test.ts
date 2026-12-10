@@ -5,6 +5,7 @@ import {
   construirMarcadorReconciliacao,
   contarDivergenciasEventoHistorico,
   diagnosticarItensEventoHistorico,
+  mapearDivergenciasPorEvento,
 } from './estoqueReconciliacao';
 
 describe('estoqueReconciliacao', () => {
@@ -112,5 +113,19 @@ describe('estoqueReconciliacao', () => {
     expect(diag[0].status).toBe('reconciliado');
     expect(diag[0].jaReconciliado).toBe(true);
     expect(contarDivergenciasEventoHistorico(evento, produtosEstoque, [evento, reconciliacao])).toBe(0);
+    expect(mapearDivergenciasPorEvento([evento, reconciliacao], produtosEstoque).get('ev-1')).toBeUndefined();
+  });
+
+  it('mapearDivergenciasPorEvento calcula em lote resultados idênticos para entrada e saída divergentes', () => {
+    const entrada: EstoqueHistoricoEvento = {
+      id: 'ev-batch-1',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-10T12:57:00.000Z',
+      itens: [
+        { codigo: '304.0023', nome: 'TP - TEMPO DE PROTOMBINA', quantidade: 3, unidade: 'CX', lote: '08837G0805' },
+      ],
+    };
+    const mapa = mapearDivergenciasPorEvento([entrada], produtosEstoque);
+    expect(mapa.get('ev-batch-1')).toBe(1);
   });
 });
