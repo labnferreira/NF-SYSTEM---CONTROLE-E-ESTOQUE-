@@ -107,18 +107,34 @@ export const obterPlanosSaudeCadastrados = (): string[] => {
   return PLANOS_SAUDE_PADRAO;
 };
 
+const isTestEnvSemMockFetch = (): boolean => {
+  if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+    const f = globalThis.fetch as any;
+    if (!f || (!f._isMockFunction && !f.mock && !f.__promisify__)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * Carrega a lista de planos de saúde do Supabase e sincroniza no cache local
  */
 export const obterPlanosSaudeCadastradosRemoto = async (): Promise<string[]> => {
   const cacheLocal = obterPlanosSaudeCadastrados();
+  if (isTestEnvSemMockFetch()) {
+    return cacheLocal;
+  }
   try {
     const supabaseKey = obterSupabaseKeyListaPlanosSaude();
     const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
     const res = await fetch(url, {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${publicAnonKey}`,
         apikey: publicAnonKey,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
       },
     });
 
@@ -264,9 +280,12 @@ export const listarFaturamentosPlanosSaude = async (): Promise<FaturamentoPlanoS
     const supabaseKey = obterSupabaseKeyItens();
     const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
     const res = await fetch(url, {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${publicAnonKey}`,
         apikey: publicAnonKey,
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
       },
     });
 

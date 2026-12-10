@@ -10,6 +10,7 @@ import * as planilhaParser from '../../utils/planilhaFaturamentoParser';
 import fs from 'node:fs';
 import * as comissoesService from '../../services/comissoesService';
 import * as prefeiturasApi from '../../utils/prefeiturasFaturamentoApi';
+import * as planosSaudeApi from '../../utils/planosSaudeFaturamentoApi';
 
 describe('FinanceiroFaturamentoUnidades', () => {
   beforeEach(() => {
@@ -3758,5 +3759,88 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     // Comissão esperada: 1% sobre 20.000 = R$ 200,00 (apenas a divisão Geral)
     expect(within(modalRegras).getAllByText(/200,00/).length).toBeGreaterThan(0);
+  }, 30000);
+
+  it('na aba 5 de Regras de Remuneração e Comissões, exibe exatamente os planos de saúde cadastrados em /app/financeiro/faturamento-planos-saude', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    const planosOficiais = ['FUSEX', 'PASC', 'SAÚDE CAIXA'];
+    localStorage.setItem(planosSaudeApi.STORAGE_KEY_PLANOS_SAUDE, JSON.stringify(planosOficiais));
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u-1', nome: 'Cacimba de Areia', slug: 'cacimba-de-areia', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({});
+    vi.spyOn(comissoesService, 'obterRegrasComissaoMes').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({});
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({});
+    vi.spyOn(planosSaudeApi, 'obterPlanosSaudeCadastradosRemoto').mockResolvedValue(planosOficiais);
+
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: `fat_${ano}_${mes}_cacimba`,
+          ano,
+          mes,
+          unidadeNome: 'Cacimba de Areia',
+          valorTotal: 15000,
+          valorDinheiro: 10000,
+          valorPix: 5000,
+          valorDebito: 0,
+          valorCredito: 0,
+          valorOutros: 0,
+          metaPlanilha: 12000,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+      importadoPor: 'Gestor',
+      nomeArquivoOrigem: 'Planilha Teste',
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    // Navega para a aba de Comissões e abre o modal Regras de Remuneração e Comissões
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    const linhasCacimba = await screen.findAllByText(/^Cacimba de Areia$/i);
+    const linhaCacimba = linhasCacimba[linhasCacimba.length - 1].closest('tr')!;
+    const btnEditar = within(linhaCacimba).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i);
+    fireEvent.click(btnEditar);
+
+    const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
+    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /5\./i });
+    fireEvent.click(tabEspeciais);
+
+    // Label deve exibir a quantidade exata de planos cadastrados (3 opções)
+    expect(await within(modalRegras).findByText(/Plano de Saúde \(3 opções\)/i)).toBeInTheDocument();
+
+    // O select de plano de saúde deve conter exatamente ['FUSEX', 'PASC', 'SAÚDE CAIXA']
+    const selectPlano = within(modalRegras).getByDisplayValue('PASC') as HTMLSelectElement;
+    const opcoes = Array.from(selectPlano.options).map((o) => o.value);
+    expect(opcoes).toEqual(planosOficiais);
+    expect(within(modalRegras).queryByText(/Outro plano de saúde/i)).not.toBeInTheDocument();
+    expect(within(modalRegras).queryByText('BRADESCO SAÚDE')).not.toBeInTheDocument();
+
+    // Ao adicionar mais uma comissão especial, usa o próximo plano da lista oficial (FUSEX)
+    const btnAddMais = within(modalRegras).getByRole('button', { name: /Adicionar Mais Uma Comissão Especial/i });
+    fireEvent.click(btnAddMais);
+
+    expect(await within(modalRegras).findByDisplayValue('FUSEX')).toBeInTheDocument();
   }, 30000);
 });

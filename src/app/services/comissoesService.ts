@@ -5,6 +5,7 @@ import {
   obterEscoposAlvoPersistencia,
   isTestEnvSemMockFetch,
 } from './faturamentoUnidadesService';
+import { PLANOS_SAUDE_PADRAO as PLANOS_SAUDE_OFICIAIS } from '../utils/planosSaudeFaturamentoApi';
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 
@@ -38,20 +39,7 @@ export const CATEGORIAS_COMISSAO_ESPECIAL: { id: CategoriaComissaoEspecial; rotu
   { id: 'outro', rotulo: 'Outro Contrato' },
 ];
 
-export const PLANOS_SAUDE_PADRAO = [
-  'AMIL',
-  'BRADESCO SAÚDE',
-  'CASSI',
-  'GEAP',
-  'HAPVIDA',
-  'HSF',
-  'IPÊ SAÚDE',
-  'NOTREDAME INTERMÉDICA',
-  'PASC',
-  'POSTAL SAÚDE',
-  'SULAMÉRICA',
-  'UNIMED',
-] as const;
+export const PLANOS_SAUDE_PADRAO = PLANOS_SAUDE_OFICIAIS;
 
 export interface ItemComissaoEspecial {
   id: string;

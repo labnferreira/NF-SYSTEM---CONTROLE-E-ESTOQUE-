@@ -146,7 +146,6 @@ import {
   CategoriaComissaoEspecial,
   ItemComissaoEspecial,
   CATEGORIAS_COMISSAO_ESPECIAL,
-  PLANOS_SAUDE_PADRAO,
   isUnidadeMatriz,
   calcularApuracaoSupervisorVendas,
   ItemApuracaoUnidadeSupervisor,
@@ -162,6 +161,12 @@ import {
   type FaturamentoPrefeituraItem,
   type ResumoPagamentosPrefeituraUnidadeMes,
 } from '../../utils/prefeiturasFaturamentoApi';
+import {
+  obterPlanosSaudeCadastrados,
+  obterPlanosSaudeCadastradosRemoto,
+  FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT,
+  STORAGE_KEY_PLANOS_SAUDE,
+} from '../../utils/planosSaudeFaturamentoApi';
 import { getSession } from '../../utils/session';
 import { isMatriz8188, obterUnidadesWorklabMapeamento } from '../../integrations/worklab8188/constants';
 import { CentralWorklabModal } from '../../integrations/worklab8188/CentralWorklabModal';
@@ -522,6 +527,9 @@ export default function FinanceiroFaturamentoUnidades() {
   const [vinculosPrefeituras, setVinculosPrefeituras] = useState<Record<string, string>>(() =>
     obterVinculosPrefeiturasUnidades()
   );
+  const [planosSaudeCadastrados, setPlanosSaudeCadastrados] = useState<string[]>(() =>
+    obterPlanosSaudeCadastrados()
+  );
   const [copiandoRegrasMesAnterior, setCopiandoRegrasMesAnterior] = useState<boolean>(false);
   const copiandoRegrasMesAnteriorRef = useRef(false);
   useEffect(() => {
@@ -867,6 +875,7 @@ export default function FinanceiroFaturamentoUnidades() {
         cfgColabs,
         ftsPrefeituras,
         vincsPrefeituras,
+        planosSaudeRemotos,
         cfgMetasRemotas,
         rawEnvDiarioMesAnt1,
         rawEnvDiarioMesAnt2,
@@ -885,6 +894,7 @@ export default function FinanceiroFaturamentoUnidades() {
         obterConfiguracaoColaboradoresComissao().catch(() => ({} as MapaConfiguracaoColaboradoresComissao)),
         listarFaturamentosPrefeituras().catch(() => []),
         obterVinculosPrefeiturasUnidadesRemoto().catch(() => ({})),
+        obterPlanosSaudeCadastradosRemoto().catch(() => obterPlanosSaudeCadastrados()),
         obterMetasConfigUnidades().catch(() => ({} as Record<string, any>)),
         obterFaturamentoDiarioUnidadesMes(p1.ano, p1.mes).catch(() => null),
         obterFaturamentoDiarioUnidadesMes(p2.ano, p2.mes).catch(() => null),
@@ -925,6 +935,9 @@ export default function FinanceiroFaturamentoUnidades() {
       }
       if (vincsPrefeituras && Object.keys(vincsPrefeituras).length > 0) {
         setVinculosPrefeituras(vincsPrefeituras);
+      }
+      if (Array.isArray(planosSaudeRemotos)) {
+        setPlanosSaudeCadastrados(planosSaudeRemotos);
       }
       if (cfgMetasRemotas && typeof cfgMetasRemotas === 'object' && Object.keys(cfgMetasRemotas).length > 0) {
         setMetasCustomizadas((prev) => {
@@ -1036,12 +1049,52 @@ export default function FinanceiroFaturamentoUnidades() {
     window.addEventListener('unidades_status_updated', recarregarStatus);
     window.addEventListener('faturamento_remoto_atualizado', recarregarStatus);
 
+    let channelPlanosSaude: BroadcastChannel | null = null;
+    const sincronizarPlanosSaude = () => {
+      if (!isMountedRef.current) return;
+      setPlanosSaudeCadastrados(obterPlanosSaudeCadastrados());
+      void obterPlanosSaudeCadastradosRemoto()
+        .then((lista) => {
+          if (isMountedRef.current && Array.isArray(lista)) {
+            setPlanosSaudeCadastrados(lista);
+          }
+        })
+        .catch(() => { });
+    };
+
+    const handleStoragePlanosSaude = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY_PLANOS_SAUDE) {
+        sincronizarPlanosSaude();
+      }
+    };
+
+    window.addEventListener(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT, sincronizarPlanosSaude);
+    window.addEventListener('storage', handleStoragePlanosSaude);
+
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      try {
+        channelPlanosSaude = new BroadcastChannel('faturamento_planos_saude_channel');
+        channelPlanosSaude.onmessage = () => {
+          sincronizarPlanosSaude();
+        };
+      } catch {
+        channelPlanosSaude = null;
+      }
+    }
+
     return () => {
       window.removeEventListener('unidades_status_updated', recarregarStatus);
       window.removeEventListener('faturamento_remoto_atualizado', recarregarStatus);
+      window.removeEventListener(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT, sincronizarPlanosSaude);
+      window.removeEventListener('storage', handleStoragePlanosSaude);
       if (channel) {
         try {
           channel.close();
+        } catch { }
+      }
+      if (channelPlanosSaude) {
+        try {
+          channelPlanosSaude.close();
         } catch { }
       }
     };
@@ -3593,6 +3646,16 @@ export default function FinanceiroFaturamentoUnidades() {
   }, [dadosComissoes.lista, termoBuscaComissao, filtroComissao, mostrarOcultasNaTabela]);
 
   const handleAbrirModalComissao = (item: (typeof dadosComissoes.lista)[0]) => {
+    const planosAtuais = obterPlanosSaudeCadastrados();
+    setPlanosSaudeCadastrados(planosAtuais);
+    void obterPlanosSaudeCadastradosRemoto()
+      .then((listaRemota) => {
+        if (isMountedRef.current && Array.isArray(listaRemota)) {
+          setPlanosSaudeCadastrados(listaRemota);
+        }
+      })
+      .catch(() => { });
+
     const regraLimpaMes = sanitizarRegraComissaoEspeciaisParaMes(
       item.regra,
       anoSelecionado,
@@ -3698,11 +3761,15 @@ export default function FinanceiroFaturamentoUnidades() {
         if (temVinculoModal || resumoPrefModal.totalPago > 0) {
           prefBaseNum = resumoPrefModal.totalPago;
         }
+        const planoInicialPadrao =
+          planosAtuais.find((p) => p.trim().toLowerCase() === 'pasc') ||
+          planosAtuais[0] ||
+          '';
         return [
           {
             id: 'esp_pasc',
             categoria: 'plano_saude' as const,
-            nome: 'PASC',
+            nome: planoInicialPadrao,
             percentual: String(regraLimpaMes.comissaoPascPercentual ?? 5),
             base: garantirMascaraMoeda(pascBaseNum),
           },
@@ -12944,7 +13011,7 @@ export default function FinanceiroFaturamentoUnidades() {
                           const novoItem: ItemComissaoEspecialForm = {
                             id: novoId,
                             categoria: 'plano_saude',
-                            nome: 'UNIMED',
+                            nome: planosSaudeCadastrados[0] || '',
                             percentual: '5.0',
                             base: '0,00',
                           };
@@ -13132,7 +13199,7 @@ export default function FinanceiroFaturamentoUnidades() {
                                     {
                                       id: novoId,
                                       categoria: 'plano_saude',
-                                      nome: 'UNIMED',
+                                      nome: planosSaudeCadastrados[0] || '',
                                       percentual: '5.0',
                                       base: '0,00',
                                     },
@@ -13171,7 +13238,12 @@ export default function FinanceiroFaturamentoUnidades() {
                             };
 
                             const isPlanoSaude = itemEsp.categoria === 'plano_saude';
-                            const isPlanoPadrao = isPlanoSaude && PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any);
+                            const planoCorrespondente = isPlanoSaude
+                              ? planosSaudeCadastrados.find(
+                                (p) => p.trim().toLowerCase() === (itemEsp.nome || '').trim().toLowerCase()
+                              )
+                              : undefined;
+                            const valorSelectPlano = planoCorrespondente ?? (itemEsp.nome || '');
 
                             return (
                               <div
@@ -13228,15 +13300,18 @@ export default function FinanceiroFaturamentoUnidades() {
                                       onChange={(e) => {
                                         const novaCat = e.target.value as CategoriaComissaoEspecial;
                                         let novoNome = itemEsp.nome;
-                                        if (novaCat === 'plano_saude' && !PLANOS_SAUDE_PADRAO.includes(itemEsp.nome as any)) {
-                                          novoNome = 'UNIMED';
-                                        } else if (novaCat === 'prefeitura' && (!itemEsp.nome || itemEsp.nome === 'PASC' || itemEsp.nome === 'UNIMED')) {
+                                        const nomeAtualEhPlanoCadastrado = planosSaudeCadastrados.some(
+                                          (p) => p.trim().toLowerCase() === (itemEsp.nome || '').trim().toLowerCase()
+                                        );
+                                        if (novaCat === 'plano_saude' && !nomeAtualEhPlanoCadastrado) {
+                                          novoNome = planosSaudeCadastrados[0] || '';
+                                        } else if (novaCat === 'prefeitura' && (!itemEsp.nome || nomeAtualEhPlanoCadastrado)) {
                                           novoNome = 'Prefeitura';
-                                        } else if (novaCat === 'ong' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                        } else if (novaCat === 'ong' && (!itemEsp.nome || nomeAtualEhPlanoCadastrado)) {
                                           novoNome = 'ONG Parceira';
-                                        } else if (novaCat === 'hospital' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                        } else if (novaCat === 'hospital' && (!itemEsp.nome || nomeAtualEhPlanoCadastrado)) {
                                           novoNome = 'Hospital Parceiro';
-                                        } else if (novaCat === 'medico' && (!itemEsp.nome || itemEsp.nome === 'PASC')) {
+                                        } else if (novaCat === 'medico' && (!itemEsp.nome || nomeAtualEhPlanoCadastrado)) {
                                           novoNome = 'Médico Parceiro';
                                         }
 
@@ -13261,7 +13336,7 @@ export default function FinanceiroFaturamentoUnidades() {
                                   <div>
                                     <label className="block font-bold text-gray-700 text-xs mb-1">
                                       {itemEsp.categoria === 'plano_saude'
-                                        ? 'Plano de Saúde (12 opções)'
+                                        ? `Plano de Saúde (${planosSaudeCadastrados.length} ${planosSaudeCadastrados.length === 1 ? 'opção' : 'opções'})`
                                         : itemEsp.categoria === 'prefeitura'
                                           ? 'Nome da Prefeitura'
                                           : itemEsp.categoria === 'ong'
@@ -13276,14 +13351,14 @@ export default function FinanceiroFaturamentoUnidades() {
                                     {isPlanoSaude ? (
                                       <div className="space-y-1.5">
                                         <select
-                                          value={isPlanoPadrao ? itemEsp.nome : '__outro__'}
+                                          value={valorSelectPlano}
                                           onChange={(e) => {
                                             const val = e.target.value;
                                             setModalComissaoAberta((prev) => {
                                               if (!prev) return null;
                                               const novas = prev.comissoesEspeciais.map((it) =>
                                                 it.id === itemEsp.id
-                                                  ? { ...it, nome: val === '__outro__' ? '' : val }
+                                                  ? { ...it, nome: val }
                                                   : it
                                               );
                                               return { ...prev, comissoesEspeciais: novas };
@@ -13291,32 +13366,20 @@ export default function FinanceiroFaturamentoUnidades() {
                                           }}
                                           className="w-full px-3 py-2 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden cursor-pointer"
                                         >
-                                          {PLANOS_SAUDE_PADRAO.map((plano) => (
+                                          {!valorSelectPlano && (
+                                            <option value="">Selecione o plano de saúde</option>
+                                          )}
+                                          {!planoCorrespondente && Boolean(itemEsp.nome?.trim()) && (
+                                            <option value={itemEsp.nome}>
+                                              {itemEsp.nome} (fora da lista atual)
+                                            </option>
+                                          )}
+                                          {planosSaudeCadastrados.map((plano) => (
                                             <option key={plano} value={plano}>
                                               {plano}
                                             </option>
                                           ))}
-                                          <option value="__outro__">Outro plano de saúde (digitar)...</option>
                                         </select>
-
-                                        {!isPlanoPadrao && (
-                                          <input
-                                            type="text"
-                                            value={itemEsp.nome}
-                                            onChange={(e) => {
-                                              const val = e.target.value;
-                                              setModalComissaoAberta((prev) => {
-                                                if (!prev) return null;
-                                                const novas = prev.comissoesEspeciais.map((it) =>
-                                                  it.id === itemEsp.id ? { ...it, nome: val } : it
-                                                );
-                                                return { ...prev, comissoesEspeciais: novas };
-                                              });
-                                            }}
-                                            className="w-full px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-bold text-gray-900 text-xs focus:border-[#2952F3] focus:ring-1 focus:ring-[#2952F3] outline-hidden"
-                                            placeholder="Digite o nome do plano de saúde..."
-                                          />
-                                        )}
                                       </div>
                                     ) : (
                                       <input
@@ -13419,21 +13482,29 @@ export default function FinanceiroFaturamentoUnidades() {
                           type="button"
                           onClick={() => {
                             const novoId = `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-                            const novoItem: ItemComissaoEspecialForm = {
-                              id: novoId,
-                              categoria: 'plano_saude',
-                              nome: 'BRADESCO SAÚDE',
-                              percentual: '5.0',
-                              base: '0,00',
-                            };
-                            setModalComissaoAberta((prev) =>
-                              prev
-                                ? {
-                                  ...prev,
-                                  comissoesEspeciais: [...(prev.comissoesEspeciais || []), novoItem],
-                                }
-                                : null
-                            );
+                            setModalComissaoAberta((prev) => {
+                              if (!prev) return null;
+                              const usados = new Set(
+                                (prev.comissoesEspeciais || [])
+                                  .filter((e) => e.categoria === 'plano_saude')
+                                  .map((e) => (e.nome || '').trim().toLowerCase())
+                              );
+                              const proximoPlano =
+                                planosSaudeCadastrados.find((p) => !usados.has(p.trim().toLowerCase())) ||
+                                planosSaudeCadastrados[0] ||
+                                '';
+                              const novoItem: ItemComissaoEspecialForm = {
+                                id: novoId,
+                                categoria: 'plano_saude',
+                                nome: proximoPlano,
+                                percentual: '5.0',
+                                base: '0,00',
+                              };
+                              return {
+                                ...prev,
+                                comissoesEspeciais: [...(prev.comissoesEspeciais || []), novoItem],
+                              };
+                            });
                           }}
                           className="w-full py-3 px-3 rounded-2xl border-2 border-dashed border-[#2952F3]/40 hover:border-[#2952F3] text-[#2952F3] font-extrabold text-xs flex items-center justify-center gap-2 hover:bg-blue-50/50 transition cursor-pointer"
                         >
