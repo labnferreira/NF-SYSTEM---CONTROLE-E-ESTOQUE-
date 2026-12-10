@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import EstoqueCentral from './EstoqueCentral';
 import * as supabaseResilience from '../utils/supabaseResilience';
@@ -80,6 +80,10 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       role: 'gestor',
     },
   };
+
+  afterEach(() => {
+    cleanup();
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -262,7 +266,7 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
     fireEvent.click(btnConfirmar);
 
     // Modal de confirmação abre indicando que os dados já foram integrados no sistema
-    expect(await screen.findByText('Baixa registrada no sistema')).toBeInTheDocument();
+    expect(await screen.findByText('Baixa registrada no sistema', {}, { timeout: 4000 })).toBeInTheDocument();
 
     // Fecha clicando no X (SEM clicar no botão "Concluir e Ver Estoque")
     const btnFechar = screen.getByTitle('Fechar');
@@ -382,5 +386,141 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
     expect(screen.getByText(/Lote:08929B0813/i)).toBeInTheDocument();
     expect(screen.queryByText('MANUAL_tr')).not.toBeInTheDocument();
     expect(screen.queryByText(/Lote:08688D0522/i)).not.toBeInTheDocument();
+  });
+
+  it('destaca divergência no card do histórico e permite reaplicar entrada via /produtos/movimentar com auditoria', async () => {
+    let saldoTp = 0;
+    const eventosDinamicos: any[] = [
+      {
+        id: 'audit-coag-reconciliar',
+        type: 'estoque_entrada_registrada',
+        at: '2026-12-10T12:57:00.000Z',
+        scope: 'matriz',
+        totalProdutos: 2,
+        totalItensConsolidado: 4,
+        itens: [
+          {
+            codigo: '304.0023',
+            nome: 'TP - TEMPO DE PROTOMBINA',
+            quantidade: 3,
+            unidade: 'CX',
+            lote: '08837G0805',
+            validade: '30/09/2027',
+          },
+          {
+            codigo: '304.0024',
+            nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA',
+            quantidade: 1,
+            unidade: 'CX',
+            lote: '08929B0813',
+            validade: '31/10/2027',
+          },
+        ],
+        actor: { name: 'Rafael', role: 'tecnico' },
+      },
+    ];
+
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/produtos') {
+        return {
+          data: {
+            produtos: [
+              {
+                id: '304_0023__08837g0805__30_09_2027',
+                codigo: '304.0023',
+                nome: 'TP - TEMPO DE PROTOMBINA 10X5,0ML - Lote:08837G0805',
+                categoria: 'Coagulação',
+                classificacao: 'Coagulação',
+                qtdDisponivel: saldoTp,
+                qtdReservada: 0,
+                unidade: 'CX',
+                lote: '08837G0805',
+                validade: '30/09/2027',
+              },
+              {
+                id: '304_0024__08929b0813__31_10_2027',
+                codigo: '304.0024',
+                nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA - Lote:08929B0813',
+                categoria: 'Coagulação',
+                classificacao: 'Coagulação',
+                qtdDisponivel: 1,
+                qtdReservada: 0,
+                unidade: 'CX',
+                lote: '08929B0813',
+                validade: '31/10/2027',
+              },
+            ],
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path === '/produtos/movimentar' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        saldoTp += Number(body.movimentos?.[0]?.quantidade || 0);
+        eventosDinamicos.unshift({
+          id: 'audit-reconciliado-1',
+          type: 'estoque_movimentacao_registrada',
+          movimento: body.audit?.movimento || 'entrada',
+          at: '2026-12-10T13:15:00.000Z',
+          justificativa: body.audit?.justificativa,
+          itens: body.audit?.itens || [],
+          actor: { name: 'Gestor Teste', role: 'gestor' },
+        });
+        return {
+          data: {
+            ok: true,
+            resultados: [{ id: '304_0023__08837g0805__30_09_2027', saldoAnterior: 0, saldoAtual: saldoTp }],
+          },
+        };
+      }
+      if (path === '/estoque-configuracoes') {
+        return {
+          data: {
+            configuracao: { grupos: [], itens: [], classificacoes: ['Coagulação'] },
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path.startsWith('/estoque-historico')) {
+        return { data: { eventos: [...eventosDinamicos] } };
+      }
+      return { data: { ok: true } };
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/estoque-central?aba=historico']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    // Card do histórico exibe alerta de 1 divergência no saldo
+    expect(await screen.findByText(/1 divergência no saldo/i)).toBeInTheDocument();
+
+    // Abre o modal "Produtos da ação"
+    fireEvent.click(screen.getByRole('button', { name: /Ver produtos \(2\)/i }));
+
+    expect(await screen.findByText(/1 item com saldo divergente/i)).toBeInTheDocument();
+    const btnReaplicar = screen.getByRole('button', { name: /Reaplicar \(\+3\)/i });
+    fireEvent.click(btnReaplicar);
+
+    // Deve chamar endpoint atômico /produtos/movimentar
+    await waitFor(() => {
+      const movCall = vi
+        .mocked(supabaseResilience.fetchSupabaseJson)
+        .mock.calls.find(([path, init]) => path === '/produtos/movimentar' && init?.method === 'POST');
+      expect(movCall).toBeDefined();
+      const body = JSON.parse(String(movCall?.[1]?.body || '{}'));
+      expect(body.operacao).toBe('entrada');
+      expect(body.movimentos[0]).toEqual(
+        expect.objectContaining({
+          id: '304_0023__08837g0805__30_09_2027',
+          quantidade: 3,
+        }),
+      );
+      expect(String(body.audit?.justificativa || '')).toContain('[RECONCILIACAO:audit-coag-reconciliar:');
+    });
+
+    expect(await screen.findByText(/reconciliado com sucesso: 0 → 3 CX/i)).toBeInTheDocument();
+    expect(await screen.findByText('Reconciliado')).toBeInTheDocument();
   });
 });

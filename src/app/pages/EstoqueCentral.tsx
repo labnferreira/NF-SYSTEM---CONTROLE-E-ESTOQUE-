@@ -48,6 +48,12 @@ import {
   normalizarItensHistorico,
 } from '../utils/estoqueHistoricoApi';
 import {
+  construirMarcadorReconciliacao,
+  contarDivergenciasEventoHistorico,
+  diagnosticarItensEventoHistorico,
+  type DiagnosticoItemHistorico,
+} from '../utils/estoqueReconciliacao';
+import {
   fetchSupabaseJson,
   isTransientSupabaseError,
   pingSupabaseHealth,
@@ -1159,6 +1165,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [historicoLoading, setHistoricoLoading] = useState(true);
   const [historicoErro, setHistoricoErro] = useState<string | null>(null);
   const [historicoSelecionado, setHistoricoSelecionado] = useState<EstoqueHistoricoEvento | null>(null);
+  const [reconciliandoItemKey, setReconciliandoItemKey] = useState<string | null>(null);
+  const [reconciliacaoFeedback, setReconciliacaoFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
+  const [ajusteManualItemKey, setAjusteManualItemKey] = useState<string | null>(null);
+  const [ajusteManualValor, setAjusteManualValor] = useState<string>('');
   const [filtroEntradaReferencia, setFiltroEntradaReferencia] = useState<{
     eventoId?: string;
     dataHora?: string;
@@ -1895,6 +1905,180 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       } else {
         setSearch('');
       }
+    }
+  };
+
+  const executarReconciliacaoHistorico = async (
+    evento: EstoqueHistoricoEvento,
+    diag: DiagnosticoItemHistorico,
+    operacao: 'entrada' | 'saida' | 'ajuste',
+    quantidadeInformada: number,
+  ) => {
+    if (!canManageStock) return;
+    const qtdNum = Number(quantidadeInformada);
+    if (!Number.isFinite(qtdNum) || qtdNum < 0 || ((operacao === 'entrada' || operacao === 'saida') && qtdNum <= 0)) {
+      setReconciliacaoFeedback({
+        tipo: 'erro',
+        texto: 'Informe uma quantidade válida para reconciliar o saldo.',
+      });
+      return;
+    }
+
+    const item = diag.item;
+    const unidadeLabel = item.unidade || diag.produtoAtual?.unidade || 'UN';
+    const nomeItem = diag.produtoAtual?.nome || item.nome || item.codigo || 'Produto';
+    const eventoId = String(evento.id || `${evento.type}-${evento.at}`);
+    const marcador = construirMarcadorReconciliacao(eventoId, diag.itemKey);
+    const validadeNorm = normalizarValidade(item.validade) || String(item.validade || '');
+    const produtoId =
+      diag.produtoAtual?.id ||
+      String(item.id || '').trim() ||
+      criarIdEstoque(String(item.codigo || item.nome || ''), String(item.lote || ''), validadeNorm);
+
+    const saldoAnterior = diag.saldoAtual;
+    const saldoEsperado =
+      operacao === 'entrada'
+        ? Number((saldoAnterior + qtdNum).toFixed(4))
+        : operacao === 'saida'
+          ? Number(Math.max(0, saldoAnterior - qtdNum).toFixed(4))
+          : Number(Math.max(0, qtdNum).toFixed(4));
+
+    if (operacao === 'saida' && saldoAnterior < qtdNum) {
+      setReconciliacaoFeedback({
+        tipo: 'erro',
+        texto: `Saldo atual (${saldoAnterior} ${unidadeLabel}) insuficiente para reaplicar baixa de ${qtdNum} ${unidadeLabel}. Use "Ajustar saldo" para definir o valor exato.`,
+      });
+      return;
+    }
+
+    const acaoTexto =
+      operacao === 'entrada'
+        ? `reaplicação de entrada (+${qtdNum} ${unidadeLabel})`
+        : operacao === 'saida'
+          ? `reaplicação de baixa (-${qtdNum} ${unidadeLabel})`
+          : `ajuste manual para ${saldoEsperado} ${unidadeLabel}`;
+
+    const justificativa = `Reconciliação pelo histórico (${formatarDataHoraHistorico(evento.at)}) — ${acaoTexto} ${marcador}`;
+
+    const auditPayload: EstoqueHistoricoAuditPayload = {
+      type: 'movimentacao',
+      movimento: operacao === 'ajuste' ? 'ajuste' : operacao,
+      produtoId,
+      quantidade: qtdNum,
+      quantidadeAnterior: saldoAnterior,
+      quantidadeAtual: saldoEsperado,
+      justificativa,
+      itens: [
+        {
+          id: produtoId,
+          codigo: diag.produtoAtual?.codigo || item.codigo || '',
+          nome: nomeItem,
+          classificacao: diag.produtoAtual?.classificacao || item.classificacao,
+          unidade: unidadeLabel,
+          lote: diag.produtoAtual?.lote || item.lote || '',
+          validade: diag.produtoAtual?.validade || validadeNorm,
+          quantidade: qtdNum,
+          quantidadeAnterior: saldoAnterior,
+          quantidadeAtual: saldoEsperado,
+        },
+      ],
+    };
+
+    setReconciliandoItemKey(diag.itemKey);
+    setReconciliacaoFeedback(null);
+
+    try {
+      let saldoConfirmado = saldoEsperado;
+
+      if (!isUnidade) {
+        const produtoPatch: Record<string, unknown> = diag.produtoAtual
+          ? {}
+          : {
+              id: produtoId,
+              codigo: String(item.codigo || `MANUAL_${normalizarChave(nomeItem).slice(0, 24)}`),
+              nome: nomeItem,
+              categoria: item.classificacao || 'Coleta e Laboratório',
+              classificacao: item.classificacao,
+              lote: String(item.lote || ''),
+              localizacao: '',
+              qtdReservada: 0,
+              validade: validadeNorm,
+              fornecedor: evento.fornecedor || '',
+              unidade: unidadeLabel,
+            };
+
+        const { data } = await fetchSupabaseJson<any>(
+          '/produtos/movimentar',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              operacao,
+              movimentos: [
+                {
+                  id: produtoId,
+                  quantidade: qtdNum,
+                  produtoPatch,
+                },
+              ],
+              audit: auditPayload,
+            }),
+          },
+          { retries: 1, timeoutMs: 20_000 },
+        );
+
+        const resItem = Array.isArray(data?.resultados) ? data.resultados[0] : null;
+        if (resItem && Number.isFinite(Number(resItem.saldoAtual))) {
+          saldoConfirmado = Number(resItem.saldoAtual);
+        }
+      } else {
+        const existeIdx = produtos.findIndex((p) => p.id === produtoId);
+        let novaLista: Produto[];
+        if (existeIdx >= 0) {
+          novaLista = produtos.map((p, idx) =>
+            idx === existeIdx ? { ...p, qtdDisponivel: saldoEsperado } : p,
+          );
+        } else {
+          novaLista = [
+            ...produtos,
+            {
+              id: produtoId,
+              codigo: String(item.codigo || `MANUAL_${normalizarChave(nomeItem).slice(0, 24)}`),
+              nome: nomeItem,
+              categoria: item.classificacao || 'Coleta e Laboratório',
+              classificacao: item.classificacao,
+              lote: String(item.lote || ''),
+              localizacao: '',
+              qtdDisponivel: saldoEsperado,
+              qtdReservada: 0,
+              validade: validadeNorm,
+              fornecedor: evento.fornecedor || '',
+              unidade: unidadeLabel,
+            },
+          ];
+        }
+        await salvarLote(novaLista, auditPayload);
+        setProdutos(novaLista);
+      }
+
+      setAjusteManualItemKey(null);
+      setAjusteManualValor('');
+      await Promise.allSettled([carregarProdutos(), carregarHistorico()]);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
+
+      setReconciliacaoFeedback({
+        tipo: 'sucesso',
+        texto: `Saldo de "${nomeItem}" reconciliado com sucesso: ${saldoAnterior} → ${saldoConfirmado} ${unidadeLabel}.`,
+      });
+    } catch (err: any) {
+      setReconciliacaoFeedback({
+        tipo: 'erro',
+        texto: err?.data?.error || err?.message || 'Não foi possível reconciliar o saldo no servidor.',
+      });
+    } finally {
+      setReconciliandoItemKey(null);
     }
   };
 
@@ -4652,11 +4836,14 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             const hora = formatarDataHoraHistorico(evento.at);
                             const listaItens = normalizarItensHistorico(evento.itens);
                             const itensCount = listaItens.length || evento.totalProdutos || 0;
+                            const qtdDivergencias = contarDivergenciasEventoHistorico(evento, produtos, historico);
 
                             return (
                               <div
                                 key={evento.id || `${evento.type}-${evento.at}`}
-                                className="bg-white rounded-2xl border border-[#E5E8F0] shadow-sm hover:shadow-md transition p-4 sm:p-5"
+                                className={`bg-white rounded-2xl border shadow-sm hover:shadow-md transition p-4 sm:p-5 ${
+                                  qtdDivergencias > 0 ? 'border-amber-300 ring-1 ring-amber-100' : 'border-[#E5E8F0]'
+                                }`}
                               >
                                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                                   {/* Lado Esquerdo: Avatar, Informações e Conteúdo */}
@@ -4690,6 +4877,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                           <span>{badge.icon}</span>
                                           <span>{badge.tag}</span>
                                         </span>
+                                        {qtdDivergencias > 0 && (
+                                          <span
+                                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-800"
+                                            title="Clique em Ver produtos para conferir e reconciliar o saldo com base neste registro"
+                                          >
+                                            <span>⚠️</span>
+                                            <span>
+                                              {qtdDivergencias} {qtdDivergencias === 1 ? 'divergência no saldo' : 'divergências no saldo'}
+                                            </span>
+                                          </span>
+                                        )}
                                       </div>
 
                                       {/* Mensagem Descritiva da Ação */}
@@ -4762,7 +4960,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                   <div className="flex sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-gray-100">
                                     <button
                                       type="button"
-                                      onClick={() => setHistoricoSelecionado(evento)}
+                                      onClick={() => {
+                                        setReconciliacaoFeedback(null);
+                                        setAjusteManualItemKey(null);
+                                        setAjusteManualValor('');
+                                        setHistoricoSelecionado(evento);
+                                      }}
                                       className="flex-1 sm:flex-none px-3.5 py-2 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] text-[#3558C8] hover:bg-[#E0E7FF] transition text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs"
                                     >
                                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -7637,14 +7840,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {historicoSelecionado && (
         <div className="fixed inset-0 bg-[#0000004D] backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-4xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
+          <div className="bg-white rounded-2xl w-full max-w-5xl shadow-xl flex flex-col" style={{ maxHeight: '90vh' }}>
             <div className="px-6 py-5 border-b border-[#E5E8F0] flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-gray-900 text-lg font-semibold">Produtos da ação</h2>
                 <p className="text-xs text-gray-400 mt-0.5">{getMensagemHistorico(historicoSelecionado)}</p>
               </div>
               <button
-                onClick={() => setHistoricoSelecionado(null)}
+                onClick={() => {
+                  setHistoricoSelecionado(null);
+                  setReconciliacaoFeedback(null);
+                  setAjusteManualItemKey(null);
+                }}
                 className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -7675,57 +7882,239 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 </div>
               </div>
 
+              {reconciliacaoFeedback && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 ${
+                    reconciliacaoFeedback.tipo === 'sucesso'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  <span>{reconciliacaoFeedback.texto}</span>
+                  <button
+                    type="button"
+                    onClick={() => setReconciliacaoFeedback(null)}
+                    className="text-xs opacity-70 hover:opacity-100 shrink-0"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              )}
+
               {(() => {
-                const itensModal = normalizarItensHistorico(historicoSelecionado.itens);
-                if (itensModal.length === 0) {
+                const diagnosticos = diagnosticarItensEventoHistorico(historicoSelecionado, produtos, historico);
+                if (diagnosticos.length === 0) {
                   return (
                     <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
                       Esta ação não trouxe uma lista detalhada de produtos.
                     </div>
                   );
                 }
+
+                const totalDivergentes = diagnosticos.filter((d) => d.status === 'divergente').length;
+
                 return (
-                  <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
-                    <table className="w-full text-left">
-                      <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
-                        <tr>
-                          <th className="px-4 py-3 font-medium">Código</th>
-                          <th className="px-4 py-3 font-medium">Produto</th>
-                          <th className="px-4 py-3 font-medium">Classificação</th>
-                          <th className="px-4 py-3 font-medium">Quantidade</th>
-                          <th className="px-4 py-3 font-medium">Lote</th>
-                          <th className="px-4 py-3 font-medium">Validade</th>
-                          <th className="px-4 py-3 font-medium text-right">Ação</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F9]">
-                        {itensModal.map((item, index) => (
-                          <tr key={`${historicoSelecionado.id || historicoSelecionado.at}-${item.id || item.codigo || index}`} className="hover:bg-slate-50 transition">
-                            <td className="px-4 py-3 text-sm font-mono text-gray-700">{item.codigo || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-900 font-medium">{item.nome || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{item.classificacao || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600 font-semibold">
-                              {item.quantidade ?? '-'}{item.unidade ? ` ${item.unidade}` : ''}
-                            </td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{item.lote || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-gray-600">{item.validade || '-'}</td>
-                            <td className="px-4 py-3 text-sm text-right">
-                              <button
-                                type="button"
-                                onClick={() => abrirItemIndividualNoEstoque(item)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#2563EB] text-xs font-semibold transition cursor-pointer"
-                                title="Localizar e abrir este item no estoque"
-                              >
-                                Ver no estoque
-                                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                </svg>
-                              </button>
-                            </td>
+                  <div className="space-y-3">
+                    {totalDivergentes > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+                        <span className="text-base leading-none">⚠️</span>
+                        <div>
+                          <p className="font-semibold text-amber-950">
+                            {totalDivergentes} {totalDivergentes === 1 ? 'item com saldo divergente' : 'itens com saldo divergente'} em relação a este registro
+                          </p>
+                          <p className="mt-0.5 text-amber-800">
+                            Use <strong>Reaplicar</strong> para aplicar a movimentação pendente ou <strong>Ajustar saldo</strong> para definir exatamente a quantidade física atual. Toda correção fica registrada no histórico.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
+                      <table className="w-full text-left">
+                        <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                          <tr>
+                            <th className="px-4 py-3 font-medium">Código</th>
+                            <th className="px-4 py-3 font-medium">Produto</th>
+                            <th className="px-4 py-3 font-medium">Histórico</th>
+                            <th className="px-4 py-3 font-medium">Saldo Atual</th>
+                            <th className="px-4 py-3 font-medium">Lote / Val.</th>
+                            <th className="px-4 py-3 font-medium text-right">Ações</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F3F9]">
+                          {diagnosticos.map((diag, index) => {
+                            const { item } = diag;
+                            const unidadeLabel = item.unidade || diag.produtoAtual?.unidade || '';
+                            const isBusy = reconciliandoItemKey === diag.itemKey;
+                            const isEditandoSaldo = ajusteManualItemKey === diag.itemKey;
+                            const badgeStatus =
+                              diag.status === 'divergente'
+                                ? { label: 'Divergente', cls: 'bg-red-50 text-red-700 border-red-200' }
+                                : diag.status === 'atencao'
+                                  ? { label: 'Conferir', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                                  : diag.status === 'reconciliado'
+                                    ? { label: 'Reconciliado', cls: 'bg-blue-50 text-blue-700 border-blue-200' }
+                                    : { label: 'Compatível', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+
+                            return (
+                              <tr
+                                key={`${historicoSelecionado.id || historicoSelecionado.at}-${diag.itemKey}-${index}`}
+                                className={
+                                  diag.status === 'divergente'
+                                    ? 'bg-amber-50/40 hover:bg-amber-50/70 transition'
+                                    : 'hover:bg-slate-50 transition'
+                                }
+                              >
+                                <td className="px-4 py-3 text-sm font-mono text-gray-700 align-top">
+                                  {item.codigo || '-'}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-gray-900 font-medium align-top">
+                                  <div>{item.nome || '-'}</div>
+                                  {item.classificacao && (
+                                    <div className="text-xs text-gray-400 font-normal">{item.classificacao}</div>
+                                  )}
+                                  {diag.status !== 'ok' && (
+                                    <div className="text-[11px] text-gray-500 font-normal mt-0.5">{diag.motivo}</div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-gray-700 font-semibold align-top whitespace-nowrap">
+                                  <div>
+                                    {diag.tipoEvento === 'entrada' ? '+' : diag.tipoEvento === 'saida' ? '-' : ''}
+                                    {item.quantidade ?? '-'}{unidadeLabel ? ` ${unidadeLabel}` : ''}
+                                  </div>
+                                  {item.quantidadeAnterior !== undefined && item.quantidadeAtual !== undefined && (
+                                    <div className="text-[11px] text-gray-400 font-normal">
+                                      {item.quantidadeAnterior} → {item.quantidadeAtual}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-sm align-top whitespace-nowrap">
+                                  <div className="font-semibold text-gray-900">
+                                    {diag.produtoAtual
+                                      ? `${diag.saldoAtual}${unidadeLabel ? ` ${unidadeLabel}` : ''}`
+                                      : 'Não localizado'}
+                                  </div>
+                                  <span
+                                    title={diag.motivo}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border mt-1 ${badgeStatus.cls}`}
+                                  >
+                                    {badgeStatus.label}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-xs text-gray-600 align-top whitespace-nowrap">
+                                  <div>{item.lote ? `L: ${item.lote}` : '-'}</div>
+                                  <div className="text-gray-400">{item.validade || ''}</div>
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right align-top">
+                                  <div className="flex flex-col items-end gap-1.5">
+                                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                      {canManageStock && diag.acaoSugerida && !diag.jaReconciliado && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            void executarReconciliacaoHistorico(
+                                              historicoSelecionado,
+                                              diag,
+                                              diag.acaoSugerida!.operacao,
+                                              diag.acaoSugerida!.quantidade,
+                                            )
+                                          }
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 ${
+                                            diag.acaoSugerida.operacao === 'entrada'
+                                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                                              : 'bg-amber-600 hover:bg-amber-700'
+                                          }`}
+                                          title={diag.motivo}
+                                        >
+                                          {isBusy ? 'Aplicando...' : diag.acaoSugerida.label}
+                                        </button>
+                                      )}
+                                      {canManageStock && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => {
+                                            if (isEditandoSaldo) {
+                                              setAjusteManualItemKey(null);
+                                              setAjusteManualValor('');
+                                            } else {
+                                              setAjusteManualItemKey(diag.itemKey);
+                                              setAjusteManualValor(
+                                                String(
+                                                  diag.tipoEvento === 'entrada' && diag.saldoAtual < diag.quantidadeEvento
+                                                    ? diag.quantidadeEvento
+                                                    : item.quantidadeAtual !== undefined
+                                                      ? item.quantidadeAtual
+                                                      : diag.saldoAtual,
+                                                ),
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                        >
+                                          Ajustar saldo
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirItemIndividualNoEstoque(item)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#2563EB] text-xs font-semibold transition cursor-pointer"
+                                        title="Localizar e abrir este item no estoque"
+                                      >
+                                        Ver no estoque
+                                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                        </svg>
+                                      </button>
+                                    </div>
+
+                                    {isEditandoSaldo && (
+                                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-1.5 mt-1">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="any"
+                                          aria-label={`Novo saldo para ${item.nome || item.codigo}`}
+                                          value={ajusteManualValor}
+                                          onChange={(e) => setAjusteManualValor(e.target.value)}
+                                          className="w-20 px-2 py-1 text-xs border border-slate-300 rounded bg-white text-gray-900 font-semibold"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            void executarReconciliacaoHistorico(
+                                              historicoSelecionado,
+                                              diag,
+                                              'ajuste',
+                                              Number(ajusteManualValor),
+                                            )
+                                          }
+                                          className="px-2.5 py-1 rounded bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                        >
+                                          Salvar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAjusteManualItemKey(null);
+                                            setAjusteManualValor('');
+                                          }}
+                                          className="px-2 py-1 rounded text-gray-500 hover:bg-gray-200 text-xs cursor-pointer"
+                                        >
+                                          Cancelar
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 );
               })()}
@@ -7744,7 +8133,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
               </button>
               <button
                 type="button"
-                onClick={() => setHistoricoSelecionado(null)}
+                onClick={() => {
+                  setHistoricoSelecionado(null);
+                  setReconciliacaoFeedback(null);
+                  setAjusteManualItemKey(null);
+                }}
                 className="py-2.5 px-5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm font-medium transition cursor-pointer"
               >
                 Fechar

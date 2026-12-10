@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import type { EstoqueHistoricoEvento } from './estoqueHistoricoApi';
+import {
+  construirChaveItemReconciliacao,
+  construirMarcadorReconciliacao,
+  contarDivergenciasEventoHistorico,
+  diagnosticarItensEventoHistorico,
+} from './estoqueReconciliacao';
+
+describe('estoqueReconciliacao', () => {
+  const produtosEstoque = [
+    {
+      id: '304_0023__08837g0805__30_09_2027',
+      codigo: '304.0023',
+      nome: 'TP - TEMPO DE PROTOMBINA 10X5,0ML - Lote:08837G0805',
+      qtdDisponivel: 0,
+      unidade: 'CX',
+      lote: '08837G0805',
+      validade: '30/09/2027',
+    },
+    {
+      id: '304_0024__08929b0813__31_10_2027',
+      codigo: '304.0024',
+      nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA - Lote:08929B0813',
+      qtdDisponivel: 1,
+      unidade: 'CX',
+      lote: '08929B0813',
+      validade: '31/10/2027',
+    },
+  ];
+
+  it('detecta divergência quando entrada registrada no histórico está com saldo menor (ex.: 3 CX -> 0 CX) sem saída posterior', () => {
+    const evento: EstoqueHistoricoEvento = {
+      id: 'ev-1',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-10T12:57:00.000Z',
+      itens: [
+        { codigo: '304.0023', nome: 'TP - TEMPO DE PROTOMBINA', quantidade: 3, unidade: 'CX', lote: '08837G0805', validade: '30/09/2027' },
+        { codigo: '304.0024', nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA', quantidade: 1, unidade: 'CX', lote: '08929B0813', validade: '31/10/2027' },
+      ],
+    };
+
+    const diag = diagnosticarItensEventoHistorico(evento, produtosEstoque, [evento]);
+    expect(diag).toHaveLength(2);
+    expect(diag[0].status).toBe('divergente');
+    expect(diag[0].acaoSugerida).toEqual({
+      operacao: 'entrada',
+      quantidade: 3,
+      label: 'Reaplicar (+3)',
+    });
+    expect(diag[1].status).toBe('ok');
+    expect(contarDivergenciasEventoHistorico(evento, produtosEstoque, [evento])).toBe(1);
+  });
+
+  it('não gera falso positivo se houve saída posterior que explica o saldo menor', () => {
+    const entrada: EstoqueHistoricoEvento = {
+      id: 'ev-1',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-10T10:00:00.000Z',
+      itens: [{ codigo: '304.0023', nome: 'TP - TEMPO DE PROTOMBINA', quantidade: 3, unidade: 'CX', lote: '08837G0805' }],
+    };
+    const saidaPosterior: EstoqueHistoricoEvento = {
+      id: 'ev-2',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'saida',
+      at: '2026-12-10T11:00:00.000Z',
+      itens: [{ codigo: '304.0023', nome: 'TP - TEMPO DE PROTOMBINA', quantidade: 3, unidade: 'CX', lote: '08837G0805', quantidadeAnterior: 3, quantidadeAtual: 0 }],
+    };
+
+    const diag = diagnosticarItensEventoHistorico(entrada, produtosEstoque, [entrada, saidaPosterior]);
+    expect(diag[0].status).toBe('ok');
+  });
+
+  it('detecta divergência quando saída não abateu o saldo (saldo atual igual ao saldo anterior)', () => {
+    const estoque = [{ id: 'p-1', codigo: 'LUV-1', nome: 'Luvas M', qtdDisponivel: 15, unidade: 'CX', lote: 'L1' }];
+    const saida: EstoqueHistoricoEvento = {
+      id: 'ev-saida-1',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'saida',
+      at: '2026-12-10T12:00:00.000Z',
+      itens: [{ id: 'p-1', codigo: 'LUV-1', nome: 'Luvas M', quantidade: 5, unidade: 'CX', lote: 'L1', quantidadeAnterior: 15, quantidadeAtual: 10 }],
+    };
+
+    const diag = diagnosticarItensEventoHistorico(saida, estoque, [saida]);
+    expect(diag[0].status).toBe('divergente');
+    expect(diag[0].acaoSugerida).toEqual({
+      operacao: 'saida',
+      quantidade: 5,
+      label: 'Reaplicar (-5)',
+    });
+  });
+
+  it('marca item como já reconciliado quando há evento posterior com o marcador de reconciliação', () => {
+    const item = { codigo: '304.0023', nome: 'TP - TEMPO DE PROTOMBINA', quantidade: 3, unidade: 'CX', lote: '08837G0805', validade: '30/09/2027' };
+    const evento: EstoqueHistoricoEvento = {
+      id: 'ev-1',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-10T12:57:00.000Z',
+      itens: [item],
+    };
+    const itemKey = construirChaveItemReconciliacao(item, 0);
+    const reconciliacao: EstoqueHistoricoEvento = {
+      id: 'ev-rec-1',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'ajuste',
+      at: '2026-12-10T13:10:00.000Z',
+      justificativa: `Reconciliação pelo histórico ${construirMarcadorReconciliacao('ev-1', itemKey)}`,
+      itens: [item],
+    };
+
+    const diag = diagnosticarItensEventoHistorico(evento, produtosEstoque, [evento, reconciliacao]);
+    expect(diag[0].status).toBe('reconciliado');
+    expect(diag[0].jaReconciliado).toBe(true);
+    expect(contarDivergenciasEventoHistorico(evento, produtosEstoque, [evento, reconciliacao])).toBe(0);
+  });
+});
