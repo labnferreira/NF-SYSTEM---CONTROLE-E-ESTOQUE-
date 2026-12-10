@@ -131,7 +131,42 @@ describe('supabaseResilience', () => {
   it('classifica erros transitórios corretamente', () => {
     expect(isTransientSupabaseError(new SupabaseApiError('busy', { transient: true }))).toBe(true);
     expect(isTransientSupabaseError(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isTransientSupabaseError(Object.assign(new Error('Aborted'), { name: 'AbortError' }))).toBe(true);
     expect(isTransientSupabaseError(new Error('outra falha'))).toBe(false);
+  });
+
+  it('aborta requisição lenta quando estoura timeoutMs e marca erro como transitório', async () => {
+    vi.useFakeTimers();
+
+    fetchMock.mockImplementationOnce(() => new Promise(() => {}));
+
+    const promise = fetchSupabaseJson('/produtos', undefined, {
+      retries: 0,
+      timeoutMs: 500,
+    });
+    const assertion = expect(promise).rejects.toMatchObject({
+      name: 'SupabaseApiError',
+      status: 408,
+      transient: true,
+    });
+
+    await vi.advanceTimersByTimeAsync(550);
+    await assertion;
+  });
+
+  it('trata status 522 e 544 do Supabase/Cloudflare como erros transitórios', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Connection timed out' }), {
+        status: 522,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(fetchSupabaseJson('/produtos', undefined, { retries: 0 })).rejects.toMatchObject({
+      name: 'SupabaseApiError',
+      status: 522,
+      transient: true,
+    });
   });
 
   it('verifica o health check do backend', async () => {

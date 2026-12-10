@@ -451,6 +451,22 @@ function getMensagemHistorico(evento: EstoqueHistoricoEvento) {
   return `${actor} realizou uma ação no estoque às ${hora}.`;
 }
 
+function lerProdutosCacheLocal(storageKey: string): Produto[] | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed
+      .filter((p): p is Produto => Boolean(p && typeof p === 'object' && p.id))
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+  } catch (e) {
+    console.error('[LocalStorage] Erro ao parsear dados:', e);
+    return null;
+  }
+}
+
 export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCentralProps = {}) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -467,8 +483,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const subtituloPagina = isUnidade
     ? `Controle total dos materiais de ${unidadeNome || unidadeSlug || 'unidade'}`
     : 'Controle total dos materiais da matriz';
-  const [produtos, setProdutos] = useState<Produto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [produtos, setProdutos] = useState<Produto[]>(() => lerProdutosCacheLocal(storageKey) || []);
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = lerProdutosCacheLocal(storageKey);
+    return !(cached && cached.length > 0);
+  });
+  const [atualizandoServidor, setAtualizandoServidor] = useState(false);
   const [catalogoConfig, setCatalogoConfig] = useState<EstoqueConfiguracao | null>(null);
   const [catalogoLoading, setCatalogoLoading] = useState(false);
 
@@ -1196,7 +1216,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 method: item.method,
                 body: item.body === undefined ? undefined : JSON.stringify(item.body),
               },
-              { retries: 2 },
+              { retries: 1, timeoutMs: 10_000 },
             );
             removePendingEstoqueSync(item.id);
           } catch (itemErr) {
@@ -1212,9 +1232,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         }
       }
 
-      setServerStatus('online');
       refreshPendingSyncCount();
-      await Promise.allSettled([carregarProdutos(), carregarHistorico()]);
+      await Promise.allSettled([carregarProdutos(), carregarHistorico(), carregarCatalogo()]);
       return true;
     } catch (err) {
       if (isTransientSupabaseError(err)) {
@@ -1280,7 +1299,24 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   };
 
   useEffect(() => {
-    carregarProdutos();
+    const cacheLocal = lerProdutosCacheLocal(storageKey);
+    if (cacheLocal && cacheLocal.length > 0) {
+      setProdutos(cacheLocal);
+      setLoading(false);
+    }
+
+    // Failsafe absoluto: garante que a tela nunca fique presa no spinner inicial
+    const safetyTimer = setTimeout(() => {
+      setLoading(false);
+    }, 9_000);
+
+    void carregarProdutos().finally(() => {
+      clearTimeout(safetyTimer);
+    });
+
+    return () => {
+      clearTimeout(safetyTimer);
+    };
   }, [produtosPath, storageKey, isUnidade]);
 
   const carregarCatalogo = useCallback(async () => {
@@ -1337,7 +1373,9 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     window.addEventListener('offline', handleOffline);
 
     if (window.navigator.onLine) {
-      void syncPendingQueue();
+      if (getPendingEstoqueSyncCount(queueScope, unidadeSlug) > 0) {
+        void syncPendingQueue();
+      }
     } else {
       setServerStatus('offline');
     }
@@ -1349,11 +1387,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   }, [queueScope, unidadeSlug, storageKey]);
 
   const carregarProdutos = async () => {
+    const cacheLocal = lerProdutosCacheLocal(storageKey);
+    if (cacheLocal && cacheLocal.length > 0) {
+      setProdutos(cacheLocal);
+      setLoading(false);
+    }
+
+    setAtualizandoServidor(true);
     try {
       let produtosServidor: Produto[] = [];
       let carregouDoServidor = false;
       try {
-        const { data } = await fetchSupabaseJson<any>(produtosPath, undefined, { retries: 2 });
+        const { data } = await fetchSupabaseJson<any>(produtosPath, undefined, {
+          retries: 0,
+          timeoutMs: 8_000,
+        });
         produtosServidor = Array.isArray(data?.produtos) ? data.produtos : [];
         carregouDoServidor = true;
         setServerStatus('online');
@@ -1363,50 +1411,40 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           setCanManageStock(true);
         }
       } catch (err) {
-        if (isTransientSupabaseError(err)) {
-          setServerStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'degraded');
-        } else {
+        const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+        setServerStatus(offline ? 'offline' : 'degraded');
+        if (!isTransientSupabaseError(err)) {
           console.error('[EstoqueCentral] Erro ao buscar produtos:', err);
         }
         produtosServidor = [];
       }
 
-      let produtosSalvos: Produto[] = [];
       if (carregouDoServidor) {
-        produtosSalvos = produtosServidor;
-      } else {
-        const localData = localStorage.getItem(storageKey);
-        if (localData) {
-          try {
-            produtosSalvos = JSON.parse(localData);
-          } catch (e) {
-            console.error('[LocalStorage] Erro ao parsear dados:', e);
-            produtosSalvos = [];
-          }
-        }
-      }
-
-      const fullList: Produto[] = produtosSalvos.filter(p => p && p.id);
-      const ordenada = fullList.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-      setProdutos(ordenada);
-      refreshPendingSyncCount();
-
-      if (carregouDoServidor) {
+        const fullList: Produto[] = produtosServidor.filter((p) => p && p.id);
+        const ordenada = fullList.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+        setProdutos(ordenada);
         try {
           localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
         } catch (eStorage) {
           console.warn('[EstoqueCentral] Cota de localStorage excedida ao salvar produtosServidor:', eStorage);
         }
+      } else if (cacheLocal) {
+        setProdutos(cacheLocal);
       }
 
-      if (carregouDoServidor || pendingSyncCount > 0) {
+      refreshPendingSyncCount();
+
+      if (carregouDoServidor && getPendingEstoqueSyncCount(queueScope, unidadeSlug) > 0) {
         void syncPendingQueue();
       }
     } catch (err) {
       console.error('[EstoqueCentral] Erro:', err);
-      setProdutos([]);
+      if (cacheLocal) {
+        setProdutos(cacheLocal);
+      }
     } finally {
       setLoading(false);
+      setAtualizandoServidor(false);
     }
   };
 
@@ -3562,8 +3600,19 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="flex flex-col items-center justify-center h-screen bg-[#F8F9FC] px-6 text-center gap-4">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#4169E1]"></div>
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-[#1D2939]">Carregando estoque...</p>
+          <p className="text-xs text-gray-500">Conectando ao servidor para atualizar os materiais.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setLoading(false)}
+          className="mt-1 px-4 py-2 rounded-xl border border-[#D0D5DD] bg-white hover:bg-gray-50 text-xs font-medium text-[#344054] transition"
+        >
+          Abrir estoque agora
+        </button>
       </div>
     );
   }
@@ -3582,7 +3631,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
           <div>
-            <h1 className="text-lg font-semibold text-[#1D2939]">{tituloPagina}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-semibold text-[#1D2939]">{tituloPagina}</h1>
+              {atualizandoServidor ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-medium text-blue-700">
+                  <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+                  Atualizando...
+                </span>
+              ) : null}
+            </div>
             <p className="text-xs text-gray-500">{subtituloPagina}</p>
           </div>
         </div>
@@ -3654,7 +3711,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 disabled={syncingPending || serverStatus === 'offline'}
                 className="px-4 py-2 rounded-xl bg-white border border-current/20 text-sm font-medium disabled:opacity-60"
               >
-                {syncingPending ? 'Sincronizando...' : 'Tentar sincronizar'}
+                {syncingPending
+                  ? 'Sincronizando...'
+                  : pendingSyncCount > 0
+                    ? 'Tentar sincronizar'
+                    : 'Tentar novamente'}
               </button>
             </div>
           </div>
