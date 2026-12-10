@@ -521,5 +521,103 @@ describe('EstoqueGrupoItensModal', () => {
 
     expect(await screen.findByText(/Cadastro do item "HDL DIRETO LIQUICOLOR SC - 240 ML" atualizado com sucesso!/i)).toBeInTheDocument();
   });
+
+  it('abate saldo do lote exato (por id) quando existem dois lotes com o mesmo código e envia apenas o item alterado', async () => {
+    const onProdutosAtualizadosMock = vi.fn();
+    const grupoCoag = {
+      id: 'g-ttpa',
+      nome: 'TTPA',
+      classificacao: 'Coagulação',
+      estoqueMinimo: 2,
+      unidade: 'CX',
+    };
+    const produtosMesmoCodigo = [
+      {
+        id: '304_0024__08688d0522__30_06_2027',
+        codigo: '304.0024',
+        nome: 'TTPA - Lote Antigo Zerado',
+        classificacao: 'Coagulação',
+        grupoId: 'g-ttpa',
+        qtdDisponivel: 0,
+        unidade: 'CX',
+        lote: '08688D0522',
+        validade: '30/06/2027',
+      },
+      {
+        id: '304_0024__08929b0813__31_10_2027',
+        codigo: '304.0024',
+        nome: 'TTPA - Lote Atual',
+        classificacao: 'Coagulação',
+        grupoId: 'g-ttpa',
+        qtdDisponivel: 5,
+        unidade: 'CX',
+        lote: '08929B0813',
+        validade: '31/10/2027',
+      },
+    ];
+
+    render(
+      <EstoqueGrupoItensModal
+        open={true}
+        onOpenChange={() => {}}
+        grupo={grupoCoag}
+        produtos={produtosMesmoCodigo}
+        canManageStock={true}
+        onProdutosAtualizados={onProdutosAtualizadosMock}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Saída/i }));
+    const inputQtd = screen.getByRole('spinbutton');
+    fireEvent.change(inputQtd, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
+
+    await waitFor(() => {
+      const loteCall = vi
+        .mocked(supabaseResilience.fetchSupabaseJson)
+        .mock.calls.find(([path, init]) => path === '/produtos/lote' && init?.method === 'POST');
+      expect(loteCall).toBeDefined();
+      const body = JSON.parse(String(loteCall?.[1]?.body || '{}'));
+      expect(body.produtos).toHaveLength(1);
+      expect(body.produtos[0]).toEqual(
+        expect.objectContaining({
+          id: '304_0024__08929b0813__31_10_2027',
+          qtdDisponivel: 3,
+        }),
+      );
+    });
+
+    expect(onProdutosAtualizadosMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ id: '304_0024__08929b0813__31_10_2027', qtdDisponivel: 3 }),
+      ]),
+    );
+  });
+
+  it('exibe erro explícito e não finge sucesso quando o Supabase recusa a gravação da saída', async () => {
+    const onProdutosAtualizadosMock = vi.fn();
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockRejectedValueOnce(
+      new Error('Permissão negada ao atualizar estoque no Supabase'),
+    );
+
+    render(
+      <EstoqueGrupoItensModal
+        open={true}
+        onOpenChange={() => {}}
+        grupo={grupoMock}
+        produtos={produtosMock}
+        canManageStock={true}
+        onProdutosAtualizados={onProdutosAtualizadosMock}
+      />,
+    );
+
+    const btnsSaida = screen.getAllByRole('button', { name: /Saída/i });
+    fireEvent.click(btnsSaida[0]);
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
+
+    expect(await screen.findByText(/Permissão negada ao atualizar estoque no Supabase/i)).toBeInTheDocument();
+    expect(screen.queryByText(/registrada com sucesso/i)).not.toBeInTheDocument();
+    expect(onProdutosAtualizadosMock).not.toHaveBeenCalled();
+  });
 });
 

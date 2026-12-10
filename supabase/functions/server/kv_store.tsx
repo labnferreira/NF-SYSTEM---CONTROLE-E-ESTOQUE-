@@ -20,7 +20,19 @@ export type KvStore = {
   mget: (keys: string[]) => Promise<any[]>;
   mdel: (keys: string[]) => Promise<void>;
   getByPrefix: (prefix: string) => Promise<any[]>;
+  listKeysByPrefix?: (prefix: string) => Promise<string[]>;
   delByPrefix: (prefix: string) => Promise<number>;
+  rpcMovimentarEstoque?: (
+    key: string,
+    operacao: "entrada" | "saida" | "ajuste",
+    quantidade: number,
+    produtoPatch?: Record<string, unknown>,
+  ) => Promise<{
+    ok: boolean;
+    saldoAnterior: number;
+    saldoAtual: number;
+    produto: Record<string, unknown>;
+  } | null>;
 };
 
 export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }): KvStore => {
@@ -116,6 +128,68 @@ export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }):
     return rows.map((d) => d.value);
   };
 
+  const listKeysByPrefix = async (prefix: string): Promise<string[]> => {
+    const supabase = client();
+    const keys: string[] = [];
+    let from = 0;
+
+    while (true) {
+      const to = from + PREFIX_PAGE_SIZE - 1;
+      const { data, error } = await supabase
+        .from("kv_store_6f68749b")
+        .select("key")
+        .like("key", prefix + "%")
+        .order("key", { ascending: true })
+        .range(from, to);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const batch = data ?? [];
+      for (const row of batch) {
+        if (row?.key) keys.push(String(row.key));
+      }
+      if (batch.length < PREFIX_PAGE_SIZE) {
+        break;
+      }
+
+      from += PREFIX_PAGE_SIZE;
+    }
+
+    return keys;
+  };
+
+  const rpcMovimentarEstoque = async (
+    key: string,
+    operacao: "entrada" | "saida" | "ajuste",
+    quantidade: number,
+    produtoPatch?: Record<string, unknown>,
+  ) => {
+    const supabase = client();
+    const { data, error } = await supabase.rpc("movimentar_estoque_kv", {
+      p_key: key,
+      p_operacao: operacao,
+      p_quantidade: quantidade,
+      p_produto_patch: produtoPatch ?? {},
+    });
+    if (error) {
+      // Se a função RPC ainda não foi criada no PostgreSQL, retorna null para acionar o fallback
+      const msg = String(error.message || "");
+      const code = String((error as any).code || "");
+      if (code === "42883" || code === "PGRST202" || /could not find the function|does not exist/i.test(msg)) {
+        return null;
+      }
+      throw new Error(msg || "Erro ao executar movimentar_estoque_kv");
+    }
+    return data as {
+      ok: boolean;
+      saldoAnterior: number;
+      saldoAtual: number;
+      produto: Record<string, unknown>;
+    };
+  };
+
   const delByPrefix = async (prefix: string): Promise<number> => {
     const supabase = client();
     const { error, count } = await supabase
@@ -128,13 +202,14 @@ export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }):
     return count ?? 0;
   };
 
-  return { set, get, del, mset, mget, mdel, getByPrefix, delByPrefix };
+  return { set, get, del, mset, mget, mdel, getByPrefix, listKeysByPrefix, delByPrefix, rpcMovimentarEstoque };
 };
 
 export const createNamespacedKvStore = (base: KvStore, namespace: string): KvStore => {
   const ns = String(namespace || "").trim();
   if (!ns) return base;
   const withNs = (key: string) => `${ns}${String(key || "")}`;
+  const stripNs = (key: string) => (key.startsWith(ns) ? key.slice(ns.length) : key);
   return {
     set: async (key: string, value: any) => await base.set(withNs(key), value),
     get: async (key: string) => await base.get(withNs(key)),
@@ -143,7 +218,14 @@ export const createNamespacedKvStore = (base: KvStore, namespace: string): KvSto
     mget: async (keys: string[]) => await base.mget(keys.map((key) => withNs(key))),
     mdel: async (keys: string[]) => await base.mdel(keys.map((key) => withNs(key))),
     getByPrefix: async (prefix: string) => await base.getByPrefix(withNs(prefix)),
+    listKeysByPrefix: base.listKeysByPrefix
+      ? async (prefix: string) => (await base.listKeysByPrefix!(withNs(prefix))).map(stripNs)
+      : undefined,
     delByPrefix: async (prefix: string) => await base.delByPrefix(withNs(prefix)),
+    rpcMovimentarEstoque: base.rpcMovimentarEstoque
+      ? async (key, operacao, quantidade, produtoPatch) =>
+          await base.rpcMovimentarEstoque!(withNs(key), operacao, quantidade, produtoPatch)
+      : undefined,
   };
 };
 

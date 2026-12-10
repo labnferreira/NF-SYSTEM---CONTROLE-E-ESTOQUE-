@@ -885,9 +885,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         mapaNovosSaldos.set(it.produtoId, it.novaQtdDisponivel);
       }
 
+      const produtosAnterior = produtos;
       const novaLista = produtos.map((p) => {
         if (mapaNovosSaldos.has(p.id)) {
-          return { ...p, qtdDisponivel: mapaNovosSaldos.get(p.id)! };
+          return { ...p, qtdDisponivel: Number(mapaNovosSaldos.get(p.id)!) };
         }
         return p;
       });
@@ -971,11 +972,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
         salvarProdutosCacheLocal(`estoque-unidade-${slugUnidadeDestino}-produtos`, novoEstoqueUnidade);
 
-        try {
-          const resumoItensTexto = itensParaProcessar
-            .map((it) => `${it.produto.nome}: ${it.quantidade} ${it.unidadeExibida}`)
-            .join(' | ');
+        const resumoItensTexto = itensParaProcessar
+          .map((it) => `${it.produto.nome}: ${it.quantidade} ${it.unidadeExibida}`)
+          .join(' | ');
 
+        try {
           await fetchSupabaseJson(
             `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}/lote`,
             {
@@ -992,10 +993,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 },
               }),
             },
-            { retries: 2 },
+            { retries: 2, timeoutMs: 30_000 },
           );
-        } catch (e) {
-          console.warn('[salvarSaidaEstoque] Erro ao sincronizar estoque da unidade de destino:', e);
+        } catch (errUnidade: any) {
+          setProdutos(produtosAnterior);
+          throw new Error(
+            errUnidade?.data?.error ||
+              errUnidade?.message ||
+              `Não foi possível creditar o estoque da unidade ${nomeUnidadeDestino}.`,
+          );
         }
       }
 
@@ -1022,16 +1028,21 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         saidaObservacao ? `Obs: ${saidaObservacao}` : '',
       ].filter(Boolean).join(' | ');
 
-      await salvarLote(novaLista, {
-        type: 'movimentacao',
-        movimento: 'saida',
-        produtoId: itensParaProcessar[0].produto.id,
-        quantidade: itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0),
-        quantidadeAnterior: itensParaProcessar[0].maxDisponivel,
-        quantidadeAtual: itensParaProcessar[0].novoSaldoCalculado,
-        justificativa: justificativaFormatada,
-        itens: itensAudit,
-      });
+      try {
+        await salvarLote(novaLista, {
+          type: 'movimentacao',
+          movimento: 'saida',
+          produtoId: itensParaProcessar[0].produto.id,
+          quantidade: itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0),
+          quantidadeAnterior: itensParaProcessar[0].maxDisponivel,
+          quantidadeAtual: itensParaProcessar[0].novoSaldoCalculado,
+          justificativa: justificativaFormatada,
+          itens: itensAudit,
+        });
+      } catch (errSalvarSaida) {
+        setProdutos(produtosAnterior);
+        throw errSalvarSaida;
+      }
 
       setStatusProcessamentoSaida('Finalizando...');
       await new Promise((r) => setTimeout(r, 600));
@@ -1044,10 +1055,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       // Atualiza produtos e histórico sem recarregar a página bruscamente
       await carregarProdutos();
       await carregarHistorico();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
-        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
-      }
       // Posiciona e atualiza a visão do sistema para o estoque imediatamente
       trocarAba('estoque');
       setSearch('');
@@ -1769,27 +1776,84 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     historicoBuscaTexto,
   ]);
 
+  const localizarProdutosPorItemHistorico = (item: EstoqueHistoricoItem, lista: Produto[]): Produto[] => {
+    const idIt = String(item.id || '').trim();
+    if (idIt) {
+      const porId = lista.filter((p) => p.id === idIt);
+      if (porId.length > 0) return porId;
+    }
+
+    const codIt = String(item.codigo || '').trim().toLowerCase();
+    const loteIt = String(item.lote || '').trim().toLowerCase();
+    const valIt = String(normalizarValidade(item.validade) || item.validade || '').trim().toLowerCase();
+
+    if (codIt) {
+      const porCodigo = lista.filter((p) => String(p.codigo || '').trim().toLowerCase() === codIt);
+      if (porCodigo.length > 0) {
+        if (loteIt) {
+          const porCodigoELote = porCodigo.filter(
+            (p) => String(p.lote || '').trim().toLowerCase() === loteIt,
+          );
+          if (porCodigoELote.length > 0) {
+            if (valIt) {
+              const porCodigoLoteVal = porCodigoELote.filter(
+                (p) => String(normalizarValidade(p.validade) || p.validade || '').trim().toLowerCase() === valIt,
+              );
+              if (porCodigoLoteVal.length > 0) return porCodigoLoteVal;
+            }
+            return porCodigoELote;
+          }
+        }
+        return porCodigo;
+      }
+    }
+
+    const nomeIt = String(item.nome || '').trim().toLowerCase();
+    if (nomeIt) {
+      const matchPorNome = lista.filter((p) => {
+        const nomeP = String(p.nome || '').trim().toLowerCase();
+        if (!nomeP) return false;
+        if (nomeP === nomeIt) return true;
+        // Evita falsos positivos com nomes muito curtos (ex: "tr" dando match em "tromboplastina")
+        const menorLen = Math.min(nomeP.length, nomeIt.length);
+        if (menorLen < 4) return false;
+        return nomeP.includes(nomeIt) || nomeIt.includes(nomeP);
+      });
+      if (matchPorNome.length > 0) {
+        if (loteIt) {
+          const porNomeELote = matchPorNome.filter(
+            (p) => String(p.lote || '').trim().toLowerCase() === loteIt,
+          );
+          if (porNomeELote.length > 0) return porNomeELote;
+        }
+        return matchPorNome;
+      }
+    }
+
+    return [];
+  };
+
   const abrirNoEstoqueComReferencia = (evento: EstoqueHistoricoEvento) => {
     const itensEvento = normalizarItensHistorico(evento.itens);
     const badge = getBadgeTipoEvento(evento);
     const hora = formatarDataHoraHistorico(evento.at);
 
-    // Encontrar os produtos correspondentes em `produtos`
-    const correspondentes = produtos.filter((p) => {
-      if (evento.produtoId && (p.id === evento.produtoId || p.codigo === evento.produtoId)) {
-        return true;
+    // Encontrar os produtos correspondentes em `produtos` com precisão por id -> código+lote -> nome
+    const mapaCorrespondentes = new Map<string, Produto>();
+    if (evento.produtoId) {
+      for (const p of produtos) {
+        if (p.id === evento.produtoId || p.codigo === evento.produtoId) {
+          mapaCorrespondentes.set(p.id, p);
+        }
       }
-      return itensEvento.some((it) => {
-        if (it.id && (p.id === it.id || p.id === String(it.id).trim())) return true;
-        const codP = String(p.codigo || '').trim().toLowerCase();
-        const codIt = String(it.codigo || '').trim().toLowerCase();
-        if (codP && codIt && codP === codIt) return true;
-        const nomeP = String(p.nome || '').trim().toLowerCase();
-        const nomeIt = String(it.nome || '').trim().toLowerCase();
-        if (nomeP && nomeIt && (nomeP === nomeIt || nomeP.includes(nomeIt) || nomeIt.includes(nomeP))) return true;
-        return false;
-      });
-    });
+    }
+    for (const it of itensEvento) {
+      const encontrados = localizarProdutosPorItemHistorico(it, produtos);
+      for (const p of encontrados) {
+        mapaCorrespondentes.set(p.id, p);
+      }
+    }
+    const correspondentes = Array.from(mapaCorrespondentes.values());
 
     const idsCorrespondentes = correspondentes.map((p) => p.id);
 
@@ -1836,16 +1900,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
   const abrirItemIndividualNoEstoque = (item: EstoqueHistoricoItem) => {
     setHistoricoSelecionado(null);
-    const correspondente = produtos.find((p) => {
-      if (item.id && (p.id === item.id || p.id === String(item.id).trim())) return true;
-      const codP = String(p.codigo || '').trim().toLowerCase();
-      const codIt = String(item.codigo || '').trim().toLowerCase();
-      if (codP && codIt && codP === codIt) return true;
-      const nomeP = String(p.nome || '').trim().toLowerCase();
-      const nomeIt = String(item.nome || '').trim().toLowerCase();
-      if (nomeP && nomeIt && (nomeP === nomeIt || nomeP.includes(nomeIt) || nomeIt.includes(nomeP))) return true;
-      return false;
-    });
+    const correspondente = localizarProdutosPorItemHistorico(item, produtos)[0];
 
     if (correspondente) {
       setFiltroEntradaReferencia({
@@ -2147,6 +2202,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           ...rest,
           id: idVal,
           nome: String(rest.nome || 'Produto sem nome').trim(),
+          qtdDisponivel: Number(rest.qtdDisponivel ?? 0) || 0,
+          qtdReservada: Number(rest.qtdReservada ?? 0) || 0,
         };
       });
       
@@ -2171,7 +2228,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             method: 'POST',
             body: JSON.stringify(requestBody),
           },
-          { retries: 2 },
+          { retries: 2, timeoutMs: 30_000 },
         );
         clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
         refreshPendingSyncCount();
@@ -2184,7 +2241,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           await carregarHistorico();
         }
       } catch (err) {
-        if (isTransientSupabaseError(err)) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine && isTransientSupabaseError(err)) {
           enqueueSyncRequest({
             kind: 'lote',
             requestPath: produtosLotePath,
@@ -2193,6 +2250,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           });
           return;
         }
+        setServerStatus('degraded');
         throw err;
       }
     } catch (err) {
@@ -3135,12 +3193,28 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       const itensFaltantesPedido = conferenciaPedidoSelecionado?.itensFaltantes || [];
 
-      // 2. Criar lista de produtos atualizados
-      let novaListaProdutos = [...produtos];
+      // 2. Buscar base mais recente do servidor antes de mesclar (evita sobrescrever entradas/saídas concorrentes)
+      let baseProdutosAtual: Produto[] = [...produtos];
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const { data: latestData } = await fetchSupabaseJson<any>(produtosPath, undefined, {
+            retries: 0,
+            timeoutMs: 8_000,
+          });
+          if (Array.isArray(latestData?.produtos)) {
+            baseProdutosAtual = latestData.produtos.filter((p: any) => p && p.id);
+          }
+        } catch {
+          // Mantém estado local atual caso o refetch rápido falhe
+        }
+      }
+
+      let novaListaProdutos = [...baseProdutosAtual];
       let novos = 0;
       let somados = 0;
       let valorTotalEntrada = 0;
       const itensResumo: Array<{
+        id: string;
         codigo: string;
         nome: string;
         classificacao?: string;
@@ -3168,13 +3242,16 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const qtdItem = Number(produtoLeitura.quantidade || produtoLeitura.qCom || 1) || 1;
         const vTot = valorUnit > 0 && qtdItem > 0 ? Math.round(qtdItem * valorUnit * 100) / 100 : (Number(produtoLeitura.valorTotal ?? produtoLeitura.vProd ?? 0) || 0);
         valorTotalEntrada += vTot;
+        let idRegistrado = idEntrada;
         
         if (index !== -1) {
           somados++;
           const produtoEstoque = novaListaProdutos[index];
+          idRegistrado = produtoEstoque.id;
+          const saldoAnteriorItem = Number(produtoEstoque.qtdDisponivel ?? 0) || 0;
           novaListaProdutos[index] = {
             ...produtoEstoque,
-            qtdDisponivel: produtoEstoque.qtdDisponivel + qtdItem,
+            qtdDisponivel: Number((saldoAnteriorItem + qtdItem).toFixed(4)),
             lote: loteEntrada || produtoEstoque.lote,
             validade: validadeEntrada || produtoEstoque.validade,
             nfeDetails: produtoLeitura,
@@ -3196,7 +3273,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             grupoId: produtoLeitura.grupoId,
             lote: loteEntrada,
             localizacao: produtoLeitura.localizacao || '',
-            qtdDisponivel: qtdItem,
+            qtdDisponivel: Number(qtdItem),
             qtdReservada: 0,
             validade: validadeEntrada,
             fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || '',
@@ -3208,6 +3285,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         }
 
         itensResumo.push({
+          id: idRegistrado,
           codigo: String(produtoLeitura.codigo || ''),
           nome: String(produtoLeitura.nome || ''),
           classificacao: produtoLeitura.classificacao,
@@ -3227,6 +3305,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         totalItensConsolidado,
         fornecedor: emitenteAtual?.xNome,
         itens: itensResumo.map((item) => ({
+          id: item.id,
           codigo: item.codigo,
           nome: item.nome,
           classificacao: item.classificacao,
@@ -3239,10 +3318,6 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setProdutos(novaListaProdutos);
       await carregarProdutos();
       await carregarHistorico();
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
-        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
-      }
 
       // 4. Salvar o documento separadamente
       const novoDocumento: DocumentoEntrada = {

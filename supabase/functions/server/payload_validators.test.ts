@@ -12,6 +12,8 @@ describe("payload_validators", () => {
       nome: " Tubo Azul ",
       qtd: "10",
       quantidade: "4",
+      qtdDisponivel: "12,5",
+      qtdReservada: "2",
       valorUnitario: "12.5",
     });
 
@@ -22,6 +24,8 @@ describe("payload_validators", () => {
         nome: "Tubo Azul",
         qtd: 10,
         quantidade: 4,
+        qtdDisponivel: 12.5,
+        qtdReservada: 2,
         valorUnitario: 12.5,
       },
     });
@@ -35,6 +39,10 @@ describe("payload_validators", () => {
     expect(validateAndNormalizeStockProduct({ id: "P1", qtd: -1 })).toEqual({
       ok: false,
       error: "qtd não pode ser negativo.",
+    });
+    expect(validateAndNormalizeStockProduct({ id: "P1", qtdDisponivel: -3 })).toEqual({
+      ok: false,
+      error: "qtdDisponivel não pode ser negativo.",
     });
   });
 

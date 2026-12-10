@@ -274,4 +274,113 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       expect(screen.getByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
     });
   });
+
+  it('não exibe itens curtos não relacionados ("tr") nem lotes antigos zerados na referência de entrada do histórico', async () => {
+    const produtosReais = [
+      {
+        id: '304_0023__08837g0805__30_09_2027',
+        codigo: '304.0023',
+        nome: 'TP - TEMPO DE PROTOMBINA 10X5,0ML - Lote:08837G0805',
+        categoria: 'Coagulação',
+        classificacao: 'Coagulação',
+        qtdDisponivel: 3,
+        qtdReservada: 0,
+        unidade: 'CX',
+        lote: '08837G0805',
+        validade: '30/09/2027',
+      },
+      {
+        id: 'manual_tr',
+        codigo: 'MANUAL_tr',
+        nome: 'tr',
+        categoria: 'Copa e Alimentação',
+        classificacao: 'Copa e Alimentação',
+        qtdDisponivel: 0,
+        qtdReservada: 0,
+        unidade: 'UN',
+        lote: '',
+        validade: '',
+      },
+      {
+        id: '304_0024__08688d0522__30_06_2027',
+        codigo: '304.0024',
+        nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA - Lote:08688D0522',
+        categoria: 'Coagulação',
+        classificacao: 'Coagulação',
+        qtdDisponivel: 0,
+        qtdReservada: 0,
+        unidade: 'CX',
+        lote: '08688D0522',
+        validade: '30/06/2027',
+      },
+      {
+        id: '304_0024__08929b0813__31_10_2027',
+        codigo: '304.0024',
+        nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA - Lote:08929B0813',
+        categoria: 'Coagulação',
+        classificacao: 'Coagulação',
+        qtdDisponivel: 1,
+        qtdReservada: 0,
+        unidade: 'CX',
+        lote: '08929B0813',
+        validade: '31/10/2027',
+      },
+    ];
+
+    const eventoEntradaCoag = {
+      id: 'audit-coag-1',
+      type: 'estoque_entrada_registrada',
+      at: new Date('2026-12-10T12:57:00Z').toISOString(),
+      scope: 'matriz',
+      totalProdutos: 2,
+      totalItensConsolidado: 4,
+      itens: [
+        {
+          codigo: '304.0023',
+          nome: 'TP - TEMPO DE PROTOMBINA',
+          quantidade: 3,
+          unidade: 'CX',
+          lote: '08837G0805',
+          validade: '30/09/2027',
+        },
+        {
+          codigo: '304.0024',
+          nome: 'TTPA - TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA',
+          quantidade: 1,
+          unidade: 'CX',
+          lote: '08929B0813',
+          validade: '31/10/2027',
+        },
+      ],
+      actor: { name: 'Rafael', role: 'tecnico' },
+    };
+
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string) => {
+      if (path === '/produtos') {
+        return { data: { produtos: produtosReais, permissions: { canManageStock: true } } };
+      }
+      if (path === '/estoque-configuracoes') {
+        return { data: { configuracao: { grupos: [], itens: [], classificacoes: ['Coagulação'] }, permissions: { canManageStock: true } } };
+      }
+      if (path.startsWith('/estoque-historico')) {
+        return { data: { eventos: [eventoEntradaCoag] } };
+      }
+      return { data: { ok: true } };
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/estoque-central?aba=historico']}>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    const btnListaEstoque = await screen.findByRole('button', { name: /Lista do estoque/i });
+    fireEvent.click(btnListaEstoque);
+
+    expect(await screen.findByText(/2 produto\(s\) localizado\(s\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lote:08837G0805/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lote:08929B0813/i)).toBeInTheDocument();
+    expect(screen.queryByText('MANUAL_tr')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Lote:08688D0522/i)).not.toBeInTheDocument();
+  });
 });

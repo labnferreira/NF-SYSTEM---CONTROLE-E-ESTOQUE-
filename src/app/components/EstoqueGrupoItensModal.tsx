@@ -160,15 +160,32 @@ export default function EstoqueGrupoItensModal({
     if (produtosProps && produtosProps.length > 0) {
       setProdutosLocais(produtosProps);
     } else {
-      // Carrega do localStorage ou API
+      // Carrega do servidor (com fallback no localStorage) para evitar saldo obsoleto
+      let carregouLocal = false;
       try {
         const local = localStorage.getItem('estoque-matriz-produtos');
         if (local) {
-          setProdutosLocais(JSON.parse(local));
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed)) {
+            setProdutosLocais(parsed);
+            carregouLocal = true;
+          }
         }
       } catch {
         setProdutosLocais([]);
       }
+      if (!carregouLocal) {
+        setProdutosLocais([]);
+      }
+      void Promise.resolve()
+        .then(() => fetchSupabaseJson<any>('/produtos', undefined, { retries: 1, timeoutMs: 10_000 }))
+        .then((res) => {
+          const remotos = Array.isArray(res?.data?.produtos) ? res.data.produtos : null;
+          if (remotos && remotos.length > 0) {
+            setProdutosLocais(remotos);
+          }
+        })
+        .catch(() => {});
     }
 
     if (itensConfigProps && itensConfigProps.length > 0) {
@@ -445,25 +462,50 @@ export default function EstoqueGrupoItensModal({
     setSubModalTipo('editar');
   };
 
+  // Localiza índice priorizando ID exato do lote antes de código genérico
+  const localizarIndiceProduto = (lista: any[], item: ItemGrupoEstoque): number => {
+    const porId = lista.findIndex((p) => p && String(p.id) === String(item.id));
+    if (porId >= 0) return porId;
+    if (item.codigo) {
+      const codAlvo = String(item.codigo).trim().toLowerCase();
+      const loteAlvo = String(item.lote || '').trim().toLowerCase();
+      if (loteAlvo) {
+        const porCodELote = lista.findIndex(
+          (p) =>
+            p &&
+            String(p.codigo || '').trim().toLowerCase() === codAlvo &&
+            String(p.lote || '').trim().toLowerCase() === loteAlvo,
+        );
+        if (porCodELote >= 0) return porCodELote;
+      }
+      return lista.findIndex((p) => p && String(p.codigo || '').trim().toLowerCase() === codAlvo);
+    }
+    return -1;
+  };
+
   // Confirmar Entrada
   const handleConfirmarEntrada = async () => {
     if (!itemSelecionado) return;
-    if (movQtd <= 0) {
+    const qtdEntrada = Number(movQtd);
+    if (!Number.isFinite(qtdEntrada) || qtdEntrada <= 0) {
       setFeedback({ tipo: 'erro', texto: 'A quantidade de entrada deve ser maior que zero.' });
       return;
     }
 
     setSalvandoMov(true);
+    const listaAnterior = [...produtosLocais];
     try {
       let novaLista = [...produtosLocais];
-      const prodIndex = novaLista.findIndex((p) => p.id === itemSelecionado.id || (p.codigo && p.codigo === itemSelecionado.codigo));
+      const prodIndex = localizarIndiceProduto(novaLista, itemSelecionado);
       const unidFinal = (movUnidade || itemSelecionado.unidade || grupo?.unidade || 'UN').trim().toUpperCase();
       const apresFinal = Number(movQtdPorApresentacao) > 0 ? Number(movQtdPorApresentacao) : 1;
+      let produtoPersistido: any;
 
       if (prodIndex >= 0) {
         const prod = novaLista[prodIndex];
-        const novaQtd = (Number(prod.qtdDisponivel) || 0) + Number(movQtd);
-        novaLista[prodIndex] = {
+        const saldoAnterior = Number(prod.qtdDisponivel) || 0;
+        const novaQtd = Number((saldoAnterior + qtdEntrada).toFixed(4));
+        produtoPersistido = {
           ...prod,
           qtdDisponivel: novaQtd,
           unidade: unidFinal,
@@ -471,10 +513,22 @@ export default function EstoqueGrupoItensModal({
           lote: movLote.trim() || prod.lote,
           validade: movValidade.trim() || prod.validade,
           localizacao: movLocalizacao.trim() || prod.localizacao,
+          ...(prod.nfeDetails
+            ? {
+                nfeDetails: {
+                  ...prod.nfeDetails,
+                  unidade: unidFinal,
+                  qtdPorApresentacao: apresFinal,
+                  lote: movLote.trim() || prod.nfeDetails.lote,
+                  validade: movValidade.trim() || prod.nfeDetails.validade,
+                },
+              }
+            : {}),
         };
+        novaLista[prodIndex] = produtoPersistido;
       } else {
         // Se era item apenas do catálogo, cria produto no estoque físico
-        const novoProduto = {
+        produtoPersistido = {
           id: `prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
           codigo: itemSelecionado.codigo || `COD-${Date.now()}`,
           nome: itemSelecionado.nome,
@@ -483,42 +537,49 @@ export default function EstoqueGrupoItensModal({
           grupoId: grupo?.id,
           lote: movLote.trim() || 'LOTE-INICIAL',
           localizacao: movLocalizacao.trim(),
-          qtdDisponivel: Number(movQtd),
+          qtdDisponivel: qtdEntrada,
           qtdReservada: 0,
           validade: movValidade.trim(),
           fornecedor: itemSelecionado.fornecedor || '',
           unidade: unidFinal,
           qtdPorApresentacao: apresFinal,
         };
-        novaLista.push(novoProduto);
+        novaLista.push(produtoPersistido);
       }
 
-      // Persistir no storage de forma segura e no servidor
+      // Persiste apenas o produto alterado no servidor (evita sobrescrever outros produtos e timeouts)
+      await fetchSupabaseJson(
+        '/produtos/lote',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            produtos: [produtoPersistido],
+            audit: {
+              type: 'entrada',
+              movimento: 'entrada',
+              produtoId: produtoPersistido.id,
+              quantidade: qtdEntrada,
+              justificativa: movObservacao || 'Entrada registrada via gerenciamento do grupo',
+              itens: [
+                {
+                  id: produtoPersistido.id,
+                  nome: produtoPersistido.nome,
+                  codigo: produtoPersistido.codigo,
+                  quantidade: qtdEntrada,
+                  unidade: unidFinal,
+                  lote: produtoPersistido.lote,
+                  validade: produtoPersistido.validade,
+                  qtdPorApresentacao: apresFinal,
+                },
+              ],
+            },
+          }),
+        },
+        { retries: 2, timeoutMs: 20_000 },
+      );
+
       salvarProdutosLocalStorageSeguro(novaLista);
       setProdutosLocais(novaLista);
-
-      await fetchSupabaseJson('/produtos/lote', {
-        method: 'POST',
-        body: JSON.stringify({
-          produtos: novaLista,
-          audit: {
-            type: 'entrada',
-            movimento: 'entrada',
-            produtoId: itemSelecionado.id,
-            quantidade: Number(movQtd),
-            justificativa: movObservacao || 'Entrada registrada via gerenciamento do grupo',
-            itens: [
-              {
-                nome: itemSelecionado.nome,
-                codigo: itemSelecionado.codigo,
-                quantidade: Number(movQtd),
-                unidade: unidFinal,
-                qtdPorApresentacao: apresFinal,
-              },
-            ],
-          },
-        }),
-      }).catch((e) => console.warn('[entrada grupo] Erro ao sincronizar backend:', e));
 
       // Disparar sincronização
       window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
@@ -527,12 +588,16 @@ export default function EstoqueGrupoItensModal({
 
       setFeedback({
         tipo: 'sucesso',
-        texto: `Entrada de ${movQtd} ${unidFinal} de "${itemSelecionado.nome}" registrada com sucesso!`,
+        texto: `Entrada de ${qtdEntrada} ${unidFinal} de "${itemSelecionado.nome}" registrada com sucesso!`,
       });
       setSubModalTipo(null);
       setItemSelecionado(null);
     } catch (e: any) {
-      setFeedback({ tipo: 'erro', texto: e?.message || 'Falha ao registrar entrada.' });
+      setProdutosLocais(listaAnterior);
+      setFeedback({
+        tipo: 'erro',
+        texto: e?.data?.error || e?.message || 'Falha ao salvar entrada no servidor. Tente novamente.',
+      });
     } finally {
       setSalvandoMov(false);
     }
@@ -541,11 +606,12 @@ export default function EstoqueGrupoItensModal({
   // Confirmar Saída
   const handleConfirmarSaida = async () => {
     if (!itemSelecionado) return;
-    if (movQtd <= 0) {
+    const qtdSaida = Number(movQtd);
+    if (!Number.isFinite(qtdSaida) || qtdSaida <= 0) {
       setFeedback({ tipo: 'erro', texto: 'A quantidade de saída deve ser maior que zero.' });
       return;
     }
-    if (movQtd > itemSelecionado.qtdDisponivel) {
+    if (qtdSaida > itemSelecionado.qtdDisponivel) {
       setFeedback({
         tipo: 'erro',
         texto: `Quantidade indisponível. Saldo atual: ${itemSelecionado.qtdDisponivel} ${itemSelecionado.unidade}.`,
@@ -554,36 +620,62 @@ export default function EstoqueGrupoItensModal({
     }
 
     setSalvandoMov(true);
+    const listaAnterior = [...produtosLocais];
     try {
       let novaLista = [...produtosLocais];
-      const prodIndex = novaLista.findIndex((p) => p.id === itemSelecionado.id || (p.codigo && p.codigo === itemSelecionado.codigo));
+      const prodIndex = localizarIndiceProduto(novaLista, itemSelecionado);
 
-      if (prodIndex >= 0) {
-        const prod = novaLista[prodIndex];
-        const novaQtd = Math.max(0, (Number(prod.qtdDisponivel) || 0) - Number(movQtd));
-        novaLista[prodIndex] = {
-          ...prod,
-          qtdDisponivel: novaQtd,
-        };
+      if (prodIndex < 0) {
+        throw new Error('Produto não localizado na lista de estoque para registrar a saída.');
       }
+
+      const prod = novaLista[prodIndex];
+      const saldoAnterior = Number(prod.qtdDisponivel) || 0;
+      if (qtdSaida > saldoAnterior) {
+        throw new Error(`Quantidade indisponível. Saldo atual: ${saldoAnterior} ${prod.unidade || itemSelecionado.unidade}.`);
+      }
+
+      const novaQtd = Number(Math.max(0, saldoAnterior - qtdSaida).toFixed(4));
+      const produtoAtualizado = {
+        ...prod,
+        qtdDisponivel: novaQtd,
+      };
+      novaLista[prodIndex] = produtoAtualizado;
+
+      await fetchSupabaseJson(
+        '/produtos/lote',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            produtos: [produtoAtualizado],
+            audit: {
+              type: 'movimentacao',
+              movimento: 'saida',
+              produtoId: produtoAtualizado.id,
+              quantidade: qtdSaida,
+              quantidadeAnterior: saldoAnterior,
+              quantidadeAtual: novaQtd,
+              justificativa: `${movMotivo}: ${movObservacao || 'Saída via grupo'}`,
+              itens: [
+                {
+                  id: produtoAtualizado.id,
+                  nome: produtoAtualizado.nome,
+                  codigo: produtoAtualizado.codigo,
+                  lote: produtoAtualizado.lote,
+                  validade: produtoAtualizado.validade,
+                  quantidade: qtdSaida,
+                  quantidadeAnterior: saldoAnterior,
+                  quantidadeAtual: novaQtd,
+                },
+              ],
+            },
+          }),
+        },
+        { retries: 2, timeoutMs: 20_000 },
+      );
 
       salvarProdutosLocalStorageSeguro(novaLista);
       setProdutosLocais(novaLista);
-
-      await fetchSupabaseJson('/produtos/lote', {
-        method: 'POST',
-        body: JSON.stringify({
-          produtos: novaLista,
-          audit: {
-            type: 'movimentacao',
-            movimento: 'saida',
-            produtoId: itemSelecionado.id,
-            quantidade: Number(movQtd),
-            justificativa: `${movMotivo}: ${movObservacao || 'Saída via grupo'}`,
-            itens: [{ nome: itemSelecionado.nome, codigo: itemSelecionado.codigo, quantidade: Number(movQtd) }],
-          },
-        }),
-      }).catch((e) => console.warn('[saida grupo] Erro ao sincronizar backend:', e));
 
       window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
       window.dispatchEvent(new CustomEvent('estoque_atualizado'));
@@ -591,12 +683,16 @@ export default function EstoqueGrupoItensModal({
 
       setFeedback({
         tipo: 'sucesso',
-        texto: `Saída de ${movQtd} ${itemSelecionado.unidade} de "${itemSelecionado.nome}" registrada com sucesso!`,
+        texto: `Saída de ${qtdSaida} ${itemSelecionado.unidade} de "${itemSelecionado.nome}" registrada com sucesso!`,
       });
       setSubModalTipo(null);
       setItemSelecionado(null);
     } catch (e: any) {
-      setFeedback({ tipo: 'erro', texto: e?.message || 'Falha ao registrar saída.' });
+      setProdutosLocais(listaAnterior);
+      setFeedback({
+        tipo: 'erro',
+        texto: e?.data?.error || e?.message || 'Falha ao salvar saída no servidor. Tente novamente.',
+      });
     } finally {
       setSalvandoMov(false);
     }
@@ -612,6 +708,7 @@ export default function EstoqueGrupoItensModal({
     }
 
     setSalvandoEdit(true);
+    const listaAnterior = [...produtosLocais];
     try {
       const qtdPorApresFinal = Math.max(1, Number(editQtdPorApresentacao) || 1);
       const unidConteudoFinal = (editUnidadesPorConteudo || 'UN').trim().toUpperCase();
@@ -619,28 +716,49 @@ export default function EstoqueGrupoItensModal({
 
       // 1. Atualiza na lista de produtos físicos
       let novaListaProdutos = [...produtosLocais];
-      const prodIndex = novaListaProdutos.findIndex((p) => p.id === itemSelecionado.id || (p.codigo && p.codigo === itemSelecionado.codigo));
+      const prodIndex = localizarIndiceProduto(novaListaProdutos, itemSelecionado);
 
       if (prodIndex >= 0) {
-        novaListaProdutos[prodIndex] = {
-          ...novaListaProdutos[prodIndex],
+        const prodOriginal = novaListaProdutos[prodIndex];
+        const produtoEditado = {
+          ...prodOriginal,
           nome: nomeLimpo,
-          codigo: editCodigo.trim() || novaListaProdutos[prodIndex].codigo,
+          codigo: editCodigo.trim() || prodOriginal.codigo,
           grupoId: editGrupoId || undefined,
           classificacao: editClassificacao.trim() || undefined,
           unidade: editUnidade.trim().toUpperCase() || 'UN',
           qtdPorApresentacao: qtdPorApresFinal,
           unidadesPorConteudo: unidConteudoFinal,
           apresentacao: apresentacaoFinal,
-          localizacao: editLocalizacao.trim() || novaListaProdutos[prodIndex].localizacao,
+          localizacao: editLocalizacao.trim() || prodOriginal.localizacao,
+          ...(prodOriginal.nfeDetails
+            ? {
+                nfeDetails: {
+                  ...prodOriginal.nfeDetails,
+                  nome: nomeLimpo,
+                  codigo: editCodigo.trim() || prodOriginal.nfeDetails.codigo,
+                  grupoId: editGrupoId || undefined,
+                  classificacao: editClassificacao.trim() || undefined,
+                  unidade: editUnidade.trim().toUpperCase() || 'UN',
+                  qtdPorApresentacao: qtdPorApresFinal,
+                  unidadesPorConteudo: unidConteudoFinal,
+                },
+              }
+            : {}),
         };
+        novaListaProdutos[prodIndex] = produtoEditado;
+
+        await fetchSupabaseJson(
+          '/produtos/lote',
+          {
+            method: 'POST',
+            body: JSON.stringify({ produtos: [produtoEditado] }),
+          },
+          { retries: 2, timeoutMs: 20_000 },
+        );
+
         salvarProdutosLocalStorageSeguro(novaListaProdutos);
         setProdutosLocais(novaListaProdutos);
-
-        await fetchSupabaseJson('/produtos/lote', {
-          method: 'POST',
-          body: JSON.stringify({ produtos: novaListaProdutos }),
-        }).catch((e) => console.warn('[editar item grupo] Erro /produtos/lote:', e));
       }
 
       // 2. Atualiza no catálogo de configurações
@@ -700,7 +818,8 @@ export default function EstoqueGrupoItensModal({
       setSubModalTipo(null);
       setItemSelecionado(null);
     } catch (e: any) {
-      setFeedback({ tipo: 'erro', texto: e?.message || 'Falha ao atualizar cadastro do item.' });
+      setProdutosLocais(listaAnterior);
+      setFeedback({ tipo: 'erro', texto: e?.data?.error || e?.message || 'Falha ao atualizar cadastro do item.' });
     } finally {
       setSalvandoEdit(false);
     }

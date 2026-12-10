@@ -73,7 +73,7 @@ export const validateAndNormalizeStockProduct = (
     if (!sanitized.ok) return { ok: false, error: sanitized.error };
     if (sanitized.value !== null) payload[field] = sanitized.value;
   }
-  for (const field of ["qtd", "quantidade", "qtdMinima", "qtdPorApresentacao", "valorUnitario", "valorTotal"]) {
+  for (const field of ["qtd", "quantidade", "qtdDisponivel", "qtdReservada", "qtdMinima", "qtdPorApresentacao", "valorUnitario", "valorTotal"]) {
     const sanitized = sanitizeNumber(input[field], field);
     if (!sanitized.ok) return { ok: false, error: sanitized.error };
     if (sanitized.value !== null && sanitized.value < 0) {

@@ -185,24 +185,42 @@ export default function Cotacao() {
     const handleConfiguracaoAtualizada = (event?: Event) => {
       if ((event as CustomEvent)?.detail?.source === 'cotacao') return;
       const customDetail = (event as CustomEvent)?.detail?.configuracao;
-      const produtosAtuais = produtosEstoqueRef.current;
-      if (customDetail && Array.isArray(customDetail.grupos) && customDetail.grupos.length > 0) {
-        setConfigEstoque(customDetail);
-        setGruposResumo(calcularResumoGrupos(customDetail, produtosAtuais));
-      } else {
-        void listarConfiguracoesEstoque().then(({ configuracao }) => {
-          if (configuracao) {
-            setConfigEstoque(configuracao);
-            setGruposResumo(calcularResumoGrupos(configuracao, produtosAtuais));
+      const eventType = event?.type;
+
+      // Sempre busca /produtos atualizado quando há movimentação de estoque externa
+      const recarregarDoServidor = async () => {
+        try {
+          const [cfgRes, prodRes] = await Promise.all([
+            customDetail && Array.isArray(customDetail.grupos) && customDetail.grupos.length > 0
+              ? Promise.resolve({ configuracao: customDetail as EstoqueConfiguracao })
+              : listarConfiguracoesEstoque(),
+            eventType === 'estoque_atualizado' || eventType === 'produtos_estoque_atualizado'
+              ? fetchSupabaseJson<{ produtos?: ProdutoCotacao[] }>('/produtos', undefined, { retries: 1 })
+              : Promise.resolve({ data: { produtos: produtosEstoqueRef.current } }),
+          ]);
+          const cfgFinal = cfgRes?.configuracao;
+          const produtosFinais = Array.isArray(prodRes?.data?.produtos)
+            ? prodRes.data.produtos
+            : produtosEstoqueRef.current;
+          setProdutosEstoque(produtosFinais);
+          if (cfgFinal) {
+            setConfigEstoque(cfgFinal);
+            setGruposResumo(calcularResumoGrupos(cfgFinal, produtosFinais));
           }
-        });
-      }
+        } catch (errSync) {
+          console.warn('[Cotacao] Falha ao sincronizar estoque atualizado:', errSync);
+        }
+      };
+
+      void recarregarDoServidor();
     };
 
     window.addEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+    window.addEventListener('produtos_estoque_atualizado', handleConfiguracaoAtualizada);
     window.addEventListener('estoque_atualizado', handleConfiguracaoAtualizada);
     return () => {
       window.removeEventListener('catalogo_configuracoes_atualizado', handleConfiguracaoAtualizada);
+      window.removeEventListener('produtos_estoque_atualizado', handleConfiguracaoAtualizada);
       window.removeEventListener('estoque_atualizado', handleConfiguracaoAtualizada);
     };
   }, []);
@@ -305,7 +323,7 @@ export default function Cotacao() {
       };
 
       // Atualiza a unidade nos produtos vinculados a esse grupo
-      let teveMudancaEmProdutos = false;
+      const produtosModificados: ProdutoCotacao[] = [];
       const produtosAtualizados = produtosEstoque.map((p) => {
         const item = (configEstoque?.itens || []).find((it) => it.codigo === p.codigo || it.produto === p.nome);
         const grupoId = item?.grupoId || String(p.grupoId || p.nfeDetails?.grupoId || '').trim();
@@ -313,22 +331,27 @@ export default function Cotacao() {
         const nomeGrupo = nome.toLowerCase();
         const matchPorNome = nomeProd === nomeGrupo || (nomeGrupo.length >= 4 && nomeProd.includes(nomeGrupo));
         if (grupoId === grupoAtualizado.id || matchPorNome) {
-          teveMudancaEmProdutos = true;
-          return {
+          const atualizado = {
             ...p,
             grupoId: grupoAtualizado.id,
             unidade: novaUnidade,
           };
+          produtosModificados.push(atualizado);
+          return atualizado;
         }
         return p;
       });
 
-      if (teveMudancaEmProdutos) {
-        // Envia atualização em lote de produtos para o servidor
-        void fetchSupabaseJson('/produtos/lote', {
-          method: 'POST',
-          body: JSON.stringify({ produtos: produtosAtualizados }),
-        }).catch((err) => console.warn('[Cotacao] Erro ao sincronizar produtos atualizados:', err));
+      if (produtosModificados.length > 0) {
+        // Envia APENAS os produtos modificados para o servidor (evita sobrescrever saldos concorrentes)
+        await fetchSupabaseJson(
+          '/produtos/lote',
+          {
+            method: 'POST',
+            body: JSON.stringify({ produtos: produtosModificados }),
+          },
+          { retries: 2, timeoutMs: 20_000 },
+        );
 
         // Atualiza chaves no localStorage para sincronizar com EstoqueCentral
         try {
@@ -403,7 +426,7 @@ export default function Cotacao() {
       };
 
       // 4. Desvincula o grupo nos produtos em estoque
-      let teveMudancaEmProdutos = false;
+      const produtosModificados: ProdutoCotacao[] = [];
       const produtosAtualizados = produtosEstoque.map((p) => {
         const item = (configEstoque?.itens || []).find((it) => it.codigo === p.codigo || it.produto === p.nome);
         const pGrupoId = item?.grupoId || String(p.grupoId || p.nfeDetails?.grupoId || '').trim();
@@ -411,20 +434,25 @@ export default function Cotacao() {
         const nomeAlvo = nomeGrupo.toLowerCase();
         const matchPorNome = nomeProd === nomeAlvo || (nomeAlvo.length >= 4 && nomeProd.includes(nomeAlvo));
         if (pGrupoId === grupoId || matchPorNome) {
-          teveMudancaEmProdutos = true;
-          return {
+          const atualizado = {
             ...p,
             grupoId: undefined,
           };
+          produtosModificados.push(atualizado);
+          return atualizado;
         }
         return p;
       });
 
-      if (teveMudancaEmProdutos) {
-        void fetchSupabaseJson('/produtos/lote', {
-          method: 'POST',
-          body: JSON.stringify({ produtos: produtosAtualizados }),
-        }).catch((err) => console.warn('[Cotacao] Erro ao sincronizar produtos após exclusão de grupo:', err));
+      if (produtosModificados.length > 0) {
+        await fetchSupabaseJson(
+          '/produtos/lote',
+          {
+            method: 'POST',
+            body: JSON.stringify({ produtos: produtosModificados }),
+          },
+          { retries: 2, timeoutMs: 20_000 },
+        );
 
         try {
           const session = getSession();

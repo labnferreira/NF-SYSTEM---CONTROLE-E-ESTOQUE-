@@ -5829,8 +5829,50 @@ app.post("/server/produtos", async (c) => {
   }
 });
 
+// ── Helper seguro para persistir lote de estoque sem apagar antes de gravar ───
+const persistirLoteEstoqueSeguro = async (
+  store: KvStore,
+  prefix: string,
+  produtos: Record<string, unknown>[],
+  replace: boolean,
+) => {
+  // Deduplica por id (mantendo a última ocorrência válida) para evitar erro de upsert duplicado
+  const mapaUnicos = new Map<string, Record<string, unknown>>();
+  for (const p of produtos) {
+    const id = String((p as any)?.id || "").trim();
+    if (!id) continue;
+    mapaUnicos.set(id, p);
+  }
+  const deduplicados = Array.from(mapaUnicos.values());
+
+  if (replace && deduplicados.length === 0) {
+    await store.delByPrefix(prefix);
+    return deduplicados;
+  }
+
+  // 1. Grava (upsert) todos os produtos primeiro em lotes maiores (250) para evitar timeouts e perda de dados
+  const chunkSize = 250;
+  for (let i = 0; i < deduplicados.length; i += chunkSize) {
+    const chunk = deduplicados.slice(i, i + chunkSize);
+    const keys = chunk.map((p: any) => `${prefix}${p.id}`);
+    await store.mset(keys, chunk);
+  }
+
+  // 2. Se replace=true, remove APENAS as chaves obsoletas que não fazem mais parte da lista
+  if (replace && store.listKeysByPrefix) {
+    const chavesAtuais = await store.listKeysByPrefix(prefix);
+    const chavesValidas = new Set(deduplicados.map((p: any) => `${prefix}${p.id}`));
+    const chavesObsoletas = chavesAtuais.filter((k) => !chavesValidas.has(k));
+    for (let i = 0; i < chavesObsoletas.length; i += chunkSize) {
+      await store.mdel(chavesObsoletas.slice(i, i + chunkSize));
+    }
+  }
+
+  return deduplicados;
+};
+
 // ── POST /produtos/lote ───────────────────────────────────────────────────────
-// Salva múltiplos produtos de uma vez usando mset
+// Salva múltiplos produtos de uma vez usando mset seguro (upsert antes de limpar obsoletos)
 app.post("/server/produtos/lote", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
@@ -5842,26 +5884,115 @@ app.post("/server/produtos/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
-    if (Boolean((body as any)?.replace)) {
-      await store.delByPrefix("produto:");
-    }
-    const chunkSize = 50;
-    for (let i = 0; i < filtrados.length; i += chunkSize) {
-      const chunk = filtrados.slice(i, i + chunkSize);
-      const keys = chunk.map((p: any) => `produto:${p.id}`);
-      await store.mset(keys, chunk);
-    }
+    const salvos = await persistirLoteEstoqueSeguro(
+      store,
+      "produto:",
+      filtrados,
+      Boolean((body as any)?.replace),
+    );
     await writeStockAuditFromMeta({
       store,
       actor,
       auditMeta: body?.audit,
       scope: "matriz",
     });
-    console.log(`[produtos/lote] Salvos ${filtrados.length} produtos`);
-    return c.json({ ok: true, count: filtrados.length });
+    console.log(`[produtos/lote] Salvos ${salvos.length} produtos`);
+    return c.json({ ok: true, count: salvos.length });
   } catch (err) {
     console.log(`[produtos/lote] Erro: ${err}`);
     return c.json({ error: `Erro ao salvar lote: ${err}` }, 500);
+  }
+});
+
+// ── POST /produtos/movimentar ─────────────────────────────────────────────────
+// Movimentação atômica (entrada, saída ou ajuste) direto nas chaves afetadas
+app.post("/server/produtos/movimentar", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
+  if (!auth.ok) return deny(c, auth.reason);
+  if (!(await canManageStock(actor))) return deny(c, "stock_manage_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const raw = await c.req.json();
+    const operacao = String(raw?.operacao || "").trim().toLowerCase();
+    if (operacao !== "entrada" && operacao !== "saida" && operacao !== "ajuste") {
+      return c.json({ error: "Operação inválida. Use entrada, saida ou ajuste." }, 400);
+    }
+    const movimentos = Array.isArray(raw?.movimentos) ? raw.movimentos : [];
+    if (movimentos.length === 0) {
+      return c.json({ error: "Nenhum movimento informado." }, 400);
+    }
+
+    const resultados: Array<{ id: string; saldoAnterior: number; saldoAtual: number; produto: Record<string, unknown> }> = [];
+    for (const mov of movimentos) {
+      const id = String(mov?.id || "").trim();
+      const quantidade = Number(mov?.quantidade);
+      if (!id) return c.json({ error: "id do produto obrigatório na movimentação." }, 400);
+      if (!Number.isFinite(quantidade) || quantidade < 0 || ((operacao === "entrada" || operacao === "saida") && quantidade <= 0)) {
+        return c.json({ error: `Quantidade inválida para produto ${id}.` }, 400);
+      }
+
+      const patchRaw = mov?.produtoPatch && typeof mov.produtoPatch === "object" ? mov.produtoPatch : {};
+      const key = `produto:${id}`;
+      let resRpc = null;
+      if (store.rpcMovimentarEstoque) {
+        resRpc = await store.rpcMovimentarEstoque(key, operacao, quantidade, { ...patchRaw, id });
+      }
+
+      if (resRpc && resRpc.ok) {
+        resultados.push({
+          id,
+          saldoAnterior: Number(resRpc.saldoAnterior || 0),
+          saldoAtual: Number(resRpc.saldoAtual || 0),
+          produto: resRpc.produto,
+        });
+      } else {
+        // Fallback seguro caso a RPC SQL ainda não tenha sido aplicada
+        const atualRaw = await store.get(key);
+        const atual = typeof atualRaw === "string" ? JSON.parse(atualRaw) : atualRaw;
+        if (!atual && operacao === "saida") {
+          return c.json({ error: `Produto não encontrado no estoque para saída (${id}).` }, 404);
+        }
+        const saldoAnterior = Number(atual?.qtdDisponivel ?? 0) || 0;
+        let saldoAtual = saldoAnterior;
+        if (operacao === "entrada") {
+          saldoAtual = Number((saldoAnterior + quantidade).toFixed(4));
+        } else if (operacao === "saida") {
+          if (saldoAnterior < quantidade) {
+            return c.json(
+              { error: `Saldo insuficiente no servidor para "${atual?.nome || id}" (disponível: ${saldoAnterior}, solicitado: ${quantidade}).` },
+              409,
+            );
+          }
+          saldoAtual = Number(Math.max(0, saldoAnterior - quantidade).toFixed(4));
+        } else {
+          saldoAtual = Number(Math.max(0, quantidade).toFixed(4));
+        }
+
+        const produtoFinal = {
+          ...(atual && typeof atual === "object" ? atual : {}),
+          ...patchRaw,
+          id,
+          qtdDisponivel: saldoAtual,
+        };
+        const validado = validateAndNormalizeStockProduct(produtoFinal);
+        if (!validado.ok) return c.json({ error: validado.error }, 400);
+        await store.set(key, validado.value);
+        resultados.push({ id, saldoAnterior, saldoAtual, produto: validado.value });
+      }
+    }
+
+    await writeStockAuditFromMeta({
+      store,
+      actor,
+      auditMeta: raw?.audit,
+      scope: "matriz",
+    });
+
+    return c.json({ ok: true, resultados });
+  } catch (err) {
+    console.log(`[produtos/movimentar] Erro: ${err}`);
+    return c.json({ error: `Erro ao movimentar estoque: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
 });
 
@@ -5976,15 +6107,12 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
     if (!normalized.ok) return c.json({ error: normalized.error }, 400);
     const body = normalized.value;
     const filtrados = body.produtos as Record<string, unknown>[];
-    if (Boolean((body as any)?.replace)) {
-      await store.delByPrefix(unidadeStockPrefix(unidade));
-    }
-    const chunkSize = 50;
-    for (let i = 0; i < filtrados.length; i += chunkSize) {
-      const chunk = filtrados.slice(i, i + chunkSize);
-      const keys = chunk.map((p: any) => `${unidadeStockPrefix(unidade)}${p.id}`);
-      await store.mset(keys, chunk);
-    }
+    const salvos = await persistirLoteEstoqueSeguro(
+      store,
+      unidadeStockPrefix(unidade),
+      filtrados,
+      Boolean((body as any)?.replace),
+    );
     await writeStockAuditFromMeta({
       store,
       actor,
@@ -5992,8 +6120,8 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
       scope: "unidade",
       unidadeSlug: slug,
     });
-    console.log(`[estoque-unidade] ${slug}: lote de ${filtrados.length} produtos`);
-    return c.json({ ok: true, count: filtrados.length });
+    console.log(`[estoque-unidade] ${slug}: lote de ${salvos.length} produtos`);
+    return c.json({ ok: true, count: salvos.length });
   } catch (err) {
     console.log(`[estoque-unidade] Erro ao salvar lote: ${err}`);
     return c.json({ error: `Erro ao salvar lote: ${err}` }, 500);
