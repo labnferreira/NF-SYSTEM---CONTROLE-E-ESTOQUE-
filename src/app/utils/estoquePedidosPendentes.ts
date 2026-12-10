@@ -236,7 +236,11 @@ export const listarPedidosRecebimentoPendentes = (): PedidoRecebimentoPendente[]
 };
 
 const salvarPedidosRecebimentoPendentes = (items: PedidoRecebimentoPendente[]) => {
-  localStorage.setItem(getPedidosPendentesStorageKey(), JSON.stringify(items));
+  try {
+    localStorage.setItem(getPedidosPendentesStorageKey(), JSON.stringify(items));
+  } catch (err) {
+    console.warn('[estoquePedidosPendentes] Cota de localStorage excedida ao salvar pedidos pendentes:', err);
+  }
 };
 
 export const criarOuAtualizarPedidoRecebimentoPendente = (cotacaoFinal: CotacaoFinalPdfItem) => {

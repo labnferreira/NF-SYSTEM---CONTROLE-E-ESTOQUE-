@@ -467,6 +467,75 @@ function lerProdutosCacheLocal(storageKey: string): Produto[] | null {
   }
 }
 
+function compactarProdutoParaCache(p: Produto): Produto {
+  const nfe = p.nfeDetails;
+  const nfeCompacto = nfe
+    ? ({
+        codigo: nfe.codigo,
+        nome: nfe.nome,
+        unidade: nfe.unidade,
+        qtdPorApresentacao: nfe.qtdPorApresentacao,
+        unidadesPorConteudo: nfe.unidadesPorConteudo,
+        valorUnitario: nfe.valorUnitario,
+        lote: nfe.lote,
+        validade: nfe.validade,
+        classificacao: nfe.classificacao,
+        grupoId: nfe.grupoId,
+        fornecedor: nfe.fornecedor,
+        localizacao: nfe.localizacao,
+        notaFiscal: nfe.notaFiscal,
+        dataRecebimento: nfe.dataRecebimento,
+        aprovacaoUso: nfe.aprovacaoUso,
+      } as ProdutoLeitura)
+    : undefined;
+
+  return {
+    id: p.id,
+    codigo: p.codigo || '',
+    nome: p.nome || '',
+    categoria: p.categoria || '',
+    classificacao: p.classificacao,
+    grupoId: p.grupoId,
+    lote: p.lote || '',
+    localizacao: p.localizacao || '',
+    qtdDisponivel: Number(p.qtdDisponivel ?? 0) || 0,
+    qtdReservada: Number(p.qtdReservada ?? 0) || 0,
+    validade: p.validade || '',
+    fornecedor: p.fornecedor || '',
+    unidade: p.unidade || 'UN',
+    ...(nfeCompacto ? { nfeDetails: nfeCompacto } : {}),
+  };
+}
+
+function salvarProdutosCacheLocal(storageKey: string, lista: Produto[]): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(lista));
+    return true;
+  } catch (err) {
+    try {
+      const listaCompacta = lista.map(compactarProdutoParaCache);
+      localStorage.setItem(storageKey, JSON.stringify(listaCompacta));
+      console.warn(
+        `[EstoqueCentral] Cota de localStorage atingida para "${storageKey}"; cache salvo em formato compacto.`,
+        err,
+      );
+      return true;
+    } catch (errCompact) {
+      console.warn(
+        `[EstoqueCentral] Cota de localStorage excedida ao salvar "${storageKey}". A persistência continuará no servidor.`,
+        errCompact,
+      );
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // Ignora erro ao remover cache antigo
+      }
+      return false;
+    }
+  }
+}
+
 export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCentralProps = {}) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -900,9 +969,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           }
         }
 
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(`estoque-unidade-${slugUnidadeDestino}-produtos`, JSON.stringify(novoEstoqueUnidade));
-        }
+        salvarProdutosCacheLocal(`estoque-unidade-${slugUnidadeDestino}-produtos`, novoEstoqueUnidade);
 
         try {
           const resumoItensTexto = itensParaProcessar
@@ -1260,13 +1327,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         if (isUnidade) {
           await salvarLote(novaLista);
         } else {
-          if (typeof localStorage !== 'undefined') {
-            try {
-              localStorage.setItem(storageKey, JSON.stringify(novaLista));
-            } catch (eStorage) {
-              console.warn('[EstoqueCentral] Cota de localStorage excedida ao salvar produtos:', eStorage);
-            }
-          }
+          salvarProdutosCacheLocal(storageKey, novaLista);
           clearPendingEstoqueSyncKind(queueScope, 'lote', unidadeSlug);
           const deletePath = novaLista.length === 0
             ? '/produtos'
@@ -1423,11 +1484,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const fullList: Produto[] = produtosServidor.filter((p) => p && p.id);
         const ordenada = fullList.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
         setProdutos(ordenada);
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(produtosServidor));
-        } catch (eStorage) {
-          console.warn('[EstoqueCentral] Cota de localStorage excedida ao salvar produtosServidor:', eStorage);
-        }
+        salvarProdutosCacheLocal(storageKey, produtosServidor);
       } else if (cacheLocal) {
         setProdutos(cacheLocal);
       }
@@ -2093,7 +2150,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         };
       });
       
-      localStorage.setItem(storageKey, JSON.stringify(produtosSemMin));
+      salvarProdutosCacheLocal(storageKey, produtosSemMin);
 
       const requestBody = { produtos: produtosSemMin, audit: auditPayload, replace: true };
 

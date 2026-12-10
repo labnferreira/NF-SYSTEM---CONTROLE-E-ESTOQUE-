@@ -29,7 +29,15 @@ const readQueue = (): PendingEstoqueSync[] => {
 
 const writeQueue = (items: PendingEstoqueSync[]) => {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(QUEUE_KEY);
+      return;
+    }
+    window.localStorage.setItem(QUEUE_KEY, JSON.stringify(items));
+  } catch (err) {
+    console.warn('[estoqueOfflineQueue] Não foi possível salvar fila de sincronização no localStorage:', err);
+  }
 };
 
 const sameScope = (
