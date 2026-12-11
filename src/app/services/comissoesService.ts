@@ -909,10 +909,7 @@ export function calcularComissaoUnidade(
 
   if (Array.isArray(regra?.comissoesEspeciais)) {
     listaComissoesEspeciais = regra.comissoesEspeciais.map((item) => {
-      let b = Number(item.base ?? 0);
-      if (b > 0 && faturamento > 0 && b > faturamento * 2.5 && (b / 100) <= faturamento * 1.5) {
-        b = Math.round((b / 100) * 100) / 100;
-      }
+      const b = Number(item.base ?? 0);
       const p = Number(item.percentual ?? 0);
       const v = p > 0 && b > 0 ? Math.round(((b * p) / 100) * 100) / 100 : 0;
       return {
@@ -1196,6 +1193,33 @@ const obterPrefixoSupabaseKey = (escopoCustom?: string): string => {
   const matrizSlug =
     escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
   return `tenant:${matrizSlug}:financeiro:comissoes_unidades:`;
+};
+
+const normalizarAssinaturaCompletaRegraMes = (regra?: RegraComissaoUnidade): string => {
+  if (!regra || typeof regra !== 'object') return '';
+  const {
+    _atualizadoEm: _ts,
+    valorAjusteManual: _ajuste,
+    supervisorValorTotal: _supTot,
+    supervisorDetalhes: _supDet,
+    comissoesEspeciais,
+    ...resto
+  } = regra;
+
+  const especiaisCompletas = Array.isArray(comissoesEspeciais)
+    ? comissoesEspeciais.map((esp) => ({
+        id: esp.id,
+        categoria: esp.categoria,
+        nome: esp.nome,
+        percentual: Number(esp.percentual ?? 0),
+        base: Number(esp.base ?? 0),
+      }))
+    : undefined;
+
+  return JSON.stringify({
+    ...resto,
+    comissoesEspeciais: especiaisCompletas,
+  });
 };
 
 const normalizarAssinaturaRegraParaDiff = (regra?: RegraComissaoUnidade): string => {
@@ -1577,7 +1601,7 @@ export const obterRegrasComissaoMes = async (
 
     for (const [chave, regra] of Object.entries(mapaComp)) {
       if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
-      const tsRegra = Number(regra._atualizadoEm || tsMapaComp || 0);
+      const tsRegra = Number(regra._atualizadoEm || 0);
       const tsExistente = tsPorChave[chave] || 0;
 
       if (!consolidado[chave] || tsRegra >= tsExistente) {
@@ -1586,8 +1610,8 @@ export const obterRegrasComissaoMes = async (
           : prepararRegraPropagadaParaMes(regra, ano, mes);
         tsPorChave[chave] = tsRegra;
       } else if (ehMesmoMes && consolidado[chave]) {
-        // Um mês anterior possui alteração mais recente que o snapshot antigo deste mês:
-        // mantém a regra mais recente propagada, mas preserva bases especiais próprias deste mês.
+        // Um mês anterior possui alteração individual explícita mais recente que esta regra:
+        // propaga os parâmetros mais recentes, mas preserva bases especiais lançadas neste mês.
         consolidado[chave] = prepararRegraPropagadaParaMes(consolidado[chave], ano, mes, regra);
       }
     }
@@ -1635,8 +1659,12 @@ export const salvarRegrasComissaoMes = async (
 
   const detectarChavesDiferentes = (
     baseAnterior: MapaRegrasComissao | undefined,
-    alvoNovo: MapaRegrasComissao
+    alvoNovo: MapaRegrasComissao,
+    incluirBasesEspeciaisMes: boolean = false
   ): string[] => {
+    const fnAssinatura = incluirBasesEspeciaisMes
+      ? normalizarAssinaturaCompletaRegraMes
+      : normalizarAssinaturaRegraParaDiff;
     const diferentes: string[] = [];
     for (const [chave, regraNova] of Object.entries(alvoNovo)) {
       if (chave.startsWith('_') || !regraNova || typeof regraNova !== 'object') continue;
@@ -1653,17 +1681,15 @@ export const salvarRegrasComissaoMes = async (
         diferentes.push(chave);
         continue;
       }
-      if (
-        normalizarAssinaturaRegraParaDiff(regraAnterior) !==
-        normalizarAssinaturaRegraParaDiff(regraNova)
-      ) {
+      if (fnAssinatura(regraAnterior) !== fnAssinatura(regraNova)) {
         diferentes.push(chave);
       }
     }
     return diferentes;
   };
 
-  const chavesAlteradasLocal = detectarChavesDiferentes(mapaAnteriorMes, mapaNormalizado);
+  const chavesEditadasMesLocal = detectarChavesDiferentes(mapaAnteriorMes, mapaNormalizado, true);
+  const chavesAlteradasLocal = detectarChavesDiferentes(mapaAnteriorMes, mapaNormalizado, false);
   const conjuntoPropagar = new Set<string>(chavesAlteradasLocal);
 
   // 1. Gravação síncrona imediata no localStorage (mês atual + meses futuros já em cache local)
@@ -1714,8 +1740,12 @@ export const salvarRegrasComissaoMes = async (
   const remotosExistentes = await listarMapasComissaoRemotos(ano, mes);
   const remotoAtual = remotosExistentes.get(competenciaAtual);
 
+  const conjuntoEditadasMes = new Set<string>(chavesEditadasMesLocal);
   if (remotoAtual?.mapa) {
-    for (const chaveDifRemota of detectarChavesDiferentes(remotoAtual.mapa, mapaNormalizado)) {
+    for (const chaveDifMesRemota of detectarChavesDiferentes(remotoAtual.mapa, mapaNormalizado, true)) {
+      conjuntoEditadasMes.add(chaveDifMesRemota);
+    }
+    for (const chaveDifRemota of detectarChavesDiferentes(remotoAtual.mapa, mapaNormalizado, false)) {
       conjuntoPropagar.add(chaveDifRemota);
     }
   }
@@ -1726,7 +1756,7 @@ export const salvarRegrasComissaoMes = async (
   for (const [chave, regraLocalNova] of Object.entries(mapaNormalizado)) {
     if (chave.startsWith('_') || !regraLocalNova || typeof regraLocalNova !== 'object') continue;
     const regraRemotaExistente = mapaConsolidadoMes[chave];
-    const foiEditadaAgora = chavesAlteradasLocal.includes(chave);
+    const foiEditadaAgora = conjuntoEditadasMes.has(chave);
     const tsLocalRegra = Number(regraLocalNova._atualizadoEm || 0);
     const tsRemotaRegra = Number(regraRemotaExistente?._atualizadoEm || 0);
 

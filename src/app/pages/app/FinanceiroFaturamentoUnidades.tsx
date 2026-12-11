@@ -3154,41 +3154,15 @@ export default function FinanceiroFaturamentoUnidades() {
 
   // Normalização inteligente de bases especiais (PASC, Médico, Prefeitura)
   // Aceita formatos com vírgula (9.558,20 ou 9558,20), ponto (9558.20) ou inteiros sem pontuação (955820)
-  const normalizarBaseEspecial = (valor: any, faturamentoRef?: number): number => {
+  const normalizarBaseEspecial = (valor: any, _faturamentoRef?: number): number => {
     if (typeof valor === 'number') {
-      if (isNaN(valor)) return 0;
-      if (
-        faturamentoRef &&
-        faturamentoRef > 0 &&
-        valor > faturamentoRef * 2.5 &&
-        (valor / 100) <= faturamentoRef * 1.5
-      ) {
-        return Math.round((valor / 100) * 100) / 100;
-      }
-      return valor;
+      return isNaN(valor) ? 0 : valor;
     }
     if (!valor) return 0;
     const str = String(valor).trim().replace(/\s+/g, '').replace('R$', '');
     if (!str) return 0;
 
-    // Se tem vírgula ou ponto decimal explícito (ex: 9.558,20 ou 9558,20 ou 9558.20)
-    if (str.includes(',') || (str.includes('.') && str.split('.')[1]?.length <= 2)) {
-      return converterStringParaNumero(str);
-    }
-
-    // Se é uma string puramente numérica sem separador decimal (ex: 955820)
-    const n = parseFloat(str);
-    if (isNaN(n)) return 0;
-
-    if (
-      faturamentoRef &&
-      faturamentoRef > 0 &&
-      n > faturamentoRef * 2.5 &&
-      (n / 100) <= faturamentoRef * 1.5
-    ) {
-      return Math.round((n / 100) * 100) / 100;
-    }
-    return n;
+    return converterStringParaNumero(str);
   };
 
   // Localização resiliente da regra de comissão com múltiplos fallbacks de normalização
@@ -3382,6 +3356,8 @@ export default function FinanceiroFaturamentoUnidades() {
         );
 
         const aplicarPrefeiturasNaRegra = (regraOriginal: RegraComissaoUnidade): RegraComissaoUnidade => {
+          const competenciaAtual = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}`;
+          const temListaExplicitaSalva = Array.isArray(regraOriginal.comissoesEspeciais);
           const r: RegraComissaoUnidade = {
             ...sanitizarRegraComissaoEspeciaisParaMes(regraOriginal, anoSelecionado, mesSelecionado),
           };
@@ -3391,12 +3367,6 @@ export default function FinanceiroFaturamentoUnidades() {
 
           // Se a unidade possui prefeituras vinculadas ou pagamentos registrados no mês
           if (temVinculo || resumoPrefeituras.totalPago > 0) {
-            // A base do mês de referência é estritamente o valor pago pelas prefeituras neste mês
-            r.comissaoPrefeituraBase = resumoPrefeituras.totalPago;
-            if (!r.comissaoPrefeituraPercentual) {
-              r.comissaoPrefeituraPercentual = 5.0;
-            }
-
             const listaEsp = Array.isArray(r.comissoesEspeciais) ? [...r.comissoesEspeciais] : [];
             const idxPref = listaEsp.findIndex(
               (e) =>
@@ -3412,24 +3382,49 @@ export default function FinanceiroFaturamentoUnidades() {
               'Prefeitura';
 
             if (idxPref >= 0) {
+              const itemPref = listaEsp[idxPref];
+              const isAutoOuSemCompetenciaAtual = Boolean(
+                itemPref.id?.startsWith('esp_pref_auto_') ||
+                  itemPref.competenciaBase !== competenciaAtual ||
+                  !regraOriginal._atualizadoEm
+              );
+              const baseManualSalva = Number(itemPref.base) || 0;
+              const baseEfetiva =
+                resumoPrefeituras.totalPago > 0
+                  ? (!isAutoOuSemCompetenciaAtual && baseManualSalva > 0 ? baseManualSalva : resumoPrefeituras.totalPago)
+                  : (isAutoOuSemCompetenciaAtual ? 0 : baseManualSalva);
+
               listaEsp[idxPref] = {
-                ...listaEsp[idxPref],
-                nome: listaEsp[idxPref].nome || nomePref,
-                percentual: listaEsp[idxPref].percentual || r.comissaoPrefeituraPercentual || 5.0,
-                base: resumoPrefeituras.totalPago,
+                ...itemPref,
+                nome: itemPref.nome?.trim() ? itemPref.nome : nomePref,
+                percentual: itemPref.percentual ?? r.comissaoPrefeituraPercentual ?? 5.0,
+                base: baseEfetiva,
               };
               r.comissoesEspeciais = listaEsp;
-            } else if (resumoPrefeituras.totalPago > 0) {
+              r.comissaoPrefeituraBase = baseEfetiva;
+              if (!r.comissaoPrefeituraPercentual) {
+                r.comissaoPrefeituraPercentual = listaEsp[idxPref].percentual || 5.0;
+              }
+            } else if (resumoPrefeituras.totalPago > 0 && !temListaExplicitaSalva) {
+              if (!r.comissaoPrefeituraPercentual) {
+                r.comissaoPrefeituraPercentual = 5.0;
+              }
+              r.comissaoPrefeituraBase = resumoPrefeituras.totalPago;
               listaEsp.push({
                 id: `esp_pref_auto_${u.unidade}`,
                 categoria: 'prefeitura',
                 nome: nomePref,
                 percentual: r.comissaoPrefeituraPercentual || 5.0,
                 base: resumoPrefeituras.totalPago,
+                competenciaBase: competenciaAtual,
               });
               r.comissoesEspeciais = listaEsp;
-            } else if (r.comissoesEspeciais) {
+            } else if (temListaExplicitaSalva) {
+              // O usuário salvou explicitamente a lista sem contrato de prefeitura: respeita a remoção
               r.comissoesEspeciais = listaEsp;
+              r.comissaoPrefeituraBase = 0;
+            } else {
+              r.comissaoPrefeituraBase = resumoPrefeituras.totalPago;
             }
           } else {
             // Unidade sem vínculo com prefeitura: se tiver item automático de prefeitura de meses anteriores, zera a base
@@ -3756,7 +3751,8 @@ export default function FinanceiroFaturamentoUnidades() {
           Array.isArray(resumoPrefModal?.prefeiturasVinculadas) &&
           resumoPrefModal.prefeiturasVinculadas.length > 0;
 
-        if (Array.isArray(regraLimpaMes.comissoesEspeciais) && regraLimpaMes.comissoesEspeciais.length > 0) {
+        const competenciaModal = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}`;
+        if (Array.isArray(regraLimpaMes.comissoesEspeciais)) {
           const listaEsp = regraLimpaMes.comissoesEspeciais.map((esp) => {
             let baseNum = normalizarBaseEspecial(esp.base, item.faturamentoAtual);
             const isPref =
@@ -3765,29 +3761,48 @@ export default function FinanceiroFaturamentoUnidades() {
               esp.id?.startsWith('esp_pref_') ||
               esp.nome?.toLowerCase().includes('prefeitura');
 
-            if (isPref && (temVinculoModal || resumoPrefModal.totalPago > 0)) {
-              // A base da prefeitura vinculada deve refletir estritamente os pagamentos do mês de referência
-              baseNum = resumoPrefModal.totalPago;
-            } else if (isPref && esp.id?.startsWith('esp_pref_auto_')) {
-              baseNum = 0;
+            const isAutoOuSemEdicaoManualMes = Boolean(
+              esp.id?.startsWith('esp_pref_auto_') ||
+                esp.competenciaBase !== competenciaModal ||
+                !regraLimpaMes._atualizadoEm
+            );
+
+            if (isPref) {
+              if (resumoPrefModal.totalPago > 0) {
+                if (isAutoOuSemEdicaoManualMes || baseNum === 0) {
+                  baseNum = resumoPrefModal.totalPago;
+                }
+              } else if (temVinculoModal && isAutoOuSemEdicaoManualMes) {
+                baseNum = 0;
+              } else if (esp.id?.startsWith('esp_pref_auto_')) {
+                baseNum = 0;
+              }
             }
+
+            const nomeVinculoPref =
+              resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
+              resumoPrefModal.prefeiturasVinculadas.join(', ') ||
+              'Prefeitura';
+            const nomePadraoPref = !esp.nome || esp.nome.trim().toLowerCase() === 'prefeitura';
+
             return {
               id: esp.id || `esp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
               categoria: esp.categoria || 'plano_saude',
               nome:
-                isPref && temVinculoModal
-                  ? (resumoPrefModal.prefeiturasDetalhadas.map((p) => p.prefeitura).join(', ') ||
-                    resumoPrefModal.prefeiturasVinculadas.join(', ') ||
-                    esp.nome ||
-                    'Prefeitura')
+                isPref && temVinculoModal && nomePadraoPref
+                  ? nomeVinculoPref
                   : (esp.nome || 'PASC'),
               percentual: String(esp.percentual ?? 5),
               base: garantirMascaraMoeda(baseNum),
             };
           });
 
-          // Se a unidade possui pagamentos de prefeituras vinculadas e ainda não tem contrato de prefeitura na lista
-          if (resumoPrefModal.totalPago > 0 && !listaEsp.some((esp) => esp.categoria === 'prefeitura')) {
+          // Só adiciona automaticamente contrato de prefeitura se a regra ainda não foi editada/salva manualmente pelo usuário
+          if (
+            !regraLimpaMes._atualizadoEm &&
+            resumoPrefModal.totalPago > 0 &&
+            !listaEsp.some((esp) => esp.categoria === 'prefeitura')
+          ) {
             listaEsp.push({
               id: 'esp_prefeitura',
               categoria: 'prefeitura' as const,
@@ -3972,21 +3987,12 @@ export default function FinanceiroFaturamentoUnidades() {
         comissaoHojeFaixas: modalComissaoAberta.comissaoHojeFaixas.length > 0 ? modalComissaoAberta.comissaoHojeFaixas : undefined,
         comissoesEspeciais: comissoesEspeciaisSalvar,
         competenciaBaseEspeciais: competenciaSalvar,
-        comissaoPascPercentual: pascItem ? pascItem.percentual : converterStringParaNumero(modalComissaoAberta.comissaoPascPercentual),
-        comissaoPascBase: pascItem ? pascItem.base : normalizarBaseEspecial(
-          modalComissaoAberta.comissaoPascBase,
-          modalComissaoAberta.faturamentoAtual
-        ),
-        comissaoMedicoPercentual: medItem ? medItem.percentual : converterStringParaNumero(modalComissaoAberta.comissaoMedicoPercentual),
-        comissaoMedicoBase: medItem ? medItem.base : normalizarBaseEspecial(
-          modalComissaoAberta.comissaoMedicoBase,
-          modalComissaoAberta.faturamentoAtual
-        ),
-        comissaoPrefeituraPercentual: prefItem ? prefItem.percentual : converterStringParaNumero(modalComissaoAberta.comissaoPrefeituraPercentual),
-        comissaoPrefeituraBase: prefItem ? prefItem.base : normalizarBaseEspecial(
-          modalComissaoAberta.comissaoPrefeituraBase,
-          modalComissaoAberta.faturamentoAtual
-        ),
+        comissaoPascPercentual: pascItem ? pascItem.percentual : 0,
+        comissaoPascBase: pascItem ? pascItem.base : 0,
+        comissaoMedicoPercentual: medItem ? medItem.percentual : 0,
+        comissaoMedicoBase: medItem ? medItem.base : 0,
+        comissaoPrefeituraPercentual: prefItem ? prefItem.percentual : 0,
+        comissaoPrefeituraBase: prefItem ? prefItem.base : 0,
         descontoToxicologicoAtivo: Boolean(modalComissaoAberta.descontoToxicologicoAtivo),
         toxicologicoPrecoUnitario: converterStringParaNumero(modalComissaoAberta.toxicologicoPrecoUnitario),
         toxicologicoQuantidade: parseInt(modalComissaoAberta.toxicologicoQuantidade, 10) || 0,

@@ -3853,4 +3853,135 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
     expect(await within(modalRegras).findByDisplayValue('FUSEX')).toBeInTheDocument();
   }, 30000);
+
+  it('persiste modificações de valores e remoção de Comissões Especiais Corporativas (inclusive com prefeitura vinculada sem pagamento e para colaboradores)', async () => {
+    localStorage.clear();
+    const agora = new Date();
+    const ano = agora.getFullYear();
+    const mes = agora.getMonth() + 1;
+
+    vi.spyOn(unidadesApi, 'listarUnidades').mockResolvedValue([
+      { id: 'u1', nome: 'Matriz', slug: 'matriz', ativo: true } as any,
+    ]);
+    vi.spyOn(unidadesApi, 'isUnidadeInativaNoCadastro').mockReturnValue(false);
+    vi.spyOn(faturamentoService, 'obterConfiguracaoUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterMetasConfigUnidades').mockResolvedValue({});
+    vi.spyOn(faturamentoService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue(null);
+    vi.spyOn(faturamentoService, 'obterFaturamentoUnidadesMes').mockResolvedValue({
+      ano,
+      mes,
+      itens: [
+        {
+          id: 'fat_matriz_danilo',
+          ano,
+          mes,
+          unidadeNome: 'Matriz',
+          valorTotal: 17840.79,
+          valorDinheiro: 10000,
+          valorPix: 7840.79,
+          valorDebito: 0,
+          valorCredito: 0,
+          metaPlanilha: 38500.86,
+          importadoEm: new Date().toISOString(),
+        },
+      ],
+      importadoEm: new Date().toISOString(),
+    });
+
+    // Matriz vinculada a HSF sem pagamento no mês
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidadesRemoto').mockResolvedValue({
+      HSF: 'Matriz',
+    });
+    vi.spyOn(prefeiturasApi, 'obterVinculosPrefeiturasUnidades').mockReturnValue({
+      HSF: 'Matriz',
+    });
+    vi.spyOn(prefeiturasApi, 'listarFaturamentosPrefeituras').mockResolvedValue([]);
+
+    vi.spyOn(comissoesService, 'obterConfiguracaoColaboradoresComissao').mockResolvedValue({
+      matriz: {
+        unidadeNome: 'Matriz',
+        separarPorColaboradores: true,
+        colaboradores: [
+          {
+            id: 'colab_2',
+            nome: 'Colaborador 2',
+            cargo: 'Danilo',
+            ativo: true,
+            tipoFuncao: 'supervisor',
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoUnidades />
+      </MemoryRouter>
+    );
+
+    const tabComissoes = await screen.findByRole('button', { name: /^Comissões$/i });
+    fireEvent.click(tabComissoes);
+    expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
+
+    const elColab = await screen.findByText('Colaborador 2');
+    const linhaDanilo = elColab.closest('tr')!;
+    fireEvent.click(within(linhaDanilo).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i));
+
+    let modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
+    fireEvent.click(await within(modalRegras).findByRole('button', { name: /^Especiais$/i }));
+
+    // Inicialmente há 3 contratos padrão (PASC, Médico Parceiro, HSF)
+    let btnsRemover = within(modalRegras).getAllByTitle(/Remover esta comissão especial/i);
+    expect(btnsRemover).toHaveLength(3);
+
+    // Remove o 2º contrato (Médico Parceiro)
+    fireEvent.click(btnsRemover[1]);
+    btnsRemover = within(modalRegras).getAllByTitle(/Remover esta comissão especial/i);
+    expect(btnsRemover).toHaveLength(2);
+
+    // Altera as bases de PASC (R$ 10.000,00) e de HSF (R$ 50.000,00 — maior que 2.5x o faturamento atual!)
+    const inputsBase = within(modalRegras).getAllByPlaceholderText('0,00');
+    fireEvent.change(inputsBase[0], { target: { value: '1000000' } }); // 10.000,00
+    fireEvent.change(inputsBase[1], { target: { value: '5000000' } }); // 50.000,00
+
+    fireEvent.click(within(modalRegras).getByRole('button', { name: /Salvar Regras da Unidade/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/^Regras de Remuneração e Comissões$/i)).toBeNull();
+    });
+
+    // Reabre o modal de Danilo e confirma que os valores e a remoção foram salvos!
+    const elColabReabrir = await screen.findByText('Colaborador 2');
+    fireEvent.click(
+      within(elColabReabrir.closest('tr')!).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i)
+    );
+
+    modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
+    fireEvent.click(await within(modalRegras).findByRole('button', { name: /^Especiais$/i }));
+
+    btnsRemover = within(modalRegras).getAllByTitle(/Remover esta comissão especial/i);
+    expect(btnsRemover).toHaveLength(2);
+    expect(within(modalRegras).queryByDisplayValue('Médico Parceiro')).toBeNull();
+    expect(within(modalRegras).getByDisplayValue('10.000,00')).toBeInTheDocument();
+    expect(within(modalRegras).getByDisplayValue('50.000,00')).toBeInTheDocument();
+
+    // Agora remove TODAS as comissões restantes e salva
+    fireEvent.click(btnsRemover[1]);
+    fireEvent.click(within(modalRegras).getAllByTitle(/Remover esta comissão especial/i)[0]);
+    fireEvent.click(within(modalRegras).getByRole('button', { name: /Salvar Regras da Unidade/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/^Regras de Remuneração e Comissões$/i)).toBeNull();
+    });
+
+    // Reabre novamente: deve continuar com 0 contratos (sem recriar os 3 contratos padrão!)
+    const elColabVazio = await screen.findByText('Colaborador 2');
+    fireEvent.click(
+      within(elColabVazio.closest('tr')!).getByTitle(/Editar regras de comissão, colaborador e valores desta unidade/i)
+    );
+    modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
+    fireEvent.click(await within(modalRegras).findByRole('button', { name: /^Especiais$/i }));
+
+    expect(
+      await within(modalRegras).findByText(/Nenhuma comissão especial corporativa configurada/i)
+    ).toBeInTheDocument();
+  }, 30000);
 });
