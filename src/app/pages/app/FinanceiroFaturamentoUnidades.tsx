@@ -85,6 +85,9 @@ import {
   limparFaturamentoDiarioMes,
   ajustarFaturamentoTotalUnidadeMes,
   formatarErroBancoDados,
+  assinarSincronizacaoRemotaFaturamento,
+  notificarSincronizacaoFaturamento as notificarSincronizacaoFaturamentoGlobal,
+  isAmbienteTesteVitest,
   type FaturamentoUnidadeMesItem,
   type FaturamentoMensalEnvelope,
   type UnidadeFaturamentoConfig,
@@ -255,20 +258,7 @@ export interface MetaConfigLocal {
 }
 
 export const notificarSincronizacaoFaturamento = (silenciarJanelaAtual: boolean = false) => {
-  if (typeof window !== 'undefined') {
-    try {
-      if ('BroadcastChannel' in window) {
-        const channel = new BroadcastChannel('faturamento_unidades_sync');
-        channel.postMessage({ timestamp: Date.now() });
-        channel.close();
-      }
-      if (!silenciarJanelaAtual) {
-        window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
-      }
-    } catch {
-      // Silencia falhas eventuais
-    }
-  }
+  notificarSincronizacaoFaturamentoGlobal(silenciarJanelaAtual);
 };
 
 
@@ -815,14 +805,26 @@ export default function FinanceiroFaturamentoUnidades() {
     autoSyncAtivo,
   ]);
 
+  const temModalEdicaoAbertoRef = useRef(false);
+  temModalEdicaoAbertoRef.current = Boolean(
+    modalConfigColaboradoresAberta ||
+      modalComissaoAberta ||
+      modalConfigUnidadesAberta ||
+      modalMetaAberta ||
+      modalLancamentoManualDiario ||
+      modalAjusteFaturamentoMesAnterior ||
+      modalImportacaoAberta ||
+      modalImportacaoDiariaAberta
+  );
+
   const requisicaoAtualRef = useRef(0);
 
   const carregarDados = async (silencioso = false) => {
     // Leituras e recarregamentos não devem ser interpretados como edição do usuário
     usuarioAlterouDadosRef.current = false;
 
-    // Se o modal de configuração de colaboradores estiver aberto, não roda recarregamento em background para não resetar nem atrapalhar a edição
-    if (silencioso && modalConfigColaboradoresAbertaRef.current) {
+    // Se qualquer modal de edição estiver aberto, não roda recarregamento silencioso em background para não atrapalhar a digitação
+    if (silencioso && (modalConfigColaboradoresAbertaRef.current || temModalEdicaoAbertoRef.current)) {
       return;
     }
     const idReq = ++requisicaoAtualRef.current;
@@ -939,15 +941,12 @@ export default function FinanceiroFaturamentoUnidades() {
         setPlanosSaudeCadastrados(planosSaudeRemotos);
       }
       if (cfgMetasRemotas && typeof cfgMetasRemotas === 'object' && Object.keys(cfgMetasRemotas).length > 0) {
-        setMetasCustomizadas((prev) => {
-          const consolidado = { ...prev, ...cfgMetasRemotas };
-          try {
-            if (typeof window !== 'undefined') {
-              localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(consolidado));
-            }
-          } catch { }
-          return consolidado;
-        });
+        setMetasCustomizadas(cfgMetasRemotas);
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('financeiro_faturamento_metas_config', JSON.stringify(cfgMetasRemotas));
+          }
+        } catch { }
       }
       setFaturamentoMensalEnvelope(envelopeAtual);
       setFaturamentoMesAnt1Envelope(envMesAnt1);
@@ -1039,14 +1038,45 @@ export default function FinanceiroFaturamentoUnidades() {
       }
     }
 
+    let debounceSyncTimer: ReturnType<typeof setTimeout> | null = null;
     const recarregarStatus = () => {
-      if (isMountedRef.current && !modalConfigColaboradoresAbertaRef.current && !salvandoNuvemRef.current) {
+      if (
+        isMountedRef.current &&
+        !modalConfigColaboradoresAbertaRef.current &&
+        !temModalEdicaoAbertoRef.current &&
+        !salvandoNuvemRef.current
+      ) {
         void carregarDados(true);
+      }
+    };
+
+    const agendarRecarregamentoRemoto = () => {
+      if (debounceSyncTimer) clearTimeout(debounceSyncTimer);
+      debounceSyncTimer = setTimeout(() => {
+        recarregarStatus();
+      }, 300);
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        agendarRecarregamentoRemoto();
       }
     };
 
     window.addEventListener('unidades_status_updated', recarregarStatus);
     window.addEventListener('faturamento_remoto_atualizado', recarregarStatus);
+    window.addEventListener('focus', agendarRecarregamentoRemoto);
+    window.addEventListener('online', agendarRecarregamentoRemoto);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const cancelarRealtimeRemoto = assinarSincronizacaoRemotaFaturamento(agendarRecarregamentoRemoto);
+    const intervaloPollingNuvem = !isAmbienteTesteVitest()
+      ? setInterval(() => {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            recarregarStatus();
+          }
+        }, 15000)
+      : null;
 
     let channelPlanosSaude: BroadcastChannel | null = null;
     const sincronizarPlanosSaude = () => {
@@ -1082,8 +1112,14 @@ export default function FinanceiroFaturamentoUnidades() {
     }
 
     return () => {
+      if (debounceSyncTimer) clearTimeout(debounceSyncTimer);
+      if (intervaloPollingNuvem) clearInterval(intervaloPollingNuvem);
+      cancelarRealtimeRemoto();
       window.removeEventListener('unidades_status_updated', recarregarStatus);
       window.removeEventListener('faturamento_remoto_atualizado', recarregarStatus);
+      window.removeEventListener('focus', agendarRecarregamentoRemoto);
+      window.removeEventListener('online', agendarRecarregamentoRemoto);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT, sincronizarPlanosSaude);
       window.removeEventListener('storage', handleStoragePlanosSaude);
       if (channel) {

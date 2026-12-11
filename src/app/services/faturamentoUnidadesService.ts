@@ -1,4 +1,5 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { supabase } from '../../../utils/supabase/client';
 import { getSession } from '../utils/session';
 import { obterNomeCanonicoUnidade, normalizarTexto } from '../utils/planilhaFaturamentoParser';
 
@@ -34,6 +35,7 @@ export interface FaturamentoMensalEnvelope {
   importadoEm?: string;
   importadoPor?: string;
   nomeArquivoOrigem?: string;
+  _atualizadoEm?: number;
 }
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -160,11 +162,28 @@ export const obterEscoposAlvoPersistencia = (): string[] => {
   return Array.from(
     new Set([
       ...obterEscoposMatrizFaturamento(),
+      '8188',
       'laboratorio-teste',
       'demo-matriz',
       'matriz-padrao',
+      'default',
     ]),
   );
+};
+
+export const isAmbienteTesteVitest = (): boolean => {
+  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
+};
+
+const extrairTimestampRemoto = (valor: any): number => {
+  if (!valor || typeof valor !== 'object') return 0;
+  const tsNum = Number(valor._atualizadoEm);
+  if (Number.isFinite(tsNum) && tsNum > 0) return tsNum;
+  if (typeof valor.importadoEm === 'string' && valor.importadoEm) {
+    const parsed = Date.parse(valor.importadoEm);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
 };
 
 export const isTestEnvSemMockFetch = (): boolean => {
@@ -214,37 +233,47 @@ export const obterFaturamentoUnidadesMes = async (
   }
 
   const escopos = obterEscoposMatrizFaturamento();
-  for (const escopo of escopos) {
-    try {
-      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
-
-      if (!res.ok) {
-        continue;
-      }
-
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoMensalEnvelope;
-        if (remoto && Array.isArray(remoto.itens)) {
-          if (typeof window !== 'undefined') {
-            cacheLocalSet(storageKey, JSON.stringify(remoto));
+  const resultados = await Promise.all(
+    escopos.map(async (escopo, ordem) => {
+      try {
+        const supabaseKey = obterSupabaseKey(ano, mes, escopo);
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoMensalEnvelope;
+          if (remoto && Array.isArray(remoto.itens)) {
+            return { remoto, ts: extrairTimestampRemoto(remoto), qtd: remoto.itens.length, ordem };
           }
-          return remoto;
         }
+      } catch {
+        // continua nos demais escopos
       }
-    } catch {
-      continue;
+      return null;
+    })
+  );
+
+  const candidatos = resultados.filter((r): r is NonNullable<typeof r> => r !== null);
+  if (candidatos.length > 0) {
+    candidatos.sort((a, b) => {
+      if (b.ts !== a.ts) return b.ts - a.ts;
+      if (b.qtd !== a.qtd) return b.qtd - a.qtd;
+      return a.ordem - b.ordem;
+    });
+    const vencedor = candidatos[0].remoto;
+    if (typeof window !== 'undefined') {
+      cacheLocalSet(storageKey, JSON.stringify(vencedor));
     }
+    return vencedor;
   }
 
   return cacheLocal;
@@ -263,6 +292,7 @@ export const salvarFaturamentoUnidadesMes = async (
   const importadoPor = String(session?.nome || session?.email || 'Gestor').trim();
   const importadoEm = new Date().toISOString();
 
+  const agoraTs = Date.now();
   const envelope: FaturamentoMensalEnvelope = {
     ano,
     mes,
@@ -270,6 +300,7 @@ export const salvarFaturamentoUnidadesMes = async (
     importadoEm,
     importadoPor,
     nomeArquivoOrigem: nomeArquivo || 'Importação Manual / Planilha',
+    _atualizadoEm: agoraTs,
   };
 
   // Salva no localStorage imediatamente
@@ -310,6 +341,7 @@ export const salvarFaturamentoUnidadesMes = async (
     })
   );
 
+  notificarSincronizacaoFaturamento(true);
   return envelope;
 };
 
@@ -414,37 +446,57 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
   }
 
   const escopos = obterEscoposMatrizFaturamento();
-  for (const escopo of escopos) {
-    try {
-      const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
-
-      if (!res.ok) {
-        continue;
-      }
-
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as MapaConfiguracaoUnidades;
-        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
-          if (typeof window !== 'undefined') {
-            cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(remoto));
+  const resultados = await Promise.all(
+    escopos.map(async (escopo, ordem) => {
+      try {
+        const supabaseKey = obterSupabaseKeyConfigUnidades(escopo);
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          const rawRemoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+          if (rawRemoto && typeof rawRemoto === 'object') {
+            const ts = extrairTimestampRemoto(rawRemoto);
+            const limpo: MapaConfiguracaoUnidades = {};
+            for (const [k, v] of Object.entries(rawRemoto)) {
+              if (!k.startsWith('_') && v && typeof v === 'object') {
+                limpo[k] = v as UnidadeFaturamentoConfig;
+              }
+            }
+            const qtd = Object.keys(limpo).length;
+            if (qtd > 0) {
+              return { limpo, ts, qtd, ordem };
+            }
           }
-          return remoto;
         }
+      } catch {
+        // continua nos demais escopos
       }
-    } catch {
-      continue;
+      return null;
+    })
+  );
+
+  const candidatos = resultados.filter((r): r is NonNullable<typeof r> => r !== null);
+  if (candidatos.length > 0) {
+    candidatos.sort((a, b) => {
+      if (b.ts !== a.ts) return b.ts - a.ts;
+      if (b.qtd !== a.qtd) return b.qtd - a.qtd;
+      return a.ordem - b.ordem;
+    });
+    const vencedor = candidatos[0].limpo;
+    if (typeof window !== 'undefined') {
+      cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(vencedor));
     }
+    return vencedor;
   }
 
   return cacheLocal;
@@ -456,13 +508,25 @@ export const obterConfiguracaoUnidades = async (): Promise<MapaConfiguracaoUnida
 export const salvarConfiguracaoUnidades = async (
   mapa: MapaConfiguracaoUnidades
 ): Promise<MapaConfiguracaoUnidades> => {
+  const mapaLimpo: MapaConfiguracaoUnidades = {};
+  for (const [k, v] of Object.entries(mapa || {})) {
+    if (!k.startsWith('_') && v && typeof v === 'object') {
+      mapaLimpo[k] = v;
+    }
+  }
+
   if (typeof window !== 'undefined') {
-    cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(mapa));
+    cacheLocalSet(STORAGE_KEY_CONFIG_UNIDADES, JSON.stringify(mapaLimpo));
   }
 
   if (isTestEnvSemMockFetch()) {
-    return mapa;
+    return mapaLimpo;
   }
+
+  const payloadNuvem = {
+    ...mapaLimpo,
+    _atualizadoEm: Date.now(),
+  };
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
   await Promise.allSettled(
@@ -479,7 +543,7 @@ export const salvarConfiguracaoUnidades = async (
           },
           body: JSON.stringify({
             key: supabaseKey,
-            value: mapa,
+            value: payloadNuvem,
           }),
         });
         if (!res.ok) {
@@ -491,7 +555,8 @@ export const salvarConfiguracaoUnidades = async (
     })
   );
 
-  return mapa;
+  notificarSincronizacaoFaturamento(true);
+  return mapaLimpo;
 };
 
 /* ==========================================================================
@@ -524,39 +589,12 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
     return cacheLocal;
   }
 
-  const escopos = obterEscoposMatrizFaturamento();
-  for (const escopo of escopos) {
-    try {
-      const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
-
-      if (!res.ok) {
-        continue;
-      }
-
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (remoto && typeof remoto === 'object' && Object.keys(remoto).length > 0) {
-          const mesclado = { ...cacheLocal, ...remoto };
-          if (typeof window !== 'undefined') {
-            cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mesclado));
-          }
-          return mesclado;
-        }
-      }
-    } catch {
-      continue;
+  const remotoMaisRecente = await lerMetasRemotasMaisRecentes();
+  if (remotoMaisRecente && Object.keys(remotoMaisRecente).length > 0) {
+    if (typeof window !== 'undefined') {
+      cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(remotoMaisRecente));
     }
+    return remotoMaisRecente;
   }
 
   return cacheLocal;
@@ -567,30 +605,51 @@ export const obterMetasConfigUnidades = async (): Promise<Record<string, any>> =
  * Retorna null quando não há nada salvo na nuvem ou a nuvem está inacessível.
  */
 const lerMetasRemotasMaisRecentes = async (): Promise<Record<string, any> | null> => {
-  for (const escopo of obterEscoposMatrizFaturamento()) {
-    try {
-      const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (remoto && typeof remoto === 'object') return remoto;
+  const escopos = obterEscoposMatrizFaturamento();
+  const resultados = await Promise.all(
+    escopos.map(async (escopo, ordem) => {
+      try {
+        const supabaseKey = obterSupabaseKeyMetasConfig(escopo);
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          const rawRemoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+          if (rawRemoto && typeof rawRemoto === 'object') {
+            const ts = extrairTimestampRemoto(rawRemoto);
+            const limpo: Record<string, any> = {};
+            for (const [k, v] of Object.entries(rawRemoto)) {
+              if (!k.startsWith('_')) {
+                limpo[k] = v;
+              }
+            }
+            return { limpo, ts, qtd: Object.keys(limpo).length, ordem };
+          }
+        }
+      } catch {
+        // continua nos demais escopos
       }
-    } catch {
-      continue;
-    }
-  }
-  return null;
+      return null;
+    })
+  );
+
+  const candidatos = resultados.filter((r): r is NonNullable<typeof r> => r !== null);
+  if (candidatos.length === 0) return null;
+  candidatos.sort((a, b) => {
+    if (b.ts !== a.ts) return b.ts - a.ts;
+    if (b.qtd !== a.qtd) return b.qtd - a.qtd;
+    return a.ordem - b.ordem;
+  });
+  return candidatos[0].limpo;
 };
 
 /**
@@ -657,13 +716,25 @@ export const salvarMetasConfigUnidades = async (
     }
   }
 
+  const mapaLimpo: Record<string, any> = {};
+  for (const [k, v] of Object.entries(mapaFinal || {})) {
+    if (!k.startsWith('_')) {
+      mapaLimpo[k] = v;
+    }
+  }
+
   if (typeof window !== 'undefined') {
-    cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mapaFinal));
+    cacheLocalSet(STORAGE_KEY_METAS_CONFIG, JSON.stringify(mapaLimpo));
   }
 
   if (isTestEnvSemMockFetch()) {
-    return mapaFinal;
+    return mapaLimpo;
   }
+
+  const payloadNuvem = {
+    ...mapaLimpo,
+    _atualizadoEm: Date.now(),
+  };
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
   const resultados = await Promise.allSettled(
@@ -679,7 +750,7 @@ export const salvarMetasConfigUnidades = async (
         },
         body: JSON.stringify({
           key: supabaseKey,
-          value: mapaFinal,
+          value: payloadNuvem,
         }),
       });
       if (!res.ok) {
@@ -699,7 +770,8 @@ export const salvarMetasConfigUnidades = async (
     );
   }
 
-  return mapaFinal;
+  notificarSincronizacaoFaturamento(true);
+  return mapaLimpo;
 };
 
 /* ==========================================================================
@@ -734,6 +806,7 @@ export interface FaturamentoDiarioEnvelope {
   importadoEm?: string;
   importadoPor?: string;
   nomeArquivoOrigem?: string;
+  _atualizadoEm?: number;
 }
 
 const obterStorageKeyDiario = (ano: number, mes: number): string => {
@@ -845,35 +918,43 @@ export const obterFaturamentoDiarioUnidadesMes = async (
 
   if (!isTestEnvSemMockFetch()) {
     const escopos = obterEscoposMatrizFaturamento();
-    for (const escopo of escopos) {
-      try {
-        const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
-        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-        const res = await fetch(url, {
-          cache: 'no-store',
-          headers: {
-            Authorization: `Bearer ${publicAnonKey}`,
-            apikey: publicAnonKey,
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            Pragma: 'no-cache',
-          },
-        });
-
-        if (!res.ok) {
-          continue;
-        }
-
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-          const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoDiarioEnvelope;
-          if (remoto && Array.isArray(remoto.itens)) {
-            envelopeRetornado = remoto;
-            break;
+    const resultados = await Promise.all(
+      escopos.map(async (escopo, ordem) => {
+        try {
+          const supabaseKey = obterSupabaseKeyDiario(ano, mes, escopo);
+          const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+          const res = await fetch(url, {
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${publicAnonKey}`,
+              apikey: publicAnonKey,
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache',
+            },
+          });
+          if (!res.ok) return null;
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+            const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as FaturamentoDiarioEnvelope;
+            if (remoto && Array.isArray(remoto.itens)) {
+              return { remoto, ts: extrairTimestampRemoto(remoto), qtd: remoto.itens.length, ordem };
+            }
           }
+        } catch {
+          // continua nos demais escopos
         }
-      } catch {
-        continue;
-      }
+        return null;
+      })
+    );
+
+    const candidatos = resultados.filter((r): r is NonNullable<typeof r> => r !== null);
+    if (candidatos.length > 0) {
+      candidatos.sort((a, b) => {
+        if (b.ts !== a.ts) return b.ts - a.ts;
+        if (b.qtd !== a.qtd) return b.qtd - a.qtd;
+        return a.ordem - b.ordem;
+      });
+      envelopeRetornado = candidatos[0].remoto;
     }
   }
 
@@ -1003,6 +1084,7 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     importadoEm,
     importadoPor,
     nomeArquivoOrigem: nomeArquivo || existente?.nomeArquivoOrigem || 'Importação Diária',
+    _atualizadoEm: Date.now(),
   };
 
   const storageKey = obterStorageKeyDiario(ano, mes);
@@ -1045,6 +1127,7 @@ export const salvarFaturamentoDiarioUnidadesMes = async (
     })
   );
 
+  notificarSincronizacaoFaturamento(true);
   return envelope;
 };
 
@@ -1242,17 +1325,109 @@ export const ajustarFaturamentoTotalUnidadeMes = async (
   return { diarioEnvelope, mensalEnvelope };
 };
 
-export const notificarSincronizacaoFaturamento = () => {
+const REALTIME_CHANNEL_FATURAMENTO = 'nfsystem_faturamento_unidades_global';
+const ORIGEM_CLIENTE_SYNC = `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
+let canalRealtimeGlobal: ReturnType<typeof supabase.channel> | null = null;
+let canalRealtimePronto = false;
+const ouvintesRemotosFaturamento = new Set<() => void>();
+
+const garantirCanalRealtimeFaturamento = () => {
+  if (typeof window === 'undefined' || isAmbienteTesteVitest()) return null;
+  if (canalRealtimeGlobal) return canalRealtimeGlobal;
+
+  try {
+    const ch = supabase.channel(REALTIME_CHANNEL_FATURAMENTO, {
+      config: { broadcast: { self: false } },
+    });
+
+    ch.on('broadcast', { event: 'faturamento_updated' }, (msg: any) => {
+      if (msg?.payload?.origem === ORIGEM_CLIENTE_SYNC) return;
+      ouvintesRemotosFaturamento.forEach((cb) => {
+        try {
+          cb();
+        } catch {
+          // ignora erro individual
+        }
+      });
+    });
+
+    ch.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'kv_store_6f68749b',
+      },
+      (payload: any) => {
+        const keyAlterada = String(payload?.new?.key || payload?.old?.key || '');
+        if (
+          !keyAlterada ||
+          keyAlterada.includes('faturamento') ||
+          keyAlterada.includes('comissoes') ||
+          keyAlterada.includes('configuracao_unidades') ||
+          keyAlterada.includes('duplicidades_caixas')
+        ) {
+          ouvintesRemotosFaturamento.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // ignora erro individual
+            }
+          });
+        }
+      }
+    );
+
+    ch.subscribe((status) => {
+      canalRealtimePronto = status === 'SUBSCRIBED';
+    });
+
+    canalRealtimeGlobal = ch;
+    return ch;
+  } catch {
+    return null;
+  }
+};
+
+export const assinarSincronizacaoRemotaFaturamento = (onRemoteUpdate: () => void): (() => void) => {
+  if (typeof window === 'undefined' || isAmbienteTesteVitest()) {
+    return () => {};
+  }
+  ouvintesRemotosFaturamento.add(onRemoteUpdate);
+  garantirCanalRealtimeFaturamento();
+  return () => {
+    ouvintesRemotosFaturamento.delete(onRemoteUpdate);
+  };
+};
+
+export const notificarSincronizacaoFaturamento = (ignorarJanelaAtual: boolean = false) => {
   if (typeof window !== 'undefined') {
     try {
       if ('BroadcastChannel' in window) {
         const channel = new BroadcastChannel('faturamento_unidades_sync');
-        channel.postMessage({ timestamp: Date.now() });
+        channel.postMessage({ timestamp: Date.now(), origem: ORIGEM_CLIENTE_SYNC });
         channel.close();
       }
-      window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+      if (!ignorarJanelaAtual) {
+        window.dispatchEvent(new Event('faturamento_remoto_atualizado'));
+      }
     } catch {
       // Silencia falhas eventuais
+    }
+
+    if (!isAmbienteTesteVitest()) {
+      try {
+        const ch = garantirCanalRealtimeFaturamento();
+        if (ch && canalRealtimePronto) {
+          void ch.send({
+            type: 'broadcast',
+            event: 'faturamento_updated',
+            payload: { timestamp: Date.now(), origem: ORIGEM_CLIENTE_SYNC },
+          });
+        }
+      } catch {
+        // Silencia falha eventual de WebSocket
+      }
     }
   }
 };

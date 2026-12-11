@@ -3504,11 +3504,19 @@ describe('FinanceiroFaturamentoUnidades', () => {
     // Aguarda carregar Apuração de Comissões & Bonificações
     expect(await screen.findByText(/Apuração de Comissões & Bonificações/i)).toBeInTheDocument();
 
-    // Deve exibir a linha da unidade Matriz
+    // Deve exibir a linha da unidade Matriz na Visão Essencial sem duplicar linha de previsão
     expect(await screen.findByText(/^Matriz$/i)).toBeInTheDocument();
+    expect(screen.queryByText('Comissão prevista')).toBeNull();
+    expect(screen.queryByText(/TOTAL PREVISTO \(/i)).toBeNull();
 
-    // Deve exibir a linha de previsão nomeada exatamente como 'Comissão prevista'
-    expect(await screen.findByText(/^Comissão prevista$/i)).toBeInTheDocument();
+    // Alterna no seletor segmentado para visualizar apenas as Comissões Previstas pelas unidades
+    const btnComissaoPrevista = screen.getByRole('button', { name: /Comissão Prevista/i });
+    fireEvent.click(btnComissaoPrevista);
+
+    // Deve exibir apenas a visão de Comissão prevista simulando 100% da meta
+    expect(await screen.findByText(/^Matriz$/i)).toBeInTheDocument();
+    expect(await screen.findByText('Comissão prevista')).toBeInTheDocument();
+    expect(screen.getByText(/TOTAL PREVISTO \(/i)).toBeInTheDocument();
   }, 15000);
 
   it('em Configuração das Unidades, ao dividir uma unidade em 2 ou mais, ela aparece dividida na aba Comissão de Supervisor de Vendas (Aba de Correção) com controle individual', async () => {

@@ -4,6 +4,7 @@ import {
   obterEscoposMatrizFaturamento,
   obterEscoposAlvoPersistencia,
   isTestEnvSemMockFetch,
+  notificarSincronizacaoFaturamento,
 } from './faturamentoUnidadesService';
 import { PLANOS_SAUDE_PADRAO as PLANOS_SAUDE_OFICIAIS } from '../utils/planosSaudeFaturamentoApi';
 
@@ -1442,20 +1443,24 @@ const mesclarLocalERemotoCompetencia = (
   local?: EntradaMapaCompetencia,
   remoto?: EntradaMapaCompetencia
 ): MapaRegrasComissao => {
-  const mapaRemoto = remoto?.mapa || {};
-  const mapaLocal = local?.mapa || {};
-  const tsLocal = local?.ts || 0;
-  const tsRemoto = remoto?.ts || 0;
+  // Cloud-first: quando a competência existe na nuvem (Supabase), ela é a fonte oficial da verdade
+  // entre todos os computadores, evitando que cache antigo de outro PC bloqueie atualizações remotas.
+  if (remoto && remoto.mapa && Object.keys(remoto.mapa).filter((k) => !k.startsWith('_')).length > 0) {
+    const consolidadoRemoto: MapaRegrasComissao = {};
+    for (const [chave, valor] of Object.entries(remoto.mapa)) {
+      if (chave === '_atualizadoEm') continue;
+      consolidadoRemoto[chave] = valor;
+    }
+    return consolidadoRemoto;
+  }
 
-  const consolidado: MapaRegrasComissao = { ...mapaRemoto };
+  const mapaLocal = local?.mapa || {};
+  const consolidadoLocal: MapaRegrasComissao = {};
   for (const [chave, regraLocal] of Object.entries(mapaLocal)) {
     if (chave === '_atualizadoEm') continue;
-    const regraRemota = consolidado[chave];
-    if (!regraRemota || tsLocal >= tsRemoto) {
-      consolidado[chave] = regraLocal;
-    }
+    consolidadoLocal[chave] = regraLocal;
   }
-  return consolidado;
+  return consolidadoLocal;
 };
 
 const normalizarMapaParaPersistencia = (
@@ -1557,29 +1562,45 @@ export const obterRegrasComissaoMes = async (
 
   const competenciasOrdenadas = Array.from(todasCompetencias).sort((a, b) => a.localeCompare(b));
   const consolidado: MapaRegrasComissao = {};
+  const tsPorChave: Record<string, number> = {};
 
   for (const comp of competenciasOrdenadas) {
-    const mapaComp = mesclarLocalERemotoCompetencia(locais.get(comp), remotos.get(comp));
+    const entradaLocal = locais.get(comp);
+    const entradaRemota = remotos.get(comp);
+    // Se a nuvem respondeu em qualquer competência, priorizamos estritamente as competências presentes na nuvem
+    // (usando local apenas para competências ainda não enviadas ou quando offline).
+    const mapaComp = mesclarLocalERemotoCompetencia(entradaLocal, entradaRemota);
+    const tsMapaComp = Number(
+      entradaRemota?.ts || (!remotos.size ? entradaLocal?.ts : 0) || 0
+    );
     const ehMesmoMes = comp === competenciaAlvo;
 
     for (const [chave, regra] of Object.entries(mapaComp)) {
       if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
-      if (ehMesmoMes) {
-        consolidado[chave] = sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes);
-      } else {
-        consolidado[chave] = prepararRegraPropagadaParaMes(regra, ano, mes);
+      const tsRegra = Number(regra._atualizadoEm || tsMapaComp || 0);
+      const tsExistente = tsPorChave[chave] || 0;
+
+      if (!consolidado[chave] || tsRegra >= tsExistente) {
+        consolidado[chave] = ehMesmoMes
+          ? sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes)
+          : prepararRegraPropagadaParaMes(regra, ano, mes);
+        tsPorChave[chave] = tsRegra;
+      } else if (ehMesmoMes && consolidado[chave]) {
+        // Um mês anterior possui alteração mais recente que o snapshot antigo deste mês:
+        // mantém a regra mais recente propagada, mas preserva bases especiais próprias deste mês.
+        consolidado[chave] = prepararRegraPropagadaParaMes(consolidado[chave], ano, mes, regra);
       }
     }
   }
 
   // Atualiza cache local da competência alvo apenas se a própria competência já possuía registro próprio
-  const tinhaProprioNoAlvo = locais.has(competenciaAlvo) || remotos.has(competenciaAlvo);
+  const tinhaProprioNoAlvo = remotos.has(competenciaAlvo) || (!remotos.size && locais.has(competenciaAlvo));
   if (tinhaProprioNoAlvo && typeof window !== 'undefined' && window.localStorage) {
     const localAlvo = locais.get(competenciaAlvo);
     const remotoAlvo = remotos.get(competenciaAlvo);
     const mapaProprioAlvo = mesclarLocalERemotoCompetencia(localAlvo, remotoAlvo);
     const mapaProprioSanitizado = sanitizarMapaRegrasComissaoParaMes(mapaProprioAlvo, ano, mes);
-    const tsProprio = Math.max(localAlvo?.ts || 0, remotoAlvo?.ts || 0);
+    const tsProprio = Number(remotoAlvo?.ts || localAlvo?.ts || 0);
     if (tsProprio > 0) {
       (mapaProprioSanitizado as any)._atualizadoEm = tsProprio;
     }
@@ -1612,29 +1633,38 @@ export const salvarRegrasComissaoMes = async (
 
   const mapaNormalizado = normalizarMapaParaPersistencia(ano, mes, mapa, agora);
 
-  const chavesParaPropagar: string[] = [];
-  for (const [chave, regraNova] of Object.entries(mapaNormalizado)) {
-    if (chave.startsWith('_') || !regraNova || typeof regraNova !== 'object') continue;
-    if (!mapaAnteriorMes) {
-      chavesParaPropagar.push(chave);
-      continue;
+  const detectarChavesDiferentes = (
+    baseAnterior: MapaRegrasComissao | undefined,
+    alvoNovo: MapaRegrasComissao
+  ): string[] => {
+    const diferentes: string[] = [];
+    for (const [chave, regraNova] of Object.entries(alvoNovo)) {
+      if (chave.startsWith('_') || !regraNova || typeof regraNova !== 'object') continue;
+      if (!baseAnterior) {
+        diferentes.push(chave);
+        continue;
+      }
+      const regraAnterior = baseAnterior[chave];
+      if (!regraAnterior) {
+        diferentes.push(chave);
+        continue;
+      }
+      if (regraNova._atualizadoEm && regraNova._atualizadoEm !== regraAnterior._atualizadoEm) {
+        diferentes.push(chave);
+        continue;
+      }
+      if (
+        normalizarAssinaturaRegraParaDiff(regraAnterior) !==
+        normalizarAssinaturaRegraParaDiff(regraNova)
+      ) {
+        diferentes.push(chave);
+      }
     }
-    const regraAnterior = mapaAnteriorMes[chave];
-    if (!regraAnterior) {
-      chavesParaPropagar.push(chave);
-      continue;
-    }
-    if (regraNova._atualizadoEm && regraNova._atualizadoEm !== regraAnterior._atualizadoEm) {
-      chavesParaPropagar.push(chave);
-      continue;
-    }
-    if (
-      normalizarAssinaturaRegraParaDiff(regraAnterior) !==
-      normalizarAssinaturaRegraParaDiff(regraNova)
-    ) {
-      chavesParaPropagar.push(chave);
-    }
-  }
+    return diferentes;
+  };
+
+  const chavesAlteradasLocal = detectarChavesDiferentes(mapaAnteriorMes, mapaNormalizado);
+  const conjuntoPropagar = new Set<string>(chavesAlteradasLocal);
 
   // 1. Gravação síncrona imediata no localStorage (mês atual + meses futuros já em cache local)
   // Garante que trocar de mês imediatamente após salvar já reflita a propagação sem corrida com a rede.
@@ -1645,11 +1675,11 @@ export const salvarRegrasComissaoMes = async (
       console.warn('Falha ao salvar comissões no localStorage:', err);
     }
 
-    if (chavesParaPropagar.length > 0) {
+    if (conjuntoPropagar.size > 0) {
       for (const [compFut, entradaLocalFut] of locaisAntes.entries()) {
         if (compFut <= competenciaAtual) continue;
         const mapaFuturoAtualizado: MapaRegrasComissao = { ...entradaLocalFut.mapa };
-        for (const chave of chavesParaPropagar) {
+        for (const chave of conjuntoPropagar) {
           const regraOrigem = mapaNormalizado[chave];
           if (!regraOrigem || typeof regraOrigem !== 'object') continue;
           mapaFuturoAtualizado[chave] = prepararRegraPropagadaParaMes(
@@ -1676,12 +1706,42 @@ export const salvarRegrasComissaoMes = async (
     }
   }
 
-  // 2. Persiste o mês atual na nuvem (Supabase)
-  await persistirMapaComissaoMesInterno(ano, mes, mapaNormalizado);
+  if (isTestEnvSemMockFetch()) {
+    return mapaNormalizado;
+  }
+
+  // 2. Lê estado remoto atual no Supabase para mesclar sem sobrescrever unidades salvas por outros PCs
+  const remotosExistentes = await listarMapasComissaoRemotos(ano, mes);
+  const remotoAtual = remotosExistentes.get(competenciaAtual);
+
+  if (remotoAtual?.mapa) {
+    for (const chaveDifRemota of detectarChavesDiferentes(remotoAtual.mapa, mapaNormalizado)) {
+      conjuntoPropagar.add(chaveDifRemota);
+    }
+  }
+
+  const mapaConsolidadoMes: MapaRegrasComissao = {
+    ...(remotoAtual?.mapa || {}),
+  };
+  for (const [chave, regraLocalNova] of Object.entries(mapaNormalizado)) {
+    if (chave.startsWith('_') || !regraLocalNova || typeof regraLocalNova !== 'object') continue;
+    const regraRemotaExistente = mapaConsolidadoMes[chave];
+    const foiEditadaAgora = chavesAlteradasLocal.includes(chave);
+    const tsLocalRegra = Number(regraLocalNova._atualizadoEm || 0);
+    const tsRemotaRegra = Number(regraRemotaExistente?._atualizadoEm || 0);
+
+    if (!regraRemotaExistente || foiEditadaAgora || tsLocalRegra >= tsRemotaRegra) {
+      mapaConsolidadoMes[chave] = regraLocalNova;
+    }
+  }
+
+  const tsConsolidadoMes = Math.max(agora, (remotoAtual?.ts || 0) + 1);
+  const mapaFinalMes = normalizarMapaParaPersistencia(ano, mes, mapaConsolidadoMes, tsConsolidadoMes);
+
+  await persistirMapaComissaoMesInterno(ano, mes, mapaFinalMes);
 
   // 3. Propaga as chaves modificadas para todos os meses seguintes já existentes (localStorage + nuvem)
-  if (chavesParaPropagar.length > 0 && !isTestEnvSemMockFetch()) {
-    const remotosExistentes = await listarMapasComissaoRemotos();
+  if (conjuntoPropagar.size > 0) {
     const competenciasFuturas = new Map<string, { ano: number; mes: number }>();
 
     for (const [comp, entrada] of locaisAntes.entries()) {
@@ -1706,8 +1766,8 @@ export const salvarRegrasComissaoMes = async (
         const mapaFuturoBase = mesclarLocalERemotoCompetencia(entradaLocalFut, entradaRemotaFut);
         const mapaFuturoAtualizado: MapaRegrasComissao = { ...mapaFuturoBase };
 
-        for (const chave of chavesParaPropagar) {
-          const regraOrigem = mapaNormalizado[chave];
+        for (const chave of conjuntoPropagar) {
+          const regraOrigem = mapaFinalMes[chave];
           if (!regraOrigem || typeof regraOrigem !== 'object') continue;
           mapaFuturoAtualizado[chave] = prepararRegraPropagadaParaMes(
             regraOrigem,
@@ -1718,7 +1778,7 @@ export const salvarRegrasComissaoMes = async (
         }
 
         const tsFuturo = Math.max(
-          agora,
+          tsConsolidadoMes,
           (entradaLocalFut?.ts || 0) + 1,
           (entradaRemotaFut?.ts || 0) + 1
         );
@@ -1733,7 +1793,8 @@ export const salvarRegrasComissaoMes = async (
     );
   }
 
-  return mapaNormalizado;
+  notificarSincronizacaoFaturamento(true);
+  return mapaFinalMes;
 };
 
 /**
@@ -1839,32 +1900,17 @@ export const obterConfiguracaoColaboradoresComissao = async (): Promise<MapaConf
     }
   }
 
-  // Mescla inteligente: NUNCA descarta unidades com separação ativa ou colaboradores configurados localmente
-  const consolidado: MapaConfiguracaoColaboradoresComissao = {
-    ...(remotoMelhor || {}),
-  };
-
-  // Se o cache local tem unidades com separação ativa ou mais colaboradores, preserva com prioridade
-  for (const [chave, itemLocal] of Object.entries(cacheLocal)) {
-    if (chave === '_atualizadoEm') continue;
-    const itemRemoto = consolidado[chave];
-    if (
-      !itemRemoto ||
-      (itemLocal.separarPorColaboradores && !itemRemoto.separarPorColaboradores) ||
-      (itemLocal.colaboradores && itemLocal.colaboradores.length > (itemRemoto.colaboradores?.length || 0)) ||
-      tsLocal >= tsRemotoMax
-    ) {
-      consolidado[chave] = itemLocal;
+  // Cloud-first: se o Supabase possui configuração salva, ela é a fonte oficial da verdade para todos os PCs
+  if (remotoMelhor && Object.keys(remotoMelhor).filter((k) => !k.startsWith('_')).length > 0) {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(remotoMelhor));
+      } catch {}
     }
+    return remotoMelhor;
   }
 
-  if (typeof window !== 'undefined' && window.localStorage && Object.keys(consolidado).length > 0) {
-    try {
-      localStorage.setItem(STORAGE_KEY_CONFIG_COLABORADORES, JSON.stringify(consolidado));
-    } catch {}
-  }
-
-  return consolidado;
+  return cacheLocal || {};
 };
 
 /**
@@ -1916,5 +1962,6 @@ export const salvarConfiguracaoColaboradoresComissao = async (
     })
   );
 
+  notificarSincronizacaoFaturamento(true);
   return configNormalizada;
 };

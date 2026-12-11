@@ -6,6 +6,7 @@ import {
   obterEscoposMatrizFaturamento,
   obterEscoposAlvoPersistencia,
   isTestEnvSemMockFetch,
+  notificarSincronizacaoFaturamento,
 } from './faturamentoUnidadesService';
 import { normalizarTexto, obterNomeCanonicoUnidade } from '../utils/planilhaFaturamentoParser';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
@@ -114,34 +115,53 @@ export const obterRegrasDuplicidadesCaixas = async (): Promise<MapaRegrasDuplici
   }
 
   const escopos = obterEscoposMatrizFaturamento();
-  for (const escopo of escopos) {
-    try {
-      const supabaseKey = obterSupabaseKeyRegrasDuplicidades(escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-        },
-      });
-
-      if (!res.ok) continue;
-
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
-        const remoto = (typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value) as MapaRegrasDuplicidadesCaixa;
-        if (remoto && typeof remoto === 'object') {
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(STORAGE_KEY_REGRAS_DUPLICIDADES, JSON.stringify(remoto));
+  const resultados = await Promise.all(
+    escopos.map(async (escopo, ordem) => {
+      try {
+        const supabaseKey = obterSupabaseKeyRegrasDuplicidades(escopo);
+        const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+          const rawRemoto = typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+          if (rawRemoto && typeof rawRemoto === 'object') {
+            const ts = Number((rawRemoto as any)._atualizadoEm || 0);
+            const limpo: MapaRegrasDuplicidadesCaixa = {};
+            for (const [k, v] of Object.entries(rawRemoto)) {
+              if (!k.startsWith('_') && v && typeof v === 'object') {
+                limpo[k] = v as any;
+              }
+            }
+            return { limpo, ts, qtd: Object.keys(limpo).length, ordem };
           }
-          return remoto;
         }
+      } catch {
+        // continua nos demais escopos
       }
-    } catch {
-      continue;
+      return null;
+    })
+  );
+
+  const candidatos = resultados.filter((r): r is NonNullable<typeof r> => r !== null);
+  if (candidatos.length > 0) {
+    candidatos.sort((a, b) => {
+      if (b.ts !== a.ts) return b.ts - a.ts;
+      if (b.qtd !== a.qtd) return b.qtd - a.qtd;
+      return a.ordem - b.ordem;
+    });
+    const vencedor = candidatos[0].limpo;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_REGRAS_DUPLICIDADES, JSON.stringify(vencedor));
     }
+    return vencedor;
   }
 
   return cacheLocal;
@@ -153,16 +173,28 @@ export const obterRegrasDuplicidadesCaixas = async (): Promise<MapaRegrasDuplici
 export const salvarRegrasDuplicidadesCaixas = async (
   regras: MapaRegrasDuplicidadesCaixa
 ): Promise<MapaRegrasDuplicidadesCaixa> => {
+  const regrasLimpas: MapaRegrasDuplicidadesCaixa = {};
+  for (const [k, v] of Object.entries(regras || {})) {
+    if (!k.startsWith('_') && v && typeof v === 'object') {
+      regrasLimpas[k] = v;
+    }
+  }
+
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_REGRAS_DUPLICIDADES, JSON.stringify(regras));
+    localStorage.setItem(STORAGE_KEY_REGRAS_DUPLICIDADES, JSON.stringify(regrasLimpas));
   }
 
   if (isTestEnvSemMockFetch()) {
-    return regras;
+    return regrasLimpas;
   }
 
+  const payloadNuvem = {
+    ...regrasLimpas,
+    _atualizadoEm: Date.now(),
+  };
+
   const escopos = obterEscoposAlvoPersistencia();
-  await Promise.all(
+  await Promise.allSettled(
     escopos.map(async (escopo) => {
       try {
         const supabaseKey = obterSupabaseKeyRegrasDuplicidades(escopo);
@@ -176,7 +208,7 @@ export const salvarRegrasDuplicidadesCaixas = async (
           },
           body: JSON.stringify({
             key: supabaseKey,
-            value: JSON.stringify(regras),
+            value: payloadNuvem,
           }),
         });
       } catch (err) {
@@ -185,7 +217,8 @@ export const salvarRegrasDuplicidadesCaixas = async (
     })
   );
 
-  return regras;
+  notificarSincronizacaoFaturamento(true);
+  return regrasLimpas;
 };
 
 /**

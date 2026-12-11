@@ -951,4 +951,53 @@ describe('comissoesService', () => {
     expect(novDepois[chaveMatriz].salarioBase).toBe(3500);
     expect(janDepois[chaveMatriz].salarioBase).toBe(4000);
   });
+
+  it('sincronização multi-PC cloud-first: dados do Supabase vencem cache local desatualizado de outro computador', async () => {
+    const chaveMatriz = obterChaveComissao('Matriz');
+
+    // Simula cache local antigo neste PC (mesmo com relógio local adiantado)
+    localStorage.setItem(
+      'financeiro_comissoes_unidades_2026_12',
+      JSON.stringify({
+        _atualizadoEm: Date.now() + 999999,
+        [chaveMatriz]: {
+          unidadeNome: 'Matriz',
+          salarioBase: 1500,
+          ajudaCusto: 100,
+        },
+      })
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (url.includes('comissoes_unidades')) {
+        return new Response(
+          JSON.stringify([
+            {
+              key: 'tenant:8188:financeiro:comissoes_unidades:2026-12',
+              value: {
+                _atualizadoEm: Date.now(),
+                [chaveMatriz]: {
+                  unidadeNome: 'Matriz',
+                  salarioBase: 4800,
+                  ajudaCusto: 650,
+                  _atualizadoEm: Date.now(),
+                },
+              },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    try {
+      const carregado = await obterRegrasComissaoMes(2026, 12);
+      expect(carregado[chaveMatriz].salarioBase).toBe(4800);
+      expect(carregado[chaveMatriz].ajudaCusto).toBe(650);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
