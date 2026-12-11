@@ -322,13 +322,12 @@ export const ComprovanteAgendamento: React.FC<ComprovanteAgendamentoProps> = ({
                   Comprovante de Agendamento
                 </h1>
                 <span
-                  className={`inline-block mt-1.5 print:mt-1 px-2.5 py-0.5 rounded-full text-[11px] print:text-[10px] font-bold ${
-                    agendamento.categoria === 'citologia'
-                      ? 'bg-purple-100 text-purple-800'
-                      : agendamento.categoria === 'eletrocardiograma'
-                        ? 'bg-rose-100 text-rose-800'
-                        : 'bg-blue-50 text-[#2952F3]'
-                  }`}
+                  className={`inline-block mt-1.5 print:mt-1 px-2.5 py-0.5 rounded-full text-[11px] print:text-[10px] font-bold ${agendamento.categoria === 'citologia'
+                    ? 'bg-purple-100 text-purple-800'
+                    : agendamento.categoria === 'eletrocardiograma'
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-blue-50 text-[#2952F3]'
+                    }`}
                 >
                   {tituloModalidade}
                 </span>

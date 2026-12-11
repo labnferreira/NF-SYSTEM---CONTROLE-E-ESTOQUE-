@@ -117,6 +117,7 @@ export interface RegraComissaoUnidade {
   // Ajustes e Observações
   valorAjusteManual?: number;
   observacao?: string;
+  _atualizadoEm?: number;
 }
 
 export interface ResultadoCalculoComissao {
@@ -1164,116 +1165,306 @@ export const sanitizarMapaRegrasComissaoParaMes = (
   return resultado;
 };
 
-/**
- * Carrega o mapa de regras de comissões para o mês especificado
- */
-export const obterRegrasComissaoMes = async (
-  ano: number,
-  mes: number
-): Promise<MapaRegrasComissao> => {
-  const storageKey = obterStorageKey(ano, mes);
-  let cacheLocal: MapaRegrasComissao = {};
-  let tsLocal = 0;
+const formatarCompetenciaComissao = (ano: number, mes: number): string =>
+  `${ano}-${String(mes).padStart(2, '0')}`;
+
+const extrairCompetenciaDeStorageKey = (
+  key: string
+): { ano: number; mes: number; competencia: string } | null => {
+  const match = /^financeiro_comissoes_unidades_(\d{4})_(\d{2})$/.exec(key);
+  if (!match) return null;
+  const ano = parseInt(match[1], 10);
+  const mes = parseInt(match[2], 10);
+  if (!ano || mes < 1 || mes > 12) return null;
+  return { ano, mes, competencia: `${match[1]}-${match[2]}` };
+};
+
+const extrairCompetenciaDeSupabaseKey = (
+  key: string
+): { ano: number; mes: number; competencia: string } | null => {
+  const match = /:financeiro:comissoes_unidades:(\d{4})-(\d{2})$/.exec(key);
+  if (!match) return null;
+  const ano = parseInt(match[1], 10);
+  const mes = parseInt(match[2], 10);
+  if (!ano || mes < 1 || mes > 12) return null;
+  return { ano, mes, competencia: `${match[1]}-${match[2]}` };
+};
+
+const obterPrefixoSupabaseKey = (escopoCustom?: string): string => {
+  const session = getSession();
+  const matrizSlug =
+    escopoCustom || String(session?.matrizSlug || session?.matrizCodigo || 'laboratorio-teste').trim();
+  return `tenant:${matrizSlug}:financeiro:comissoes_unidades:`;
+};
+
+const normalizarAssinaturaRegraParaDiff = (regra?: RegraComissaoUnidade): string => {
+  if (!regra || typeof regra !== 'object') return '';
+  const {
+    _atualizadoEm: _ts,
+    competenciaBaseEspeciais: _comp,
+    valorAjusteManual: _ajuste,
+    supervisorValorTotal: _supTot,
+    supervisorDetalhes: _supDet,
+    comissoesEspeciais,
+    ...resto
+  } = regra;
+
+  const especiaisNormalizadas = Array.isArray(comissoesEspeciais)
+    ? comissoesEspeciais.map((esp) => ({
+        id: esp.id,
+        categoria: esp.categoria,
+        nome: esp.nome,
+        percentual: esp.percentual,
+      }))
+    : undefined;
+
+  return JSON.stringify({
+    ...resto,
+    comissaoPascBase: 0,
+    comissaoMedicoBase: 0,
+    comissaoPrefeituraBase: 0,
+    comissoesEspeciais: especiaisNormalizadas,
+  });
+};
+
+const prepararRegraPropagadaParaMes = (
+  regraOrigem: RegraComissaoUnidade,
+  anoDestino: number,
+  mesDestino: number,
+  regraExistenteDestino?: RegraComissaoUnidade
+): RegraComissaoUnidade => {
+  const competenciaDestino = formatarCompetenciaComissao(anoDestino, mesDestino);
+  const destinoEhDaCompetencia =
+    regraExistenteDestino?.competenciaBaseEspeciais === competenciaDestino;
+  const existentesDestino = Array.isArray(regraExistenteDestino?.comissoesEspeciais)
+    ? regraExistenteDestino.comissoesEspeciais
+    : [];
+
+  const comissoesEspeciaisPropagadas = Array.isArray(regraOrigem.comissoesEspeciais)
+    ? regraOrigem.comissoesEspeciais.map((esp) => {
+        const correspondenteDestino = existentesDestino.find(
+          (dest) =>
+            dest &&
+            dest.competenciaBase === competenciaDestino &&
+            (dest.id === esp.id ||
+              (dest.categoria === esp.categoria &&
+                (dest.nome || '').trim().toLowerCase() === (esp.nome || '').trim().toLowerCase()))
+        );
+        const basePreservada =
+          correspondenteDestino && Number(correspondenteDestino.base) > 0
+            ? Number(correspondenteDestino.base)
+            : 0;
+        const pct = Number(esp.percentual ?? 0);
+        const valorCalculado =
+          basePreservada > 0 && pct > 0 ? Math.round(((basePreservada * pct) / 100) * 100) / 100 : 0;
+
+        return {
+          ...esp,
+          base: basePreservada,
+          valorCalculado,
+          competenciaBase: competenciaDestino,
+        };
+      })
+    : regraOrigem.comissoesEspeciais;
+
+  return {
+    ...regraOrigem,
+    valorAjusteManual: 0,
+    comissaoPascBase: destinoEhDaCompetencia ? Number(regraExistenteDestino?.comissaoPascBase ?? 0) : 0,
+    comissaoMedicoBase: destinoEhDaCompetencia ? Number(regraExistenteDestino?.comissaoMedicoBase ?? 0) : 0,
+    comissaoPrefeituraBase: destinoEhDaCompetencia
+      ? Number(regraExistenteDestino?.comissaoPrefeituraBase ?? 0)
+      : 0,
+    competenciaBaseEspeciais: competenciaDestino,
+    comissoesEspeciais: comissoesEspeciaisPropagadas,
+    supervisorValorTotal: undefined,
+    supervisorDetalhes: undefined,
+  };
+};
+
+interface EntradaMapaCompetencia {
+  ano: number;
+  mes: number;
+  competencia: string;
+  mapa: MapaRegrasComissao;
+  ts: number;
+  qtd: number;
+}
+
+const listarMapasComissaoLocal = (): Map<string, EntradaMapaCompetencia> => {
+  const resultado = new Map<string, EntradaMapaCompetencia>();
+  if (typeof window === 'undefined' || !window.localStorage) return resultado;
+
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const cacheLocalStr = localStorage.getItem(storageKey);
-      if (cacheLocalStr) {
-        cacheLocal = JSON.parse(cacheLocalStr);
-        tsLocal = Number((cacheLocal as any)._atualizadoEm || 0);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      const info = extrairCompetenciaDeStorageKey(k);
+      if (!info) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      try {
+        const parsed: MapaRegrasComissao = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const ts = Number((parsed as any)._atualizadoEm || 0);
+          const qtd = Object.keys(parsed).filter((key) => !key.startsWith('_')).length;
+          resultado.set(info.competencia, {
+            ...info,
+            mapa: parsed,
+            ts,
+            qtd,
+          });
+        }
+      } catch {
+        continue;
       }
     }
   } catch (err) {
-    console.warn('Falha ao ler cache local de comissões:', err);
+    console.warn('Falha ao listar cache local de comissões:', err);
   }
 
-  if (isTestEnvSemMockFetch()) {
-    return sanitizarMapaRegrasComissaoParaMes(cacheLocal || {}, ano, mes);
-  }
+  return resultado;
+};
+
+const listarMapasComissaoRemotos = async (
+  anoFallback?: number,
+  mesFallback?: number
+): Promise<Map<string, EntradaMapaCompetencia>> => {
+  const resultado = new Map<string, EntradaMapaCompetencia>();
+  if (isTestEnvSemMockFetch()) return resultado;
 
   const escopos = obterEscoposMatrizFaturamento();
-  let remotoMelhor: MapaRegrasComissao | null = null;
-  let tsRemotoMax = 0;
-  let maxRegrasRemotas = 0;
+
+  const registrarEntrada = (
+    ano: number,
+    mes: number,
+    competencia: string,
+    remoto: MapaRegrasComissao
+  ) => {
+    const ts = Number((remoto as any)._atualizadoEm || 0);
+    const qtd = Object.keys(remoto).filter((k) => !k.startsWith('_')).length;
+    const atual = resultado.get(competencia);
+    if (!atual || ts > atual.ts || (ts === atual.ts && qtd > atual.qtd)) {
+      resultado.set(competencia, { ano, mes, competencia, mapa: remoto, ts, qtd });
+    }
+  };
 
   for (const escopo of escopos) {
-    try {
-      const supabaseKey = obterSupabaseKey(ano, mes, escopo);
-      const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-          apikey: publicAnonKey,
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-      });
+    let encontrouViaLike = false;
+    const prefixo = obterPrefixoSupabaseKey(escopo);
+    const urlsLike = [
+      `${SUPABASE_REST_URL}?key=like.${encodeURIComponent(prefixo)}*&select=key,value`,
+      `${SUPABASE_REST_URL}?key=like.${encodeURIComponent(prefixo)}%25&select=key,value`,
+    ];
 
-      if (!res.ok) {
-        continue;
+    for (const urlLike of urlsLike) {
+      if (encontrouViaLike) break;
+      try {
+        const res = await fetch(urlLike, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0) {
+            for (const row of data) {
+              if (!row?.value) continue;
+              const info = typeof row.key === 'string' ? extrairCompetenciaDeSupabaseKey(row.key) : null;
+              const remoto: MapaRegrasComissao =
+                typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+              if (remoto && typeof remoto === 'object') {
+                if (info) {
+                  registrarEntrada(info.ano, info.mes, info.competencia, remoto);
+                  encontrouViaLike = true;
+                } else if (anoFallback && mesFallback) {
+                  registrarEntrada(
+                    anoFallback,
+                    mesFallback,
+                    formatarCompetenciaComissao(anoFallback, mesFallback),
+                    remoto
+                  );
+                  encontrouViaLike = true;
+                }
+              }
+            }
+          }
+          // Se a consulta respondeu 200 OK com array (mesmo vazio), não precisa tentar a segunda sintaxe
+          if (Array.isArray(data)) break;
+        }
+      } catch {
+        // Tenta próxima variação ou fallback
       }
+    }
 
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0].value) {
-        const remoto: MapaRegrasComissao =
-          typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
-        if (remoto && typeof remoto === 'object') {
-          const ts = Number((remoto as any)._atualizadoEm || 0);
-          const qtdRegras = Object.keys(remoto).filter((k) => !k.startsWith('_')).length;
-
-          if (
-            !remotoMelhor ||
-            ts > tsRemotoMax ||
-            (ts === tsRemotoMax && qtdRegras > maxRegrasRemotas)
-          ) {
-            remotoMelhor = remoto;
-            tsRemotoMax = ts;
-            maxRegrasRemotas = qtdRegras;
+    if (!encontrouViaLike && anoFallback && mesFallback) {
+      try {
+        const supabaseKey = obterSupabaseKey(anoFallback, mesFallback, escopo);
+        const urlEq = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+        const resEq = await fetch(urlEq, {
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${publicAnonKey}`,
+            apikey: publicAnonKey,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+        });
+        if (!resEq.ok) continue;
+        const dataEq = await resEq.json();
+        if (Array.isArray(dataEq) && dataEq.length > 0 && dataEq[0].value) {
+          const remoto: MapaRegrasComissao =
+            typeof dataEq[0].value === 'string' ? JSON.parse(dataEq[0].value) : dataEq[0].value;
+          if (remoto && typeof remoto === 'object') {
+            registrarEntrada(
+              anoFallback,
+              mesFallback,
+              formatarCompetenciaComissao(anoFallback, mesFallback),
+              remoto
+            );
           }
         }
+      } catch {
+        continue;
       }
-    } catch {
-      continue;
     }
   }
 
-  // Mescla inteligente: NUNCA descarta regras presentes no cacheLocal mais recente!
-  const consolidado: MapaRegrasComissao = {
-    ...(remotoMelhor || {}),
-  };
+  return resultado;
+};
 
-  for (const [chave, regraLocal] of Object.entries(cacheLocal)) {
+const mesclarLocalERemotoCompetencia = (
+  local?: EntradaMapaCompetencia,
+  remoto?: EntradaMapaCompetencia
+): MapaRegrasComissao => {
+  const mapaRemoto = remoto?.mapa || {};
+  const mapaLocal = local?.mapa || {};
+  const tsLocal = local?.ts || 0;
+  const tsRemoto = remoto?.ts || 0;
+
+  const consolidado: MapaRegrasComissao = { ...mapaRemoto };
+  for (const [chave, regraLocal] of Object.entries(mapaLocal)) {
     if (chave === '_atualizadoEm') continue;
     const regraRemota = consolidado[chave];
-    if (!regraRemota || tsLocal >= tsRemotoMax) {
+    if (!regraRemota || tsLocal >= tsRemoto) {
       consolidado[chave] = regraLocal;
     }
   }
-
-  for (const [chave, regra] of Object.entries(consolidado)) {
-    if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
-    consolidado[chave] = sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes);
-  }
-
-  if (typeof window !== 'undefined' && window.localStorage && Object.keys(consolidado).length > 0) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(consolidado));
-    } catch {}
-  }
-
   return consolidado;
 };
 
-/**
- * Salva o mapa de regras de comissão para o mês com sincronização em nuvem multiescopo e localStorage
- */
-export const salvarRegrasComissaoMes = async (
+const normalizarMapaParaPersistencia = (
   ano: number,
   mes: number,
-  mapa: MapaRegrasComissao
-): Promise<MapaRegrasComissao> => {
-  const agora = Date.now();
-  const competenciaAtual = `${ano}-${String(mes).padStart(2, '0')}`;
+  mapa: MapaRegrasComissao,
+  agora: number
+): MapaRegrasComissao => {
+  const competenciaAtual = formatarCompetenciaComissao(ano, mes);
   const mapaNormalizado: MapaRegrasComissao = {};
 
   for (const [chave, valor] of Object.entries(mapa || {})) {
@@ -1294,7 +1485,14 @@ export const salvarRegrasComissaoMes = async (
     };
   }
   (mapaNormalizado as any)._atualizadoEm = agora;
+  return mapaNormalizado;
+};
 
+const persistirMapaComissaoMesInterno = async (
+  ano: number,
+  mes: number,
+  mapaNormalizado: MapaRegrasComissao
+): Promise<void> => {
   const storageKey = obterStorageKey(ano, mes);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -1305,7 +1503,7 @@ export const salvarRegrasComissaoMes = async (
   }
 
   if (isTestEnvSemMockFetch()) {
-    return mapaNormalizado;
+    return;
   }
 
   const escoposAlvo = obterEscoposAlvoPersistencia();
@@ -1334,6 +1532,206 @@ export const salvarRegrasComissaoMes = async (
       }
     })
   );
+};
+
+/**
+ * Carrega o mapa de regras de comissões para o mês especificado,
+ * herdando automaticamente em ordem cronológica as regras definidas em meses anteriores
+ * (zerando bases mensais de Comissões Especiais Corporativas ao herdar de outro mês).
+ */
+export const obterRegrasComissaoMes = async (
+  ano: number,
+  mes: number
+): Promise<MapaRegrasComissao> => {
+  const competenciaAlvo = formatarCompetenciaComissao(ano, mes);
+  const locais = listarMapasComissaoLocal();
+  const remotos = await listarMapasComissaoRemotos(ano, mes);
+
+  const todasCompetencias = new Set<string>();
+  for (const comp of locais.keys()) {
+    if (comp <= competenciaAlvo) todasCompetencias.add(comp);
+  }
+  for (const comp of remotos.keys()) {
+    if (comp <= competenciaAlvo) todasCompetencias.add(comp);
+  }
+
+  const competenciasOrdenadas = Array.from(todasCompetencias).sort((a, b) => a.localeCompare(b));
+  const consolidado: MapaRegrasComissao = {};
+
+  for (const comp of competenciasOrdenadas) {
+    const mapaComp = mesclarLocalERemotoCompetencia(locais.get(comp), remotos.get(comp));
+    const ehMesmoMes = comp === competenciaAlvo;
+
+    for (const [chave, regra] of Object.entries(mapaComp)) {
+      if (chave.startsWith('_') || !regra || typeof regra !== 'object') continue;
+      if (ehMesmoMes) {
+        consolidado[chave] = sanitizarRegraComissaoEspeciaisParaMes(regra, ano, mes);
+      } else {
+        consolidado[chave] = prepararRegraPropagadaParaMes(regra, ano, mes);
+      }
+    }
+  }
+
+  // Atualiza cache local da competência alvo apenas se a própria competência já possuía registro próprio
+  const tinhaProprioNoAlvo = locais.has(competenciaAlvo) || remotos.has(competenciaAlvo);
+  if (tinhaProprioNoAlvo && typeof window !== 'undefined' && window.localStorage) {
+    const localAlvo = locais.get(competenciaAlvo);
+    const remotoAlvo = remotos.get(competenciaAlvo);
+    const mapaProprioAlvo = mesclarLocalERemotoCompetencia(localAlvo, remotoAlvo);
+    const mapaProprioSanitizado = sanitizarMapaRegrasComissaoParaMes(mapaProprioAlvo, ano, mes);
+    const tsProprio = Math.max(localAlvo?.ts || 0, remotoAlvo?.ts || 0);
+    if (tsProprio > 0) {
+      (mapaProprioSanitizado as any)._atualizadoEm = tsProprio;
+    }
+    if (Object.keys(mapaProprioSanitizado).filter((k) => !k.startsWith('_')).length > 0) {
+      try {
+        localStorage.setItem(obterStorageKey(ano, mes), JSON.stringify(mapaProprioSanitizado));
+      } catch {}
+    }
+  }
+
+  return consolidado;
+};
+
+/**
+ * Salva o mapa de regras de comissão para o mês com sincronização em nuvem multiescopo e localStorage,
+ * propagando automaticamente as regras modificadas para todos os meses seguintes já existentes
+ * (e meses futuros ainda não criados herdam automaticamente na leitura).
+ */
+export const salvarRegrasComissaoMes = async (
+  ano: number,
+  mes: number,
+  mapa: MapaRegrasComissao
+): Promise<MapaRegrasComissao> => {
+  const agora = Date.now();
+  const competenciaAtual = formatarCompetenciaComissao(ano, mes);
+
+  // Lê o mapa anterior deste mês para identificar exatamente quais chaves foram adicionadas/modificadas
+  const locaisAntes = listarMapasComissaoLocal();
+  const mapaAnteriorMes = locaisAntes.get(competenciaAtual)?.mapa;
+
+  const mapaNormalizado = normalizarMapaParaPersistencia(ano, mes, mapa, agora);
+
+  const chavesParaPropagar: string[] = [];
+  for (const [chave, regraNova] of Object.entries(mapaNormalizado)) {
+    if (chave.startsWith('_') || !regraNova || typeof regraNova !== 'object') continue;
+    if (!mapaAnteriorMes) {
+      chavesParaPropagar.push(chave);
+      continue;
+    }
+    const regraAnterior = mapaAnteriorMes[chave];
+    if (!regraAnterior) {
+      chavesParaPropagar.push(chave);
+      continue;
+    }
+    if (regraNova._atualizadoEm && regraNova._atualizadoEm !== regraAnterior._atualizadoEm) {
+      chavesParaPropagar.push(chave);
+      continue;
+    }
+    if (
+      normalizarAssinaturaRegraParaDiff(regraAnterior) !==
+      normalizarAssinaturaRegraParaDiff(regraNova)
+    ) {
+      chavesParaPropagar.push(chave);
+    }
+  }
+
+  // 1. Gravação síncrona imediata no localStorage (mês atual + meses futuros já em cache local)
+  // Garante que trocar de mês imediatamente após salvar já reflita a propagação sem corrida com a rede.
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      localStorage.setItem(obterStorageKey(ano, mes), JSON.stringify(mapaNormalizado));
+    } catch (err) {
+      console.warn('Falha ao salvar comissões no localStorage:', err);
+    }
+
+    if (chavesParaPropagar.length > 0) {
+      for (const [compFut, entradaLocalFut] of locaisAntes.entries()) {
+        if (compFut <= competenciaAtual) continue;
+        const mapaFuturoAtualizado: MapaRegrasComissao = { ...entradaLocalFut.mapa };
+        for (const chave of chavesParaPropagar) {
+          const regraOrigem = mapaNormalizado[chave];
+          if (!regraOrigem || typeof regraOrigem !== 'object') continue;
+          mapaFuturoAtualizado[chave] = prepararRegraPropagadaParaMes(
+            regraOrigem,
+            entradaLocalFut.ano,
+            entradaLocalFut.mes,
+            entradaLocalFut.mapa[chave]
+          );
+        }
+        const tsFuturoLocal = Math.max(agora, entradaLocalFut.ts + 1);
+        const mapaFuturoNorm = normalizarMapaParaPersistencia(
+          entradaLocalFut.ano,
+          entradaLocalFut.mes,
+          mapaFuturoAtualizado,
+          tsFuturoLocal
+        );
+        try {
+          localStorage.setItem(
+            obterStorageKey(entradaLocalFut.ano, entradaLocalFut.mes),
+            JSON.stringify(mapaFuturoNorm)
+          );
+        } catch {}
+      }
+    }
+  }
+
+  // 2. Persiste o mês atual na nuvem (Supabase)
+  await persistirMapaComissaoMesInterno(ano, mes, mapaNormalizado);
+
+  // 3. Propaga as chaves modificadas para todos os meses seguintes já existentes (localStorage + nuvem)
+  if (chavesParaPropagar.length > 0 && !isTestEnvSemMockFetch()) {
+    const remotosExistentes = await listarMapasComissaoRemotos();
+    const competenciasFuturas = new Map<string, { ano: number; mes: number }>();
+
+    for (const [comp, entrada] of locaisAntes.entries()) {
+      if (comp > competenciaAtual) {
+        competenciasFuturas.set(comp, { ano: entrada.ano, mes: entrada.mes });
+      }
+    }
+    for (const [comp, entrada] of remotosExistentes.entries()) {
+      if (comp > competenciaAtual) {
+        competenciasFuturas.set(comp, { ano: entrada.ano, mes: entrada.mes });
+      }
+    }
+
+    const futurasOrdenadas = Array.from(competenciasFuturas.entries()).sort(([a], [b]) =>
+      a.localeCompare(b)
+    );
+
+    await Promise.allSettled(
+      futurasOrdenadas.map(async ([compFut, { ano: anoFut, mes: mesFut }]) => {
+        const entradaLocalFut = locaisAntes.get(compFut);
+        const entradaRemotaFut = remotosExistentes.get(compFut);
+        const mapaFuturoBase = mesclarLocalERemotoCompetencia(entradaLocalFut, entradaRemotaFut);
+        const mapaFuturoAtualizado: MapaRegrasComissao = { ...mapaFuturoBase };
+
+        for (const chave of chavesParaPropagar) {
+          const regraOrigem = mapaNormalizado[chave];
+          if (!regraOrigem || typeof regraOrigem !== 'object') continue;
+          mapaFuturoAtualizado[chave] = prepararRegraPropagadaParaMes(
+            regraOrigem,
+            anoFut,
+            mesFut,
+            mapaFuturoBase[chave]
+          );
+        }
+
+        const tsFuturo = Math.max(
+          agora,
+          (entradaLocalFut?.ts || 0) + 1,
+          (entradaRemotaFut?.ts || 0) + 1
+        );
+        const mapaFuturoNormalizado = normalizarMapaParaPersistencia(
+          anoFut,
+          mesFut,
+          mapaFuturoAtualizado,
+          tsFuturo
+        );
+        await persistirMapaComissaoMesInterno(anoFut, mesFut, mapaFuturoNormalizado);
+      })
+    );
+  }
 
   return mapaNormalizado;
 };
@@ -1353,29 +1751,10 @@ export const copiarRegrasComissaoMesAnterior = async (
     throw new Error('Nenhuma regra encontrada no mês de origem para cópia.');
   }
 
-  const competenciaDestino = `${anoDestino}-${String(mesDestino).padStart(2, '0')}`;
-
   // Clona as regras para o mês destino resetando os valores de base de TODAS as Comissões Especiais Corporativas
   const regrasDestino: MapaRegrasComissao = {};
   for (const [chave, regra] of chavesValidas) {
-    const comissoesEspeciaisClonadas = Array.isArray(regra.comissoesEspeciais)
-      ? regra.comissoesEspeciais.map((esp) => ({
-          ...esp,
-          base: 0,
-          valorCalculado: 0,
-          competenciaBase: competenciaDestino,
-        }))
-      : regra.comissoesEspeciais;
-
-    regrasDestino[chave] = {
-      ...regra,
-      valorAjusteManual: 0,
-      comissaoPascBase: 0,
-      comissaoMedicoBase: 0,
-      comissaoPrefeituraBase: 0,
-      competenciaBaseEspeciais: competenciaDestino,
-      comissoesEspeciais: comissoesEspeciaisClonadas,
-    };
+    regrasDestino[chave] = prepararRegraPropagadaParaMes(regra, anoDestino, mesDestino);
   }
 
   return await salvarRegrasComissaoMes(anoDestino, mesDestino, regrasDestino);

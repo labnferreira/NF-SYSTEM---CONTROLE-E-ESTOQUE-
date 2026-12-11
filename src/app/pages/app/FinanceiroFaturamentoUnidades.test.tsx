@@ -1429,7 +1429,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/^Regras de Remuneração e Comissões$/i)).toBeInTheDocument();
 
     // Navega para a aba "1. Porto Seguro & Ajuda"
-    const tabPortoSeguro = screen.getByRole('button', { name: /1\. Porto Seguro & Ajuda/i });
+    const tabPortoSeguro = screen.getByRole('button', { name: /^Porto Seguro & Ajuda$/i });
     fireEvent.click(tabPortoSeguro);
 
     // Altera o valor da Ajuda de Custo para R$ 350,00
@@ -1437,7 +1437,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.change(inputAjuda, { target: { value: '350' } });
 
     // No novo fluxo sequencial, o botão Salvar aparece exclusivamente no módulo final (Aba 5)
-    const tabFinal = screen.getByRole('button', { name: /5\. Especiais/i });
+    const tabFinal = screen.getByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabFinal);
 
     // Clica em Salvar Regras da Unidade
@@ -1506,7 +1506,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     // Confirma que a Aba 1 se chama "1. Porto Seguro & Ajuda"
-    const tabPortoAjuda = await screen.findByRole('button', { name: /1\. Porto Seguro & Ajuda/i });
+    const tabPortoAjuda = await screen.findByRole('button', { name: /^Porto Seguro & Ajuda$/i });
     expect(tabPortoAjuda).toBeInTheDocument();
 
     // Na Aba 1, localiza o input Salário Base / Porto Seguro e digita 2800
@@ -1522,7 +1522,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/2\. Desconto de Exames Toxicológicos na Base de Comissões/i)).toBeInTheDocument();
 
     // Navega para o módulo final (Aba 5) onde o botão de Salvar está disponível
-    const tabFinal = screen.getByRole('button', { name: /5\. Especiais/i });
+    const tabFinal = screen.getByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabFinal);
 
     // Clica em Salvar Regras da Unidade (visível exclusivamente no módulo final)
@@ -1596,7 +1596,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     // Confirma presença da Aba 2 "2. Desconto Toxicológico"
-    const tabTox = await screen.findByRole('button', { name: /^2\. Desconto Toxicológico$/i });
+    const tabTox = await screen.findByRole('button', { name: /^Desconto Toxicológico$/i });
     expect(tabTox).toBeInTheDocument();
     fireEvent.click(tabTox);
 
@@ -1626,7 +1626,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/Desconto Toxicológico Ativo \(Aba 2\)/i)).toBeInTheDocument();
 
     // Navega para o módulo final (Aba 5) onde o botão de Salvar está disponível
-    const tabFinal = screen.getByRole('button', { name: /5\. Especiais/i });
+    const tabFinal = screen.getByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabFinal);
 
     // Salva as regras da unidade
@@ -1700,7 +1700,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/^Regras de Remuneração e Comissões$/i)).toBeInTheDocument();
 
     // Navega para a Aba 5 (Especiais)
-    const tabFinal = await screen.findByRole('button', { name: /5\. Especiais/i });
+    const tabFinal = await screen.findByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabFinal);
 
     // Confirma que o botão de adicionar comissão está presente na Aba 5
@@ -1797,7 +1797,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
-    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /5\. Especiais/i });
+    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabEspeciais);
 
     // O banner deve alertar que não há pagamentos registrados no mês atual
@@ -1899,7 +1899,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(await screen.findByText(/^Regras de Remuneração e Comissões$/i)).toBeInTheDocument();
 
     // Vai para a Aba 5 (Especiais)
-    const tabEspeciais = await screen.findByRole('button', { name: /5\. Especiais/i });
+    const tabEspeciais = await screen.findByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabEspeciais);
 
     // Deve exibir o banner de pagamentos de prefeituras vinculadas no mês com o valor de R$ 20.000,00
@@ -2023,7 +2023,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(modalRegras).toBeInTheDocument();
 
     // Clica na aba "6. Supervisor de Vendas"
-    const tabSupervisor = await within(modalRegras).findByRole('button', { name: /6\. Supervisor de Vendas/i });
+    const tabSupervisor = await within(modalRegras).findByRole('button', { name: /^Supervisor de Vendas$/i });
     fireEvent.click(tabSupervisor);
 
     // Verifica cabeçalho da aba
@@ -2143,7 +2143,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     expect(modalRegras).toBeInTheDocument();
 
     // Clica na aba 4. Bônus
-    const tabBonus = await within(modalRegras).findByRole('button', { name: /4\. Bônus/i });
+    const tabBonus = await within(modalRegras).findByRole('button', { name: /^Bônus Meta & Faixas$/i });
     fireEvent.click(tabBonus);
 
     // Verifica que informa sobre o cálculo sobre a meta estabelecida
@@ -3362,7 +3362,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed')!;
-    const abaEspeciais = await within(modalRegras).findByRole('button', { name: /5\. Especiais/i });
+    const abaEspeciais = await within(modalRegras).findByRole('button', { name: /^Especiais$/i });
     fireEvent.click(abaEspeciais);
 
     expect(await within(modalRegras).findByText(/Comissões Especiais Corporativas/i)).toBeInTheDocument();
@@ -3746,7 +3746,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
-    const tabSupervisor = await within(modalRegras).findByRole('button', { name: /6\. Supervisor de Vendas/i });
+    const tabSupervisor = await within(modalRegras).findByRole('button', { name: /^Supervisor de Vendas$/i });
     fireEvent.click(tabSupervisor);
 
     const switchAtivar = within(modalRegras).getByLabelText(/Ativar Regra de Supervisor de Vendas/i);
@@ -3824,7 +3824,9 @@ describe('FinanceiroFaturamentoUnidades', () => {
     fireEvent.click(btnEditar);
 
     const modalRegras = (await screen.findByText(/^Regras de Remuneração e Comissões$/i)).closest('.fixed') as HTMLElement;
-    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /5\./i });
+    // Em unidade filial (não-Matriz), a aba Supervisor de Vendas NÃO deve aparecer
+    expect(within(modalRegras).queryByRole('button', { name: /Supervisor de Vendas/i })).not.toBeInTheDocument();
+    const tabEspeciais = await within(modalRegras).findByRole('button', { name: /^Especiais$/i });
     fireEvent.click(tabEspeciais);
 
     // Label deve exibir a quantidade exata de planos cadastrados (3 opções)

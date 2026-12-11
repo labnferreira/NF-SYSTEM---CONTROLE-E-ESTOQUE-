@@ -790,4 +790,165 @@ describe('comissoesService', () => {
     expect(apuracao.totalFaturamento).toBe(35000);
     expect(apuracao.totalComissao).toBe(300);
   });
+
+  it('propaga automaticamente regras salvas em um mês para todos os meses seguintes sem afetar meses anteriores', async () => {
+    const chaveMatriz = obterChaveComissao('Matriz');
+
+    await salvarRegrasComissaoMes(2026, 11, {
+      [chaveMatriz]: {
+        unidadeNome: 'Matriz',
+        salarioBase: 3200,
+        portoSeguro: 3200,
+        portoSeguroValor: 3200,
+        ajudaCusto: 450,
+        ajudaCustoValor: 450,
+        bonusMetaPercentual: 2.5,
+        bonusMetaPercentualNaoBateuMeta: 0.5,
+        comissaoPascPercentual: 6,
+        comissaoPascBase: 5000,
+        comissoesEspeciais: [
+          {
+            id: 'esp_pasc',
+            categoria: 'plano_saude',
+            nome: 'PASC',
+            percentual: 6,
+            base: 5000,
+          },
+        ],
+      },
+    });
+
+    // Mês anterior (Outubro/2026) NÃO recebe regras de Novembro
+    const out2026 = await obterRegrasComissaoMes(2026, 10);
+    expect(out2026[chaveMatriz]).toBeUndefined();
+
+    // Meses seguintes (Dezembro/2026 e Março/2027) herdam automaticamente as regras com bases especiais zeradas
+    const dez2026 = await obterRegrasComissaoMes(2026, 12);
+    expect(dez2026[chaveMatriz]).toBeDefined();
+    expect(dez2026[chaveMatriz].salarioBase).toBe(3200);
+    expect(dez2026[chaveMatriz].ajudaCusto).toBe(450);
+    expect(dez2026[chaveMatriz].bonusMetaPercentual).toBe(2.5);
+    expect(dez2026[chaveMatriz].bonusMetaPercentualNaoBateuMeta).toBe(0.5);
+    expect(dez2026[chaveMatriz].comissaoPascPercentual).toBe(6);
+    expect(dez2026[chaveMatriz].comissaoPascBase).toBe(0);
+    expect(dez2026[chaveMatriz].comissoesEspeciais?.[0]).toMatchObject({
+      nome: 'PASC',
+      percentual: 6,
+      base: 0,
+      competenciaBase: '2026-12',
+    });
+
+    const mar2027 = await obterRegrasComissaoMes(2027, 3);
+    expect(mar2027[chaveMatriz]).toBeDefined();
+    expect(mar2027[chaveMatriz].salarioBase).toBe(3200);
+    expect(mar2027[chaveMatriz].bonusMetaPercentual).toBe(2.5);
+    expect(mar2027[chaveMatriz].comissoesEspeciais?.[0].base).toBe(0);
+  });
+
+  it('ao modificar uma regra em Novembro, propaga para Dezembro e meses seguintes já salvos preservando bases mensais e outras unidades', async () => {
+    const chaveMatriz = obterChaveComissao('Matriz');
+    const chaveCondado = obterChaveComissao('Condado');
+
+    // Estado inicial em Outubro, Novembro e Dezembro
+    await salvarRegrasComissaoMes(2026, 10, {
+      [chaveMatriz]: {
+        unidadeNome: 'Matriz',
+        salarioBase: 2000,
+        bonusMetaPercentual: 1,
+      },
+    });
+
+    await salvarRegrasComissaoMes(2026, 11, {
+      [chaveMatriz]: {
+        unidadeNome: 'Matriz',
+        salarioBase: 2500,
+        bonusMetaPercentual: 1.5,
+        comissaoPascPercentual: 5,
+        comissaoPascBase: 3000,
+        comissoesEspeciais: [
+          { id: 'esp_pasc', categoria: 'plano_saude', nome: 'PASC', percentual: 5, base: 3000 },
+        ],
+      },
+    });
+
+    // Dezembro já tinha regra salva com base de PASC própria de Dezembro (R$ 4.200) e regra específica de Condado
+    await salvarRegrasComissaoMes(2026, 12, {
+      [chaveMatriz]: {
+        unidadeNome: 'Matriz',
+        salarioBase: 2500,
+        bonusMetaPercentual: 1.5,
+        comissaoPascPercentual: 5,
+        comissaoPascBase: 4200,
+        comissoesEspeciais: [
+          { id: 'esp_pasc', categoria: 'plano_saude', nome: 'PASC', percentual: 5, base: 4200 },
+        ],
+      },
+      [chaveCondado]: {
+        unidadeNome: 'Condado',
+        salarioBase: 1900,
+        bonusMetaPercentual: 2,
+      },
+    });
+
+    // Usuário volta em Novembro e modifica apenas a Matriz (Salário Base 3500, Bônus 3%, PASC 7%)
+    const novAtual = await obterRegrasComissaoMes(2026, 11);
+    await salvarRegrasComissaoMes(2026, 11, {
+      ...novAtual,
+      [chaveMatriz]: {
+        ...novAtual[chaveMatriz],
+        salarioBase: 3500,
+        bonusMetaPercentual: 3,
+        comissaoPascPercentual: 7,
+        comissoesEspeciais: [
+          { id: 'esp_pasc', categoria: 'plano_saude', nome: 'PASC', percentual: 7, base: 3000 },
+        ],
+        _atualizadoEm: Date.now() + 100,
+      },
+    });
+
+    // 1. Outubro (anterior) permanece inalterado
+    const out = await obterRegrasComissaoMes(2026, 10);
+    expect(out[chaveMatriz].salarioBase).toBe(2000);
+    expect(out[chaveMatriz].bonusMetaPercentual).toBe(1);
+
+    // 2. Dezembro (já existente) recebe a nova regra da Matriz, preserva sua base própria de PASC (4200) e mantém Condado intacto
+    const dez = await obterRegrasComissaoMes(2026, 12);
+    expect(dez[chaveMatriz].salarioBase).toBe(3500);
+    expect(dez[chaveMatriz].bonusMetaPercentual).toBe(3);
+    expect(dez[chaveMatriz].comissoesEspeciais?.[0]).toMatchObject({
+      nome: 'PASC',
+      percentual: 7,
+      base: 4200,
+      competenciaBase: '2026-12',
+    });
+    expect(dez[chaveCondado].salarioBase).toBe(1900);
+    expect(dez[chaveCondado].bonusMetaPercentual).toBe(2);
+
+    // 3. Janeiro/2027 (ainda não salvo) herda Matriz atualizada (base zerada) e Condado de Dezembro
+    const jan = await obterRegrasComissaoMes(2027, 1);
+    expect(jan[chaveMatriz].salarioBase).toBe(3500);
+    expect(jan[chaveMatriz].bonusMetaPercentual).toBe(3);
+    expect(jan[chaveMatriz].comissoesEspeciais?.[0]).toMatchObject({
+      nome: 'PASC',
+      percentual: 7,
+      base: 0,
+      competenciaBase: '2027-01',
+    });
+    expect(jan[chaveCondado].salarioBase).toBe(1900);
+
+    // 4. Se depois alterar Dezembro para 4000, Novembro continua 3500 e Janeiro passa a herdar 4000
+    await salvarRegrasComissaoMes(2026, 12, {
+      ...dez,
+      [chaveMatriz]: {
+        ...dez[chaveMatriz],
+        salarioBase: 4000,
+        _atualizadoEm: Date.now() + 200,
+      },
+    });
+
+    const novDepois = await obterRegrasComissaoMes(2026, 11);
+    const janDepois = await obterRegrasComissaoMes(2027, 1);
+    expect(novDepois[chaveMatriz].salarioBase).toBe(3500);
+    expect(janDepois[chaveMatriz].salarioBase).toBe(4000);
+  });
 });

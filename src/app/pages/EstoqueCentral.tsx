@@ -4075,10 +4075,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           {serverStatus !== 'online' || pendingSyncCount > 0 ? (
             <div
               className={`rounded-2xl border px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${serverStatus === 'offline'
-                  ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : serverStatus === 'degraded'
-                    ? 'bg-yellow-50 border-yellow-200 text-yellow-900'
-                    : 'bg-blue-50 border-blue-200 text-blue-900'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : serverStatus === 'degraded'
+                  ? 'bg-yellow-50 border-yellow-200 text-yellow-900'
+                  : 'bg-blue-50 border-blue-200 text-blue-900'
                 }`}
             >
               <div>
@@ -4553,10 +4553,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             <div
                               key={grupo.id}
                               className={`rounded-xl border px-4 py-3 ${grupo.status === 'zerado'
-                                  ? 'bg-red-50 border-red-200'
-                                  : grupo.status === 'baixo'
-                                    ? 'bg-orange-50 border-orange-200'
-                                    : 'bg-yellow-50 border-yellow-200'
+                                ? 'bg-red-50 border-red-200'
+                                : grupo.status === 'baixo'
+                                  ? 'bg-orange-50 border-orange-200'
+                                  : 'bg-yellow-50 border-yellow-200'
                                 }`}
                             >
                               <div className="flex items-start justify-between gap-3">
@@ -4836,8 +4836,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             type="button"
                             onClick={() => aplicarAtalhoDataHistorico(at.id as any)}
                             className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${isAtivo
-                                ? 'bg-[#4169E1] text-white shadow-sm'
-                                : 'bg-white border border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                              ? 'bg-[#4169E1] text-white shadow-sm'
+                              : 'bg-white border border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
                               }`}
                           >
                             {at.label}
@@ -4959,9 +4959,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               return (
                                 <div
                                   key={evento.id || `${evento.type}-${evento.at}`}
-                                  className={`bg-white rounded-2xl border shadow-sm hover:shadow-md transition p-4 sm:p-5 ${
-                                    qtdDivergencias > 0 ? 'border-amber-300 ring-1 ring-amber-100' : 'border-[#E5E8F0]'
-                                  }`}
+                                  className={`bg-white rounded-2xl border shadow-sm hover:shadow-md transition p-4 sm:p-5 ${qtdDivergencias > 0 ? 'border-amber-300 ring-1 ring-amber-100' : 'border-[#E5E8F0]'
+                                    }`}
                                 >
                                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                                     {/* Lado Esquerdo: Avatar, Informações e Conteúdo */}
@@ -5607,8 +5606,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                     type="button"
                     onClick={() => setSaidaEtapa('edicao')}
                     className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${saidaEtapa === 'edicao'
-                        ? 'bg-white text-gray-900 shadow-xs border border-gray-200'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-white/60'
+                      ? 'bg-white text-gray-900 shadow-xs border border-gray-200'
+                      : 'text-gray-600 hover:text-gray-900 hover:bg-white/60'
                       }`}
                   >
                     <span>📦 1. Selecionar Produtos</span>
@@ -5622,8 +5621,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       }
                     }}
                     className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${saidaEtapa === 'conferencia'
-                        ? 'bg-white text-gray-900 shadow-xs border border-gray-200'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-white/60'
+                      ? 'bg-white text-gray-900 shadow-xs border border-gray-200'
+                      : 'text-gray-600 hover:text-gray-900 hover:bg-white/60'
                       }`}
                   >
                     <span>📋 2. Conferência ({totalItensNaLista})</span>
@@ -5767,10 +5766,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                         </p>
                                         {p.validade && (
                                           <span className={`inline-flex items-center text-[10px] font-semibold mt-1 px-1.5 py-0.5 rounded ${diffDias !== null && diffDias < 0
-                                              ? 'bg-red-100 text-red-700'
-                                              : diffDias !== null && diffDias < 90
-                                                ? 'bg-amber-100 text-amber-800'
-                                                : 'bg-gray-100 text-gray-600'
+                                            ? 'bg-red-100 text-red-700'
+                                            : diffDias !== null && diffDias < 90
+                                              ? 'bg-amber-100 text-amber-800'
+                                              : 'bg-gray-100 text-gray-600'
                                             }`}>
                                             Val: {p.validade} {diffDias !== null ? (diffDias < 0 ? '(Vencido)' : `(${diffDias} dias)`) : ''}
                                           </span>
@@ -5836,8 +5835,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                     if (saidaMensagemErro) setSaidaMensagemErro('');
                                   }}
                                   className={`p-2.5 rounded-xl border text-xs font-medium transition flex items-center justify-center gap-2 cursor-pointer ${saidaModoUnidade === 'disponivel'
-                                      ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
-                                      : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                                    ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
+                                    : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
                                     }`}
                                 >
                                   <span className="text-sm">📦</span>
@@ -5857,8 +5856,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                                     if (saidaMensagemErro) setSaidaMensagemErro('');
                                   }}
                                   className={`p-2.5 rounded-xl border text-xs font-medium transition flex items-center justify-center gap-2 cursor-pointer ${saidaModoUnidade === 'apresentacao'
-                                      ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
-                                      : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
+                                    ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs font-bold'
+                                    : 'bg-white border-[#E2E8F0] text-gray-700 hover:bg-gray-50'
                                     }`}
                                 >
                                   <span className="text-sm">🧪</span>
@@ -6070,8 +6069,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                               if (saidaMensagemErro) setSaidaMensagemErro('');
                             }}
                             className={`p-2.5 text-left rounded-xl border text-xs font-medium transition flex flex-col justify-between gap-1 cursor-pointer ${saidaMotivo === m.id
-                                ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B] shadow-sm'
-                                : 'bg-white border-[#E5E8F0] text-gray-700 hover:bg-gray-50'
+                              ? 'bg-[#FEF2F2] border-[#DC2626] text-[#991B1B] shadow-sm'
+                              : 'bg-white border-[#E5E8F0] text-gray-700 hover:bg-gray-50'
                               }`}
                           >
                             <span className="text-base">{m.icon}</span>
@@ -6131,8 +6130,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                         placeholder={saidaMotivo === 'outro' ? "Descreva detalhadamente o motivo da saída..." : "Ex: Solicitado pela Dra. Maria, requisição Nº 4092..."}
                         rows={2}
                         className={`w-full px-3.5 py-2 bg-[#F5F7FB] border rounded-xl text-xs font-medium text-gray-900 outline-none resize-none transition ${saidaMotivo === 'outro' && !saidaObservacao.trim()
-                            ? 'border-amber-300 focus:ring-2 focus:ring-amber-400'
-                            : 'border-[#E5E8F0] focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626]'
+                          ? 'border-amber-300 focus:ring-2 focus:ring-amber-400'
+                          : 'border-[#E5E8F0] focus:ring-2 focus:ring-[#DC26264D] focus:border-[#DC2626]'
                           }`}
                       />
                     </div>
@@ -7962,267 +7961,267 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 }}
                 className="w-8 h-8 rounded-lg bg-[#F5F7FB] border border-[#E5E8F0] flex items-center justify-center text-gray-400 hover:text-gray-600 transition"
               >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                </button>
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 p-6 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Usuário</p>
+                  <p className="text-sm font-semibold text-gray-900">{getNomeActor(historicoSelecionado)}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Data e hora</p>
+                  <p className="text-sm font-semibold text-gray-900">{formatarDataHoraHistorico(historicoSelecionado.at)}</p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
+                  <p className="text-xs text-gray-400">Itens da ação</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    {normalizarItensHistorico(historicoSelecionado.itens).length}
+                  </p>
+                </div>
+                <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-3">
+                  <p className="text-xs text-gray-400">Local</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    {historicoSelecionado.unidadeSlug ? `Unidade ${historicoSelecionado.unidadeSlug}` : 'Estoque central da matriz'}
+                  </p>
+                </div>
               </div>
 
-              <div className="overflow-y-auto flex-1 p-6 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
-                    <p className="text-xs text-gray-400">Usuário</p>
-                    <p className="text-sm font-semibold text-gray-900">{getNomeActor(historicoSelecionado)}</p>
-                  </div>
-                  <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
-                    <p className="text-xs text-gray-400">Data e hora</p>
-                    <p className="text-sm font-semibold text-gray-900">{formatarDataHoraHistorico(historicoSelecionado.at)}</p>
-                  </div>
-                  <div className="bg-[#F5F7FB] rounded-lg px-4 py-3">
-                    <p className="text-xs text-gray-400">Itens da ação</p>
-                    <p className="text-sm font-semibold text-gray-900">
-                      {normalizarItensHistorico(historicoSelecionado.itens).length}
-                    </p>
-                  </div>
-                  <div className="bg-[#F5F7FB] rounded-lg px-4 py-3 md:col-span-3">
-                    <p className="text-xs text-gray-400">Local</p>
-                    <p className="text-sm font-semibold text-gray-900">
-                      {historicoSelecionado.unidadeSlug ? `Unidade ${historicoSelecionado.unidadeSlug}` : 'Estoque central da matriz'}
-                    </p>
-                  </div>
-                </div>
-
-                {reconciliacaoFeedback && (
-                  <div
-                    className={`rounded-xl border px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 ${reconciliacaoFeedback.tipo === 'sucesso'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : 'bg-red-50 border-red-200 text-red-800'
-                      }`}
+              {reconciliacaoFeedback && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 ${reconciliacaoFeedback.tipo === 'sucesso'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                    }`}
+                >
+                  <span>{reconciliacaoFeedback.texto}</span>
+                  <button
+                    type="button"
+                    onClick={() => setReconciliacaoFeedback(null)}
+                    className="text-xs opacity-70 hover:opacity-100 shrink-0"
                   >
-                    <span>{reconciliacaoFeedback.texto}</span>
-                    <button
-                      type="button"
-                      onClick={() => setReconciliacaoFeedback(null)}
-                      className="text-xs opacity-70 hover:opacity-100 shrink-0"
-                    >
-                      Fechar
-                    </button>
-                  </div>
-                )}
+                    Fechar
+                  </button>
+                </div>
+              )}
 
-                {(() => {
-                  const diagnosticos = diagnosticarItensEventoHistorico(historicoSelecionado, produtos, historico);
-                  if (diagnosticos.length === 0) {
-                    return (
-                      <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
-                        Esta ação não trouxe uma lista detalhada de produtos.
-                      </div>
-                    );
-                  }
-
-                  const totalDivergentes = diagnosticos.filter((d) => d.status === 'divergente').length;
-
+              {(() => {
+                const diagnosticos = diagnosticarItensEventoHistorico(historicoSelecionado, produtos, historico);
+                if (diagnosticos.length === 0) {
                   return (
-                    <div className="space-y-3">
-                      {totalDivergentes > 0 && (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
-                          <span className="text-base leading-none">⚠️</span>
-                          <div>
-                            <p className="font-semibold text-amber-950">
-                              {totalDivergentes} {totalDivergentes === 1 ? 'item com saldo divergente' : 'itens com saldo divergente'} em relação a este registro
-                            </p>
-                            <p className="mt-0.5 text-amber-800">
-                              Use <strong>Reaplicar</strong> para aplicar a movimentação pendente ou <strong>Ajustar saldo</strong> para definir exatamente a quantidade física atual. Toda correção fica registrada no histórico.
-                            </p>
-                          </div>
+                    <div className="rounded-xl border border-dashed border-[#D7DDEA] px-4 py-8 text-sm text-gray-500 text-center">
+                      Esta ação não trouxe uma lista detalhada de produtos.
+                    </div>
+                  );
+                }
+
+                const totalDivergentes = diagnosticos.filter((d) => d.status === 'divergente').length;
+
+                return (
+                  <div className="space-y-3">
+                    {totalDivergentes > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+                        <span className="text-base leading-none">⚠️</span>
+                        <div>
+                          <p className="font-semibold text-amber-950">
+                            {totalDivergentes} {totalDivergentes === 1 ? 'item com saldo divergente' : 'itens com saldo divergente'} em relação a este registro
+                          </p>
+                          <p className="mt-0.5 text-amber-800">
+                            Use <strong>Reaplicar</strong> para aplicar a movimentação pendente ou <strong>Ajustar saldo</strong> para definir exatamente a quantidade física atual. Toda correção fica registrada no histórico.
+                          </p>
                         </div>
-                      )}
+                      </div>
+                    )}
 
-                      <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
-                        <table className="w-full text-left">
-                          <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
-                            <tr>
-                              <th className="px-4 py-3 font-medium">Código</th>
-                              <th className="px-4 py-3 font-medium">Produto</th>
-                              <th className="px-4 py-3 font-medium">Histórico</th>
-                              <th className="px-4 py-3 font-medium">Saldo Atual</th>
-                              <th className="px-4 py-3 font-medium">Lote / Val.</th>
-                              <th className="px-4 py-3 font-medium text-right">Ações</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#F1F3F9]">
-                            {diagnosticos.map((diag, index) => {
-                              const { item } = diag;
-                              const unidadeLabel = item.unidade || diag.produtoAtual?.unidade || '';
-                              const isBusy = reconciliandoItemKey === diag.itemKey;
-                              const isEditandoSaldo = ajusteManualItemKey === diag.itemKey;
-                              const badgeStatus =
-                                diag.status === 'divergente'
-                                  ? { label: 'Divergente', cls: 'bg-red-50 text-red-700 border-red-200' }
-                                  : diag.status === 'atencao'
-                                    ? { label: 'Conferir', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
-                                    : diag.status === 'reconciliado'
-                                      ? { label: 'Reconciliado', cls: 'bg-blue-50 text-blue-700 border-blue-200' }
-                                      : { label: 'Compatível', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+                    <div className="overflow-x-auto border border-[#E5E8F0] rounded-xl">
+                      <table className="w-full text-left">
+                        <thead className="bg-[#F5F7FB] text-xs text-gray-500 uppercase">
+                          <tr>
+                            <th className="px-4 py-3 font-medium">Código</th>
+                            <th className="px-4 py-3 font-medium">Produto</th>
+                            <th className="px-4 py-3 font-medium">Histórico</th>
+                            <th className="px-4 py-3 font-medium">Saldo Atual</th>
+                            <th className="px-4 py-3 font-medium">Lote / Val.</th>
+                            <th className="px-4 py-3 font-medium text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F1F3F9]">
+                          {diagnosticos.map((diag, index) => {
+                            const { item } = diag;
+                            const unidadeLabel = item.unidade || diag.produtoAtual?.unidade || '';
+                            const isBusy = reconciliandoItemKey === diag.itemKey;
+                            const isEditandoSaldo = ajusteManualItemKey === diag.itemKey;
+                            const badgeStatus =
+                              diag.status === 'divergente'
+                                ? { label: 'Divergente', cls: 'bg-red-50 text-red-700 border-red-200' }
+                                : diag.status === 'atencao'
+                                  ? { label: 'Conferir', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+                                  : diag.status === 'reconciliado'
+                                    ? { label: 'Reconciliado', cls: 'bg-blue-50 text-blue-700 border-blue-200' }
+                                    : { label: 'Compatível', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
 
-                              return (
-                                <tr
-                                  key={`${historicoSelecionado.id || historicoSelecionado.at}-${diag.itemKey}-${index}`}
-                                  className={
-                                    diag.status === 'divergente'
-                                      ? 'bg-amber-50/40 hover:bg-amber-50/70 transition'
-                                      : 'hover:bg-slate-50 transition'
-                                  }
-                                >
-                                  <td className="px-4 py-3 text-sm font-mono text-gray-700 align-top">
-                                    {item.codigo || '-'}
-                                  </td>
-                                  <td className="px-4 py-3 text-sm text-gray-900 font-medium align-top">
-                                    <div>{item.nome || '-'}</div>
-                                    {item.classificacao && (
-                                      <div className="text-xs text-gray-400 font-normal">{item.classificacao}</div>
-                                    )}
-                                    {diag.status !== 'ok' && (
-                                      <div className="text-[11px] text-gray-500 font-normal mt-0.5">{diag.motivo}</div>
-                                    )}
-                                  </td>
-                                  <td className="px-4 py-3 text-sm text-gray-700 font-semibold align-top whitespace-nowrap">
-                                    <div>
-                                      {diag.tipoEvento === 'entrada' ? '+' : diag.tipoEvento === 'saida' ? '-' : ''}
-                                      {item.quantidade ?? '-'}{unidadeLabel ? ` ${unidadeLabel}` : ''}
+                            return (
+                              <tr
+                                key={`${historicoSelecionado.id || historicoSelecionado.at}-${diag.itemKey}-${index}`}
+                                className={
+                                  diag.status === 'divergente'
+                                    ? 'bg-amber-50/40 hover:bg-amber-50/70 transition'
+                                    : 'hover:bg-slate-50 transition'
+                                }
+                              >
+                                <td className="px-4 py-3 text-sm font-mono text-gray-700 align-top">
+                                  {item.codigo || '-'}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-gray-900 font-medium align-top">
+                                  <div>{item.nome || '-'}</div>
+                                  {item.classificacao && (
+                                    <div className="text-xs text-gray-400 font-normal">{item.classificacao}</div>
+                                  )}
+                                  {diag.status !== 'ok' && (
+                                    <div className="text-[11px] text-gray-500 font-normal mt-0.5">{diag.motivo}</div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-sm text-gray-700 font-semibold align-top whitespace-nowrap">
+                                  <div>
+                                    {diag.tipoEvento === 'entrada' ? '+' : diag.tipoEvento === 'saida' ? '-' : ''}
+                                    {item.quantidade ?? '-'}{unidadeLabel ? ` ${unidadeLabel}` : ''}
+                                  </div>
+                                  {item.quantidadeAnterior !== undefined && item.quantidadeAtual !== undefined && (
+                                    <div className="text-[11px] text-gray-400 font-normal">
+                                      {item.quantidadeAnterior} → {item.quantidadeAtual}
                                     </div>
-                                    {item.quantidadeAnterior !== undefined && item.quantidadeAtual !== undefined && (
-                                      <div className="text-[11px] text-gray-400 font-normal">
-                                        {item.quantidadeAnterior} → {item.quantidadeAtual}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="px-4 py-3 text-sm align-top whitespace-nowrap">
-                                    <div className="font-semibold text-gray-900">
-                                      {diag.produtoAtual
-                                        ? `${diag.saldoAtual}${unidadeLabel ? ` ${unidadeLabel}` : ''}`
-                                        : 'Não localizado'}
-                                    </div>
-                                    <span
-                                      title={diag.motivo}
-                                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border mt-1 ${badgeStatus.cls}`}
-                                    >
-                                      {badgeStatus.label}
-                                    </span>
-                                  </td>
-                                  <td className="px-4 py-3 text-xs text-gray-600 align-top whitespace-nowrap">
-                                    <div>{item.lote ? `L: ${item.lote}` : '-'}</div>
-                                    <div className="text-gray-400">{item.validade || ''}</div>
-                                  </td>
-                                  <td className="px-4 py-3 text-sm text-right align-top">
-                                    <div className="flex flex-col items-end gap-1.5">
-                                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                        {canManageStock && diag.acaoSugerida && !diag.jaReconciliado && (
-                                          <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() =>
-                                              void executarReconciliacaoHistorico(
-                                                historicoSelecionado,
-                                                diag,
-                                                diag.acaoSugerida!.operacao,
-                                                diag.acaoSugerida!.quantidade,
-                                              )
-                                            }
-                                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 ${diag.acaoSugerida.operacao === 'entrada'
-                                                ? 'bg-emerald-600 hover:bg-emerald-700'
-                                                : 'bg-amber-600 hover:bg-amber-700'
-                                              }`}
-                                            title={diag.motivo}
-                                          >
-                                            {isBusy ? 'Aplicando...' : diag.acaoSugerida.label}
-                                          </button>
-                                        )}
-                                        {canManageStock && (
-                                          <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() => {
-                                              if (isEditandoSaldo) {
-                                                setAjusteManualItemKey(null);
-                                                setAjusteManualValor('');
-                                              } else {
-                                                setAjusteManualItemKey(diag.itemKey);
-                                                setAjusteManualValor(
-                                                  String(
-                                                    diag.tipoEvento === 'entrada' && diag.saldoAtual < diag.quantidadeEvento
-                                                      ? diag.quantidadeEvento
-                                                      : item.quantidadeAtual !== undefined
-                                                        ? item.quantidadeAtual
-                                                        : diag.saldoAtual,
-                                                  ),
-                                                );
-                                              }
-                                            }}
-                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                                          >
-                                            Ajustar saldo
-                                          </button>
-                                        )}
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-sm align-top whitespace-nowrap">
+                                  <div className="font-semibold text-gray-900">
+                                    {diag.produtoAtual
+                                      ? `${diag.saldoAtual}${unidadeLabel ? ` ${unidadeLabel}` : ''}`
+                                      : 'Não localizado'}
+                                  </div>
+                                  <span
+                                    title={diag.motivo}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border mt-1 ${badgeStatus.cls}`}
+                                  >
+                                    {badgeStatus.label}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-xs text-gray-600 align-top whitespace-nowrap">
+                                  <div>{item.lote ? `L: ${item.lote}` : '-'}</div>
+                                  <div className="text-gray-400">{item.validade || ''}</div>
+                                </td>
+                                <td className="px-4 py-3 text-sm text-right align-top">
+                                  <div className="flex flex-col items-end gap-1.5">
+                                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                      {canManageStock && diag.acaoSugerida && !diag.jaReconciliado && (
                                         <button
                                           type="button"
-                                          onClick={() => abrirItemIndividualNoEstoque(item)}
-                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#2563EB] text-xs font-semibold transition cursor-pointer"
-                                          title="Localizar e abrir este item no estoque"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            void executarReconciliacaoHistorico(
+                                              historicoSelecionado,
+                                              diag,
+                                              diag.acaoSugerida!.operacao,
+                                              diag.acaoSugerida!.quantidade,
+                                            )
+                                          }
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50 ${diag.acaoSugerida.operacao === 'entrada'
+                                            ? 'bg-emerald-600 hover:bg-emerald-700'
+                                            : 'bg-amber-600 hover:bg-amber-700'
+                                            }`}
+                                          title={diag.motivo}
                                         >
-                                          Ver no estoque
-                                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                                          </svg>
+                                          {isBusy ? 'Aplicando...' : diag.acaoSugerida.label}
                                         </button>
-                                      </div>
-
-                                      {isEditandoSaldo && (
-                                        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-1.5 mt-1">
-                                          <input
-                                            type="number"
-                                            min={0}
-                                            step="any"
-                                            aria-label={`Novo saldo para ${item.nome || item.codigo}`}
-                                            value={ajusteManualValor}
-                                            onChange={(e) => setAjusteManualValor(e.target.value)}
-                                            className="w-20 px-2 py-1 text-xs border border-slate-300 rounded bg-white text-gray-900 font-semibold"
-                                          />
-                                          <button
-                                            type="button"
-                                            disabled={isBusy}
-                                            onClick={() =>
-                                              void executarReconciliacaoHistorico(
-                                                historicoSelecionado,
-                                                diag,
-                                                'ajuste',
-                                                Number(ajusteManualValor),
-                                              )
-                                            }
-                                            className="px-2.5 py-1 rounded bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                                          >
-                                            Salvar
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
+                                      )}
+                                      {canManageStock && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => {
+                                            if (isEditandoSaldo) {
                                               setAjusteManualItemKey(null);
                                               setAjusteManualValor('');
-                                            }}
-                                            className="px-2 py-1 rounded text-gray-500 hover:bg-gray-200 text-xs cursor-pointer"
-                                          >
-                                            Cancelar
-                                          </button>
-                                        </div>
+                                            } else {
+                                              setAjusteManualItemKey(diag.itemKey);
+                                              setAjusteManualValor(
+                                                String(
+                                                  diag.tipoEvento === 'entrada' && diag.saldoAtual < diag.quantidadeEvento
+                                                    ? diag.quantidadeEvento
+                                                    : item.quantidadeAtual !== undefined
+                                                      ? item.quantidadeAtual
+                                                      : diag.saldoAtual,
+                                                ),
+                                              );
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                        >
+                                          Ajustar saldo
+                                        </button>
                                       )}
+                                      <button
+                                        type="button"
+                                        onClick={() => abrirItemIndividualNoEstoque(item)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#2563EB] text-xs font-semibold transition cursor-pointer"
+                                        title="Localizar e abrir este item no estoque"
+                                      >
+                                        Ver no estoque
+                                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                                        </svg>
+                                      </button>
                                     </div>
-                                  </td>
+
+                                    {isEditandoSaldo && (
+                                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-1.5 mt-1">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          step="any"
+                                          aria-label={`Novo saldo para ${item.nome || item.codigo}`}
+                                          value={ajusteManualValor}
+                                          onChange={(e) => setAjusteManualValor(e.target.value)}
+                                          className="w-20 px-2 py-1 text-xs border border-slate-300 rounded bg-white text-gray-900 font-semibold"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            void executarReconciliacaoHistorico(
+                                              historicoSelecionado,
+                                              diag,
+                                              'ajuste',
+                                              Number(ajusteManualValor),
+                                            )
+                                          }
+                                          className="px-2.5 py-1 rounded bg-[#4169E1] hover:bg-[#3558C8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                        >
+                                          Salvar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setAjusteManualItemKey(null);
+                                            setAjusteManualValor('');
+                                          }}
+                                          className="px-2 py-1 rounded text-gray-500 hover:bg-gray-200 text-xs cursor-pointer"
+                                        >
+                                          Cancelar
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
                               </tr>
                             );
                           })}
-                          </tbody>
-                        </table>
-                      </div>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-              );
+                );
               })()}
             </div>
 
