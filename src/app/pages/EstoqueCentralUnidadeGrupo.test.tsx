@@ -94,6 +94,8 @@ describe('EstoqueCentral - Exibição da Unidade do Grupo', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     // Produto carregado
     expect(await screen.findByText('Luvas de Procedimento Nitrílica')).toBeInTheDocument();
 

@@ -133,8 +133,15 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       </MemoryRouter>,
     );
 
-    // 1. Deve carregar a aba de histórico e exibir o evento de entrada
+    // Antes de clicar em Buscar, os colaboradores já aparecem no filtro, mas os eventos não são exibidos
     expect(await screen.findByText('Ações Registradas')).toBeInTheDocument();
+    expect(await screen.findByText(/Todos os colaboradores \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Os eventos do histórico ainda não foram carregados\./i)).toBeInTheDocument();
+    expect(screen.queryByText('BioMed Distribuidora')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
+    // 1. Deve carregar a aba de histórico e exibir o evento de entrada
     expect(await screen.findByText('BioMed Distribuidora')).toBeInTheDocument();
 
     // 2. Localiza o botão "Lista do estoque" do card da entrada
@@ -178,6 +185,8 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     // 1. Clica em "Ver produtos" no card do histórico
     const btnVerProdutos = await screen.findByRole('button', { name: /Ver produtos/i });
     fireEvent.click(btnVerProdutos);
@@ -204,6 +213,8 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
         <EstoqueCentral />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     expect(await screen.findByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
 
@@ -256,7 +267,7 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
 
     expect(await screen.findByText('Registrar Saída / Baixa de Estoque')).toBeInTheDocument();
 
-    const inputQtd = screen.getByRole('spinbutton');
+    const inputQtd = await screen.findByRole('spinbutton');
     fireEvent.change(inputQtd, { target: { value: '5' } });
 
     const btnVerificar = screen.getByRole('button', { name: /Verificar e Conferir/i });
@@ -378,6 +389,8 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     const btnListaEstoque = await screen.findByRole('button', { name: /Lista do estoque/i });
     fireEvent.click(btnListaEstoque);
 
@@ -492,6 +505,8 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
         <EstoqueCentral />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     // Card do histórico exibe alerta de 1 divergência no saldo
     expect(await screen.findByText(/1 divergência no saldo/i)).toBeInTheDocument();

@@ -5,7 +5,7 @@
  * dados clínicos, financeiros, rotas privadas ou de autenticação.
  * ========================================================================= */
 
-const CACHE_NAME = 'nfsystem-static-v1.0.16';
+const CACHE_NAME = 'nfsystem-static-v1.0.17';
 
 // Arquivos base pré-cacheados para abertura instantânea do App Shell
 const PRECACHE_ASSETS = [
@@ -76,10 +76,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. Navegações de página (SPA - HTML): Estratégia Network-First com fallback para /index.html
+  // 5. Navegações de página (SPA - HTML): Estratégia Network-First sem cache HTTP com fallback para /index.html
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => {
+      fetch(req, { cache: 'no-store' }).catch(() => {
         return caches.match('/index.html');
       })
     );

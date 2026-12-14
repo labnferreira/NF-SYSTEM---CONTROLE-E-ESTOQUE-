@@ -3,6 +3,17 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CentralNotificacoesSininho from './CentralNotificacoesSininho';
 import * as notificacoesService from '../services/notificacoesService';
+import * as produtosVencidosAlerta from '../utils/produtosVencidosAlerta';
+
+const mockNavigate = vi.fn();
+
+vi.mock('react-router', async () => {
+  const actual = await vi.importActual<typeof import('react-router')>('react-router');
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+  };
+});
 
 vi.mock('../services/notificacoesService', async (importOriginal) => {
   const actual = await importOriginal<typeof notificacoesService>();
@@ -20,6 +31,19 @@ vi.mock('../services/webPushService', () => ({
   solicitarPermissaoEInscreverPush: vi.fn().mockResolvedValue({ sucesso: true, permissao: 'granted' }),
   sincronizarInscricaoSePermitido: vi.fn().mockResolvedValue(true),
 }));
+
+vi.mock('../utils/produtosVencidosAlerta', async (importOriginal) => {
+  const actual = await importOriginal<typeof produtosVencidosAlerta>();
+  return {
+    ...actual,
+    carregarRelatorioProdutosVencidosMatriz: vi.fn().mockResolvedValue({
+      totalProdutosVencidos: 0,
+      produtos: [],
+      temProdutosVencidos: false,
+      autorizado: false,
+    }),
+  };
+});
 
 describe('CentralNotificacoesSininho - apagar ao ler', () => {
   beforeEach(() => {
@@ -90,5 +114,71 @@ describe('CentralNotificacoesSininho - apagar ao ler', () => {
       expect(screen.getByText('Nenhuma notificação no momento.')).toBeInTheDocument();
     });
     expect(notificacoesService.marcarTodasNotificacoesLidas).toHaveBeenCalledTimes(1);
+  });
+
+  it('exibe notificação persistente de produtos vencidos em Notificações até que seja dada baixa e leva para /estoque-central?aba=resumo', async () => {
+    vi.mocked(notificacoesService.buscarMinhasNotificacoes).mockResolvedValue({
+      ok: true,
+      totalNaoLidas: 0,
+      notificacoes: [],
+    });
+
+    vi.mocked(produtosVencidosAlerta.carregarRelatorioProdutosVencidosMatriz).mockResolvedValue({
+      autorizado: true,
+      temProdutosVencidos: true,
+      totalProdutosVencidos: 2,
+      produtos: [
+        {
+          id: 'p1',
+          codigo: '14921',
+          nome: 'Controle de Qualidade',
+          qtdDisponivel: 1,
+          unidade: 'UN',
+          validade: '2026-10-28',
+        },
+        {
+          id: 'p2',
+          codigo: 'MANUAL',
+          nome: 'Tubo INGRA Amarelo',
+          qtdDisponivel: 3,
+          unidade: 'UN',
+          validade: '2026-11-23',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <CentralNotificacoesSininho />
+      </MemoryRouter>
+    );
+
+    const sininho = screen.getByRole('button', { name: /Central de Notificações/i });
+    fireEvent.click(sininho);
+
+    expect(await screen.findByText(/Produtos vencidos ainda em estoque \(2\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Controle de Qualidade, Tubo INGRA Amarelo/i)).toBeInTheDocument();
+
+    // Clicar no botão leva para /estoque-central?aba=resumo (sub-aba validade)
+    fireEvent.click(screen.getByRole('button', { name: /Visualizar produtos vencidos/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/estoque-central?aba=resumo', {
+      state: { abaResumo: 'validade' },
+    });
+
+    // Ao dar baixa e atualizar o estoque sem mais produtos vencidos, a notificação desaparece
+    vi.mocked(produtosVencidosAlerta.carregarRelatorioProdutosVencidosMatriz).mockResolvedValue({
+      autorizado: true,
+      temProdutosVencidos: false,
+      totalProdutosVencidos: 0,
+      produtos: [],
+    });
+
+    fireEvent(window, new Event('produtos_estoque_atualizado'));
+    fireEvent.click(sininho);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Produtos vencidos ainda em estoque/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Nenhuma notificação no momento.')).toBeInTheDocument();
+    });
   });
 });

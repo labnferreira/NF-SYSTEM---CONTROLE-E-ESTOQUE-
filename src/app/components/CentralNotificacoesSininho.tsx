@@ -19,6 +19,11 @@ import {
   marcarTodasNotificacoesLidas,
   NotificacaoItem,
 } from '../services/notificacoesService';
+import { getSession } from '../utils/session';
+import {
+  carregarRelatorioProdutosVencidosMatriz,
+  type RelatorioProdutosVencidosMatriz,
+} from '../utils/produtosVencidosAlerta';
 import {
   isWebPushSupported,
   obterPermissaoNotificacao,
@@ -89,6 +94,7 @@ export default function CentralNotificacoesSininho() {
   const [aberto, setAberto] = useState(false);
   const [notificacoes, setNotificacoes] = useState<NotificacaoItem[]>([]);
   const [totalNaoLidas, setTotalNaoLidas] = useState(0);
+  const [alertaVencidos, setAlertaVencidos] = useState<RelatorioProdutosVencidosMatriz | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [permissaoPush, setPermissaoPush] = useState<NotificationPermission>('default');
   const [ativandoPush, setAtivandoPush] = useState(false);
@@ -107,21 +113,29 @@ export default function CentralNotificacoesSininho() {
     }
   }, []);
 
-  // Busca notificações no servidor
+  // Busca notificações no servidor e verifica produtos vencidos no estoque da matriz
   const carregarNotificacoes = useCallback(async () => {
     setCarregando(true);
     try {
-      const res = await buscarMinhasNotificacoes();
+      const [res, resVencidos] = await Promise.all([
+        buscarMinhasNotificacoes(),
+        carregarRelatorioProdutosVencidosMatriz(getSession()),
+      ]);
       if (res.ok) {
         setNotificacoes(res.notificacoes);
         setTotalNaoLidas(res.totalNaoLidas);
+      }
+      if (resVencidos.autorizado && resVencidos.temProdutosVencidos) {
+        setAlertaVencidos(resVencidos);
+      } else {
+        setAlertaVencidos(null);
       }
     } finally {
       setCarregando(false);
     }
   }, []);
 
-  // Polling leve a cada 30 segundos e ao focar a aba
+  // Polling leve a cada 30 segundos, ao focar a aba e ao atualizar o estoque
   useEffect(() => {
     carregarNotificacoes();
 
@@ -130,11 +144,16 @@ export default function CentralNotificacoesSininho() {
     }, 30000);
 
     const onFocus = () => carregarNotificacoes();
+    const onEstoqueAtualizado = () => carregarNotificacoes();
     window.addEventListener('focus', onFocus);
+    window.addEventListener('produtos_estoque_atualizado', onEstoqueAtualizado);
+    window.addEventListener('estoque_atualizado', onEstoqueAtualizado);
 
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('produtos_estoque_atualizado', onEstoqueAtualizado);
+      window.removeEventListener('estoque_atualizado', onEstoqueAtualizado);
     };
   }, [carregarNotificacoes]);
 
@@ -192,12 +211,21 @@ export default function CentralNotificacoesSininho() {
     }
   };
 
-  // Limpar / apagar todas as notificações
+  // Limpar / apagar todas as notificações comuns (mantém alerta de vencidos até a baixa)
   const handleMarcarTodasLidas = async () => {
     setNotificacoes([]);
     setTotalNaoLidas(0);
     await marcarTodasNotificacoesLidas();
   };
+
+  const handleAbrirVencidos = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setAberto(false);
+    navigate('/estoque-central?aba=resumo', { state: { abaResumo: 'validade' } });
+  };
+
+  const temAlertaVencidos = Boolean(alertaVencidos?.temProdutosVencidos);
+  const totalBadge = totalNaoLidas + (temAlertaVencidos ? 1 : 0);
 
   return (
     <div className="relative flex items-center gap-1.5 sm:gap-2" ref={dropdownRef}>
@@ -233,9 +261,9 @@ export default function CentralNotificacoesSininho() {
         aria-label="Central de Notificações"
       >
         <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-gray-700" />
-        {totalNaoLidas > 0 && (
+        {totalBadge > 0 && (
           <span className="absolute -top-1 -right-1 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-600 rounded-full border-2 border-white shadow-xs animate-in zoom-in-50">
-            {totalNaoLidas > 99 ? '99+' : totalNaoLidas}
+            {totalBadge > 99 ? '99+' : totalBadge}
           </span>
         )}
       </button>
@@ -247,9 +275,9 @@ export default function CentralNotificacoesSininho() {
           <div className="flex items-center justify-between px-4 py-3 border-b border-[#F0F2F7] bg-gradient-to-r from-gray-50/70 to-white">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-sm text-gray-900">Notificações</span>
-              {totalNaoLidas > 0 && (
+              {totalBadge > 0 && (
                 <span className="rounded-full bg-blue-100 text-blue-700 px-2 py-0.5 text-[10px] font-bold">
-                  {totalNaoLidas} nova{totalNaoLidas > 1 ? 's' : ''}
+                  {totalBadge} nova{totalBadge > 1 ? 's' : ''}
                 </span>
               )}
             </div>
@@ -268,11 +296,11 @@ export default function CentralNotificacoesSininho() {
 
           {/* Lista de Notificações */}
           <div className="max-h-[380px] overflow-y-auto divide-y divide-[#F0F2F7]">
-            {carregando && notificacoes.length === 0 ? (
+            {carregando && notificacoes.length === 0 && !temAlertaVencidos ? (
               <div className="p-6 text-center text-xs text-gray-400">
                 Carregando avisos...
               </div>
-            ) : notificacoes.length === 0 ? (
+            ) : notificacoes.length === 0 && !temAlertaVencidos ? (
               <div className="p-8 text-center">
                 <Bell className="w-8 h-8 text-gray-300 mx-auto mb-2 opacity-50" />
                 <p className="text-xs font-medium text-gray-500">Nenhuma notificação no momento.</p>
@@ -281,7 +309,43 @@ export default function CentralNotificacoesSininho() {
                 </p>
               </div>
             ) : (
-              notificacoes.map((item) => (
+              <>
+                {temAlertaVencidos && alertaVencidos && (
+                  <div className="relative flex items-start gap-3 p-3.5 bg-red-50/60 hover:bg-red-50/90 transition">
+                    <div className="shrink-0 w-8 h-8 rounded-xl flex items-center justify-center border bg-white border-red-200 shadow-xs">
+                      <ShieldAlert className="w-4 h-4 text-red-600" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-1">
+                        <p className="text-xs font-semibold text-red-900 leading-snug">
+                          Produtos vencidos ainda em estoque ({alertaVencidos.totalProdutosVencidos})
+                        </p>
+                        <span className="w-2 h-2 rounded-full bg-red-600 shrink-0 mt-1" />
+                      </div>
+                      <p className="text-[11px] text-red-700 mt-0.5 leading-relaxed">
+                        {alertaVencidos.produtos
+                          .slice(0, 3)
+                          .map((p) => p.nome)
+                          .join(', ')}
+                        {alertaVencidos.totalProdutosVencidos > 3
+                          ? ` e mais ${alertaVencidos.totalProdutosVencidos - 3} item(ns)`
+                          : ''}
+                        . Dê baixa no estoque para remover este aviso.
+                      </p>
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={handleAbrirVencidos}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold transition cursor-pointer"
+                        >
+                          Visualizar produtos vencidos
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {notificacoes.map((item) => (
                 <div
                   key={item.id}
                   onClick={() => handleItemClick(item)}
@@ -331,7 +395,8 @@ export default function CentralNotificacoesSininho() {
                     </div>
                   </div>
                 </div>
-              ))
+              ))}
+              </>
             )}
           </div>
 

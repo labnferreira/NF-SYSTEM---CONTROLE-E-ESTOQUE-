@@ -29,6 +29,7 @@ import {
 } from '../../components/ui/sidebar';
 import { Button } from '../../components/ui/button';
 import ModalNotificacaoEstoqueSupervisor from '../../components/ModalNotificacaoEstoqueSupervisor';
+import ModalNotificacaoProdutosVencidos from '../../components/ModalNotificacaoProdutosVencidos';
 import { AppBottomNav } from '../../components/AppBottomNav';
 import { PwaOfflineBanner } from '../../components/PwaOfflineBanner';
 import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
@@ -41,6 +42,12 @@ import {
   carregarRelatorioEstoqueSupervisor,
   type RelatorioEstoqueSupervisor,
 } from '../../utils/supervisorEstoqueAlerta';
+import {
+  foiNotificacaoProdutosVencidosVista,
+  limparNotificacaoProdutosVencidosVista,
+  carregarRelatorioProdutosVencidosMatriz,
+  type RelatorioProdutosVencidosMatriz,
+} from '../../utils/produtosVencidosAlerta';
 import { listarUsuariosEquipe } from '../../utils/equipeApi';
 
 const roleLabel = (role: UserRole) => {
@@ -226,6 +233,13 @@ export default function AppLayout() {
     gruposPorClassificacao: [],
     temGruposParaComprar: false,
   });
+  const [modalProdutosVencidosAberto, setModalProdutosVencidosAberto] = useState(false);
+  const [relatorioProdutosVencidos, setRelatorioProdutosVencidos] = useState<RelatorioProdutosVencidosMatriz>({
+    totalProdutosVencidos: 0,
+    produtos: [],
+    temProdutosVencidos: false,
+    autorizado: false,
+  });
   const [isSupervisor, setIsSupervisor] = useState(() => isSupervisorDeVendas(session?.organizationalLevel));
 
   useEffect(() => {
@@ -261,6 +275,16 @@ export default function AppLayout() {
           setModalSupervisorEstoqueAberto(true);
         }
       }
+
+      if (!foiNotificacaoProdutosVencidosVista()) {
+        const relatorioVencidos = await carregarRelatorioProdutosVencidosMatriz(getSession());
+        if (!montado) return;
+        setRelatorioProdutosVencidos(relatorioVencidos);
+
+        if (relatorioVencidos.autorizado && relatorioVencidos.temProdutosVencidos) {
+          setModalProdutosVencidosAberto(true);
+        }
+      }
     };
 
     void checarSupervisorENotificar();
@@ -271,6 +295,7 @@ export default function AppLayout() {
   }, []);
 
   const handleSair = () => {
+    limparNotificacaoProdutosVencidosVista();
     setSession(null);
     navigate('/', { replace: true });
   };
@@ -290,6 +315,9 @@ export default function AppLayout() {
         relatorioSupervisor={relatorioSupervisor}
         modalSupervisorEstoqueAberto={modalSupervisorEstoqueAberto}
         setModalSupervisorEstoqueAberto={setModalSupervisorEstoqueAberto}
+        modalProdutosVencidosAberto={modalProdutosVencidosAberto}
+        setModalProdutosVencidosAberto={setModalProdutosVencidosAberto}
+        relatorioProdutosVencidos={relatorioProdutosVencidos}
         handleSair={handleSair}
       />
     </SidebarProvider>
@@ -309,6 +337,9 @@ interface AppLayoutInnerProps {
   relatorioSupervisor: RelatorioEstoqueSupervisor;
   modalSupervisorEstoqueAberto: boolean;
   setModalSupervisorEstoqueAberto: (aberto: boolean) => void;
+  modalProdutosVencidosAberto: boolean;
+  setModalProdutosVencidosAberto: (aberto: boolean) => void;
+  relatorioProdutosVencidos: RelatorioProdutosVencidosMatriz;
   handleSair: () => void;
 }
 
@@ -325,6 +356,9 @@ function AppLayoutInner({
   relatorioSupervisor,
   modalSupervisorEstoqueAberto,
   setModalSupervisorEstoqueAberto,
+  modalProdutosVencidosAberto,
+  setModalProdutosVencidosAberto,
+  relatorioProdutosVencidos,
   handleSair,
 }: AppLayoutInnerProps) {
   const location = useLocation();
@@ -549,6 +583,12 @@ function AppLayoutInner({
         open={modalSupervisorEstoqueAberto}
         onOpenChange={setModalSupervisorEstoqueAberto}
         relatorio={relatorioSupervisor}
+      />
+
+      <ModalNotificacaoProdutosVencidos
+        open={modalProdutosVencidosAberto}
+        onOpenChange={setModalProdutosVencidosAberto}
+        relatorio={relatorioProdutosVencidos}
       />
 
       {/* Monitoramento global e modal único de alarme de coleta (30 min antes) */}

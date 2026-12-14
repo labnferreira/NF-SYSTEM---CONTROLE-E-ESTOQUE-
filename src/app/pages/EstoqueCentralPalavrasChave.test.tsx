@@ -121,6 +121,8 @@ describe('EstoqueCentral - Localização de Produtos por Palavras-Chave de Grupo
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     // Espera os produtos serem renderizados
     await waitFor(() => {
       expect(screen.getByText('Solução Hidroalcoólica')).toBeInTheDocument();
@@ -131,19 +133,21 @@ describe('EstoqueCentral - Localização de Produtos por Palavras-Chave de Grupo
     const inputsBusca = screen.getAllByPlaceholderText(/Buscar por nome, código ou palavras-chave|Buscar por nome ou código/i);
     const inputBusca = inputsBusca[0];
 
-    // Pesquisa pela palavra-chave "antisséptico" (não está no nome nem no código do produto, só no grupo)
+    // Pesquisa pela palavra-chave "antisséptico" e clica em Buscar
     fireEvent.change(inputBusca, { target: { value: 'antisséptico' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     // "Solução Hidroalcoólica" deve permanecer visível
-    expect(screen.getByText('Solução Hidroalcoólica')).toBeInTheDocument();
+    expect(await screen.findByText('Solução Hidroalcoólica')).toBeInTheDocument();
 
     // "Item de Borracha" deve ter sido filtrado e não aparecer
     expect(screen.queryByText('Item de Borracha')).not.toBeInTheDocument();
 
-    // Pesquisa pela palavra-chave "nitrilica" (sem acento, grupo de luvas)
+    // Pesquisa pela palavra-chave "nitrilica" (sem acento, grupo de luvas) e clica em Buscar
     fireEvent.change(inputBusca, { target: { value: 'nitrilica' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
-    expect(screen.getByText('Item de Borracha')).toBeInTheDocument();
+    expect(await screen.findByText('Item de Borracha')).toBeInTheDocument();
     expect(screen.queryByText('Solução Hidroalcoólica')).not.toBeInTheDocument();
   });
 
@@ -153,6 +157,8 @@ describe('EstoqueCentral - Localização de Produtos por Palavras-Chave de Grupo
         <EstoqueCentral />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     expect(await screen.findByText('Solução Hidroalcoólica')).toBeInTheDocument();
 
@@ -226,11 +232,14 @@ describe('EstoqueCentral - Localização de Produtos por Palavras-Chave de Grupo
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     expect(await screen.findByText('Ácido Acético')).toBeInTheDocument();
 
     const inputsBusca = screen.getAllByPlaceholderText(/Buscar por nome, código ou palavras-chave|Buscar por nome ou código/i);
     const inputBusca = inputsBusca[0];
     fireEvent.change(inputBusca, { target: { value: 'abacate' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Ácido Acético')).toBeInTheDocument();

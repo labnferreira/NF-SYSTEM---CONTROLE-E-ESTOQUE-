@@ -97,6 +97,8 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     // Aguarda carregar produtos
     expect(await screen.findByText('Tubo de Coleta EDTA')).toBeInTheDocument();
 
@@ -202,6 +204,8 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+
     expect(await screen.findByText('Agulha Descartável 25x7')).toBeInTheDocument();
 
     const btnAbrirSaida = screen.getByRole('button', { name: /Registrar Saída/i });
@@ -303,6 +307,8 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
         <EstoqueCentral />
       </MemoryRouter>,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
 
     // Aguarda carregar ambos os produtos na tabela
     expect(await screen.findByText('Tubo de Coleta EDTA')).toBeInTheDocument();
