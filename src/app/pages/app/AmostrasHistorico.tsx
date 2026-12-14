@@ -956,6 +956,33 @@ export default function AmostrasHistorico() {
     setModalAdicionarCaixaAberto(true);
   };
 
+  const abrirReimpressaoEtiqueta = () => {
+    const eventoRef =
+      eventoComStatusCaixa ||
+      conferenceEvents.find((e) => e.event_type === 'sent' && String(e.unit_id || '') === String(selectedUnitId)) ||
+      conferenceEvents.find((e) => e.event_type === 'sent');
+
+    const horaEnvio =
+      eventoRef?.send_time ||
+      (eventoRef?.event_timestamp ? String(eventoRef.event_timestamp).slice(11, 16) : undefined);
+
+    const dadosEtiqueta: DadosEtiquetaLote = {
+      unidadeNome: selectedUnit?.name || eventoRef?.unit_name || 'Unidade',
+      dataEnvio: conferenceDate || isoToday(),
+      horaEnvio,
+      qtdAmostras: codigosEnviadosNoLote.length,
+      boxStatusEnvio: statusCaixa.envio === 'sent' ? 'sent' : 'not_sent',
+      boxQuantity: totalCaixasEnviadas,
+      boxRefDates: statusCaixa.refDates,
+      loteId: eventoRef?.batch_id || `lote_${selectedUnitId}_${conferenceDate || isoToday()}`,
+      usuarioNome: eventoRef?.user_name || user?.full_name || user?.username,
+      temperaturaEnvio: eventoRef?.send_temperature || null,
+    };
+
+    setDadosEtiquetaImpressao(dadosEtiqueta);
+    setModalImpressaoAberto(true);
+  };
+
   const handleAdicionarCaixaNoLote = async () => {
     if (!selectedUnitId) return;
     const dataEscolhida = String(dataRefNovoCaixa || '').trim();
@@ -1160,6 +1187,17 @@ export default function AmostrasHistorico() {
                       Adicionar Caixa
                     </button>
                   </>
+                ) : null}
+                {(statusCaixa.envio === 'sent' || codigosEnviadosNoLote.length > 0) ? (
+                  <button
+                    type="button"
+                    onClick={abrirReimpressaoEtiqueta}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-100 hover:border-zinc-400 active:scale-95 cursor-pointer shadow-2xs"
+                    title="Visualizar e reimprimir a etiqueta 50x25mm deste envio"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-zinc-600" />
+                    Reimprimir Etiqueta
+                  </button>
                 ) : null}
                 {capacidades.podeControlarRecebimento && statusCaixa.envio === 'sent' ? (
                   <button

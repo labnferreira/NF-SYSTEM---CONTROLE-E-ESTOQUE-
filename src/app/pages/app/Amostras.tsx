@@ -830,8 +830,51 @@ export default function Amostras() {
           </div>
 
           {jaEnviouLoteHoje ? (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-800 flex items-center gap-2">
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-800 flex flex-wrap items-center justify-between gap-2">
               <span>⚠️ Esta unidade já enviou o lote do dia de hoje. Não é permitido enviar mais de um lote por dia.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const hoje = isoToday();
+                  const targetUnit = units.find(
+                    (u) => String(u.id) === String(registerUnitId) || u.code === registerUnitId
+                  );
+                  const eventosHoje = events.filter((e) => {
+                    if (e.event_type !== 'sent') return false;
+                    if (String(e.send_date || '').trim() !== hoje) return false;
+                    return isUnidadeMatch(String(e.unit_id || ''), String(e.unit_name || ''), registerUnitId, targetUnit);
+                  });
+                  const eventoCaixa = [...eventosHoje].reverse().find((e) => e.box_status);
+                  const parsedCaixa = eventoCaixa?.box_status
+                    ? String(eventoCaixa.box_status).split('|').map((t) => t.trim())
+                    : [];
+                  const boxToken = parsedCaixa.find((t) => t.startsWith('boxes:'));
+                  const refToken = parsedCaixa.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
+                  const qtdAmostrasHoje = new Set(
+                    eventosHoje.map((e) => String(e.barcode || '').trim()).filter((b) => b && b !== '__BOX__')
+                  ).size;
+                  const evRef = eventoCaixa || eventosHoje[0];
+
+                  const dadosReimpressao: DadosEtiquetaLote = {
+                    unidadeNome: nomeUnidadeSelecionada,
+                    dataEnvio: hoje,
+                    horaEnvio: evRef?.send_time || (evRef?.event_timestamp ? String(evRef.event_timestamp).slice(11, 16) : undefined),
+                    qtdAmostras: qtdAmostrasHoje,
+                    boxStatusEnvio: parsedCaixa.includes('sent') ? 'sent' : 'not_sent',
+                    boxQuantity: boxToken ? Math.max(1, parseInt(boxToken.split(':')[1], 10) || 1) : 1,
+                    boxRefDates: refToken ? refToken.split(':')[1].split(',').filter(Boolean) : [],
+                    loteId: evRef?.batch_id || `lote_${registerUnitId}_${hoje}`,
+                    usuarioNome: evRef?.user_name || user?.name,
+                    temperaturaEnvio: evRef?.send_temperature || null,
+                  };
+                  setDadosEtiquetaImpressao(dadosReimpressao);
+                  setModalImpressaoAberto(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition cursor-pointer shadow-2xs"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Reimprimir Etiqueta
+              </button>
             </div>
           ) : null}
 
