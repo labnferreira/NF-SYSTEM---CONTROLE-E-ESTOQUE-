@@ -924,7 +924,7 @@ export default function AmostrasHistorico() {
 
   const datasCaixasJaEnviados = useMemo(() => {
     const set = new Set<string>();
-    for (const e of allEvents) {
+    for (const e of events) {
       if (e.event_type !== 'sent' || !e.box_status) continue;
       if (selectedUnitId && String(e.unit_id || '') !== String(selectedUnitId)) continue;
       const tokens = String(e.box_status).split('|').map((t) => t.trim());
@@ -939,7 +939,7 @@ export default function AmostrasHistorico() {
       }
     }
     return set;
-  }, [allEvents, selectedUnitId]);
+  }, [events, selectedUnitId]);
 
   const abrirModalAdicionarCaixa = () => {
     setErroAdicionarCaixa(null);
