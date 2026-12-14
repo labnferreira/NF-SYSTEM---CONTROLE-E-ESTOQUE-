@@ -3034,6 +3034,7 @@ app.post("/server/amostras/samples/batch", async (c) => {
         unit_name,
         user_name,
         box_status: body?.box_status ?? null,
+        send_temperature: body?.send_temperature ? String(body.send_temperature).trim() : null,
       };
       out.push(event);
       await store.set(amostrasEventKey(id), event);

@@ -48,6 +48,7 @@ export type AmostrasSampleEvent = {
   unit_name?: string | null;
   user_name?: string | null;
   box_status?: string | null;
+  send_temperature?: string | null;
 };
 
 export type AmostrasSampleBatchCreate = {
@@ -58,6 +59,7 @@ export type AmostrasSampleBatchCreate = {
   event_type: 'sent' | 'received';
   barcodes: string[];
   box_status?: string | null;
+  send_temperature?: string | null;
   is_append?: boolean;
   allow_append?: boolean;
 };

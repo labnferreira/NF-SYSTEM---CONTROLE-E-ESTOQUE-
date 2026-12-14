@@ -5,7 +5,7 @@
  * dados clínicos, financeiros, rotas privadas ou de autenticação.
  * ========================================================================= */
 
-const CACHE_NAME = 'nfsystem-static-v1.0.14';
+const CACHE_NAME = 'nfsystem-static-v1.0.15';
 
 // Arquivos base pré-cacheados para abertura instantânea do App Shell
 const PRECACHE_ASSETS = [

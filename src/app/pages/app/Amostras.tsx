@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, AlertTriangle, Building2, Calendar, FileText, Loader2, Package, Printer, Send, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Building2, Calendar, FileText, Loader2, Package, Printer, Send, Thermometer, X } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
 import { EtiquetaLote50x25Preview } from '../../components/EtiquetaLote50x25Preview';
 import {
@@ -130,6 +130,7 @@ export default function Amostras() {
   const [boxQuantity, setBoxQuantity] = useState<number>(1);
   const [boxRefDates, setBoxRefDates] = useState<string[]>([]);
   const [inputRefDate, setInputRefDate] = useState<string>(isoToday());
+  const [temperaturaEnvio, setTemperaturaEnvio] = useState<string>('');
   const [barcodesText, setBarcodesText] = useState('');
   const isMobile = useIsMobile();
 
@@ -451,6 +452,7 @@ export default function Amostras() {
         event_type: 'sent',
         barcodes: barcodesToSend,
         box_status: statusCaixaPayload,
+        send_temperature: temperaturaEnvio.trim() || null,
       };
 
       const dadosEtiqueta: DadosEtiquetaLote = {
@@ -463,6 +465,7 @@ export default function Amostras() {
         boxRefDates: datesFinal,
         loteId: batchId,
         usuarioNome: user?.name,
+        temperaturaEnvio: temperaturaEnvio.trim() || null,
       };
 
       await amostrasCreateBatch(payload);
@@ -494,6 +497,7 @@ export default function Amostras() {
       imprimirEtiquetaLote50x25(dadosEtiqueta);
 
       setBarcodesText('');
+      setTemperaturaEnvio('');
       setBoxStatusEnvio('');
       setBoxQuantity(1);
       setBoxRefDates([]);
@@ -781,6 +785,40 @@ export default function Amostras() {
         </p>
 
         <div className="mt-4 space-y-3">
+          <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="input-temperatura-envio"
+                className="text-xs font-semibold text-sky-950 flex items-center gap-1.5"
+              >
+                <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+                <span>Temperatura de envio do lote (°C)</span>
+              </label>
+              <span className="text-[11px] text-sky-700 font-medium">
+                Temperatura na saída da unidade
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1 sm:max-w-[240px]">
+                <input
+                  id="input-temperatura-envio"
+                  type="text"
+                  inputMode="decimal"
+                  value={temperaturaEnvio}
+                  onChange={(e) => setTemperaturaEnvio(e.target.value)}
+                  placeholder="Ex: 4,5 °C ou 2 a 8 °C"
+                  className="w-full h-9 rounded-lg border border-sky-200 bg-white pl-3 pr-9 text-sm font-medium text-zinc-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-sky-600 pointer-events-none">
+                  °C
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Informe a temperatura térmica da caixa/lote ao sair da unidade.
+              </p>
+            </div>
+          </div>
+
           <div className="space-y-1">
             <label className="text-xs font-medium text-zinc-600">Códigos de barras</label>
             <textarea
@@ -801,6 +839,7 @@ export default function Amostras() {
             <div className="text-xs text-zinc-500">
               {parsedBarcodes.length} código(s) informado(s)
               {boxStatusEnvio ? ` · Status da caixa: ${boxStatusEnvio === 'sent' ? `Enviado (${boxQuantity} cx)` : 'Não enviado'}` : ''}
+              {temperaturaEnvio.trim() ? ` · Temp.: ${temperaturaEnvio.trim()}${temperaturaEnvio.includes('°') ? '' : ' °C'}` : ''}
             </div>
             <button
               type="button"

@@ -8,6 +8,7 @@ export type DadosEtiquetaLote = {
   boxRefDates?: string[];
   loteId?: string;
   usuarioNome?: string;
+  temperaturaEnvio?: string | null;
 };
 
 export const formatarDataEtiqueta = (isoOuBr: string): string => {
