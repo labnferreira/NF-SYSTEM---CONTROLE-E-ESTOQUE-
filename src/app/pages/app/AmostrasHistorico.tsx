@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Boxes, CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Minus, Package, Pencil, Plus, RefreshCw, Scan, Trash2, XCircle } from 'lucide-react';
+import { Boxes, CheckCircle2, ClipboardCheck, Loader2, MessageSquareText, Minus, Package, Pencil, Plus, Printer, RefreshCw, Scan, Trash2, XCircle } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
+import { EtiquetaLote50x25Preview } from '../../components/EtiquetaLote50x25Preview';
+import {
+  DadosEtiquetaLote,
+  formatarDataEtiqueta,
+  imprimirEtiquetaLote50x25,
+} from '../../utils/etiquetaLoteImpressao';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -267,6 +273,8 @@ export default function AmostrasHistorico() {
   const [dataRefNovoCaixa, setDataRefNovoCaixa] = useState('');
   const [erroAdicionarCaixa, setErroAdicionarCaixa] = useState<string | null>(null);
   const [erroEdicaoLote, setErroEdicaoLote] = useState<string | null>(null);
+  const [modalImpressaoAberto, setModalImpressaoAberto] = useState(false);
+  const [dadosEtiquetaImpressao, setDadosEtiquetaImpressao] = useState<DadosEtiquetaLote | null>(null);
 
   useEffect(() => {
     const d = searchParams.get('data');
@@ -995,6 +1003,24 @@ export default function AmostrasHistorico() {
 
       setModalAdicionarCaixaAberto(false);
       setFeedback(`Caixa referente a ${formatarDataBr(dataEscolhida)} adicionado com sucesso! Total neste envio: ${novaQtdCaixas} caixa(s).`);
+
+      const agora = new Date();
+      const horaLocal = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+      const dadosEtiqueta: DadosEtiquetaLote = {
+        unidadeNome: selectedUnit?.name || 'Unidade',
+        dataEnvio: conferenceDate || isoToday(),
+        horaEnvio: horaLocal,
+        qtdAmostras: codigosEnviadosNoLote.length,
+        boxStatusEnvio: 'sent',
+        boxQuantity: novaQtdCaixas,
+        boxRefDates: novasRefDates,
+        loteId: batchIdExistente,
+        usuarioNome: user?.full_name || user?.username,
+      };
+      setDadosEtiquetaImpressao(dadosEtiqueta);
+      setModalImpressaoAberto(true);
+      imprimirEtiquetaLote50x25(dadosEtiqueta);
+
       await carregar();
     } catch (e) {
       setErroAdicionarCaixa(e instanceof Error ? e.message : 'Não foi possível adicionar mais um caixa.');
@@ -1959,6 +1985,95 @@ export default function AmostrasHistorico() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Modal de Impressão da Etiqueta (50x25mm) ao Adicionar Caixa */}
+      {modalImpressaoAberto && dadosEtiquetaImpressao ? (
+        <div
+          data-testid="modal-impressao-etiqueta-historico"
+          className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Impressão da Etiqueta do Lote"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-zinc-200 animate-in zoom-in-95 duration-200 space-y-5">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-900">
+                    Impressão da Etiqueta do Caixa
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Etiqueta térmica de 50x25mm para identificação da remessa
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalImpressaoAberto(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+                aria-label="Fechar janela de impressão"
+              >
+                <XCircle className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Novo caixa registrado! A impressão da etiqueta foi acionada.</span>
+            </div>
+
+            <EtiquetaLote50x25Preview
+              dados={dadosEtiquetaImpressao}
+              onImprimir={() => imprimirEtiquetaLote50x25(dadosEtiquetaImpressao)}
+              mostrarBotao={false}
+            />
+
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3 text-xs text-zinc-700 grid grid-cols-2 gap-2">
+              <div>
+                <span className="text-zinc-500 block text-[11px]">Unidade:</span>
+                <span className="font-bold text-zinc-900">{dadosEtiquetaImpressao.unidadeNome}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block text-[11px]">Data / Hora:</span>
+                <span className="font-bold text-zinc-900">
+                  {formatarDataEtiqueta(dadosEtiquetaImpressao.dataEnvio)} {dadosEtiquetaImpressao.horaEnvio || ''}
+                </span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block text-[11px]">Amostras:</span>
+                <span className="font-bold text-zinc-900">{dadosEtiquetaImpressao.qtdAmostras} código(s)</span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block text-[11px]">Status da Caixa:</span>
+                <span className="font-bold text-zinc-900">
+                  Enviado ({dadosEtiquetaImpressao.boxQuantity || 1} cx)
+                </span>
+              </div>
+            </div>
+
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => setModalImpressaoAberto(false)}
+                className="px-4 py-2.5 rounded-xl border border-zinc-300 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+              >
+                Concluir
+              </button>
+              <button
+                type="button"
+                onClick={() => imprimirEtiquetaLote50x25(dadosEtiquetaImpressao)}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shadow-sm transition cursor-pointer flex items-center gap-2"
+              >
+                <Printer className="w-4 h-4" />
+                <span>Imprimir Etiqueta (50x25)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AmostrasShell>
   );
 }
