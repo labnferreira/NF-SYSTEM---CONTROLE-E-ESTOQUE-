@@ -916,7 +916,7 @@ export default function AmostrasHistorico() {
         unit_id: selectedUnitId,
         send_date: conferenceDate || isoToday(),
         event_type: 'sent',
-        barcodes: [],
+        barcodes: ['__BOX__'],
         box_status: `sent|boxes:${novaQtdCaixas}${refSuffix}`,
         batch_id: batchIdExistente,
         is_append: true,
