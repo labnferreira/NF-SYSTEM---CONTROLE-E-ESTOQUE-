@@ -263,6 +263,9 @@ export default function AmostrasHistorico() {
   const [novosCodigosText, setNovosCodigosText] = useState('');
   const [submittingNovasAmostras, setSubmittingNovasAmostras] = useState(false);
   const [adicionandoCaixa, setAdicionandoCaixa] = useState(false);
+  const [modalAdicionarCaixaAberto, setModalAdicionarCaixaAberto] = useState(false);
+  const [dataRefNovoCaixa, setDataRefNovoCaixa] = useState('');
+  const [erroAdicionarCaixa, setErroAdicionarCaixa] = useState<string | null>(null);
   const [erroEdicaoLote, setErroEdicaoLote] = useState<string | null>(null);
 
   useEffect(() => {
@@ -900,13 +903,80 @@ export default function AmostrasHistorico() {
     }
   };
 
+  const podeEnviarMesmoDia = useMemo(() => {
+    const roleSessao = String(session?.role || '').toLowerCase();
+    if (roleSessao === 'gestor' || roleSessao === 'admin') return true;
+    if (user) {
+      const role = String(user.role || '').toLowerCase();
+      if (role === 'gestor' || role === 'admin') return true;
+      return Boolean(user.permissions?.canSendSameDayBox);
+    }
+    return Boolean((session as any)?.permissions?.canSendSameDayBox);
+  }, [session, user]);
+
+  const dataOntem = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }, []);
+
+  const dataMaximaPermitida = podeEnviarMesmoDia ? isoToday() : dataOntem;
+
+  const datasCaixasJaEnviados = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of allEvents) {
+      if (e.event_type !== 'sent' || !e.box_status) continue;
+      if (selectedUnitId && String(e.unit_id || '') !== String(selectedUnitId)) continue;
+      const tokens = String(e.box_status).split('|').map((t) => t.trim());
+      const refToken = tokens.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
+      if (refToken) {
+        const dates = refToken.split(':')[1].split(',').filter(Boolean);
+        for (const d of dates) {
+          if (d.trim()) set.add(d.trim());
+        }
+      } else if (e.send_date) {
+        set.add(String(e.send_date).trim());
+      }
+    }
+    return set;
+  }, [allEvents, selectedUnitId]);
+
+  const abrirModalAdicionarCaixa = () => {
+    setErroAdicionarCaixa(null);
+    const padrao = podeEnviarMesmoDia ? isoToday() : dataOntem;
+    setDataRefNovoCaixa(padrao);
+    setModalAdicionarCaixaAberto(true);
+  };
+
   const handleAdicionarCaixaNoLote = async () => {
     if (!selectedUnitId) return;
+    const dataEscolhida = String(dataRefNovoCaixa || '').trim();
+    if (!dataEscolhida) {
+      setErroAdicionarCaixa('Informe a data referente ao caixa.');
+      return;
+    }
+    if (dataEscolhida > isoToday()) {
+      setErroAdicionarCaixa(`A data ${formatarDataBr(dataEscolhida)} é futura. O envio de caixas é restrito até a data de hoje.`);
+      return;
+    }
+    if (!podeEnviarMesmoDia && dataEscolhida >= isoToday()) {
+      setErroAdicionarCaixa(`O seu usuário não possui permissão para enviar caixa referente ao mesmo dia (${formatarDataBr(dataEscolhida)}). Selecione apenas dias anteriores.`);
+      return;
+    }
+    if (datasCaixasJaEnviados.has(dataEscolhida) || statusCaixa.refDates.includes(dataEscolhida)) {
+      setErroAdicionarCaixa(`O caixa referente à data ${formatarDataBr(dataEscolhida)} já foi enviado anteriormente por esta unidade. Não é permitido repetir o envio de caixas.`);
+      return;
+    }
+
     setAdicionandoCaixa(true);
+    setErroAdicionarCaixa(null);
     setError(null);
     try {
       const novaQtdCaixas = statusCaixa.envio === 'sent' ? totalCaixasEnviadas + 1 : 1;
-      const refSuffix = statusCaixa.refDates?.length ? `|ref:${statusCaixa.refDates.join(',')}` : '';
+      const novasRefDates = Array.from(new Set([...(statusCaixa.refDates || []), dataEscolhida])).sort((a, b) =>
+        b.localeCompare(a)
+      );
+      const refSuffix = novasRefDates.length > 0 ? `|ref:${novasRefDates.join(',')}` : '';
       const batchIdExistente =
         eventoComStatusCaixa?.batch_id ||
         conferenceEvents.find((e) => e.event_type === 'sent' && e.batch_id)?.batch_id ||
@@ -923,10 +993,11 @@ export default function AmostrasHistorico() {
         allow_append: true,
       });
 
-      setFeedback(`Caixa adicionado com sucesso! Total neste envio: ${novaQtdCaixas} caixa(s).`);
+      setModalAdicionarCaixaAberto(false);
+      setFeedback(`Caixa referente a ${formatarDataBr(dataEscolhida)} adicionado com sucesso! Total neste envio: ${novaQtdCaixas} caixa(s).`);
       await carregar();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível adicionar mais um caixa.');
+      setErroAdicionarCaixa(e instanceof Error ? e.message : 'Não foi possível adicionar mais um caixa.');
     } finally {
       setAdicionandoCaixa(false);
     }
@@ -1054,16 +1125,12 @@ export default function AmostrasHistorico() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleAdicionarCaixaNoLote}
+                      onClick={abrirModalAdicionarCaixa}
                       disabled={adicionandoCaixa}
                       className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 hover:border-emerald-400 active:scale-95 disabled:opacity-50 cursor-pointer shadow-2xs"
                       title="Adicionar mais um caixa físico ao envio desta data"
                     >
-                      {adicionandoCaixa ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
-                      ) : (
-                        <Plus className="h-3.5 w-3.5 text-emerald-600" />
-                      )}
+                      <Plus className="h-3.5 w-3.5 text-emerald-600" />
                       Adicionar Caixa
                     </button>
                   </>
@@ -1776,6 +1843,118 @@ export default function AmostrasHistorico() {
               {codigosEfetivosNovos.length > 0
                 ? `Adicionar ${codigosEfetivosNovos.length} Amostra(s) ao Lote`
                 : 'Adicionar Amostras ao Lote'}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal para Adicionar Caixa (informando data referente ao caixa, sem repetir envios) */}
+      <Dialog open={modalAdicionarCaixaAberto} onOpenChange={setModalAdicionarCaixaAberto}>
+        <DialogContent className="sm:max-w-md p-0 overflow-hidden border-zinc-200 shadow-2xl rounded-2xl">
+          <div className="bg-gradient-to-r from-emerald-600 to-teal-700 px-6 py-5 text-white">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-xs">
+                <Package className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold text-white">
+                  Adicionar Caixa ao Envio
+                </DialogTitle>
+                <DialogDescription className="text-xs text-emerald-100 mt-0.5">
+                  Unidade: <span className="font-semibold text-white">{selectedUnit?.name || 'Unidade'}</span> · Lote de {formatarDataBr(conferenceDate || isoToday())}
+                </DialogDescription>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {erroAdicionarCaixa ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                {erroAdicionarCaixa}
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider">
+                Data referente a este caixa
+              </label>
+              <input
+                type="date"
+                value={dataRefNovoCaixa}
+                max={dataMaximaPermitida}
+                onChange={(e) => {
+                  setErroAdicionarCaixa(null);
+                  setDataRefNovoCaixa(e.target.value);
+                }}
+                className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-sm text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
+              {!podeEnviarMesmoDia && dataRefNovoCaixa >= isoToday() ? (
+                <p className="text-[11px] font-semibold text-amber-700">
+                  ⚠️ Você não possui permissão para enviar caixa referente ao mesmo dia ({formatarDataBr(dataRefNovoCaixa)}). Selecione apenas dias anteriores.
+                </p>
+              ) : dataRefNovoCaixa && (datasCaixasJaEnviados.has(dataRefNovoCaixa) || statusCaixa.refDates.includes(dataRefNovoCaixa)) ? (
+                <p className="text-[11px] font-semibold text-rose-700">
+                  ⚠️ O caixa referente à data {formatarDataBr(dataRefNovoCaixa)} já foi enviado anteriormente. Não é permitido repetir o envio de caixas.
+                </p>
+              ) : (
+                <p className="text-[11px] text-zinc-500">
+                  {podeEnviarMesmoDia
+                    ? 'Permissão liberada para envio de caixa do mesmo dia ou dias anteriores (sem repetir datas já enviadas).'
+                    : 'Selecione uma data anterior a hoje que ainda não tenha sido enviada.'}
+                </p>
+              )}
+            </div>
+
+            {statusCaixa.refDates.length > 0 ? (
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 space-y-1.5">
+                <p className="text-[11px] font-semibold text-zinc-600 uppercase tracking-wider">
+                  Caixas já registrados neste lote ({totalCaixasEnviadas})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {statusCaixa.refDates.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800"
+                    >
+                      {formatarDataBr(d)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter className="px-6 py-4 bg-zinc-50 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setModalAdicionarCaixaAberto(false);
+                setErroAdicionarCaixa(null);
+              }}
+              disabled={adicionandoCaixa}
+              className="rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 transition cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleAdicionarCaixaNoLote}
+              disabled={
+                adicionandoCaixa ||
+                !dataRefNovoCaixa ||
+                dataRefNovoCaixa > isoToday() ||
+                (!podeEnviarMesmoDia && dataRefNovoCaixa >= isoToday()) ||
+                datasCaixasJaEnviados.has(dataRefNovoCaixa) ||
+                statusCaixa.refDates.includes(dataRefNovoCaixa)
+              }
+              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-95 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {adicionandoCaixa ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-1.5 h-4 w-4" />
+              )}
+              Confirmar Caixa
             </button>
           </DialogFooter>
         </DialogContent>

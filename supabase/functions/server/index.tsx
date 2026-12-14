@@ -2952,7 +2952,7 @@ app.post("/server/amostras/samples/batch", async (c) => {
         return c.json({ error: "Esta unidade já enviou o lote desta data. Não é permitido enviar mais de um lote por dia." }, 400);
       }
 
-      if (!isAppend && box_status && box_status.includes("ref:")) {
+      if (box_status && box_status.includes("ref:")) {
         const refMatch = box_status.match(/ref:([^|]+)/);
         if (refMatch && refMatch[1]) {
           const refDates = refMatch[1].split(",").map((d) => d.trim()).filter(Boolean);
@@ -2964,6 +2964,8 @@ app.post("/server/amostras/samples/batch", async (c) => {
           for (const ev of existingEvents) {
             if (!ev || ev.event_type !== "sent" || !ev.box_status) continue;
             if (!isUnidadeMatch(ev.unit_id, ev.unit_name)) continue;
+            // Quando é append no mesmo lote/data, permite manter as datas já pertencentes a este próprio lote
+            if (isAppend && String(ev.send_date || "").trim() === send_date) continue;
 
             const evRefMatch = String(ev.box_status).match(/ref:([^|]+)/);
             if (evRefMatch && evRefMatch[1]) {
@@ -3005,7 +3007,10 @@ app.post("/server/amostras/samples/batch", async (c) => {
           )
           .map((ev: any) => String(ev.barcode || "").trim())
       );
-      barcodesParaGravar = barcodes.filter((b: string) => !codigosJaEnviados.has(b));
+      const isAtualizacaoCaixa = Boolean(box_status && barcodes.includes("__BOX__"));
+      barcodesParaGravar = barcodes.filter(
+        (b: string) => (isAtualizacaoCaixa && b === "__BOX__") || !codigosJaEnviados.has(b)
+      );
       if (barcodesParaGravar.length === 0) {
         return c.json({ error: "Todas as amostras informadas já constam como enviadas neste lote." }, 400);
       }
