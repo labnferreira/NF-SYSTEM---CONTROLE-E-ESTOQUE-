@@ -262,6 +262,7 @@ export default function AmostrasHistorico() {
   const [modalEditarLoteAberto, setModalEditarLoteAberto] = useState(false);
   const [novosCodigosText, setNovosCodigosText] = useState('');
   const [submittingNovasAmostras, setSubmittingNovasAmostras] = useState(false);
+  const [adicionandoCaixa, setAdicionandoCaixa] = useState(false);
   const [erroEdicaoLote, setErroEdicaoLote] = useState<string | null>(null);
 
   useEffect(() => {
@@ -899,6 +900,38 @@ export default function AmostrasHistorico() {
     }
   };
 
+  const handleAdicionarCaixaNoLote = async () => {
+    if (!selectedUnitId) return;
+    setAdicionandoCaixa(true);
+    setError(null);
+    try {
+      const novaQtdCaixas = statusCaixa.envio === 'sent' ? totalCaixasEnviadas + 1 : 1;
+      const refSuffix = statusCaixa.refDates?.length ? `|ref:${statusCaixa.refDates.join(',')}` : '';
+      const batchIdExistente =
+        eventoComStatusCaixa?.batch_id ||
+        conferenceEvents.find((e) => e.event_type === 'sent' && e.batch_id)?.batch_id ||
+        `lote_${selectedUnitId}_${conferenceDate || isoToday()}`;
+
+      await amostrasCreateBatch({
+        unit_id: selectedUnitId,
+        send_date: conferenceDate || isoToday(),
+        event_type: 'sent',
+        barcodes: [],
+        box_status: `sent|boxes:${novaQtdCaixas}${refSuffix}`,
+        batch_id: batchIdExistente,
+        is_append: true,
+        allow_append: true,
+      });
+
+      setFeedback(`Caixa adicionado com sucesso! Total neste envio: ${novaQtdCaixas} caixa(s).`);
+      await carregar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível adicionar mais um caixa.');
+    } finally {
+      setAdicionandoCaixa(false);
+    }
+  };
+
   if (!user) {
     return (
       <div className="rounded-xl border border-zinc-200 bg-white p-5 text-sm text-zinc-600 shadow-sm">
@@ -1002,25 +1035,38 @@ export default function AmostrasHistorico() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-gray-900">{tituloStatusCaixa}</p>
               <p className="mt-1 text-xs text-gray-500">
-                A leitura abaixo respeita a separação atual entre envio do caixa e fluxo de recebimento.
+                Indica se o caixa foi enviado nesta data. Você também pode adicionar mais caixas ou editar o lote.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${metaEnvio.className}`}>
                   {metaEnvio.label}
                 </span>
-                <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${metaRecebimento.className}`}>
-                  {metaRecebimento.label}
-                </span>
                 {capacidades.podeRegistrarAmostras ? (
-                  <button
-                    type="button"
-                    onClick={abrirModalEditarLote}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 hover:border-indigo-400 active:scale-95 cursor-pointer shadow-2xs"
-                    title="Adicionar novas amostras a este lote já cadastrado"
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-indigo-600" />
-                    Editar Lote / Adicionar Amostras
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={abrirModalEditarLote}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 hover:border-indigo-400 active:scale-95 cursor-pointer shadow-2xs"
+                      title="Adicionar novas amostras a este lote já cadastrado"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-indigo-600" />
+                      Editar Lote / Adicionar Amostras
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAdicionarCaixaNoLote}
+                      disabled={adicionandoCaixa}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 hover:border-emerald-400 active:scale-95 disabled:opacity-50 cursor-pointer shadow-2xs"
+                      title="Adicionar mais um caixa físico ao envio desta data"
+                    >
+                      {adicionandoCaixa ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5 text-emerald-600" />
+                      )}
+                      Adicionar Caixa
+                    </button>
+                  </>
                 ) : null}
                 {capacidades.podeControlarRecebimento && statusCaixa.envio === 'sent' ? (
                   <button
