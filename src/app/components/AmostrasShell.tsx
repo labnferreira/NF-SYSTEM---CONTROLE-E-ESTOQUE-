@@ -22,14 +22,24 @@ export default function AmostrasShell({ title, user, children }: Props) {
   const session = getSession();
   const capacidades = resolverCapacidadesAmostras(session, user);
   const fromUnidadeSlug = new URLSearchParams(location.search).get('fromUnidade') || '';
+  const isContextoUnidade = Boolean(fromUnidadeSlug) || session?.role === 'unidade';
   const withContext = (path: string) =>
     fromUnidadeSlug ? `${path}?fromUnidade=${encodeURIComponent(fromUnidadeSlug)}` : path;
   const visibleNavItems = navItems
     .filter((item) => capacidades.telasDisponiveis.includes(item.key))
-    .map((item) => ({
-      ...item,
-      to: withContext(item.to),
-    }));
+    .map((item) => {
+      if (item.key === 'historico' && isContextoUnidade) {
+        return {
+          ...item,
+          to: withContext('/app/amostras/historico'),
+          label: 'Histórico de envios',
+        };
+      }
+      return {
+        ...item,
+        to: withContext(item.to),
+      };
+    });
   const currentNavItem =
     visibleNavItems.find((item) => location.pathname === item.to.split('?')[0]) ||
     visibleNavItems.find((item) => location.pathname.startsWith(item.to.split('?')[0])) ||

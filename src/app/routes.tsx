@@ -52,9 +52,15 @@ import ReceberMateriaisUnidade from './pages/ReceberMateriaisUnidade';
 import HistoricoSolicitacoesUnidade from './pages/HistoricoSolicitacoesUnidade';
 import DashboardAdminEntry from './pages/DashboardAdminEntry';
 import { OPERATIONAL_ROLES } from './utils/accessControl';
+import { getSession } from './utils/session';
 
 function RedirecionarAmostrasHistorico() {
   const [searchParams] = useSearchParams();
+  const session = getSession();
+  const isUnidade = Boolean(searchParams.get('fromUnidade')) || session?.role === 'unidade';
+  if (isUnidade) {
+    return <AmostrasHistorico />;
+  }
   const search = searchParams.toString();
   return <Navigate to={`/app/coleta${search ? `?${search}` : ''}`} replace />;
 }
@@ -619,7 +625,7 @@ export const router = createBrowserRouter([
     path: '/receber-materiais/:slug',
     element: (
       <RequireRole allow={OPERATIONAL_ROLES} enforceUnidadeSlug>
-        <ReceberMateriaisUnidade />
+        <Navigate to="../historico-unidade" replace />
       </RequireRole>
     ),
   },
