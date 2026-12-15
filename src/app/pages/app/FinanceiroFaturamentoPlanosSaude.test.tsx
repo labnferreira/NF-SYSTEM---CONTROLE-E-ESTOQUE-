@@ -301,4 +301,30 @@ describe('FinanceiroFaturamentoPlanosSaude', () => {
     expect(screen.getByText('Exames laboratoriais ambulatoriais e biópsias especializadas ref. 09/2026')).toBeInTheDocument();
     expect(screen.getByText(/Envio: 02\/09\/2026/i)).toBeInTheDocument();
   }, 15000);
+
+  it('permite vincular uma unidade já na criação dentro de Gerenciar Planos de Saúde', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroFaturamentoPlanosSaude />
+      </MemoryRouter>,
+    );
+
+    const btnGerenciar = await screen.findByRole('button', { name: /Gerenciar Planos de Saúde/i });
+    fireEvent.click(btnGerenciar);
+
+    const inputNovoPlano = await screen.findByPlaceholderText(/Nome do novo plano/i);
+    fireEvent.change(inputNovoPlano, { target: { value: 'Plano Regional Sul' } });
+
+    const selectVincularCriacao = screen.getByLabelText('Vincular à Unidade');
+    fireEvent.change(selectVincularCriacao, { target: { value: 'Unidade Sul' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Adicionar$/i }));
+
+    expect(
+      await screen.findByText(/Plano de saúde "Plano Regional Sul" cadastrado e vinculado à unidade "Unidade Sul"/i)
+    ).toBeInTheDocument();
+
+    const selectItemVinculado = screen.getByLabelText('Unidade vinculada a Plano Regional Sul') as HTMLSelectElement;
+    expect(selectItemVinculado.value).toBe('Unidade Sul');
+  });
 });

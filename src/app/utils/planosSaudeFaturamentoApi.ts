@@ -32,7 +32,9 @@ export interface FaturamentoPlanoSaudeItem {
 
 export const STORAGE_KEY_FATURAMENTOS = 'labstock_faturamento_planos_saude_items';
 export const STORAGE_KEY_PLANOS_SAUDE = 'labstock_faturamento_planos_saude_lista';
+export const STORAGE_KEY_PLANOS_SAUDE_VINCULOS = 'labstock_faturamento_planos_saude_vinculos_unidades';
 export const FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT = 'faturamento_planos_saude_updated';
+export const PLANOS_SAUDE_VINCULOS_UPDATED_EVENT = 'planos_saude_vinculos_updated';
 const BROADCAST_CHANNEL_NAME = 'faturamento_planos_saude_channel';
 
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -67,6 +69,11 @@ export const obterSupabaseKeyItens = (): string => {
 export const obterSupabaseKeyListaPlanosSaude = (): string => {
   const matriz = obterEscopoMatrizPlanosSaude();
   return `tenant:${matriz}:financeiro:faturamento_planos_saude:lista`;
+};
+
+export const obterSupabaseKeyVinculosPlanosSaude = (): string => {
+  const matriz = obterEscopoMatrizPlanosSaude();
+  return `tenant:${matriz}:financeiro:faturamento_planos_saude:vinculos`;
 };
 
 /**
@@ -229,6 +236,20 @@ export const editarPlanoSaude = async (nomeAntigo: string, nomeNovo: string): Pr
   );
   const listaAtualizada = salvarPlanosSaudeCadastrados(novaLista);
 
+  // Migra vínculo de unidade caso o plano renomeado estivesse vinculado
+  const vinculosAtuais = obterVinculosPlanosSaudeUnidades();
+  const chaveAntiga = Object.keys(vinculosAtuais).find(
+    (k) => k.trim().toLowerCase() === nomeAntigoTrim.toLowerCase()
+  );
+  if (chaveAntiga) {
+    const unidadeVinculada = vinculosAtuais[chaveAntiga];
+    delete vinculosAtuais[chaveAntiga];
+    if (unidadeVinculada) {
+      vinculosAtuais[nomeNovoTrim] = unidadeVinculada;
+    }
+    salvarVinculosPlanosSaudeUnidades(vinculosAtuais);
+  }
+
   // Atualiza nome nos faturamentos existentes
   try {
     const faturamentos = await listarFaturamentosPlanosSaude();
@@ -257,6 +278,146 @@ export const excluirPlanoSaude = (nome: string): string[] => {
   const lista = obterPlanosSaudeCadastrados();
   const filtrada = lista.filter((p) => p.toLowerCase() !== nome.trim().toLowerCase());
   return salvarPlanosSaudeCadastrados(filtrada);
+};
+
+/**
+ * Obtém o mapa de vínculos { [planoSaudeNome]: unidadeNome } do cache local
+ */
+export const obterVinculosPlanosSaudeUnidades = (): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PLANOS_SAUDE_VINCULOS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return {};
+};
+
+/**
+ * Carrega o mapa de vínculos de planos de saúde do Supabase e sincroniza no cache local
+ */
+export const obterVinculosPlanosSaudeUnidadesRemoto = async (): Promise<Record<string, string>> => {
+  const cacheLocal = obterVinculosPlanosSaudeUnidades();
+  try {
+    const supabaseKey = obterSupabaseKeyVinculosPlanosSaude();
+    const url = `${SUPABASE_REST_URL}?key=eq.${encodeURIComponent(supabaseKey)}&select=value`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+      },
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0]?.value) {
+        const remoto: Record<string, string> =
+          typeof data[0].value === 'string' ? JSON.parse(data[0].value) : data[0].value;
+        if (remoto && typeof remoto === 'object' && !Array.isArray(remoto)) {
+          try {
+            localStorage.setItem(STORAGE_KEY_PLANOS_SAUDE_VINCULOS, JSON.stringify(remoto));
+          } catch {}
+          return remoto;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[FaturamentoPlanosSaude] Erro ao carregar vínculos de planos do Supabase:', err);
+  }
+  return cacheLocal;
+};
+
+/**
+ * Salva o mapa de vínculos de planos de saúde localmente e no Supabase
+ */
+export const salvarVinculosPlanosSaudeUnidades = (vinculos: Record<string, string>): Record<string, string> => {
+  const limpos: Record<string, string> = {};
+  for (const [plano, unid] of Object.entries(vinculos)) {
+    const p = (plano || '').trim();
+    const u = (unid || '').trim();
+    if (p && u) {
+      limpos[p] = u;
+    }
+  }
+
+  try {
+    localStorage.setItem(STORAGE_KEY_PLANOS_SAUDE_VINCULOS, JSON.stringify(limpos));
+  } catch {}
+
+  try {
+    const supabaseKey = obterSupabaseKeyVinculosPlanosSaude();
+    fetch(SUPABASE_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        key: supabaseKey,
+        value: limpos,
+      }),
+    }).catch((err) => {
+      console.warn('[FaturamentoPlanosSaude] Erro ao sincronizar vínculos no Supabase:', err);
+    });
+  } catch (err) {
+    console.warn('[FaturamentoPlanosSaude] Erro ao disparar sincronização de vínculos no Supabase:', err);
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(PLANOS_SAUDE_VINCULOS_UPDATED_EVENT, { detail: limpos }));
+      window.dispatchEvent(new CustomEvent(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT));
+    } catch {}
+  }
+
+  return limpos;
+};
+
+/**
+ * Vincula ou desvincula um plano de saúde a uma unidade da rede
+ */
+export const vincularPlanoSaudeAUnidade = (
+  planoSaude: string,
+  unidadeNome: string | null | undefined
+): Record<string, string> => {
+  const vinculos = { ...obterVinculosPlanosSaudeUnidades() };
+  const pTrim = (planoSaude || '').trim();
+  if (!pTrim) return vinculos;
+
+  const chavesParaRemover = Object.keys(vinculos).filter(
+    (k) => k.toLowerCase() === pTrim.toLowerCase()
+  );
+  for (const k of chavesParaRemover) {
+    delete vinculos[k];
+  }
+
+  if (unidadeNome && unidadeNome.trim()) {
+    vinculos[pTrim] = unidadeNome.trim();
+  }
+
+  return salvarVinculosPlanosSaudeUnidades(vinculos);
+};
+
+/**
+ * Obtém a unidade vinculada a um plano de saúde (ou null se não vinculada)
+ */
+export const obterUnidadeVinculadaPlanoSaude = (
+  planoSaude: string,
+  vinculos = obterVinculosPlanosSaudeUnidades()
+): string | null => {
+  if (!planoSaude) return null;
+  const pTrim = planoSaude.trim().toLowerCase();
+  for (const [plano, unid] of Object.entries(vinculos)) {
+    if (plano.trim().toLowerCase() === pTrim && unid && unid.trim()) {
+      return unid.trim();
+    }
+  }
+  return null;
 };
 
 /**

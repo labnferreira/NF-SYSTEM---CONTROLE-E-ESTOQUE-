@@ -38,9 +38,15 @@ import {
   adicionarPlanoSaude,
   editarPlanoSaude,
   excluirPlanoSaude,
+  obterVinculosPlanosSaudeUnidades,
+  obterVinculosPlanosSaudeUnidadesRemoto,
+  vincularPlanoSaudeAUnidade,
+  obterUnidadeVinculadaPlanoSaude,
   FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT,
+  PLANOS_SAUDE_VINCULOS_UPDATED_EVENT,
 } from '../../utils/planosSaudeFaturamentoApi';
 import { listarUnidades, type UnidadeResumo } from '../../utils/unidadesApi';
+import { UNIDADES_OFICIAIS } from '../../utils/unidadesOficiais';
 import { formatarErro } from '../../utils/formatarErro';
 import {
   Dialog,
@@ -156,6 +162,10 @@ export default function FinanceiroFaturamentoPlanosSaude() {
   // Modal de Gerenciamento de Planos de Saúde (cadastro, edição, exclusão)
   const [modalGerenciarPlanos, setModalGerenciarPlanos] = useState<boolean>(false);
   const [novoNomePlano, setNovoNomePlano] = useState<string>('');
+  const [novaPlanoUnidade, setNovaPlanoUnidade] = useState<string>('');
+  const [vinculosPlanos, setVinculosPlanos] = useState<Record<string, string>>(() =>
+    obterVinculosPlanosSaudeUnidades()
+  );
   const [termoBuscaPlano, setTermoBuscaPlano] = useState<string>('');
   const [planoEditando, setPlanoEditando] = useState<string | null>(null);
   const [planoEditandoNome, setPlanoEditandoNome] = useState<string>('');
@@ -172,15 +182,17 @@ export default function FinanceiroFaturamentoPlanosSaude() {
     if (!silencioso) setCarregando(true);
     else setSincronizandoNuvem(true);
     try {
-      const [itens, planos, listaUnidades] = await Promise.all([
+      const [itens, planos, listaUnidades, vinculosRemotos] = await Promise.all([
         listarFaturamentosPlanosSaude(),
         obterPlanosSaudeCadastradosRemoto(),
         listarUnidades().catch(() => [] as UnidadeResumo[]),
+        obterVinculosPlanosSaudeUnidadesRemoto(),
       ]);
       if (isMountedRef.current) {
         setFaturamentos(itens);
         setPlanosList(planos);
         setUnidades(listaUnidades);
+        setVinculosPlanos(vinculosRemotos);
       }
     } catch (e) {
       if (!silencioso && isMountedRef.current) setErro(formatarErro(e));
@@ -207,8 +219,12 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       if (
         isMountedRef.current &&
         (e.key === 'labstock_faturamento_planos_saude_items' ||
-          e.key === 'labstock_faturamento_planos_saude_lista')
+          e.key === 'labstock_faturamento_planos_saude_lista' ||
+          e.key === 'labstock_faturamento_planos_saude_vinculos_unidades')
       ) {
+        if (e.key === 'labstock_faturamento_planos_saude_vinculos_unidades') {
+          setVinculosPlanos(obterVinculosPlanosSaudeUnidades());
+        }
         carregarDados(true);
       }
     };
@@ -219,6 +235,11 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       if (isMountedRef.current) carregarDados(true);
     };
     window.addEventListener(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT, handleCustomUpdated);
+
+    const handleVinculosUpdated = () => {
+      if (isMountedRef.current) setVinculosPlanos(obterVinculosPlanosSaudeUnidades());
+    };
+    window.addEventListener(PLANOS_SAUDE_VINCULOS_UPDATED_EVENT, handleVinculosUpdated);
 
     // BroadcastChannel para sincronização instantânea entre abas
     let bc: BroadcastChannel | null = null;
@@ -245,6 +266,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener(FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT, handleCustomUpdated);
+      window.removeEventListener(PLANOS_SAUDE_VINCULOS_UPDATED_EVENT, handleVinculosUpdated);
       if (bc) bc.close();
       clearInterval(intervalId);
     };
@@ -419,14 +441,23 @@ export default function FinanceiroFaturamentoPlanosSaude() {
     };
   }, [itensFiltrados]);
 
+  // Opções de unidades para vínculo (usa unidades da API ou fallback oficial)
+  const opcoesUnidadesVinculo = useMemo(() => {
+    const nomes = unidades.map((u) => u.nome).filter(Boolean);
+    return nomes.length > 0 ? nomes : [...UNIDADES_OFICIAIS];
+  }, [unidades]);
+
   // Abre modal para novo lançamento
   const handleNovoLancamento = () => {
     setItemEditando(null);
     const hojeStr = new Date().toISOString().split('T')[0];
+    const planoInicial = planosList[0] || 'UNIMED';
+    const unidadeVinculada = obterUnidadeVinculadaPlanoSaude(planoInicial, vinculosPlanos) || '';
+    const unidadeMatch = unidades.find((u) => u.nome === unidadeVinculada);
     setFormItem({
-      planoSaude: planosList[0] || 'UNIMED',
-      unidadeId: '',
-      unidadeNome: '',
+      planoSaude: planoInicial,
+      unidadeId: unidadeMatch?.id || '',
+      unidadeNome: unidadeVinculada,
       periodoInicial: hojeStr,
       periodoFinal: hojeStr,
       numeroNotaFiscal: '',
@@ -612,10 +643,30 @@ export default function FinanceiroFaturamentoPlanosSaude() {
       return;
     }
     const listaAtualizada = adicionarPlanoSaude(nome);
+    if (novaPlanoUnidade) {
+      const atualizados = vincularPlanoSaudeAUnidade(nome, novaPlanoUnidade);
+      setVinculosPlanos(atualizados);
+    }
     setPlanosList(listaAtualizada);
     setNovoNomePlano('');
+    setNovaPlanoUnidade('');
     setErroPlano(null);
-    setFeedback(`Plano de saúde "${nome}" adicionado com sucesso.`);
+    setFeedback(
+      novaPlanoUnidade
+        ? `Plano de saúde "${nome}" cadastrado e vinculado à unidade "${novaPlanoUnidade}".`
+        : `Plano de saúde "${nome}" adicionado com sucesso.`
+    );
+  };
+
+  // Alterar vínculo de plano de saúde com unidade
+  const handleAlterarVinculoPlano = (plano: string, unidade: string) => {
+    const atualizados = vincularPlanoSaudeAUnidade(plano, unidade || null);
+    setVinculosPlanos(atualizados);
+    setFeedback(
+      unidade
+        ? `Plano "${plano}" vinculado à unidade "${unidade}".`
+        : `Vínculo do plano "${plano}" removido.`
+    );
   };
 
   // Iniciar edição de plano
@@ -761,7 +812,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
 
           <button
             type="button"
-            onClick={() => { setModalGerenciarPlanos(true); setErroPlano(null); setNovoNomePlano(''); setPlanoEditando(null); setTermoBuscaPlano(''); }}
+            onClick={() => { setModalGerenciarPlanos(true); setErroPlano(null); setNovoNomePlano(''); setNovaPlanoUnidade(''); setPlanoEditando(null); setTermoBuscaPlano(''); }}
             className="px-3.5 py-2.5 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1.5"
           >
             <HeartPulse className="w-4 h-4 text-blue-600" />
@@ -1297,7 +1348,17 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                   <select
                     id="form-item-plano"
                     value={formItem.planoSaude}
-                    onChange={(e) => setFormItem((prev) => ({ ...prev, planoSaude: e.target.value }))}
+                    onChange={(e) => {
+                      const novoPlano = e.target.value;
+                      const unidadeVinculada = obterUnidadeVinculadaPlanoSaude(novoPlano, vinculosPlanos);
+                      const unidadeMatch = unidadeVinculada ? unidades.find((u) => u.nome === unidadeVinculada) : undefined;
+                      setFormItem((prev) => ({
+                        ...prev,
+                        planoSaude: novoPlano,
+                        unidadeNome: unidadeVinculada || prev.unidadeNome,
+                        unidadeId: unidadeVinculada ? (unidadeMatch?.id || '') : prev.unidadeId,
+                      }));
+                    }}
                     className="flex-1 px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#2952F3]"
                     required
                   >
@@ -1310,7 +1371,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                   </select>
                   <button
                     type="button"
-                    onClick={() => { setModalGerenciarPlanos(true); setErroPlano(null); setNovoNomePlano(''); setPlanoEditando(null); setTermoBuscaPlano(''); }}
+                    onClick={() => { setModalGerenciarPlanos(true); setErroPlano(null); setNovoNomePlano(''); setNovaPlanoUnidade(''); setPlanoEditando(null); setTermoBuscaPlano(''); }}
                     className="px-3 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-blue-600 transition"
                   >
                     + Novo
@@ -1680,7 +1741,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
           </DialogHeader>
 
           {/* FORMULÁRIO DE ADIÇÃO */}
-          <form onSubmit={handleSalvarNovoPlano} className="shrink-0 pt-2">
+          <form onSubmit={handleSalvarNovoPlano} className="shrink-0 pt-2 space-y-2.5">
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
@@ -1701,6 +1762,27 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                 <Plus className="w-3.5 h-3.5" />
                 Adicionar
               </button>
+            </div>
+
+            {/* Vínculo de Unidade na Criação */}
+            <div className="flex items-center gap-2 px-1">
+              <span className="text-[11px] font-bold text-gray-600 shrink-0 flex items-center gap-1">
+                <Building2 className="w-3 h-3 text-[#2952F3]" />
+                Vincular à Unidade:
+              </span>
+              <select
+                aria-label="Vincular à Unidade"
+                value={novaPlanoUnidade}
+                onChange={(e) => setNovaPlanoUnidade(e.target.value)}
+                className="flex-1 px-2.5 py-1.5 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+              >
+                <option value="">Sem vínculo (Nenhuma unidade)</option>
+                {opcoesUnidadesVinculo.map((unid) => (
+                  <option key={unid} value={unid}>
+                    {unid}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {erroPlano && (
@@ -1814,6 +1896,24 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                       /* Modo visualização normal */
                       <>
                         <span className="flex-1 min-w-0 text-xs font-semibold text-gray-800 truncate">{plano}</span>
+                        <select
+                          aria-label={`Unidade vinculada a ${plano}`}
+                          value={vinculosPlanos[plano] || ''}
+                          onChange={(e) => handleAlterarVinculoPlano(plano, e.target.value)}
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer shrink-0 max-w-[175px] ${
+                            vinculosPlanos[plano]
+                              ? 'border-blue-200 bg-blue-50 text-blue-800'
+                              : 'border-gray-200 bg-gray-50 text-gray-500'
+                          }`}
+                          title="Selecione a unidade vinculada a este plano de saúde"
+                        >
+                          <option value="">Sem vínculo</option>
+                          {opcoesUnidadesVinculo.map((unid) => (
+                            <option key={unid} value={unid}>
+                              {unid}
+                            </option>
+                          ))}
+                        </select>
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                           <button
                             type="button"
