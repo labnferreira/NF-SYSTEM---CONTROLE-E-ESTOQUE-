@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
 import { Link } from 'react-router';
+import { CalendarioCompetenciaInput } from '../../components/CalendarioCompetenciaInput';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import {
@@ -5965,30 +5966,15 @@ export default function FinanceiroFaturamentoUnidades() {
 
           {/* Seletor de Competência (Mês / Ano) */}
           <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
-            <div className="inline-flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 text-xs font-semibold shadow-2xs">
-              <select
-                value={mesSelecionado}
-                onChange={(e) => setMesSelecionado(Number(e.target.value))}
-                className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1 focus:outline-none cursor-pointer"
-              >
-                {mesesNomes.map((nome, idx) => (
-                  <option key={idx + 1} value={idx + 1}>
-                    {nome}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={anoSelecionado}
-                onChange={(e) => setAnoSelecionado(Number(e.target.value))}
-                className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-2 py-1 border-l border-gray-200 focus:outline-none cursor-pointer"
-              >
-                {anosDisponiveis.map((ano) => (
-                  <option key={ano} value={ano}>
-                    {ano}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CalendarioCompetenciaInput
+              mes={mesSelecionado}
+              ano={anoSelecionado}
+              onChange={(novoMes, novoAno) => {
+                setMesSelecionado(novoMes);
+                setAnoSelecionado(novoAno);
+              }}
+              ariaLabel="Selecionar mês e ano de competência"
+            />
           </div>
         </div>
       )}
@@ -7147,30 +7133,15 @@ export default function FinanceiroFaturamentoUnidades() {
               </div>
 
               {/* Seletor de Mês e Ano */}
-              <div className="flex items-center bg-gray-50 border border-gray-200 rounded-2xl p-1 shadow-2xs shrink-0">
-                <select
-                  value={mesSelecionado}
-                  onChange={(e) => setMesSelecionado(Number(e.target.value))}
-                  className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 focus:outline-none cursor-pointer"
-                >
-                  {mesesNomes.map((nome, idx) => (
-                    <option key={idx + 1} value={idx + 1}>
-                      {nome}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={anoSelecionado}
-                  onChange={(e) => setAnoSelecionado(Number(e.target.value))}
-                  className="bg-transparent text-xs sm:text-sm font-bold text-gray-800 px-3 py-1.5 border-l border-gray-200 focus:outline-none cursor-pointer"
-                >
-                  {anosDisponiveis.map((ano) => (
-                    <option key={ano} value={ano}>
-                      {ano}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <CalendarioCompetenciaInput
+                mes={mesSelecionado}
+                ano={anoSelecionado}
+                onChange={(novoMes, novoAno) => {
+                  setMesSelecionado(novoMes);
+                  setAnoSelecionado(novoAno);
+                }}
+                ariaLabel="Selecionar mês e ano das comissões"
+              />
             </div>
 
             {/* Ações e Filtros de Inativas */}

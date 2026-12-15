@@ -34,7 +34,7 @@ import {
   filtrarColetas,
   confirmarBipagemLote,
   aplicarDecisaoAmostrasNaoColetadas,
-  extrairCodigosBarrasTexto,
+  extrairSequenciaCodigosBarrasTexto,
   ItemNaoColetadoBipado,
   sincronizarColetasRemotas,
   obterInfoEtiquetaAmostra,
@@ -154,7 +154,7 @@ export default function Coleta() {
   const [erroModalNaoColetados, setErroModalNaoColetados] = useState<string | null>(null);
 
   const codigosBipRapidoFila = useMemo(
-    () => extrairCodigosBarrasTexto(bipRapidoTexto),
+    () => extrairSequenciaCodigosBarrasTexto(bipRapidoTexto),
     [bipRapidoTexto]
   );
 
@@ -1181,6 +1181,17 @@ export default function Coleta() {
                                   {info.tipoOrigem === 'terceirizado' && (
                                     <span className="font-sans text-[10px] font-bold px-1 rounded bg-purple-100 text-purple-700">
                                       Terceirizado
+                                    </span>
+                                  )}
+                                  {(a.quantidadeTubos ?? 1) > 1 && (
+                                    <span
+                                      className={`font-sans text-[10px] font-bold px-1 rounded border ${
+                                        a.bipadoConfirmacao
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                                      }`}
+                                    >
+                                      {a.bipsConfirmados ?? 0}/{a.quantidadeTubos} tubos
                                     </span>
                                   )}
                                   {isAlicotar ? (

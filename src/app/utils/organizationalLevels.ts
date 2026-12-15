@@ -25,6 +25,7 @@ export const ALL_PERMISSION_MODULE_KEYS = [
   'laudos',
   'amostras',
   'coleta',
+  'triagem-coletas',
   'equipamentos',
   'cotacao',
   'estoque',

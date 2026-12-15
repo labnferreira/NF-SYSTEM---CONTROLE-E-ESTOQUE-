@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
+import { CalendarioCompetenciaInput } from '../../components/CalendarioCompetenciaInput';
 import {
   AlertCircle,
   ArrowLeft,
@@ -759,47 +760,27 @@ export default function FinanceiroContasReceber() {
           </div>
 
 
-          {/* Mês de Referência / Competência (com a regra mês N -> mês N+1) */}
+          {/* Competência (Mês / Ano no padrão calendário) */}
           <div className="flex items-center gap-2">
-            <label htmlFor="filtro-mes" className="text-xs font-bold text-gray-500 flex items-center gap-1">
+            <span className="text-xs font-bold text-gray-500 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-blue-600" />
-              Mês:
-            </label>
-            <select
-              id="filtro-mes"
-              data-testid="filtro-mes"
-              value={filtroMes}
-              onChange={(e) => setFiltroMes(e.target.value)}
-              className="text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-gray-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[165px]"
-            >
-              <option value="todos">Todos os Meses</option>
-              {listaMeses.map((m) => (
-                <option key={m.valor} value={m.valor}>
-                  {m.valor} - {m.nome}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Ano de Referência / Competência */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="filtro-ano" className="text-xs font-bold text-gray-500">
-              Ano:
-            </label>
-            <select
-              id="filtro-ano"
-              data-testid="filtro-ano"
-              value={filtroAno}
-              onChange={(e) => setFiltroAno(e.target.value)}
-              className="text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-gray-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[145px]"
-            >
-              <option value="todos">Todos os Anos</option>
-              {anosDisponiveis.map((ano) => (
-                <option key={ano} value={ano}>
-                  {ano}
-                </option>
-              ))}
-            </select>
+              Competência:
+            </span>
+            <CalendarioCompetenciaInput
+              mes={filtroMes === 'todos' ? null : Number(filtroMes)}
+              ano={filtroAno === 'todos' ? null : Number(filtroAno)}
+              onChange={(novoMes, novoAno) => {
+                setFiltroMes(String(novoMes).padStart(2, '0'));
+                setFiltroAno(String(novoAno));
+              }}
+              permitirTodos
+              onLimpar={() => {
+                setFiltroMes('todos');
+                setFiltroAno('todos');
+              }}
+              ariaLabel="Selecionar mês e ano de competência"
+              testId="filtro-competencia"
+            />
           </div>
 
           {/* Status Pills */}

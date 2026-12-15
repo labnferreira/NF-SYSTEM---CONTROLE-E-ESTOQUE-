@@ -118,11 +118,11 @@ describe('Amostras', () => {
     expect(screen.getByText('13760411')).toBeInTheDocument();
     expect(screen.getAllByText('Recebido').length).toBeGreaterThan(0);
 
-    // Os selects de mês e ano ficam no cabeçalho do Histórico de Envios
+    // Os selects de Unidade e Status Envio (Mês e Ano agora usam input[type="date"])
     const selects = screen.getAllByRole('combobox');
-    // selects[0] = Mês, selects[1] = Ano, selects[2] = Unidade, selects[3] = Status Envio
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    // selects[0] = Unidade, selects[1] = Status Envio
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     // Quando seleciona "Caixa enviado", aparecem os campos de detalhes
     expect(screen.getByText('Detalhes do Envio')).toBeInTheDocument();
@@ -143,7 +143,7 @@ describe('Amostras', () => {
     dataOntemObj.setDate(dataOntemObj.getDate() - 1);
     const dataOntemIso = dataOntemObj.toISOString().slice(0, 10);
 
-    const inputDataRef = screen.getByDisplayValue(hoje);
+    const inputDataRef = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]') as HTMLInputElement;
     fireEvent.change(inputDataRef, { target: { value: dataOntemIso } });
     fireEvent.click(screen.getByText('+ Adicionar'));
 
@@ -221,7 +221,7 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
 
     // Deve exibir aviso de que a unidade já enviou o lote do dia e desabilitar o botão
     expect(await screen.findByText(/Esta unidade já enviou o lote do dia de hoje. Não é permitido enviar mais de um lote por dia/i)).toBeInTheDocument();
@@ -236,8 +236,8 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
     expect(inputData).toBeTruthy();
@@ -274,7 +274,7 @@ describe('Amostras', () => {
 
     const selects = screen.getAllByRole('combobox');
     // seleciona status enviado
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
     expect(inputData).toBeTruthy();
@@ -310,7 +310,7 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
     expect(inputData).toBeTruthy();
@@ -342,8 +342,8 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     const inputData = screen.getByLabelText(/De quais dias são referentes\?/i).closest('.space-y-1')?.querySelector('input[type="date"]');
     expect(inputData).toBeTruthy();
@@ -394,13 +394,13 @@ describe('Amostras', () => {
 
     const selects = screen.getAllByRole('combobox');
     // Seleciona a unidade u2 (Vista Serrana)
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
 
     // NÃO deve exibir o aviso de lote já enviado hoje para a unidade u2
     expect(screen.queryByText(/Esta unidade já enviou o lote do dia de hoje/i)).not.toBeInTheDocument();
 
     // O botão deve estar habilitado para registrar amostras/caixas
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
     const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
     expect(btnRegistrar).not.toBeDisabled();
   });
@@ -411,8 +411,8 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'u2' } });
-    fireEvent.change(selects[3], { target: { value: 'sent' } });
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
+    fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
       target: { value: 'AMO-999\nAMO-888' },
@@ -457,8 +457,8 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'u2' } }); // Vista Serrana
-    fireEvent.change(selects[3], { target: { value: 'sent' } }); // Caixa enviado
+    fireEvent.change(selects[0], { target: { value: 'u2' } }); // Vista Serrana
+    fireEvent.change(selects[1], { target: { value: 'sent' } }); // Caixa enviado
 
     // Define a data referente como a data que já foi enviada anteriormente (2026-08-25)
     const inputDate = screen.getByLabelText(/De quais dias são referentes\?/i);
@@ -498,8 +498,8 @@ describe('Amostras', () => {
     expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
 
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[2], { target: { value: 'm1' } }); // Matriz
-    fireEvent.change(selects[3], { target: { value: 'sent' } }); // Caixa enviado
+    fireEvent.change(selects[0], { target: { value: 'm1' } }); // Matriz
+    fireEvent.change(selects[1], { target: { value: 'sent' } }); // Caixa enviado
 
     // Adiciona 1 data referente
     const btnAdicionar = screen.getByRole('button', { name: /\+ Adicionar/i });

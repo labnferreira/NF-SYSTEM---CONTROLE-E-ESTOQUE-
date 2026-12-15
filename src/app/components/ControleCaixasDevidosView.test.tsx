@@ -235,18 +235,16 @@ describe('ControleCaixasDevidosView', () => {
       />
     );
 
-    const selectMes = screen.getByLabelText(/Mês de competência/i) as HTMLSelectElement;
-    const selectAno = screen.getByLabelText(/Ano de competência/i) as HTMLSelectElement;
+    const inputCompetencia = screen.getByLabelText(/Selecionar competência de caixas devidos/i) as HTMLInputElement;
 
-    expect(selectMes.value).toBe('10');
-    expect(selectAno.value).toBe('2026');
+    expect(inputCompetencia.value.startsWith('2026-10-')).toBe(true);
 
     // Troca para Novembro (mês 11)
-    fireEvent.change(selectMes, { target: { value: '11' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2026-11-10' } });
     expect(onMudarCompetencia).toHaveBeenCalledWith('2026-11');
 
     // Troca para o ano 2025
-    fireEvent.change(selectAno, { target: { value: '2025' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2025-10-10' } });
     expect(onMudarCompetencia).toHaveBeenCalledWith('2025-10');
   });
 

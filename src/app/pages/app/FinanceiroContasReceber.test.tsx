@@ -275,16 +275,14 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
       </MemoryRouter>
     );
 
-    const selectMes = (await screen.findByTestId('filtro-mes')) as HTMLSelectElement;
-    const selectAno = screen.getByTestId('filtro-ano') as HTMLSelectElement;
+    const inputCompetencia = (await screen.findByTestId('filtro-competencia')) as HTMLInputElement;
 
     const dataAtual = new Date();
     const mesAtualEsperado = String(dataAtual.getMonth() + 1).padStart(2, '0');
     const anoAtualEsperado = String(dataAtual.getFullYear());
 
     // O mês de filtragem padrão sempre é o mês que estivermos (ex: se hoje for 08/10 -> mês 10 e ano 2026)
-    expect(selectMes.value).toBe(mesAtualEsperado);
-    expect(selectAno.value).toBe(anoAtualEsperado);
+    expect(inputCompetencia.value.startsWith(`${anoAtualEsperado}-${mesAtualEsperado}-`)).toBe(true);
   });
 
   it('permite filtrar por Mês e Ano aplicando a regra: conta cadastrada no mês adicionado aparece nele e cópias vão para os meses seguintes', async () => {
@@ -312,41 +310,38 @@ describe('FinanceiroContasReceber - Tabela de Conferência e Acompanhamento', ()
       </MemoryRouter>
     );
 
-    const selectMes = (await screen.findByTestId('filtro-mes')) as HTMLSelectElement;
-    const selectAno = screen.getByTestId('filtro-ano') as HTMLSelectElement;
+    const inputCompetencia = (await screen.findByTestId('filtro-competencia')) as HTMLInputElement;
     const dataAtual = new Date();
     const mesAtualEsperado = String(dataAtual.getMonth() + 1).padStart(2, '0');
     const anoAtualEsperado = String(dataAtual.getFullYear());
 
     // Padrão inicial é o mês corrente do calendário
-    expect(selectMes.value).toBe(mesAtualEsperado);
-    expect(selectAno.value).toBe(anoAtualEsperado);
+    expect(inputCompetencia.value.startsWith(`${anoAtualEsperado}-${mesAtualEsperado}-`)).toBe(true);
 
     // 1. Ao filtrar por Mês 01 (Janeiro), a conta adicionada DEVE aparecer!
-    fireEvent.change(selectMes, { target: { value: '01' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2026-01-15' } });
     expect(await screen.findByText('Energisa Matriz (Cadastrada no Mês 1)')).toBeInTheDocument();
 
     // 2. Ao filtrar por Mês 02 (Fevereiro), a cópia subsequente DEVE aparecer!
-    fireEvent.change(selectMes, { target: { value: '02' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2026-02-15' } });
     expect(screen.getByText('Energisa Matriz (Cadastrada no Mês 1)')).toBeInTheDocument();
 
     // 3. Ao filtrar por Mês 03 (Março), a cópia subsequente DEVE aparecer!
-    fireEvent.change(selectMes, { target: { value: '03' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2026-03-15' } });
     expect(screen.getByText('Energisa Matriz (Cadastrada no Mês 1)')).toBeInTheDocument();
 
     // 4. Ao filtrar por um mês não gerado (ex: Mês 12), NÃO deve aparecer
-    fireEvent.change(selectMes, { target: { value: '12' } });
+    fireEvent.change(inputCompetencia, { target: { value: '2026-12-15' } });
     expect(screen.queryByText('Energisa Matriz (Cadastrada no Mês 1)')).not.toBeInTheDocument();
 
-    // 5. Ao selecionar 'todos', todas as 5 instâncias aparecem
-    fireEvent.change(selectMes, { target: { value: 'todos' } });
+    // 5. Ao selecionar 'Todos os meses', todas as 5 instâncias aparecem
+    fireEvent.click(screen.getByRole('button', { name: /Todos os meses/i }));
     expect(screen.getAllByText('Energisa Matriz (Cadastrada no Mês 1)').length).toBe(5);
 
     // 6. Ao clicar em Limpar Filtros, o seletor de mês volta ao padrão do calendário atual
     const btnLimpar = screen.getByRole('button', { name: /Limpar Filtros/i });
     fireEvent.click(btnLimpar);
-    expect(selectMes.value).toBe(mesAtualEsperado);
-    expect(selectAno.value).toBe(anoAtualEsperado);
+    expect(inputCompetencia.value.startsWith(`${anoAtualEsperado}-${mesAtualEsperado}-`)).toBe(true);
   });
 
   it('ordena a tabela com atrasados para cima, seguidos pelos pendentes em ordem de data, e os registrados no final da tabela', async () => {

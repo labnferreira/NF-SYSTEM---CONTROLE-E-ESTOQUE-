@@ -55,6 +55,7 @@ const DIREITOS_CATEGORIAS = [
       { key: 'laudos', label: 'Laudos' },
       { key: 'amostras', label: 'Amostras' },
       { key: 'coleta', label: 'Coleta' },
+      { key: 'triagem-coletas', label: 'Triagem de Coletas' },
     ],
   },
   {
@@ -151,14 +152,14 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
   }
 
   if (value.includes('gestor de qualidade') || value.includes('supervisor de qualidade')) {
-    aplicar(['laudos', 'amostras', 'coleta', 'relatorios', 'exames'], CRUD_TOTAL);
+    aplicar(['laudos', 'amostras', 'coleta', 'triagem-coletas', 'relatorios', 'exames'], CRUD_TOTAL);
     aplicar(['estoque', 'configuracoes'], CRUD_EDICAO);
     aplicar(['cotacao', 'financeiro', 'equipamentos'], CRUD_LEITURA);
     return direitos;
   }
 
   if (value.includes('coordenador do setor técnico') || value.includes('analista de nível superior')) {
-    aplicar(['exames', 'laudos', 'amostras', 'coleta'], CRUD_EDICAO);
+    aplicar(['exames', 'laudos', 'amostras', 'coleta', 'triagem-coletas'], CRUD_EDICAO);
     aplicar(['estoque', 'equipamentos'], CRUD_EDICAO);
     aplicar(['relatorios', 'cotacao', 'solicitacoes'], CRUD_LEITURA);
     return direitos;
@@ -170,7 +171,7 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
     value.includes('técnico de unidade') ||
     value.includes('aux. laboratório')
   ) {
-    aplicar(['exames', 'laudos', 'amostras', 'coleta'], CRUD_EDICAO);
+    aplicar(['exames', 'laudos', 'amostras', 'coleta', 'triagem-coletas'], CRUD_EDICAO);
     aplicar(['estoque', 'equipamentos', 'solicitacoes'], CRUD_LEITURA);
     return direitos;
   }

@@ -135,7 +135,12 @@ export default function ModalConfirmarColeta({
 
     const codigosPendentes = coletaAtiva.amostras
       .filter((a) => !a.bipadoConfirmacao && a.situacaoColeta !== 'nao_coletado')
-      .map((a) => a.codigoBarrasEtiqueta);
+      .flatMap((a) => {
+        const totalTubos = Math.max(1, Number(a.quantidadeTubos || 1));
+        const bipsJaDados = Math.max(0, Number(a.bipsConfirmados || 0));
+        const restantes = Math.max(1, totalTubos - bipsJaDados);
+        return Array.from({ length: restantes }, () => a.codigoBarrasEtiqueta);
+      });
 
     if (codigosPendentes.length === 0) {
       setMensagemErro('Todas as amostras deste lote já foram confirmadas.');

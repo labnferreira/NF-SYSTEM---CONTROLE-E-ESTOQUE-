@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { CalendarioCompetenciaInput } from '../../components/CalendarioCompetenciaInput';
 import {
   ArrowLeft,
   Calendar,
@@ -928,31 +929,22 @@ export default function FinanceiroArquivosDigitaisPagos() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 flex-1">
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Ano</label>
-              <select
-                value={tempFiltroAno}
-                onChange={(e) => setTempFiltroAno(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-emerald-600"
-              >
-                <option value="todos">Todos os Anos</option>
-                <option value="2026">2026</option>
-                <option value="2025">2025</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Mês</label>
-              <select
-                value={tempFiltroMes}
-                onChange={(e) => setTempFiltroMes(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-900 focus:outline-none focus:border-emerald-600"
-              >
-                <option value="todos">Todos os Meses</option>
-                {Object.entries(MESES_NOMES).map(([cod, nome]) => (
-                  <option key={cod} value={cod}>{nome}</option>
-                ))}
-              </select>
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Competência (Mês / Ano)</label>
+              <CalendarioCompetenciaInput
+                mes={tempFiltroMes === 'todos' ? null : Number(tempFiltroMes)}
+                ano={tempFiltroAno === 'todos' ? null : Number(tempFiltroAno)}
+                onChange={(novoMes, novoAno) => {
+                  setTempFiltroMes(String(novoMes).padStart(2, '0'));
+                  setTempFiltroAno(String(novoAno));
+                }}
+                permitirTodos
+                onLimpar={() => {
+                  setTempFiltroMes('todos');
+                  setTempFiltroAno('todos');
+                }}
+                ariaLabel="Selecionar competência no calendário"
+              />
             </div>
 
             <div>

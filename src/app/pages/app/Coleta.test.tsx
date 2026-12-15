@@ -706,4 +706,51 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     fireEvent.click(screen.getByRole('button', { name: /recolher/i }));
     expect(screen.queryByText('13909906')).not.toBeInTheDocument();
   });
+
+  it('exige a mesma quantidade de bips em /app/coleta conforme a quantidade de tubos informada em /coleta', async () => {
+    render(<ColetaPublica />);
+
+    fireEvent.change(screen.getByPlaceholderText(/escaneie ou digite as etiquetas/i), {
+      target: { value: '12452101' },
+    });
+    const selectResp = await screen.findByLabelText(/responsável pela coleta/i);
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /Coletadora Juliana/i })).toBeInTheDocument();
+    });
+    fireEvent.change(selectResp, {
+      target: { value: 'Coletadora Juliana' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /confirmar coleta/i }));
+    expect(await screen.findByText('Confirmar Etiquetas da Comanda #124521')).toBeInTheDocument();
+
+    const inputTubos = screen.getByLabelText('Quantidade de tubos da etiqueta 12452101') as HTMLInputElement;
+    fireEvent.change(inputTubos, { target: { value: '3' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /salvar coleta/i }));
+    expect(await screen.findByText(/Comanda #124521.*registrada com sucesso/i)).toBeInTheDocument();
+
+    render(
+      <MemoryRouter>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('0/3 tubos')).toBeInTheDocument();
+
+    const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
+    // 1º bip -> 1/3 tubos (ainda pendente)
+    fireEvent.change(inputBip, { target: { value: '12452101' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(await screen.findByText(/1\/3 tubos.*faltam 2 bip/i)).toBeInTheDocument();
+    expect(screen.getByText('1/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(0/1 etiquetas)')).toBeInTheDocument();
+
+    // 2º e 3º bips juntos na fila -> completa 3/3 tubos e confirma a etiqueta
+    fireEvent.change(inputBip, { target: { value: '12452101\n12452101' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(await screen.findByText('3/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(1/1 etiquetas)')).toBeInTheDocument();
+    expect(screen.getByText('Confirmado')).toBeInTheDocument();
+  });
 });

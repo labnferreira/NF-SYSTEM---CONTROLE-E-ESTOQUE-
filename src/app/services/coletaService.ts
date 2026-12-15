@@ -145,6 +145,18 @@ export const extrairCodigosBarrasTexto = (entrada: string | string[]): string[] 
   return resultado;
 };
 
+export const extrairSequenciaCodigosBarrasTexto = (entrada: string | string[]): string[] => {
+  const brutos = Array.isArray(entrada)
+    ? entrada
+    : String(entrada || '').split(/[\r\n,;\s]+/g);
+  const resultado: string[] = [];
+  for (const item of brutos) {
+    const limpo = String(item || '').trim();
+    if (limpo) resultado.push(limpo);
+  }
+  return resultado;
+};
+
 export const recalcularStatusColeta = (amostras: ColetaAmostraItem[]): {
   status: StatusColeta;
   totalAmostras: number;
@@ -692,6 +704,12 @@ export const salvarNovoAtendimento = (input: NovoAtendimentoColetaInput): Coleta
         ? 'nao_coletado'
         : 'coletado';
     const foiColetado = situacaoColeta === 'coletado';
+    const qtdTubosRaw = Number(input.quantidadeTubosPorCodigo?.[item.codigoBarras]);
+    const quantidadeTubos = foiColetado
+      ? Number.isFinite(qtdTubosRaw) && qtdTubosRaw >= 1
+        ? Math.floor(qtdTubosRaw)
+        : 1
+      : 0;
 
     return {
       id: `am-${Date.now()}-${idx}`,
@@ -700,6 +718,8 @@ export const salvarNovoAtendimento = (input: NovoAtendimentoColetaInput): Coleta
       tipoOrigem: item.tipoOrigem,
       codigoTipoExame: item.codigoTipoExame,
       situacaoColeta,
+      quantidadeTubos,
+      bipsConfirmados: 0,
       bipadoRegistro: foiColetado,
       dataHoraRegistro: agoraIso,
       bipadoConfirmacao: false,
@@ -764,6 +784,7 @@ export interface ResultadoBipagemLote {
   mensagem: string;
   totalBipados: number;
   confirmadosAgora: ColetaAmostraItem[];
+  parcialmenteConfirmados?: ColetaAmostraItem[];
   jaConfirmados: ColetaAmostraItem[];
   naoColetadosBipados: ItemNaoColetadoBipado[];
   naoEncontrados: string[];
@@ -774,13 +795,14 @@ export const confirmarBipagemLote = (
   entradaCodigos: string | string[],
   conferenteNome: string
 ): ResultadoBipagemLote => {
-  const codigos = extrairCodigosBarrasTexto(entradaCodigos);
+  const codigos = extrairSequenciaCodigosBarrasTexto(entradaCodigos);
   if (codigos.length === 0) {
     return {
       sucesso: false,
       mensagem: 'Nenhum código de barras informado.',
       totalBipados: 0,
       confirmadosAgora: [],
+      parcialmenteConfirmados: [],
       jaConfirmados: [],
       naoColetadosBipados: [],
       naoEncontrados: [],
@@ -797,6 +819,7 @@ export const confirmarBipagemLote = (
   const nomeConferenteEfetivo = String(conferenteNome || '').trim() || 'Conferente';
 
   const confirmadosAgora: ColetaAmostraItem[] = [];
+  const parcialmenteConfirmados: ColetaAmostraItem[] = [];
   const jaConfirmados: ColetaAmostraItem[] = [];
   const naoColetadosBipados: ItemNaoColetadoBipado[] = [];
   const naoEncontrados: string[] = [];
@@ -841,21 +864,42 @@ export const confirmarBipagemLote = (
     }
 
     const jaEstavaConfirmada = amostra.bipadoConfirmacao;
+    const totalTubosNecessarios = Math.max(1, Number(amostra.quantidadeTubos || 1));
+
+    if (jaEstavaConfirmada) {
+      const amostraAtualizada: ColetaAmostraItem = {
+        ...amostra,
+        bipadoConfirmacao: true,
+        bipsConfirmados: Math.max(totalTubosNecessarios, Number(amostra.bipsConfirmados || totalTubosNecessarios)),
+        dataHoraConfirmacao: agoraIso,
+        conferenteNome: nomeConferenteEfetivo,
+        statusItem: 'coletado',
+      };
+      coleta.amostras[amIdx] = amostraAtualizada;
+      indicesColetasAlteradas.add(cIdx);
+      jaConfirmados.push(amostraAtualizada);
+      continue;
+    }
+
+    const bipsAtuais = Math.max(0, Number(amostra.bipsConfirmados || 0)) + 1;
+    const atingiuTotalTubos = bipsAtuais >= totalTubosNecessarios;
+
     const amostraAtualizada: ColetaAmostraItem = {
       ...amostra,
-      bipadoConfirmacao: true,
-      dataHoraConfirmacao: agoraIso,
+      bipsConfirmados: Math.min(bipsAtuais, totalTubosNecessarios),
+      bipadoConfirmacao: atingiuTotalTubos,
+      dataHoraConfirmacao: atingiuTotalTubos ? agoraIso : amostra.dataHoraConfirmacao,
       conferenteNome: nomeConferenteEfetivo,
-      statusItem: 'coletado',
+      statusItem: atingiuTotalTubos ? 'coletado' : 'pendente',
     };
 
     coleta.amostras[amIdx] = amostraAtualizada;
     indicesColetasAlteradas.add(cIdx);
 
-    if (jaEstavaConfirmada) {
-      jaConfirmados.push(amostraAtualizada);
-    } else {
+    if (atingiuTotalTubos) {
       confirmadosAgora.push(amostraAtualizada);
+    } else {
+      parcialmenteConfirmados.push(amostraAtualizada);
     }
   }
 
@@ -895,6 +939,21 @@ export const confirmarBipagemLote = (
     );
   }
 
+  if (parcialmenteConfirmados.length > 0) {
+    if (parcialmenteConfirmados.length === 1 && confirmadosAgora.length === 0) {
+      const am = parcialmenteConfirmados[0];
+      const bipsFeitos = am.bipsConfirmados ?? 1;
+      const totalTubos = Math.max(1, Number(am.quantidadeTubos || 1));
+      partes.push(
+        `Etiqueta "${am.codigoBarrasEtiqueta}" bipada (${bipsFeitos}/${totalTubos} tubos) — faltam ${totalTubos - bipsFeitos} bip(s) para confirmar.`
+      );
+    } else {
+      partes.push(
+        `${parcialmenteConfirmados.length} bip(s) parcial(is) registrado(s) aguardando os tubos restantes`
+      );
+    }
+  }
+
   if (jaConfirmados.length > 0) {
     if (codigos.length === 1 && coletasAtualizadas[0]) {
       const c = coletasAtualizadas[0];
@@ -922,6 +981,7 @@ export const confirmarBipagemLote = (
 
   const sucesso =
     confirmadosAgora.length > 0 ||
+    parcialmenteConfirmados.length > 0 ||
     jaConfirmados.length > 0 ||
     naoColetadosBipados.length > 0;
 
@@ -930,6 +990,7 @@ export const confirmarBipagemLote = (
     mensagem: partes.join(' • '),
     totalBipados: codigos.length,
     confirmadosAgora,
+    parcialmenteConfirmados,
     jaConfirmados,
     naoColetadosBipados,
     naoEncontrados,

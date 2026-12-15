@@ -177,6 +177,7 @@ describe('Equipe', () => {
 
     // Modal de permissões deve abrir
     expect(await screen.findByText('Permissões do Colaborador')).toBeInTheDocument();
+    expect(screen.getByText('Triagem de Coletas')).toBeInTheDocument();
     expect(screen.getByText('Permitir envio de caixa do mesmo dia')).toBeInTheDocument();
     expect(screen.getByText('Restrito a dias anteriores')).toBeInTheDocument();
 

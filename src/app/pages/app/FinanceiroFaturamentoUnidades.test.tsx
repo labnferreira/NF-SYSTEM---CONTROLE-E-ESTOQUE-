@@ -27,7 +27,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
           fs.unlinkSync(arq);
         }
       });
-    } catch {}
+    } catch { }
   });
   it('renderiza o cabeçalho, KPIs e o quadro esquemático de metas das unidades', async () => {
     const agora = new Date();
@@ -144,12 +144,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Altera para Agosto de 2026
-    const selects = screen.getAllByRole('combobox');
-    const selectMesEl = selects[0]; // mes
-    const selectAnoEl = selects[1]; // ano
-
-    fireEvent.change(selectAnoEl, { target: { value: '2026' } });
-    fireEvent.change(selectMesEl, { target: { value: '8' } }); // Agosto
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
     await waitFor(() => {
       expect(screen.getByText(/Fechamento Mensal Independente/i)).toBeInTheDocument();
@@ -271,12 +267,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Altera para Janeiro de 2025 (onde a planilha modelo possui CATINGUEIRA e STA GERTRUDES em caixa alta)
-    const selects = screen.getAllByRole('combobox');
-    const selectMesEl = selects[0];
-    const selectAnoEl = selects[1];
-
-    fireEvent.change(selectAnoEl, { target: { value: '2025' } });
-    fireEvent.change(selectMesEl, { target: { value: '1' } }); // Janeiro
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2025-01-15' } });
 
     expect(await screen.findByText(/Quadro Esquemático de Metas e Faturamento Mensal/i)).toBeInTheDocument();
 
@@ -370,9 +362,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Altera para Agosto de 2026 (novo modelo ativo)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '8' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
     // Ambos os botões devem estar presentes
     expect(await screen.findByRole('button', { name: /Importar Planilha/i })).toBeInTheDocument();
@@ -444,9 +435,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Altera para Agosto de 2026 (novo modelo ativo)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '8' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
     // O total diário de 15.000 (8000 + 7000) deve ser somado no Faturamento Atual da Matriz
     await waitFor(() => {
@@ -532,9 +522,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
       );
 
       // Seleciona Setembro de 2026 (mês atual)
-      const selects = screen.getAllByRole('combobox');
-      fireEvent.change(selects[1], { target: { value: '2026' } });
-      fireEvent.change(selects[0], { target: { value: '9' } });
+      const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+      fireEvent.change(inputComp, { target: { value: '2026-09-15' } });
 
       // No mês atual, Teixeira deve aparecer, mas Catingueira (inativa) NÃO deve aparecer
       await waitFor(() => {
@@ -554,7 +543,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
       fireEvent.click(btnCancelarConfig);
 
       // Agora navega para um MÊS ANTERIOR: Agosto de 2026
-      fireEvent.change(selects[0], { target: { value: '8' } });
+      fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
       // Em mês anterior, o histórico é preservado: Catingueira DEVE aparecer na tabela com badge 'Desativada no Cadastro'
       await waitFor(() => {
@@ -564,7 +553,7 @@ describe('FinanceiroFaturamentoUnidades', () => {
 
       // Agora REATIVA a unidade Catingueira e volta para o mês atual (Setembro/2026)
       catingueiraAtiva = true;
-      fireEvent.change(selects[0], { target: { value: '9' } });
+      fireEvent.change(inputComp, { target: { value: '2026-09-15' } });
 
       // Dispara evento de reativação de unidade
       window.dispatchEvent(new CustomEvent('unidades_status_updated', { detail: { slug: 'catingueira', desativada: false } }));
@@ -597,9 +586,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Agosto de 2026 (novo modelo)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '8' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
     await waitFor(() => {
       expect(screen.getByText(/Fechamento Mensal Independente/i)).toBeInTheDocument();
@@ -708,9 +696,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Setembro de 2026
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '9' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-09-15' } });
 
     // Alterna para modo 'Metas Diárias' da Matriz
     const inputBusca = screen.getByPlaceholderText(/Digite para buscar ou selecione a unidade/i);
@@ -795,9 +782,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Setembro de 2026
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '9' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-09-15' } });
 
     // Clica no botão para gerenciar os lançamentos diários do mês
     const btnGerenciar = await screen.findByRole('button', { name: /Ver Lançamentos/i }, { timeout: 10000 });
@@ -842,9 +828,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Agosto de 2026 (novo modelo)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '8' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-08-15' } });
 
     await waitFor(() => {
       expect(screen.getByText('Cacimba de Areia')).toBeInTheDocument();
@@ -2473,9 +2458,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Dezembro de 2026
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '12' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-12-15' } });
 
     // Aguarda carregar Dezembro e Serra Negra aparecer na tabela
     await waitFor(() => {
@@ -2701,9 +2685,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Dezembro de 2026
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '12' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-12-15' } });
 
     // Localiza a linha de Serra Negra na tabela e abre o modal de meta
     const trSerraNegra = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;
@@ -2819,9 +2802,8 @@ describe('FinanceiroFaturamentoUnidades', () => {
     );
 
     // Seleciona Novembro de 2026 (um mês anterior)
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[1], { target: { value: '2026' } });
-    fireEvent.change(selects[0], { target: { value: '11' } });
+    const inputComp = screen.getByLabelText('Selecionar mês e ano de competência');
+    fireEvent.change(inputComp, { target: { value: '2026-11-15' } });
 
     // Localiza a linha de Serra Negra na tabela
     const trSerraNegra = (await screen.findByText(/Serra Negra/i, {}, { timeout: 10000 })).closest('tr')!;

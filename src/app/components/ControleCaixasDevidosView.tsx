@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import ModalRelatorioCaixasDevidosPdf from './ModalRelatorioCaixasDevidosPdf';
+import { CalendarioCompetenciaInput } from './CalendarioCompetenciaInput';
 import {
   CaixaDevidoItem,
   RelatorioCaixasDevidosGeral,
@@ -298,37 +299,15 @@ export default function ControleCaixasDevidosView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 bg-[#F8FAFC] border border-[#E5E8F0] rounded-xl px-3 py-1.5 focus-within:border-[#2952F3] focus-within:ring-2 focus-within:ring-[#2952F3]/20 transition">
-                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Mês:</span>
-                <select
-                  value={mesCompetencia}
-                  onChange={(e) => handleMudarMes(Number(e.target.value))}
-                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
-                  aria-label="Mês de competência"
-                >
-                  {mesesNomes.map((nome, idx) => (
-                    <option key={idx + 1} value={idx + 1} className="text-gray-900 bg-white">
-                      {nome}
-                    </option>
-                  ))}
-                </select>
-
-                <span className="text-gray-400 text-xs font-medium">/</span>
-
-                <span className="text-xs text-gray-500 font-medium whitespace-nowrap">Ano:</span>
-                <select
-                  value={anoCompetencia}
-                  onChange={(e) => handleMudarAno(Number(e.target.value))}
-                  className="bg-transparent text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
-                  aria-label="Ano de competência"
-                >
-                  {anosDisponiveis.map((ano) => (
-                    <option key={ano} value={ano} className="text-gray-900 bg-white">
-                      {ano}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <CalendarioCompetenciaInput
+                mes={mesCompetencia}
+                ano={anoCompetencia}
+                onChange={(novoMes, novoAno) => {
+                  const mesStr = String(novoMes).padStart(2, '0');
+                  onMudarCompetencia(`${novoAno}-${mesStr}`);
+                }}
+                ariaLabel="Selecionar competência de caixas devidos"
+              />
 
               {/* Botão Configurar Duplicidades */}
               <button

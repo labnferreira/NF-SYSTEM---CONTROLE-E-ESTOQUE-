@@ -24,6 +24,8 @@ export interface ColetaAmostraItem {
   conferenteNome?: string;
   statusItem: StatusAmostraItem;
   motivoFalta?: string;
+  quantidadeTubos?: number;
+  bipsConfirmados?: number;
 }
 
 export interface ColetaAtendimento {
@@ -58,6 +60,7 @@ export interface NovoAtendimentoColetaInput {
   unidade?: string;
   codigosBarras: string[]; // Lista das etiquetas bipadas na coleta
   statusColetaPorCodigo?: Record<string, SituacaoColetaOrigem>; // Status individual confirmado em /coleta ('coletado' | 'nao_coletado')
+  quantidadeTubosPorCodigo?: Record<string, number>; // Quantidade de tubos por etiqueta informada em /coleta
 }
 
 export interface ConfirmacaoAmostraInput {

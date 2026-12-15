@@ -41,6 +41,9 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
   const [statusColetaPorCodigo, setStatusColetaPorCodigo] = useState<
     Record<string, SituacaoColetaOrigem>
   >({});
+  const [quantidadeTubosPorCodigo, setQuantidadeTubosPorCodigo] = useState<
+    Record<string, number>
+  >({});
 
   const comandaInputRef = useRef<HTMLInputElement>(null);
   const barcodeInputRef = useRef<HTMLTextAreaElement>(null);
@@ -145,11 +148,15 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
     }
 
     const mapaInicial: Record<string, SituacaoColetaOrigem> = {};
+    const mapaTubosInicial: Record<string, number> = {};
     for (const item of analiseLote.itensAnalisados) {
       mapaInicial[item.codigoBarras] =
         statusColetaPorCodigo[item.codigoBarras] || 'coletado';
+      mapaTubosInicial[item.codigoBarras] =
+        quantidadeTubosPorCodigo[item.codigoBarras] ?? 1;
     }
     setStatusColetaPorCodigo(mapaInicial);
+    setQuantidadeTubosPorCodigo(mapaTubosInicial);
     setConfirmacaoAberta(true);
   };
 
@@ -163,18 +170,28 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
     }));
   };
 
+  const handleDefinirQuantidadeTubos = (codigoBarras: string, quantidade: number) => {
+    const normalizada = Math.max(1, Math.min(99, Math.floor(quantidade || 1)));
+    setQuantidadeTubosPorCodigo((prev) => ({
+      ...prev,
+      [codigoBarras]: normalizada,
+    }));
+  };
+
   const resumoConfirmacao = useMemo(() => {
     let coletadas = 0;
     let naoColetadas = 0;
+    let totalTubos = 0;
     for (const item of analiseLote.itensAnalisados) {
       if (statusColetaPorCodigo[item.codigoBarras] === 'nao_coletado') {
         naoColetadas += 1;
       } else {
         coletadas += 1;
+        totalTubos += quantidadeTubosPorCodigo[item.codigoBarras] ?? 1;
       }
     }
-    return { coletadas, naoColetadas };
-  }, [analiseLote.itensAnalisados, statusColetaPorCodigo]);
+    return { coletadas, naoColetadas, totalTubos };
+  }, [analiseLote.itensAnalisados, statusColetaPorCodigo, quantidadeTubosPorCodigo]);
 
   const handleConfirmarESalvar = async () => {
     if (salvando) return;
@@ -189,6 +206,7 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
       unidade: unidadePadrao,
       codigosBarras: parsedBarcodes,
       statusColetaPorCodigo,
+      quantidadeTubosPorCodigo,
     };
 
     try {
@@ -204,6 +222,7 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
       setCodigoComanda('');
       setBarcodesText('');
       setStatusColetaPorCodigo({});
+      setQuantidadeTubosPorCodigo({});
       aoSucesso?.(salvo.codigo);
       barcodeInputRef.current?.focus();
     } catch (err: any) {
@@ -519,6 +538,9 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
                 <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
                   {resumoConfirmacao.coletadas} Coletado(s)
                 </span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[11px]">
+                  {resumoConfirmacao.totalTubos} Tubo(s)
+                </span>
                 <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold text-[11px]">
                   {resumoConfirmacao.naoColetadas} Não coletado(s)
                 </span>
@@ -591,6 +613,30 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
                         <XCircle className="w-3.5 h-3.5" />
                         Não coletado
                       </button>
+
+                      <div
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs ${
+                          isColetado
+                            ? 'bg-white border-slate-300 text-slate-800'
+                            : 'bg-slate-100 border-slate-200 text-slate-400 opacity-60'
+                        }`}
+                        title="Quantidade de tubos para esta etiqueta"
+                      >
+                        <span className="text-[11px] font-semibold text-slate-500">Tubos:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          aria-label={`Quantidade de tubos da etiqueta ${item.codigoBarras}`}
+                          disabled={!isColetado}
+                          value={isColetado ? (quantidadeTubosPorCodigo[item.codigoBarras] ?? 1) : 0}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.min(99, Number(e.target.value) || 1));
+                            handleDefinirQuantidadeTubos(item.codigoBarras, val);
+                          }}
+                          className="w-11 text-center font-bold text-xs bg-transparent focus:outline-none disabled:cursor-not-allowed"
+                        />
+                      </div>
                     </div>
                   </div>
                 );

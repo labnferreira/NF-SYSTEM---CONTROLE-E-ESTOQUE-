@@ -478,12 +478,9 @@ describe('FinanceiroContasPagar', () => {
       </MemoryRouter>
     );
 
-    // Verifica se os seletores carregaram os valores salvos no sessionStorage
-    const selects = screen.getAllByRole('combobox');
-    const selectAno = selects.find((s) => (s as HTMLSelectElement).value === '2025');
-    const selectMes = selects.find((s) => (s as HTMLSelectElement).value === '05');
-    expect(selectAno).toBeDefined();
-    expect(selectMes).toBeDefined();
+    // Verifica se o calendário carregou os valores salvos no sessionStorage
+    const inputComp = screen.getByLabelText('Selecionar competência no calendário') as HTMLInputElement;
+    expect(inputComp.value.startsWith('2025-05-')).toBe(true);
 
     // 3. Simula navegação para /app/financeiro (desmontagem do componente)
     unmount();
@@ -500,11 +497,8 @@ describe('FinanceiroContasPagar', () => {
       </MemoryRouter>
     );
 
-    const selectsRetorno = screen.getAllByRole('combobox');
-    const selectAnoRetorno = selectsRetorno.find((s) => (s as HTMLSelectElement).value === '2025');
-    const selectMesRetorno = selectsRetorno.find((s) => (s as HTMLSelectElement).value === '05');
-    expect(selectAnoRetorno).toBeDefined();
-    expect(selectMesRetorno).toBeDefined();
+    const inputCompRetorno = screen.getByLabelText('Selecionar competência no calendário') as HTMLInputElement;
+    expect(inputCompRetorno.value.startsWith('2025-05-')).toBe(true);
   });
 
   it('mantém as contas daquele mês carregadas na tela ao sair e entrar novamente sem esperar recarregar', async () => {
@@ -1206,9 +1200,11 @@ describe('FinanceiroContasPagar', () => {
       </MemoryRouter>
     );
 
-    // O filtro de Ano deve disponibilizar o próximo ano (ex.: 2027)
+    // O filtro de competência deve permitir navegar/selecionar o próximo ano (ex.: 2027)
     const proximoAno = String(hoje.getFullYear() + 1);
-    expect(await screen.findByRole('option', { name: proximoAno })).toBeInTheDocument();
+    const inputComp = (await screen.findByLabelText('Selecionar competência no calendário')) as HTMLInputElement;
+    fireEvent.change(inputComp, { target: { value: `${proximoAno}-01-15` } });
+    expect(inputComp.value).toBe(`${proximoAno}-01-15`);
 
     // Abre Nova Conta a Pagar e envia 2 boletos de janeiro quando mês atual > 1
     if (hoje.getMonth() + 1 > 1) {

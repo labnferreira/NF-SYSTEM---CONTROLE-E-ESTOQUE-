@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, Building2, Calendar, FileText, Loader2, Package, Printer, Send, Thermometer, X } from 'lucide-react';
 import AmostrasShell from '../../components/AmostrasShell';
+import { CalendarioCompetenciaInput } from '../../components/CalendarioCompetenciaInput';
 import { EtiquetaLote50x25Preview } from '../../components/EtiquetaLote50x25Preview';
 import {
   DadosEtiquetaLote,
@@ -545,30 +546,15 @@ export default function Amostras() {
             <Calendar className="h-5 w-5 text-indigo-600" />
             <span>Histórico de Envios</span>
           </div>
-          <div className="flex items-center gap-2">
-            <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
-              className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all cursor-pointer"
-            >
-              {MESES.map((nome, idx) => (
-                <option key={idx} value={idx}>
-                  {nome}
-                </option>
-              ))}
-            </select>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all cursor-pointer"
-            >
-              {anosDisponiveis.map((ano) => (
-                <option key={ano} value={ano}>
-                  {ano}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CalendarioCompetenciaInput
+            mes={selectedMonth + 1}
+            ano={selectedYear}
+            onChange={(novoMes, novoAno) => {
+              setSelectedMonth(novoMes - 1);
+              setSelectedYear(novoAno);
+            }}
+            ariaLabel="Selecionar mês e ano do histórico de envios"
+          />
         </div>
 
         <div className="mt-6">
