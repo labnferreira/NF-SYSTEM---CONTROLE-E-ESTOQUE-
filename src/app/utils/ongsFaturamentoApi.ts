@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from './session';
+import { dataPagamentoPertenceAoMesUnidade } from './competenciaPagamento';
 import {
   obterEscoposMatrizFaturamento,
   obterEscoposAlvoPersistencia,
@@ -486,14 +487,7 @@ export const calcularPagamentosOngsPorUnidadeMes = (
     const vPago = Number(item.valorPago) || 0;
     if (vPago <= 0) return;
 
-    const dtPgto = String(item.dataPagamento || '').trim().split('T')[0];
-    if (!dtPgto) return;
-    const partes = dtPgto.split('-');
-    if (partes.length < 2) return;
-    const anoPgto = parseInt(partes[0], 10);
-    const mesPgto = parseInt(partes[1], 10);
-
-    if (anoPgto !== ano || mesPgto !== mes) return;
+    if (!dataPagamentoPertenceAoMesUnidade(item.dataPagamento, ano, mes, unidadeNome)) return;
 
     const unidVinculada = obterUnidadeVinculadaOng(item.ong, vinculos);
     if (!unidVinculada) return;

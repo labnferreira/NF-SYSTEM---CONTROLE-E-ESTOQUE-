@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from './session';
+import { dataPagamentoPertenceAoMesUnidade } from './competenciaPagamento';
 
 export type StatusPagamentoPlanoSaude = 'PAGO' | 'PENDENTE' | 'VENCIDO' | 'A_VENCER' | 'PARCIAL';
 
@@ -418,6 +419,98 @@ export const obterUnidadeVinculadaPlanoSaude = (
     }
   }
   return null;
+};
+
+export interface ResumoPagamentosPlanoSaudeUnidadeMes {
+  unidadeNome: string;
+  ano: number;
+  mes: number;
+  totalPago: number;
+  planosVinculados: string[];
+  planosDetalhados: {
+    planoSaude: string;
+    valorPago: number;
+    dataPagamento: string;
+    numeroNotaFiscal: string;
+  }[];
+}
+
+/**
+ * Calcula a soma dos valores pagos no mês especificado para os planos de saúde vinculados a uma dada unidade.
+ * Para a Matriz, considera pagamentos do dia 16 do mês de referência até o dia 15 do mês seguinte.
+ */
+export const calcularPagamentosPlanosSaudePorUnidadeMes = (
+  unidadeNome: string,
+  ano: number,
+  mes: number,
+  faturamentos: FaturamentoPlanoSaudeItem[],
+  vinculos = obterVinculosPlanosSaudeUnidades()
+): ResumoPagamentosPlanoSaudeUnidadeMes => {
+  const normAlvo = (unidadeNome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+  const planosVinculados: string[] = [];
+  if (vinculos && typeof vinculos === 'object') {
+    Object.entries(vinculos).forEach(([plano, unid]) => {
+      if (!unid) return;
+      const n = unid
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+      if (n === normAlvo || n.includes(normAlvo) || normAlvo.includes(n)) {
+        planosVinculados.push(plano);
+      }
+    });
+  }
+
+  const planosDetalhados: ResumoPagamentosPlanoSaudeUnidadeMes['planosDetalhados'] = [];
+  let totalPago = 0;
+
+  faturamentos.forEach((item) => {
+    const vPago = Number(item.valorPago) || 0;
+    if (vPago <= 0) return;
+
+    if (!dataPagamentoPertenceAoMesUnidade(item.dataPagamento, ano, mes, unidadeNome)) return;
+
+    const unidVinculada =
+      (item.unidadeNome && item.unidadeNome.trim()) ||
+      (item.unidade && item.unidade.trim()) ||
+      obterUnidadeVinculadaPlanoSaude(item.planoSaude, vinculos);
+    if (!unidVinculada) return;
+
+    const normVinculada = unidVinculada
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+    if (
+      normVinculada === normAlvo ||
+      normVinculada.includes(normAlvo) ||
+      normAlvo.includes(normVinculada)
+    ) {
+      totalPago += vPago;
+      planosDetalhados.push({
+        planoSaude: item.planoSaude,
+        valorPago: vPago,
+        dataPagamento: item.dataPagamento,
+        numeroNotaFiscal: item.numeroNotaFiscal,
+      });
+    }
+  });
+
+  return {
+    unidadeNome,
+    ano,
+    mes,
+    totalPago: Math.round(totalPago * 100) / 100,
+    planosVinculados,
+    planosDetalhados,
+  };
 };
 
 /**

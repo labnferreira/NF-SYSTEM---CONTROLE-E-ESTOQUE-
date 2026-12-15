@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from './session';
+import { dataPagamentoPertenceAoMesUnidade } from './competenciaPagamento';
 
 export type StatusPagamentoPrefeitura = 'PAGO' | 'PENDENTE' | 'VENCIDO' | 'A_VENCER' | 'PARCIAL';
 
@@ -454,15 +455,7 @@ export const calcularPagamentosPrefeiturasPorUnidadeMes = (
     const vPago = Number(item.valorPago) || 0;
     if (vPago <= 0) return;
 
-    // Extrai data de pagamento (formato YYYY-MM-DD ou ISO)
-    const dtPgto = String(item.dataPagamento || '').trim().split('T')[0];
-    if (!dtPgto) return;
-    const partes = dtPgto.split('-');
-    if (partes.length < 2) return;
-    const anoPgto = parseInt(partes[0], 10);
-    const mesPgto = parseInt(partes[1], 10);
-
-    if (anoPgto !== ano || mesPgto !== mes) return;
+    if (!dataPagamentoPertenceAoMesUnidade(item.dataPagamento, ano, mes, unidadeNome)) return;
 
     // Verifica se a prefeitura desse item possui vínculo com a unidade alvo
     const unidVinculada = obterUnidadeVinculadaPrefeitura(item.prefeitura, vinculos);

@@ -168,9 +168,21 @@ import {
 import {
   obterPlanosSaudeCadastrados,
   obterPlanosSaudeCadastradosRemoto,
+  listarFaturamentosPlanosSaude,
+  obterVinculosPlanosSaudeUnidades,
+  obterVinculosPlanosSaudeUnidadesRemoto,
+  calcularPagamentosPlanosSaudePorUnidadeMes,
+  type FaturamentoPlanoSaudeItem,
   FATURAMENTO_PLANOS_SAUDE_UPDATED_EVENT,
   STORAGE_KEY_PLANOS_SAUDE,
 } from '../../utils/planosSaudeFaturamentoApi';
+import {
+  listarFaturamentosOngs,
+  obterVinculosOngsUnidades,
+  obterVinculosOngsUnidadesRemoto,
+  calcularPagamentosOngsPorUnidadeMes,
+  type FaturamentoOngItem,
+} from '../../utils/ongsFaturamentoApi';
 import { getSession } from '../../utils/session';
 import { isMatriz8188, obterUnidadesWorklabMapeamento } from '../../integrations/worklab8188/constants';
 import { CentralWorklabModal } from '../../integrations/worklab8188/CentralWorklabModal';
@@ -516,6 +528,14 @@ export default function FinanceiroFaturamentoUnidades() {
   const [faturamentosPrefeituras, setFaturamentosPrefeituras] = useState<FaturamentoPrefeituraItem[]>([]);
   const [vinculosPrefeituras, setVinculosPrefeituras] = useState<Record<string, string>>(() =>
     obterVinculosPrefeiturasUnidades()
+  );
+  const [faturamentosPlanosSaude, setFaturamentosPlanosSaude] = useState<FaturamentoPlanoSaudeItem[]>([]);
+  const [vinculosPlanosSaude, setVinculosPlanosSaude] = useState<Record<string, string>>(() =>
+    obterVinculosPlanosSaudeUnidades()
+  );
+  const [faturamentosOngs, setFaturamentosOngs] = useState<FaturamentoOngItem[]>([]);
+  const [vinculosOngs, setVinculosOngs] = useState<Record<string, string>>(() =>
+    obterVinculosOngsUnidades()
   );
   const [planosSaudeCadastrados, setPlanosSaudeCadastrados] = useState<string[]>(() =>
     obterPlanosSaudeCadastrados()
@@ -877,6 +897,10 @@ export default function FinanceiroFaturamentoUnidades() {
         cfgColabs,
         ftsPrefeituras,
         vincsPrefeituras,
+        ftsPlanosSaude,
+        vincsPlanosSaude,
+        ftsOngs,
+        vincsOngs,
         planosSaudeRemotos,
         cfgMetasRemotas,
         rawEnvDiarioMesAnt1,
@@ -896,6 +920,10 @@ export default function FinanceiroFaturamentoUnidades() {
         obterConfiguracaoColaboradoresComissao().catch(() => ({} as MapaConfiguracaoColaboradoresComissao)),
         listarFaturamentosPrefeituras().catch(() => []),
         obterVinculosPrefeiturasUnidadesRemoto().catch(() => ({})),
+        listarFaturamentosPlanosSaude().catch(() => []),
+        obterVinculosPlanosSaudeUnidadesRemoto().catch(() => ({})),
+        listarFaturamentosOngs().catch(() => []),
+        obterVinculosOngsUnidadesRemoto().catch(() => ({})),
         obterPlanosSaudeCadastradosRemoto().catch(() => obterPlanosSaudeCadastrados()),
         obterMetasConfigUnidades().catch(() => ({} as Record<string, any>)),
         obterFaturamentoDiarioUnidadesMes(p1.ano, p1.mes).catch(() => null),
@@ -937,6 +965,18 @@ export default function FinanceiroFaturamentoUnidades() {
       }
       if (vincsPrefeituras && Object.keys(vincsPrefeituras).length > 0) {
         setVinculosPrefeituras(vincsPrefeituras);
+      }
+      if (ftsPlanosSaude) {
+        setFaturamentosPlanosSaude(ftsPlanosSaude);
+      }
+      if (vincsPlanosSaude && Object.keys(vincsPlanosSaude).length > 0) {
+        setVinculosPlanosSaude(vincsPlanosSaude);
+      }
+      if (ftsOngs) {
+        setFaturamentosOngs(ftsOngs);
+      }
+      if (vincsOngs && Object.keys(vincsOngs).length > 0) {
+        setVinculosOngs(vincsOngs);
       }
       if (Array.isArray(planosSaudeRemotos)) {
         setPlanosSaudeCadastrados(planosSaudeRemotos);
@@ -10012,32 +10052,21 @@ export default function FinanceiroFaturamentoUnidades() {
                     value={modalLancamentoManualDiario.dia}
                     onChange={(e) => {
                       const novoDia = parseInt(e.target.value, 10);
-                      const novaData = `${anoSelecionado}-${String(mesSelecionado).padStart(2, '0')}-${String(novoDia).padStart(2, '0')}`;
-                      handleAbrirLancamentoManualDiario(
-                        modalLancamentoManualDiario.unidadeNome,
-                        novaData,
-                        modalLancamentoManualDiario.divisaoId,
-                        modalLancamentoManualDiario.divisaoNome
-                      );
+                      if (!Number.isNaN(novoDia)) {
+                        setModalLancamentoManualDiario((prev) =>
+                          prev ? { ...prev, dia: novoDia } : null
+                        );
+                      }
                     }}
-                    className="w-full px-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-black text-indigo-900 text-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 outline-hidden cursor-pointer"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-indigo-900"
                   >
-                    {Array.from({ length: new Date(anoSelecionado, mesSelecionado, 0).getDate() }, (_, i) => i + 1).map((d) => (
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
                       <option key={d} value={d}>
-                        Dia {d}
+                        Dia {String(d).padStart(2, '0')}
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
-
-              {/* Banner Total Faturado do Dia (ReadOnly) */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50 border border-indigo-100 flex items-center justify-between gap-3 shadow-2xs">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider block">
-                    Valor Total Faturado do Dia (R$)
-                  </span>
-                  <div className="text-xl font-black text-gray-900 mt-0.5">
+                  <div className="text-[11px] font-extrabold text-indigo-900 mt-1 text-right">
                     R$ {modalLancamentoManualDiario.total}
                   </div>
                 </div>
@@ -13065,6 +13094,30 @@ export default function FinanceiroFaturamentoUnidades() {
                           resumoPrefModal.prefeiturasVinculadas.length > 0;
                         const temPagamentos = (resumoPrefModal?.totalPago || 0) > 0;
 
+                        const resumoPlanosModal = calcularPagamentosPlanosSaudePorUnidadeMes(
+                          modalComissaoAberta.unidadeNome,
+                          anoSelecionado,
+                          mesSelecionado,
+                          faturamentosPlanosSaude,
+                          vinculosPlanosSaude
+                        );
+                        const temPlanosVinculados =
+                          Array.isArray(resumoPlanosModal?.planosVinculados) &&
+                          resumoPlanosModal.planosVinculados.length > 0;
+                        const temPagamentosPlanos = (resumoPlanosModal?.totalPago || 0) > 0;
+
+                        const resumoOngsModal = calcularPagamentosOngsPorUnidadeMes(
+                          modalComissaoAberta.unidadeNome,
+                          anoSelecionado,
+                          mesSelecionado,
+                          faturamentosOngs,
+                          vinculosOngs
+                        );
+                        const temOngsVinculadas =
+                          Array.isArray(resumoOngsModal?.ongsVinculadas) &&
+                          resumoOngsModal.ongsVinculadas.length > 0;
+                        const temPagamentosOngs = (resumoOngsModal?.totalPago || 0) > 0;
+
                         return (
                           <>
                             <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -13213,6 +13266,199 @@ export default function FinanceiroFaturamentoUnidades() {
                                 <Landmark className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                                 <span>
                                   Prefeitura vinculada: <strong>{resumoPrefModal.prefeiturasVinculadas.join(', ')}</strong>. Nenhum pagamento registrado com data no mês de {mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado}.
+                                </span>
+                              </div>
+                            ) : null}
+
+                            {/* Banner de Pagamentos Recebidos de Planos de Saúde Vinculados no Mês */}
+                            {temPagamentosPlanos ? (
+                              <div className="bg-white rounded-2xl p-3.5 border border-blue-200/90 shadow-xs space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                                      <Landmark className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-extrabold text-slate-900 text-xs">
+                                          Pagamentos de Planos de Saúde Vinculados ({mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado})
+                                        </span>
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                                          Total Pago: {formatMoney(resumoPlanosModal.totalPago)}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-slate-500 mt-0.5">
+                                        Alimentam automaticamente a base da Comissão Plano de Saúde (%).
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalComissaoAberta((prev) => {
+                                        if (!prev) return null;
+                                        const listaAtual = [...(prev.comissoesEspeciais || [])];
+                                        const idxPlano = listaAtual.findIndex((e) => e.categoria === 'plano_saude');
+                                        const baseStr = formatMoney(resumoPlanosModal.totalPago).replace('R$', '').trim();
+                                        const nomePlano =
+                                          resumoPlanosModal.planosDetalhados.map((p) => p.planoSaude).join(', ') ||
+                                          'Plano de Saúde';
+                                        if (idxPlano >= 0) {
+                                          listaAtual[idxPlano] = {
+                                            ...listaAtual[idxPlano],
+                                            base: baseStr,
+                                            nome: listaAtual[idxPlano].nome || nomePlano,
+                                          };
+                                        } else {
+                                          listaAtual.push({
+                                            id: 'esp_plano_saude',
+                                            categoria: 'plano_saude',
+                                            nome: nomePlano,
+                                            percentual: '5.0',
+                                            base: baseStr,
+                                          });
+                                        }
+                                        return {
+                                          ...prev,
+                                          comissoesEspeciais: listaAtual,
+                                        };
+                                      });
+                                    }}
+                                    className="h-8 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-2xs"
+                                    title="Sincronizar a base de plano de saúde com o total de pagamentos recebidos no mês"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Sincronizar Base Plano</span>
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                  {resumoPlanosModal.planosDetalhados.map((p, pIdx) => (
+                                    <div
+                                      key={pIdx}
+                                      className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between text-xs tabular-nums"
+                                    >
+                                      <div className="truncate mr-2">
+                                        <p className="font-bold text-slate-900 truncate" title={p.planoSaude}>
+                                          {p.planoSaude}
+                                        </p>
+                                        <p className="text-[10px] text-slate-500">
+                                          PGTO: {p.dataPagamento ? p.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
+                                          {p.numeroNotaFiscal ? `• NF ${p.numeroNotaFiscal}` : ''}
+                                        </p>
+                                      </div>
+                                      <span className="font-extrabold text-emerald-700 shrink-0">
+                                        {formatMoney(p.valorPago)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : temPlanosVinculados ? (
+                              <div className="px-3.5 py-2 bg-blue-50/70 border border-blue-200/80 rounded-xl flex items-center gap-2 text-[11px] text-blue-900">
+                                <Landmark className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                <span>
+                                  Plano de saúde vinculado: <strong>{resumoPlanosModal.planosVinculados.join(', ')}</strong>. Nenhum pagamento registrado com data no mês de {mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado}.
+                                </span>
+                              </div>
+                            ) : null}
+
+                            {/* Banner de Pagamentos Recebidos de ONGs e Hospitais Parceiros Vinculados no Mês */}
+                            {temPagamentosOngs ? (
+                              <div className="bg-white rounded-2xl p-3.5 border border-amber-200/90 shadow-xs space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
+                                      <Landmark className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-extrabold text-slate-900 text-xs">
+                                          Pagamentos de ONGs e Hospitais Parceiros Vinculados ({mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado})
+                                        </span>
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
+                                          Total Pago: {formatMoney(resumoOngsModal.totalPago)}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-slate-500 mt-0.5">
+                                        Alimentam automaticamente a base da Comissão ONG / Hospital Parceiro (%).
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModalComissaoAberta((prev) => {
+                                        if (!prev) return null;
+                                        const listaAtual = [...(prev.comissoesEspeciais || [])];
+                                        const idxOng = listaAtual.findIndex(
+                                          (e) => e.categoria === 'ong' || e.categoria === 'hospital'
+                                        );
+                                        const baseStr = formatMoney(resumoOngsModal.totalPago).replace('R$', '').trim();
+                                        const nomeOng =
+                                          resumoOngsModal.ongsDetalhadas.map((o) => o.ong).join(', ') ||
+                                          'ONG / Hospital Parceiro';
+                                        const categoriaAlvo = nomeOng.toLowerCase().includes('hospital')
+                                          ? 'hospital'
+                                          : 'ong';
+                                        if (idxOng >= 0) {
+                                          listaAtual[idxOng] = {
+                                            ...listaAtual[idxOng],
+                                            base: baseStr,
+                                            nome: listaAtual[idxOng].nome || nomeOng,
+                                          };
+                                        } else {
+                                          listaAtual.push({
+                                            id: 'esp_ong_hospital',
+                                            categoria: categoriaAlvo,
+                                            nome: nomeOng,
+                                            percentual: '5.0',
+                                            base: baseStr,
+                                          });
+                                        }
+                                        return {
+                                          ...prev,
+                                          comissoesEspeciais: listaAtual,
+                                        };
+                                      });
+                                    }}
+                                    className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-2xs"
+                                    title="Sincronizar a base de ONG / Hospital Parceiro com o total de pagamentos recebidos no mês"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Sincronizar Base ONG / Hospital</span>
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                  {resumoOngsModal.ongsDetalhadas.map((o, oIdx) => (
+                                    <div
+                                      key={oIdx}
+                                      className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between text-xs tabular-nums"
+                                    >
+                                      <div className="truncate mr-2">
+                                        <p className="font-bold text-slate-900 truncate" title={o.ong}>
+                                          {o.ong}
+                                        </p>
+                                        <p className="text-[10px] text-slate-500">
+                                          PGTO: {o.dataPagamento ? o.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
+                                          {o.numeroNotaFiscal ? `• NF ${o.numeroNotaFiscal}` : ''}
+                                        </p>
+                                      </div>
+                                      <span className="font-extrabold text-emerald-700 shrink-0">
+                                        {formatMoney(o.valorPago)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : temOngsVinculadas ? (
+                              <div className="px-3.5 py-2 bg-amber-50/70 border border-amber-200/80 rounded-xl flex items-center gap-2 text-[11px] text-amber-900">
+                                <Landmark className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span>
+                                  ONG / Hospital vinculado: <strong>{resumoOngsModal.ongsVinculadas.join(', ')}</strong>. Nenhum pagamento registrado com data no mês de {mesesNomes[mesSelecionado - 1] || mesSelecionado}/{anoSelecionado}.
                                 </span>
                               </div>
                             ) : null}
