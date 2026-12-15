@@ -722,9 +722,9 @@ export default function FinanceiroFaturamentoPrefeituras() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-[#E5E8F0] shadow-xs">
         <div className="flex items-center gap-4">
           <Link
-            to="/app/financeiro"
+            to="/app/financeiro?aba=faturamento"
             className="p-2.5 rounded-2xl bg-gray-50 border border-gray-200 text-gray-600 hover:bg-[#2952F3] hover:text-white hover:border-[#2952F3] transition shadow-xs cursor-pointer group"
-            title="Voltar ao Painel Financeiro"
+            title="Voltar ao Hub de Faturamento"
           >
             <ArrowLeft className="w-5 h-5 transition-transform group-hover:-translate-x-0.5" />
           </Link>
