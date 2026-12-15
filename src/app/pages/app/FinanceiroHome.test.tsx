@@ -86,7 +86,7 @@ describe('FinanceiroHome', () => {
     expect(screen.getByText('Painel Financeiro')).toBeInTheDocument();
   });
 
-  it('abre o Hub de Faturamento ao clicar em Faturamento e preserva os 3 canais', async () => {
+  it('abre o Hub de Faturamento ao clicar em Faturamento e preserva os 4 canais', async () => {
     render(
       <MemoryRouter>
         <FinanceiroHome />
@@ -108,11 +108,16 @@ describe('FinanceiroHome', () => {
       'href',
       '/app/financeiro/faturamento-planos-saude',
     );
+    expect(screen.getByRole('link', { name: /ONGs e Hospitais Parceiros/i })).toHaveAttribute(
+      'href',
+      '/app/financeiro/faturamento-ongs-hospitais',
+    );
 
     // Garante que nenhum título é truncado com reticências (...) no mobile
     expect(screen.getByText('Faturamento das Prefeituras').className).not.toContain('truncate');
     expect(screen.getByText('Faturamento das Unidades').className).not.toContain('truncate');
     expect(screen.getByText('Faturamento dos Planos de Saúde').className).not.toContain('truncate');
+    expect(screen.getByText('ONGs e Hospitais Parceiros').className).not.toContain('truncate');
   });
 
   it('carrega diretamente o Hub de Arquivos Digitais quando acessado com ?visao=contas', () => {

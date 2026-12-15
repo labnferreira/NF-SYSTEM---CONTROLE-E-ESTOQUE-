@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FolderArchive,
   FolderOpen,
+  HeartHandshake,
   Landmark,
   Receipt,
   Sparkles,
@@ -316,7 +317,7 @@ export default function FinanceiroHome() {
             {/* 3. Faturamento dos Planos de Saúde -> /app/financeiro/faturamento-planos-saude */}
             <Link
               to="/app/financeiro/faturamento-planos-saude"
-              className={`${CARD_BASE_CLASS} md:col-span-2`}
+              className={CARD_BASE_CLASS}
             >
               <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-emerald-500 to-green-600`}>
                 <CreditCard className="h-5 w-5" />
@@ -330,6 +331,28 @@ export default function FinanceiroHome() {
                 </span>
                 <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
                   Guias TISS, convênios e operadoras de saúde
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
+            </Link>
+
+            {/* 4. ONGs e Hospitais Parceiros -> /app/financeiro/faturamento-ongs-hospitais */}
+            <Link
+              to="/app/financeiro/faturamento-ongs-hospitais"
+              className={CARD_BASE_CLASS}
+            >
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-rose-500 to-pink-600`}>
+                <HeartHandshake className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <span className="inline-block mb-1 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200/80 text-[10px] font-bold text-rose-700 uppercase tracking-wider">
+                  Parcerias
+                </span>
+                <span className="block font-semibold text-slate-900 text-base leading-snug break-words">
+                  ONGs e Hospitais Parceiros
+                </span>
+                <span className="block text-xs text-slate-500 leading-snug break-words mt-0.5">
+                  Convênios sociais, hospitais e instituições parceiras
                 </span>
               </div>
               <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />

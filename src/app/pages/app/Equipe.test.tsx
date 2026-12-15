@@ -246,4 +246,55 @@ describe('Equipe', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('exibe e permite marcar Triagem de Coletas dentro de Permissões do Colaborador', async () => {
+    const atualizarPermissoesSpy = vi.spyOn(equipeApi, 'atualizarPermissoesUsuario').mockResolvedValue({
+      nome: 'Bruno',
+      email: 'bruno@lab.com',
+      role: 'recepcao',
+      organizationalLevel: 'Recepcionista',
+      permissions: { rights: {} },
+    });
+
+    vi.mocked(equipeApi.listarUsuariosEquipe).mockResolvedValue([
+      {
+        nome: 'Bruno',
+        email: 'bruno@lab.com',
+        role: 'recepcao',
+        organizationalLevel: 'Recepcionista',
+        permissions: { rights: {} },
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <Equipe />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Bruno')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Configurar/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir permissões/i }));
+
+    expect(await screen.findByText('Permissões do Colaborador')).toBeInTheDocument();
+    const rowTriagem = screen.getByText('Triagem de Coletas').closest('tr');
+    expect(rowTriagem).not.toBeNull();
+
+    const checkboxes = rowTriagem!.querySelectorAll('input[type="checkbox"]');
+    expect(checkboxes).toHaveLength(3);
+    fireEvent.click(checkboxes[0]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar Permissões/i }));
+
+    await waitFor(() => {
+      expect(atualizarPermissoesSpy).toHaveBeenCalledWith(
+        'bruno@lab.com',
+        expect.objectContaining({
+          rights: expect.objectContaining({
+            'triagem-coletas': expect.objectContaining({ read: true }),
+          }),
+        })
+      );
+    });
+  });
 });

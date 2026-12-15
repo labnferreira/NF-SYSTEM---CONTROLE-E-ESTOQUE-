@@ -31,6 +31,7 @@ import FinanceiroReceita from './pages/app/FinanceiroReceita';
 import FinanceiroFaturamentoUnidades from './pages/app/FinanceiroFaturamentoUnidades';
 import FinanceiroFaturamentoPrefeituras from './pages/app/FinanceiroFaturamentoPrefeituras';
 import FinanceiroFaturamentoPlanosSaude from './pages/app/FinanceiroFaturamentoPlanosSaude';
+import FinanceiroFaturamentoOngsHospitais from './pages/app/FinanceiroFaturamentoOngsHospitais';
 import FinanceiroContasPagar from './pages/app/FinanceiroContasPagar';
 import FinanceiroContasReceber from './pages/app/FinanceiroContasReceber';
 import FinanceiroArquivosDigitaisPagos from './pages/app/FinanceiroArquivosDigitaisPagos';
@@ -335,6 +336,22 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
             <Navigate to="/app/financeiro/faturamento-planos-saude" replace />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento/ongs-hospitais',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoOngsHospitais />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/faturamento-ongs-hospitais',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <FinanceiroFaturamentoOngsHospitais />
           </RequireRole>
         ),
       },
