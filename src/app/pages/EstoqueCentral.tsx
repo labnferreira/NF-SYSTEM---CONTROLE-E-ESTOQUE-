@@ -963,6 +963,35 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         }
 
         let novoEstoqueUnidade = [...estoqueAtualUnidade];
+        const itensCreditadosMap = new Map<string, Produto>();
+
+        const sanitizarProdutoUnidade = (prod: Produto): Produto => {
+          const { qtdMinima: _qtdMinima, ...rest } = (prod || {}) as any;
+          const idVal =
+            String(rest.id || '').trim() ||
+            criarIdEstoque(String(rest.codigo || ''), String(rest.lote || ''), String(rest.validade || ''));
+          const limpo: any = {
+            ...rest,
+            id: idVal,
+            nome: String(rest.nome || 'Produto sem nome').trim().slice(0, 500),
+            qtdDisponivel: Math.max(0, Number(rest.qtdDisponivel ?? 0) || 0),
+            qtdReservada: Math.max(0, Number(rest.qtdReservada ?? 0) || 0),
+          };
+          for (const numField of ['qtd', 'quantidade', 'qtdPorApresentacao', 'valorUnitario', 'valorTotal']) {
+            if (limpo[numField] === undefined || limpo[numField] === null || limpo[numField] === '') {
+              delete limpo[numField];
+              continue;
+            }
+            const rawStr = String(limpo[numField]).trim().replace(',', '.');
+            const parsed = Number(rawStr);
+            if (!Number.isFinite(parsed) || parsed < 0) {
+              delete limpo[numField];
+            } else {
+              limpo[numField] = parsed;
+            }
+          }
+          return limpo as Produto;
+        };
 
         for (const it of itensParaProcessar) {
           const prodBase = it.produto;
@@ -982,22 +1011,27 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             : (unApres > 1 ? Number((it.quantidade / unApres).toFixed(4)) : it.quantidade);
 
           if (indexUnidade >= 0) {
+            const atualizado = sanitizarProdutoUnidade({
+              ...novoEstoqueUnidade[indexUnidade],
+              qtdDisponivel: Number((Math.max(0, Number(novoEstoqueUnidade[indexUnidade].qtdDisponivel || 0)) + qtdAdicional).toFixed(4)),
+            });
             novoEstoqueUnidade = novoEstoqueUnidade.map((item, idx) =>
-              idx === indexUnidade
-                ? { ...item, qtdDisponivel: Number((Number(item.qtdDisponivel || 0) + qtdAdicional).toFixed(4)) }
-                : item,
+              idx === indexUnidade ? atualizado : item,
             );
+            itensCreditadosMap.set(atualizado.id, atualizado);
           } else {
-            const novoProdutoUnidade: Produto = {
+            const novoProdutoUnidade = sanitizarProdutoUnidade({
               ...prodBase,
               id: prodBase.id || `prod_${Date.now()}_${Math.random()}`,
               qtdDisponivel: qtdAdicional,
               qtdReservada: 0,
-            };
+            });
             novoEstoqueUnidade = [...novoEstoqueUnidade, novoProdutoUnidade];
+            itensCreditadosMap.set(novoProdutoUnidade.id, novoProdutoUnidade);
           }
         }
 
+        const itensCreditadosUnidade = Array.from(itensCreditadosMap.values());
         salvarProdutosCacheLocal(`estoque-unidade-${slugUnidadeDestino}-produtos`, novoEstoqueUnidade);
 
         const resumoItensTexto = itensParaProcessar
@@ -1010,7 +1044,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             {
               method: 'POST',
               body: JSON.stringify({
-                produtos: novoEstoqueUnidade,
+                produtos: itensCreditadosUnidade,
                 audit: {
                   type: 'movimentacao',
                   movimento: 'entrada',
@@ -1118,10 +1152,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         observacao: saidaObservacao,
         dataHora: new Date().toLocaleString('pt-BR'),
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('[salvarSaidaEstoque] Erro:', err);
       setProcessandoSaida(false);
-      setSaidaMensagemErro('Erro ao registrar a saída no estoque. Tente novamente.');
+      setSaidaMensagemErro(err?.message || 'Erro ao registrar a saída no estoque. Tente novamente.');
     }
   };
 

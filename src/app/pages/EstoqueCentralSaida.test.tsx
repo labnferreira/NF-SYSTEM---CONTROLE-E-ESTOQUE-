@@ -386,6 +386,95 @@ describe('EstoqueCentral - Registrar Saída com Envio a Unidade', () => {
     expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
     expect(screen.getByText(/Itens Baixados nesta operação \(2\)/i)).toBeInTheDocument();
   });
+
+  it('ao enviar para unidade, envia apenas os itens creditados sanitizados sem incluir itens legados inválidos da unidade', async () => {
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string) => {
+      if (path === '/produtos') {
+        return {
+          data: {
+            produtos: [
+              {
+                id: 'prod-1',
+                codigo: 'VP4081',
+                nome: 'VACUTUBE EDTA K3 - 4ML C/100 (PLASTICO) - BIOCON',
+                categoria: 'Coleta e Laboratório',
+                classificacao: 'Tubos',
+                qtdDisponivel: 134,
+                qtdReservada: 0,
+                qtdMinima: -1,
+                qtdPorApresentacao: '100 UN',
+                unidade: 'UN',
+                lote: '74668',
+                validade: '2028-04-30',
+              },
+            ],
+            permissions: { canManageStock: true },
+          },
+        };
+      }
+      if (path === '/estoque-configuracoes') {
+        return { data: { configuracao: { itens: [], grupos: [], classificacoes: [] }, permissions: { canManageStock: true } } };
+      }
+      if (path.startsWith('/estoque-historico')) {
+        return { data: { historico: [] } };
+      }
+      if (path === '/estoque-unidade/jatoba') {
+        return {
+          data: {
+            produtos: [
+              {
+                id: 'legado-invalido',
+                codigo: 'OLD-1',
+                nome: 'Item Legado Negativo',
+                qtdDisponivel: -5,
+                unidade: 'UN',
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/produtos/lote' || path === '/estoque-unidade/jatoba/lote') {
+        return { data: { ok: true } };
+      }
+      return { data: {} };
+    });
+
+    render(
+      <MemoryRouter>
+        <EstoqueCentral />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Buscar$/i }));
+    expect(await screen.findByText(/VACUTUBE EDTA K3/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Registrar Saída/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Envio a Unidade/i }));
+
+    const selectUnidade = screen.getByDisplayValue('Selecione a unidade que receberá o material...');
+    fireEvent.change(selectUnidade, { target: { value: 'jatoba' } });
+
+    const inputQtd = screen.getByRole('spinbutton');
+    fireEvent.change(inputQtd, { target: { value: '50' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Verificar e Conferir/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmar Saída/i }));
+
+    await waitFor(() => {
+      const loteCall = vi
+        .mocked(supabaseResilience.fetchSupabaseJson)
+        .mock.calls.find(([p]) => p === '/estoque-unidade/jatoba/lote');
+      expect(loteCall).toBeDefined();
+      const parsedBody = JSON.parse(String((loteCall![1] as any)?.body || '{}'));
+      expect(parsedBody.produtos).toHaveLength(1);
+      expect(parsedBody.produtos[0].id).toBe('prod-1');
+      expect(parsedBody.produtos[0].qtdDisponivel).toBe(50);
+      expect(parsedBody.produtos[0].qtdMinima).toBeUndefined();
+      expect(parsedBody.produtos[0].qtdPorApresentacao).toBeUndefined();
+    });
+
+    expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
+  });
 });
 
 
