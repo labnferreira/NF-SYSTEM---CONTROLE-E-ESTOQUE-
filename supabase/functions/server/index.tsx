@@ -345,7 +345,8 @@ const canManageStock = async (actor: any) => {
   if (actor?.role === "gestor" || actor?.role === "admin") return true;
   const actorUser = await getActorUser(actor);
   const permissions = normalizePermissions(actorUser?.permissions);
-  return Boolean(permissions.manageStock || permissions.rights?.estoque?.write);
+  if (permissions.manageStock || permissions.rights?.estoque?.write) return true;
+  return await canAccessModule(actor, "estoque", "write");
 };
 const canAccessModule = async (
   actor: any,
@@ -6068,11 +6069,12 @@ app.get("/server/estoque-unidade/:slug/historico", async (c) => {
 app.post("/server/estoque-unidade/:slug", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
+  const hasStockManage = await canManageStock(actor);
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && !hasStockManage) {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !hasStockManage) {
     return deny(c, "stock_manage_not_allowed");
   }
   try {
@@ -6095,11 +6097,12 @@ app.post("/server/estoque-unidade/:slug", async (c) => {
 app.post("/server/estoque-unidade/:slug/lote", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const slug = c.req.param("slug");
-  if (actor?.role !== 'gestor' && actor?.role !== 'admin') {
+  const hasStockManage = await canManageStock(actor);
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && !hasStockManage) {
     const authUn = requireUnidadeSlug(actor, slug);
     if (!authUn.ok) return deny(c, authUn.reason);
   }
-  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !(await canManageStock(actor))) {
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !hasStockManage) {
     return deny(c, "stock_manage_not_allowed");
   }
   try {

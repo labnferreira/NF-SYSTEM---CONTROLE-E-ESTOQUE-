@@ -379,7 +379,7 @@ function tratarInputValorUnitario4Decimais(raw: string): { textoFormatado: strin
 
   const textoFormatado = decimal !== null ? `${inteiro},${decimal}` : inteiro;
   const numParsed = parseFloat(`${inteiro || '0'}.${decimal !== null ? decimal : '0'}`);
-  const valorNumerico = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : undefined;
+  const valorNumerico = Number.isFinite(numParsed) && numParsed >= 0 ? numParsed : undefined;
 
   return { textoFormatado, valorNumerico };
 }
@@ -496,7 +496,7 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
   const unidPorErr = isErroGeralAtivo && !(p.unidadesPorConteudo || 'UN');
   const loteErr = isErroGeralAtivo && !(p.lote || p.nLote || '').trim();
   const valErr = isErroGeralAtivo && !semVal && !validade.trim();
-  const vuErr = isErroGeralAtivo && !(valorUnit > 0);
+  const vuErr = isErroGeralAtivo && (valorUnit < 0 || Number.isNaN(valorUnit));
 
   const clsErrBase = 'border-red-300 bg-red-50 focus:border-red-500 focus:ring-red-300/60';
 
@@ -800,7 +800,7 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
               setValorUnitTextoLocal(textoFormatado);
               agendarAtualizacao((prod: any) => {
                 const q = Number(prod.quantidade || prod.qCom || 0) || 1;
-                const novoTot = valorNumerico !== undefined && valorNumerico > 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
+                const novoTot = valorNumerico !== undefined && valorNumerico >= 0 ? Math.round(valorNumerico * q * 100) / 100 : undefined;
                 return {
                   ...prod,
                   valorUnitarioTexto: textoFormatado,
@@ -815,7 +815,8 @@ const LinhaTabelaProdutoEtapa3 = React.memo(function LinhaTabelaProdutoEtapa3({
               focusRef.current['valorUnit'] = false;
               commitImediato((prod: any) => {
                 const vu = Number(prod.valorUnitario ?? prod.vUnCom ?? 0) || 0;
-                const formatadoFinal = vu > 0 ? formatarValorUnitario4Decimais(vu) : '';
+                const temValorDefinido = prod.valorUnitario !== undefined || prod.vUnCom !== undefined || (prod.valorUnitarioTexto || '').trim() !== '';
+                const formatadoFinal = temValorDefinido && vu >= 0 ? formatarValorUnitario4Decimais(vu) : '';
                 setValorUnitTextoLocal(formatadoFinal);
                 return {
                   ...prod,
@@ -1013,7 +1014,7 @@ export default function ModalAdicionarEntrada(vars: any) {
     }
     if (!lote.trim()) erros.push(`${nome}: Lote deve ser preenchido`);
     if (!semValidade && !validade.trim()) erros.push(`${nome}: Validade deve ser preenchida ou marcar "Sem validade"`);
-    if (!(valorUnit > 0)) erros.push(`${nome}: Valor Unit. deve ser maior que zero`);
+    if (valorUnit < 0 || Number.isNaN(valorUnit)) erros.push(`${nome}: Valor Unit. não pode ser negativo`);
     return erros;
   }
   function verificarEtapa1PodeAvancar(): string {
@@ -1066,7 +1067,7 @@ export default function ModalAdicionarEntrada(vars: any) {
       }
       case 'valorUnit': {
         const v = Number(p && (p.valorUnitario ?? p.vUnCom ?? 0)) || 0;
-        return !(v > 0);
+        return v < 0 || Number.isNaN(v);
       }
       default: return false;
     }
@@ -1190,7 +1191,7 @@ export default function ModalAdicionarEntrada(vars: any) {
 
     const textoFormatado = decimal !== null ? `${inteiro},${decimal}` : inteiro;
     const numParsed = parseFloat(`${inteiro || '0'}.${decimal !== null ? decimal : '0'}`);
-    const valorNumerico = Number.isFinite(numParsed) && numParsed > 0 ? numParsed : undefined;
+    const valorNumerico = Number.isFinite(numParsed) && numParsed >= 0 ? numParsed : undefined;
 
     return { textoFormatado, valorNumerico };
   };
