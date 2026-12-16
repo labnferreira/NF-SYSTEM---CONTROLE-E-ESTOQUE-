@@ -471,8 +471,8 @@ export const calcularPagamentosPlanosSaudePorUnidadeMes = (
   let totalPago = 0;
 
   faturamentos.forEach((item) => {
-    const vPago = Number(item.valorPago) || 0;
-    if (vPago <= 0) return;
+    const vFaturamento = Number(item.valorFaturamento) || 0;
+    if (vFaturamento <= 0) return;
 
     if (!dataPagamentoPertenceAoMesUnidade(item.dataPagamento, ano, mes, unidadeNome)) return;
 
@@ -493,10 +493,10 @@ export const calcularPagamentosPlanosSaudePorUnidadeMes = (
       normVinculada.includes(normAlvo) ||
       normAlvo.includes(normVinculada)
     ) {
-      totalPago += vPago;
+      totalPago += vFaturamento;
       planosDetalhados.push({
         planoSaude: item.planoSaude,
-        valorPago: vPago,
+        valorPago: vFaturamento,
         dataPagamento: item.dataPagamento,
         numeroNotaFiscal: item.numeroNotaFiscal,
       });
