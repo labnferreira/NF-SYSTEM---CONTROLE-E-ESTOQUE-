@@ -92,6 +92,13 @@ export default function FinanceiroFaturamentoPlanosSaude() {
   const [filtroUnidade, setFiltroUnidade] = useState<string>('todas');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
   const [filtroAno, setFiltroAno] = useState<string>('todos');
+  const [modalPagamentoPeriodoAberto, setModalPagamentoPeriodoAberto] = useState(false);
+  const [valorPagamentoPeriodo, setValorPagamentoPeriodo] = useState('');
+  const [dataPagamentoPeriodo, setDataPagamentoPeriodo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [formaPagamentoPeriodo, setFormaPagamentoPeriodo] = useState('TRANSFERÊNCIA');
+  const [fonteFinanceiraPeriodo, setFonteFinanceiraPeriodo] = useState(FONTES_FINANCEIRAS_PADRAO[0] || 'SICREDI');
+  const [observacoesPeriodo, setObservacoesPeriodo] = useState('');
+  const [salvandoPagamentoPeriodo, setSalvandoPagamentoPeriodo] = useState(false);
   const [filtroMes, setFiltroMes] = useState<string>('todos');
   const [filtroFonte, setFiltroFonte] = useState<string>('todas');
 
@@ -1021,6 +1028,28 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               ))}
             </select>
 
+            {/* Mês / Período */}
+            <select
+              aria-label="Filtrar por Mês"
+              value={filtroMes}
+              onChange={(e) => setFiltroMes(e.target.value)}
+              className="px-3 py-2 rounded-2xl border border-gray-200 bg-gray-50 text-xs font-bold text-gray-800 focus:outline-none focus:border-[#2952F3] cursor-pointer"
+            >
+              <option value="todos">Todos os Meses</option>
+              <option value="01">Janeiro</option>
+              <option value="02">Fevereiro</option>
+              <option value="03">Março</option>
+              <option value="04">Abril</option>
+              <option value="05">Maio</option>
+              <option value="06">Junho</option>
+              <option value="07">Julho</option>
+              <option value="08">Agosto</option>
+              <option value="09">Setembro</option>
+              <option value="10">Outubro</option>
+              <option value="11">Novembro</option>
+              <option value="12">Dezembro</option>
+            </select>
+
             {/* Banco / Fonte */}
             <select
               value={filtroFonte}
@@ -1035,7 +1064,7 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               ))}
             </select>
 
-            {(termoBusca || filtroPlano !== 'todas' || filtroStatus !== 'todos' || filtroAno !== 'todos' || filtroFonte !== 'todas') && (
+            {(termoBusca || filtroPlano !== 'todas' || filtroStatus !== 'todos' || filtroAno !== 'todos' || filtroMes !== 'todos' || filtroFonte !== 'todas') && (
               <button
                 type="button"
                 onClick={() => {
@@ -1317,7 +1346,21 @@ export default function FinanceiroFaturamentoPlanosSaude() {
                   <td className="py-3 px-2 text-right text-amber-900 whitespace-nowrap">
                     {formatMoney(somatorioGeral.totalPendente)}
                   </td>
-                  <td colSpan={6} className="py-3 px-2"></td>
+                  <td colSpan={6} className="py-3 px-2 text-right">
+                    {filtroPlano !== 'todas' && somatorioGeral.totalPendente > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setValorPagamentoPeriodo(somatorioGeral.totalPendente.toFixed(2).replace('.', ','));
+                          setModalPagamentoPeriodoAberto(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-[11px] font-bold hover:bg-[#1e40d8] transition cursor-pointer shadow-xs"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        Lançar pagamento por período
+                      </button>
+                    )}
+                  </td>
                 </tr>
               </tfoot>
             )}
@@ -1986,6 +2029,212 @@ export default function FinanceiroFaturamentoPlanosSaude() {
               {salvando ? 'Excluindo...' : 'Confirmar Exclusão'}
             </button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL DE LANÇAMENTO DE PAGAMENTO PROPORCIONAL POR PERÍODO */}
+      <Dialog open={modalPagamentoPeriodoAberto} onOpenChange={setModalPagamentoPeriodoAberto}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="flex items-center gap-2 text-gray-900 font-bold">
+              <CreditCard className="w-5 h-5 text-[#2952F3]" />
+              Lançar Pagamento Proporcional por Período
+            </DialogTitle>
+          </DialogHeader>
+
+          {(() => {
+            const valorTotalNum = Number(valorPagamentoPeriodo.replace(/\./g, '').replace(',', '.')) || 0;
+            const itensComSaldo = itensFiltrados.filter((it) => {
+              const pend = it.valorPendente ?? Math.max(0, (it.valorFaturamento || 0) - (it.valorPago || 0));
+              return (it.valorFaturamento || 0) > 0 && pend > 0;
+            });
+            const baseFaturamento = itensComSaldo.reduce((acc, it) => acc + (it.valorFaturamento || 0), 0);
+
+            let acumulado = 0;
+            const rateio = itensComSaldo.map((it, idx) => {
+              let parcela = 0;
+              if (valorTotalNum > 0 && baseFaturamento > 0) {
+                if (idx < itensComSaldo.length - 1) {
+                  parcela = Math.round((valorTotalNum * ((it.valorFaturamento || 0) / baseFaturamento)) * 100) / 100;
+                  acumulado += parcela;
+                } else {
+                  parcela = Math.round((valorTotalNum - acumulado) * 100) / 100;
+                }
+              }
+              return { item: it, parcela };
+            });
+
+            return (
+              <>
+                <div className="space-y-4 overflow-y-auto pr-1 text-xs">
+                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-gray-500">Plano:</span>{' '}
+                      <span className="font-bold text-gray-900">{filtroPlano}</span>
+                      {filtroMes !== 'todos' && (
+                        <span className="ml-2 text-gray-600">
+                          • Mês: <strong>{filtroMes}</strong>
+                          {filtroAno !== 'todos' ? `/${filtroAno}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-gray-700">
+                      <strong>{itensComSaldo.length}</strong> unidade(s) com saldo em aberto
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">
+                        Valores Pagos (R$) <span className="text-rose-600">* (Obrigatório)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={valorPagamentoPeriodo}
+                        onChange={(e) => setValorPagamentoPeriodo(e.target.value)}
+                        placeholder="0,00"
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white font-bold text-gray-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">
+                        Data de Pagamento <span className="text-rose-600">* (Obrigatório)</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={dataPagamentoPeriodo}
+                        onChange={(e) => setDataPagamentoPeriodo(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">
+                        Forma de Pagamento <span className="text-rose-600">* (Obrigatório)</span>
+                      </label>
+                      <select
+                        value={formaPagamentoPeriodo}
+                        onChange={(e) => setFormaPagamentoPeriodo(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white font-medium text-gray-800"
+                      >
+                        <option value="TRANSFERÊNCIA">TRANSFERÊNCIA</option>
+                        <option value="PIX">PIX</option>
+                        <option value="BOLETO">BOLETO</option>
+                        <option value="DEPÓSITO">DEPÓSITO</option>
+                        <option value="CARTÃO">CARTÃO</option>
+                        <option value="DINHEIRO">DINHEIRO</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-semibold text-gray-700 block mb-1">
+                        Fonte Financeira (Banco) <span className="text-rose-600">* (Obrigatório)</span>
+                      </label>
+                      <select
+                        value={fonteFinanceiraPeriodo}
+                        onChange={(e) => setFonteFinanceiraPeriodo(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white font-medium text-gray-800"
+                      >
+                        {FONTES_FINANCEIRAS_PADRAO.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="font-semibold text-gray-700 block mb-1">
+                        Observações
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={observacoesPeriodo}
+                        onChange={(e) => setObservacoesPeriodo(e.target.value)}
+                        placeholder="Observações sobre o pagamento do período..."
+                        className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200">
+                        <tr>
+                          <th className="py-2 px-3">Unidade</th>
+                          <th className="py-2 px-3 text-right">Faturado</th>
+                          <th className="py-2 px-3 text-right">Pago Atual</th>
+                          <th className="py-2 px-3 text-right text-[#2952F3]">Rateio Proporcional</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {rateio.map(({ item, parcela }) => (
+                          <tr key={item.id}>
+                            <td className="py-2 px-3 font-medium text-gray-800">
+                              {item.unidadeNome || item.unidade || 'Unidade'}
+                            </td>
+                            <td className="py-2 px-3 text-right">{formatMoney(item.valorFaturamento || 0)}</td>
+                            <td className="py-2 px-3 text-right text-emerald-700">{formatMoney(item.valorPago || 0)}</td>
+                            <td className="py-2 px-3 text-right font-bold text-[#2952F3]">
+                              + {formatMoney(parcela)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <DialogFooter className="pt-3 border-t shrink-0">
+                  <button
+                    type="button"
+                    disabled={salvandoPagamentoPeriodo}
+                    onClick={() => setModalPagamentoPeriodoAberto(false)}
+                    className="px-4 py-2 rounded-xl border border-gray-200 text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      salvandoPagamentoPeriodo ||
+                      valorTotalNum <= 0 ||
+                      !dataPagamentoPeriodo ||
+                      !formaPagamentoPeriodo ||
+                      !fonteFinanceiraPeriodo ||
+                      itensComSaldo.length === 0
+                    }
+                    onClick={async () => {
+                      try {
+                        setSalvandoPagamentoPeriodo(true);
+                        for (const { item, parcela } of rateio) {
+                          if (parcela <= 0) continue;
+                          const novoPago = Math.round(((item.valorPago || 0) + parcela) * 100) / 100;
+                          const novoPendente = Math.max(0, Math.round(((item.valorFaturamento || 0) - novoPago) * 100) / 100);
+                          await atualizarFaturamentoPlanoSaude(item.id, {
+                            valorPago: novoPago,
+                            valorPendente: novoPendente,
+                            status: novoPendente <= 0.009 ? 'PAGO' : 'PENDENTE',
+                            dataPagamento: dataPagamentoPeriodo,
+                            formaPagamento: formaPagamentoPeriodo,
+                            fonteFinanceira: fonteFinanceiraPeriodo,
+                            ...(observacoesPeriodo.trim() ? { observacoes: observacoesPeriodo.trim() } : {}),
+                          });
+                        }
+                        setModalPagamentoPeriodoAberto(false);
+                        toast.success(`Pagamento proporcional de ${formatMoney(valorTotalNum)} lançado em ${rateio.length} unidade(s).`);
+                        void carregarDados(true);
+                      } catch (err) {
+                        toast.error('Erro ao lançar pagamento proporcional.');
+                      } finally {
+                        setSalvandoPagamentoPeriodo(false);
+                      }
+                    }}
+                    className="px-5 py-2 rounded-xl bg-[#2952F3] hover:bg-[#1e40d8] text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {salvandoPagamentoPeriodo ? 'Lançando...' : 'Confirmar Rateio'}
+                  </button>
+                </DialogFooter>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>
