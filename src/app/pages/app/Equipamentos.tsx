@@ -2223,12 +2223,14 @@ function ModalNovoEquipamento({
   const [responsavelNome, setResponsavelNome] = useState(equipamento?.responsavelNome || '');
   const [status, setStatus] = useState<StatusEquipamento>(equipamento?.status || 'em_uso');
   const [dataAquisicao, setDataAquisicao] = useState(equipamento?.dataAquisicao || '');
+  const [dataAquisicaoIndeterminavel, setDataAquisicaoIndeterminavel] = useState(false);
   const [valorAquisicao, setValorAquisicao] = useState<string>(
     equipamento?.valorAquisicao !== undefined ? String(equipamento.valorAquisicao) : '',
   );
   const [notaFiscal, setNotaFiscal] = useState(equipamento?.notaFiscal || '');
   const [fornecedor, setFornecedor] = useState(equipamento?.fornecedor || '');
   const [garantiaAte, setGarantiaAte] = useState(equipamento?.garantiaAte || '');
+  const [semGarantia, setSemGarantia] = useState(false);
   const [observacoes, setObservacoes] = useState(equipamento?.observacoes || '');
   const [abaAtiva, setAbaAtiva] = useState<'geral' | 'localizacao' | 'especificacoes' | 'aquisicao'>('geral');
 
@@ -2757,27 +2759,73 @@ function ModalNovoEquipamento({
                   />
                 </div>
                 <div>
-                  <label htmlFor="equip-data-aquisicao" className="font-medium text-gray-700 block mb-1">
-                    Data de Aquisição
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="equip-data-aquisicao" className="font-medium text-gray-700">
+                      Data de Aquisição
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !dataAquisicaoIndeterminavel;
+                        setDataAquisicaoIndeterminavel(next);
+                        if (next) setDataAquisicao('');
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                        dataAquisicaoIndeterminavel
+                          ? 'bg-indigo-100 text-indigo-700 border-indigo-300'
+                          : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      Indeterminável
+                    </button>
+                  </div>
                   <input
                     id="equip-data-aquisicao"
                     type="date"
+                    disabled={dataAquisicaoIndeterminavel}
                     value={dataAquisicao}
-                    onChange={(e) => setDataAquisicao(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white"
+                    onChange={(e) => {
+                      setDataAquisicao(e.target.value);
+                      if (e.target.value) setDataAquisicaoIndeterminavel(false);
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border border-gray-200 ${
+                      dataAquisicaoIndeterminavel ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label htmlFor="equip-garantia" className="font-medium text-gray-700 block mb-1">
-                    Garantia Até
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="equip-garantia" className="font-medium text-gray-700">
+                      Garantia Até
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !semGarantia;
+                        setSemGarantia(next);
+                        if (next) setGarantiaAte('');
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                        semGarantia
+                          ? 'bg-indigo-100 text-indigo-700 border-indigo-300'
+                          : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
+                      }`}
+                    >
+                      Sem garantia
+                    </button>
+                  </div>
                   <input
                     id="equip-garantia"
                     type="date"
+                    disabled={semGarantia}
                     value={garantiaAte}
-                    onChange={(e) => setGarantiaAte(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-gray-200 bg-white"
+                    onChange={(e) => {
+                      setGarantiaAte(e.target.value);
+                      if (e.target.value) setSemGarantia(false);
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border border-gray-200 ${
+                      semGarantia ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-white'
+                    }`}
                   />
                 </div>
                 <div>
