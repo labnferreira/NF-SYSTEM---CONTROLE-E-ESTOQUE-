@@ -269,8 +269,8 @@ describe('CotacaoBibliotecaPdfs - Multi-user view and add groups flow', () => {
     const itemCard = screen.getByText('Luva de Procedimento');
     fireEvent.click(itemCard);
 
-    // Deve indicar que nenhum item está marcado
-    expect(await screen.findByText(/Nenhum item marcado como cotado com sucesso/i)).toBeInTheDocument();
+    // Deve indicar que todos os itens estão marcados como pendentes
+    expect(await screen.findByText(/Todos os itens marcados como pendentes/i)).toBeInTheDocument();
 
     // Clica em "Marcar todos"
     const btnMarcarTodos = screen.getByRole('button', { name: /^Marcar todos$/i });

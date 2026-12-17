@@ -1561,6 +1561,24 @@ export default function Equipamentos() {
           config={config}
           unidades={unidades}
           matrizNome={matrizInfo.nome}
+          onAdicionarTipo={async (nome: string) => {
+            const limpo = nome.trim();
+            if (!limpo) return null;
+            const id = `custom_${limpo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || Date.now()}`;
+            const jaExiste = [...CATEGORIAS_PADRAO, ...(config.categoriasPersonalizadas || [])].find(
+              (c) => c.id === id || c.nome.toLowerCase() === limpo.toLowerCase(),
+            );
+            if (jaExiste) return jaExiste.id;
+            const novas = [...(config.categoriasPersonalizadas || []), { id, nome: limpo }];
+            const novaConfig = { ...config, categoriasPersonalizadas: novas };
+            setConfig(novaConfig);
+            try {
+              await salvarEquipamentosConfig(novaConfig);
+            } catch {
+              // mantém localmente mesmo se falhar persistência remota
+            }
+            return id;
+          }}
           onFechar={() => {
             setModalNovoAberto(false);
             setEquipamentoEdicao(null);
@@ -2200,6 +2218,7 @@ function ModalNovoEquipamento({
   config,
   unidades,
   matrizNome,
+  onAdicionarTipo,
   onFechar,
   onSalvar,
 }: {
@@ -2207,12 +2226,15 @@ function ModalNovoEquipamento({
   config: EquipamentosConfig;
   unidades: UnidadeResumo[];
   matrizNome?: string;
+  onAdicionarTipo?: (nome: string) => Promise<string | null>;
   onFechar: () => void;
   onSalvar: (dados: any, imprimirApos?: boolean, manterAberto?: boolean, baixarPdfApos?: boolean) => Promise<void>;
 }) {
   const todasCategorias = [...CATEGORIAS_PADRAO, ...(config.categoriasPersonalizadas || [])];
 
   const [categoria, setCategoria] = useState(equipamento?.categoria || 'computador');
+  const [novoTipoNome, setNovoTipoNome] = useState('');
+  const [salvandoTipo, setSalvandoTipo] = useState(false);
   const [descricao, setDescricao] = useState(equipamento?.descricao || '');
   const [marca, setMarca] = useState(equipamento?.marca || '');
   const [modelo, setModelo] = useState(equipamento?.modelo || '');
@@ -2504,6 +2526,43 @@ function ModalNovoEquipamento({
                     );
                   })}
                 </div>
+                {onAdicionarTipo && (
+                  <div className="flex items-center gap-1.5 mt-2">
+                    <input
+                      type="text"
+                      placeholder="Adicionar outro tipo (ex: Leitor Biométrico)..."
+                      value={novoTipoNome}
+                      onChange={(e) => setNovoTipoNome(e.target.value)}
+                      onKeyDown={async (e) => {
+                        if (e.key === 'Enter' && novoTipoNome.trim() && !salvandoTipo) {
+                          e.preventDefault();
+                          setSalvandoTipo(true);
+                          const id = await onAdicionarTipo(novoTipoNome);
+                          if (id) setCategoria(id);
+                          setNovoTipoNome('');
+                          setSalvandoTipo(false);
+                        }
+                      }}
+                      className="flex-1 max-w-xs px-3 py-1.5 rounded-xl border border-gray-200 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!novoTipoNome.trim() || salvandoTipo}
+                      onClick={async () => {
+                        if (!novoTipoNome.trim() || salvandoTipo) return;
+                        setSalvandoTipo(true);
+                        const id = await onAdicionarTipo(novoTipoNome);
+                        if (id) setCategoria(id);
+                        setNovoTipoNome('');
+                        setSalvandoTipo(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Adicionar tipo
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* 2. Descrição / Nome Principal */}
