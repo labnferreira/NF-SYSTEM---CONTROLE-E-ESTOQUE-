@@ -576,9 +576,19 @@ export default function CotacaoBibliotecaPdfs() {
                       </p>
 
                       {pdf.subgrupo.grupos.some((g) => g.justificativaNaoCotado) && (
-                        <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1 w-fit">
+                        <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1 w-fit max-w-full">
                           <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          <span>Originada de cotação anterior com justificativas de pendência</span>
+                          <span>
+                            {(() => {
+                              const comMotivo = pdf.subgrupo.grupos.filter((g) => g.justificativaNaoCotado);
+                              if (comMotivo.length === 1) {
+                                return `Motivo da pendência: ${comMotivo[0].justificativaNaoCotado}`;
+                              }
+                              return `Motivos da pendência: ${comMotivo
+                                .map((g) => `${g.nome}: ${g.justificativaNaoCotado}`)
+                                .join(' • ')}`;
+                            })()}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -982,7 +992,9 @@ export default function CotacaoBibliotecaPdfs() {
                 ) : (
                   <>
                     <Check className="w-4 h-4" />
-                    {pdfPendenteConfirmarPedido &&
+                    {itensPedidoMarcados.length === 0 ? (
+                      'Marcar como Pendente'
+                    ) : pdfPendenteConfirmarPedido &&
                     itensPedidoMarcados.length < (pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) ? (
                       `Confirmar (${itensPedidoMarcados.length}) e Criar Nova Cotação (${(pdfPendenteConfirmarPedido.subgrupo?.grupos?.length || 0) - itensPedidoMarcados.length})`
                     ) : (

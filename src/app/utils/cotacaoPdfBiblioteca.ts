@@ -361,12 +361,55 @@ export const confirmarPedidoComDivisaoDeItensBiblioteca = async (
   const userName = String(session?.nome || session?.email || '').trim();
   const now = new Date().toISOString();
 
-  // 1. Atualiza a cotação original para conter apenas os itens pedidos (ou todos se todos foram pedidos)
+  const linhasJustificativas = itensNaoPedidos
+    .filter((g) => Boolean(g.justificativaNaoCotado))
+    .map((g) => `• ${g.nome}: ${g.justificativaNaoCotado}`);
+
+  const prefixoObs = linhasJustificativas.length > 0
+    ? `Motivo da pendência:\n${linhasJustificativas.join('\n')}`
+    : '';
+
+  const obsFinal = prefixoObs
+    ? cotaAtual.config?.observacoes
+      ? `${prefixoObs}\n\n${cotaAtual.config.observacoes}`
+      : prefixoObs
+    : cotaAtual.config?.observacoes || '';
+
+  // Se nenhum item foi marcado como pedido (ex.: cotação com apenas 1 item marcado como pendente),
+  // modifica a própria cotação existente em vez de criar uma nova.
+  if (itensPedidos.length === 0) {
+    const cotaPendenteAtualizada: CotacaoPdfBibliotecaItem = {
+      ...cotaAtual,
+      subgrupo: {
+        ...cotaAtual.subgrupo,
+        grupos: itensNaoPedidos,
+      },
+      config: {
+        ...cotaAtual.config,
+        observacoes: obsFinal,
+      },
+      status: 'pendente',
+      justificativasNaoCotados: opcoes?.justificativasPorItem || cotaAtual.justificativasNaoCotados,
+      updatedAt: now,
+    };
+
+    atuais[index] = normalizarBibliotecaItem(cotaPendenteAtualizada);
+    salvarCotacaoPdfBiblioteca(atuais);
+
+    return {
+      cotacaoAtualizada: atuais[index],
+      novaCotacaoCriada: null,
+      totalItensPedidos: 0,
+      totalItensPendentes: itensNaoPedidos.length,
+    };
+  }
+
+  // 1. Atualiza a cotação original para conter apenas os itens pedidos
   const cotaOriginalAtualizada: CotacaoPdfBibliotecaItem = {
     ...cotaAtual,
     subgrupo: {
       ...cotaAtual.subgrupo,
-      grupos: itensPedidos.length > 0 ? itensPedidos : todosOsGrupos,
+      grupos: itensPedidos,
     },
     status: 'pedido_realizado',
     pedidoRealizadoEm: now,
@@ -392,20 +435,6 @@ export const confirmarPedidoComDivisaoDeItensBiblioteca = async (
     };
 
     const [nova] = await cadastrarCotacaoPdfBiblioteca([subgrupoNovo]);
-
-    const linhasJustificativas = itensNaoPedidos
-      .filter((g) => Boolean(g.justificativaNaoCotado))
-      .map((g) => `• ${g.nome}: ${g.justificativaNaoCotado}`);
-
-    const prefixoObs = linhasJustificativas.length > 0
-      ? `Motivo da pendência na cotação anterior:\n${linhasJustificativas.join('\n')}`
-      : '';
-
-    const obsFinal = prefixoObs
-      ? cotaAtual.config?.observacoes
-        ? `${prefixoObs}\n\n${cotaAtual.config.observacoes}`
-        : prefixoObs
-      : cotaAtual.config?.observacoes || '';
 
     if (nova) {
       atualizarCotacaoPdfBiblioteca(nova.id, (it) => ({
