@@ -602,6 +602,27 @@ export default function Equipamentos() {
   const [modalCameraAberto, setModalCameraAberto] = useState(false);
 
   const [modalExcluirAberto, setModalExcluirAberto] = useState(false);
+  const [setorImpressaoLote, setSetorImpressaoLote] = useState('');
+
+  const algumModalAberto =
+    modalNovoAberto ||
+    modalTransferirAberto ||
+    modalManutencaoAberto ||
+    modalBaixaAberto ||
+    modalDescarteAberto ||
+    modalDetalheAberto ||
+    modalQrAberto ||
+    modalCameraAberto ||
+    modalExcluirAberto;
+
+  useEffect(() => {
+    if (!algumModalAberto) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [algumModalAberto]);
   const [equipamentoExcluir, setEquipamentoExcluir] = useState<Equipamento | null>(null);
   const [excluindoEquipamento, setExcluindoEquipamento] = useState(false);
 
@@ -1473,6 +1494,57 @@ export default function Equipamentos() {
                 </button>
               )}
             </div>
+
+            {/* Impressão de Etiquetas por Setor (inclui já impressas) */}
+            {(() => {
+              const setoresUnicos = Array.from(
+                new Set(equipamentos.map((e) => (e.setor || '').trim()).filter(Boolean)),
+              ).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+              const itensDoSetor = setorImpressaoLote
+                ? equipamentos.filter((e) => (e.setor || '').trim() === setorImpressaoLote)
+                : [];
+
+              return (
+                <div className="mb-5 p-4 rounded-xl border border-indigo-100 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-indigo-950">
+                      Imprimir Etiquetas por Setor (mesmo já impressas)
+                    </div>
+                    <div className="text-[11px] text-indigo-700/80">
+                      Selecione um setor para reimprimir ou imprimir em sequência todas as etiquetas daquele setor.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Selecionar setor para impressão de etiquetas"
+                      value={setorImpressaoLote}
+                      onChange={(e) => setSetorImpressaoLote(e.target.value)}
+                      className="px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-semibold text-gray-800 min-w-[180px]"
+                    >
+                      <option value="">Selecione um setor...</option>
+                      {setoresUnicos.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!setorImpressaoLote || itensDoSetor.length === 0}
+                      onClick={async () => {
+                        for (const item of itensDoSetor) {
+                          await lidarComImpressaoEtiqueta(item);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-xs font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Tag className="h-4 w-4" />
+                      Imprimir Setor ({itensDoSetor.length})
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {pendentesImpressao.length === 0 ? (
               <div className="py-12 text-center text-gray-400 text-xs">
@@ -3889,6 +3961,7 @@ function ModalDetalhes({
   matrizNome,
   urlBasePublica,
   onImprimir,
+  onExportarQr,
   onConfigurar,
   onFechar,
 }: {

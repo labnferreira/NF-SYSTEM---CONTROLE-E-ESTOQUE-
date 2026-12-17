@@ -96,6 +96,7 @@ export default function ModalConferenciaRecebimentoCaixas({
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>(unidadePreselecionadaId || '');
+  const [statusPorUnidade, setStatusPorUnidade] = useState<Record<string, 'confirmado' | 'nao_recebido'>>({});
   const [quantidadeCaixasRecebidas, setQuantidadeCaixasRecebidas] = useState<number>(1);
 
   // Sincroniza data inicial quando o modal abre
@@ -453,18 +454,33 @@ export default function ModalConferenciaRecebimentoCaixas({
                 value={selectedUnitId}
                 onChange={(e) => setSelectedUnitId(e.target.value)}
                 disabled={unidadesComEnvio.length === 0}
-                className="w-full text-xs font-semibold bg-white border border-zinc-300 rounded-lg px-2.5 py-1.5 text-zinc-800 focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400 disabled:cursor-not-allowed"
+                className={`w-full text-xs font-semibold rounded-lg px-2.5 py-1.5 border focus:ring-2 focus:ring-indigo-500 focus:outline-none disabled:bg-zinc-100 disabled:text-zinc-400 disabled:cursor-not-allowed ${
+                  statusPorUnidade[selectedUnitId] === 'confirmado'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                    : statusPorUnidade[selectedUnitId] === 'nao_recebido'
+                    ? 'bg-rose-50 border-rose-300 text-rose-700'
+                    : 'bg-white border-zinc-300 text-zinc-800'
+                }`}
               >
                 {unidadesComEnvio.length === 0 ? (
                   <option value="" disabled>
                     Nenhuma unidade com envio nesta data
                   </option>
                 ) : (
-                  unidadesComEnvio.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))
+                  unidadesComEnvio.map((u) => {
+                    const st = statusPorUnidade[u.id];
+                    const optClass =
+                      st === 'confirmado'
+                        ? 'text-emerald-700 font-bold'
+                        : st === 'nao_recebido'
+                        ? 'text-rose-700 font-bold'
+                        : '';
+                    return (
+                      <option key={u.id} value={u.id} className={optClass}>
+                        {u.name}
+                      </option>
+                    );
+                  })
                 )}
               </select>
             </div>
@@ -523,62 +539,46 @@ export default function ModalConferenciaRecebimentoCaixas({
                 )}
               </div>
 
-              {/* Controle de Quantidade Recebida */}
+              {/* Controle de Recebimento do Malote */}
               <div className="space-y-3">
                 <label className="block text-xs font-bold text-zinc-700 uppercase tracking-wider">
-                  Quantidade de Caixas Recebidas pela Matriz
+                  Malote recebido pela matriz ?
                 </label>
 
-                <div className="flex items-center justify-center gap-3 bg-zinc-50 border border-zinc-200 rounded-2xl p-4">
+                <div className="grid grid-cols-2 gap-3 bg-zinc-50 border border-zinc-200 rounded-2xl p-4">
                   <button
                     type="button"
-                    onClick={() => setQuantidadeCaixasRecebidas((prev) => Math.max(0, prev - 1))}
-                    disabled={quantidadeCaixasRecebidas <= 0}
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-300 bg-white text-xl font-bold text-zinc-700 hover:bg-zinc-100 active:scale-95 transition cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
-                    aria-label="Diminuir quantidade de caixas"
+                    onClick={() => {
+                      setQuantidadeCaixasRecebidas(totalCaixasEnviadas);
+                      if (selectedUnitId) {
+                        setStatusPorUnidade((prev) => ({ ...prev, [selectedUnitId]: 'confirmado' }));
+                      }
+                    }}
+                    className={`py-3 px-4 rounded-xl text-sm font-extrabold border transition cursor-pointer ${
+                      quantidadeCaixasRecebidas > 0
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-white text-zinc-700 border-zinc-300 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700'
+                    }`}
                   >
-                    <Minus className="h-5 w-5" />
+                    SIM
                   </button>
-
-                  <div className="flex flex-col items-center">
-                    <input
-                      type="number"
-                      min="0"
-                      max={totalCaixasEnviadas}
-                      value={quantidadeCaixasRecebidas}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10);
-                        const safeVal = Number.isNaN(val)
-                          ? 0
-                          : Math.max(0, Math.min(totalCaixasEnviadas, val));
-                        setQuantidadeCaixasRecebidas(safeVal);
-                      }}
-                      className="w-24 text-center text-3xl font-extrabold text-indigo-700 bg-white border border-indigo-200 rounded-xl py-2 outline-none focus:ring-2 focus:ring-indigo-400"
-                    />
-                    <span className="text-[11px] font-semibold text-zinc-500 mt-1">
-                      {quantidadeCaixasRecebidas === 1 ? 'caixa recebido' : 'caixas recebidos'}
-                    </span>
-                  </div>
-
                   <button
                     type="button"
-                    onClick={() =>
-                      setQuantidadeCaixasRecebidas((prev) =>
-                        Math.min(totalCaixasEnviadas, prev + 1)
-                      )
-                    }
-                    disabled={quantidadeCaixasRecebidas >= totalCaixasEnviadas}
-                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-300 bg-white text-xl font-bold text-zinc-700 hover:bg-zinc-100 active:scale-95 transition cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
-                    aria-label="Aumentar quantidade de caixas"
+                    onClick={() => {
+                      setQuantidadeCaixasRecebidas(0);
+                      if (selectedUnitId) {
+                        setStatusPorUnidade((prev) => ({ ...prev, [selectedUnitId]: 'nao_recebido' }));
+                      }
+                    }}
+                    className={`py-3 px-4 rounded-xl text-sm font-extrabold border transition cursor-pointer ${
+                      quantidadeCaixasRecebidas === 0
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                        : 'bg-white text-zinc-700 border-zinc-300 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700'
+                    }`}
                   >
-                    <Plus className="h-5 w-5" />
+                    NÃO
                   </button>
                 </div>
-
-                <p className="text-[11px] text-zinc-500 text-center">
-                  Quantidade limitada ao total informado no envio (máx: {totalCaixasEnviadas}{' '}
-                  {totalCaixasEnviadas === 1 ? 'caixa' : 'caixas'}).
-                </p>
 
                 {/* Botões de Ação Rápida */}
                 <div className="flex items-center justify-center gap-2 pt-1">
