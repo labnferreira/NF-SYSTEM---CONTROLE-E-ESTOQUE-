@@ -7,7 +7,12 @@ export type StatusAgendamentoColeta =
 
 export type TipoColeta = 'domiciliar' | 'empresarial' | 'hospitalar' | 'expressa';
 
-export type CategoriaAgendamento = 'coleta_domiciliar' | 'citologia' | 'eletrocardiograma';
+export type CategoriaAgendamento =
+  | 'coleta_domiciliar'
+  | 'citologia'
+  | 'eletrocardiograma'
+  | 'medico'
+  | (string & {});
 
 export interface ExameItemColeta {
   codigo?: string;

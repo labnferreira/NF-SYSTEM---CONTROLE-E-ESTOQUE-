@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   Clipboard,
   Building2,
+  ChevronDown,
 } from 'lucide-react';
 import type {
   AgendamentoColetaDomiciliar,
@@ -44,6 +45,7 @@ import {
 } from '../../../services/agendaColetaService';
 import { dispararNotificacaoCentralizada } from '../../../services/notificacoesService';
 import { resolverDestinatarioColetador } from '../../../services/agendaAlertasService';
+import { listarUsuariosEquipe, type UsuarioEquipe } from '../../../utils/equipeApi';
 import { construirUrlCriarAlarmeApp } from '../../../utils/alarmeCelular';
 
 import {
@@ -118,6 +120,26 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
   // Valores
   const [valorTaxa, setValorTaxa] = useState(15.0);
+  const [usuariosMatriz, setUsuariosMatriz] = useState<UsuarioEquipe[]>([]);
+  const [buscaProfissional, setBuscaProfissional] = useState('');
+  const [dropdownProfissionalAberto, setDropdownProfissionalAberto] = useState(false);
+
+  useEffect(() => {
+    if (!aberto) return;
+    let ativo = true;
+    listarUsuariosEquipe()
+      .then((lista) => {
+        if (!ativo) return;
+        const daMatriz = (lista || []).filter(
+          (u) => !u.unidade || u.unidade.toLowerCase().includes('matriz')
+        );
+        setUsuariosMatriz(daMatriz.length > 0 ? daMatriz : lista || []);
+      })
+      .catch(() => {});
+    return () => {
+      ativo = false;
+    };
+  }, [aberto]);
   const [valorTotal, setValorTotal] = useState(0.0);
 
   // Coletador Responsável (usuários reais do Supabase filtrados exclusivamente pelos cargos permitidos)
@@ -251,6 +273,11 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         'Usar roupas confortáveis de duas peças. Não utilizar cremes, hidratantes ou pomadas no tórax antes do exame.'
       );
       setJejumObrigatorio(false);
+    } else if (catInicial === 'medico') {
+      setValorTaxa(0);
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo('');
+      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setValorTaxa(15.0);
       setExames([]);
@@ -265,10 +292,10 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     const coletadorPreferido =
       coletadorPadraoId
         ? equipeAtual.find(
-            (c) =>
-              c.id === coletadorPadraoId &&
-              !encontrarConflitoHorarioColetador(dataInicial, horarioInicial, c, agendamentosExistentes)
-          )
+          (c) =>
+            c.id === coletadorPadraoId &&
+            !encontrarConflitoHorarioColetador(dataInicial, horarioInicial, c, agendamentosExistentes)
+        )
         : undefined;
     const primeiroLivre = equipeAtual.find(
       (c) => !encontrarConflitoHorarioColetador(dataInicial, horarioInicial, c, agendamentosExistentes)
@@ -460,6 +487,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
       ) {
         setExames([{ codigo: 'ECG', nome: 'Eletrocardiograma Convencional (12 derivações) com Laudo' }]);
       }
+    } else if (nova === 'medico') {
+      setValorTaxa(0);
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo('');
+      setColetadorId('');
+      setBuscaProfissional('');
+      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setValorTaxa(15.0);
       setJejumObrigatorio(false);
@@ -521,6 +555,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         resultado.mensagem,
         resultado.extracaoPadronizada
       );
+    } else if (nova === 'medico') {
+      setValorTaxa(0);
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo('');
+      setColetadorId('');
+      setBuscaProfissional('');
+      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setErroOcr(resultado?.mensagem || 'Não foi possível ler os dados do print.');
     }
@@ -540,6 +581,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         resultado.mensagem,
         resultado.extracaoPadronizada
       );
+    } else if (nova === 'medico') {
+      setValorTaxa(0);
+      setJejumObrigatorio(false);
+      setInstrucoesPreparo('');
+      setColetadorId('');
+      setBuscaProfissional('');
+      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setErroOcr(resultado.mensagem || 'Texto não reconhecido como dados do Worklab.');
     }
@@ -566,6 +614,11 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     if (d.data) {
       if (!agendamentoEdicao && d.data < hojeYMD) {
         setData(hojeYMD);
+      } else if (nova === 'medico') {
+        setValorTaxa(0);
+        setJejumObrigatorio(false);
+        setInstrucoesPreparo('');
+        setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
       } else {
         setData(d.data);
       }
@@ -764,7 +817,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     if (validacaoConflito.conflito) {
       alert(
         validacaoConflito.mensagem ||
-          'Conflito de horário detectado. Escolha outro horário ou outro coletador disponível.'
+        'Conflito de horário detectado. Escolha outro horário ou outro coletador disponível.'
       );
       return;
     }
@@ -789,7 +842,13 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
     // Prefixo dinâmico do protocolo de acordo com a categoria
     const prefixo =
-      categoria === 'citologia' ? 'CIT' : categoria === 'eletrocardiograma' ? 'ECG' : 'CD';
+      categoria === 'citologia'
+        ? 'CIT'
+        : categoria === 'eletrocardiograma'
+          ? 'ECG'
+          : categoria === 'medico'
+            ? 'MED'
+            : 'CD';
 
     const novoAgendamento: AgendamentoColetaDomiciliar = {
       id: agendamentoEdicao?.id || `ag_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -863,8 +922,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
           linkGoogleMaps ||
           (categoria === 'coleta_domiciliar'
             ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                `${logradouro.trim()}, ${numero.trim() || 'S/N'}, ${bairro.trim()}, ${cidade.trim() || 'Patos'}`
-              )}`
+              `${logradouro.trim()}, ${numero.trim() || 'S/N'}, ${bairro.trim()}, ${cidade.trim() || 'Patos'}`
+            )}`
             : '/app/agenda');
 
         const urlAlarme = construirUrlCriarAlarmeApp({
@@ -963,8 +1022,8 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             <div>
               <h3 className="text-base font-black text-gray-900">
                 {agendamentoEdicao
-                  ? `Editar ${categoria === 'citologia' ? 'Citologia' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma' : 'Coleta Domiciliar'}`
-                  : `Novo Agendamento: ${categoria === 'citologia' ? 'Citologia (Preventivo)' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma (ECG)' : 'Coleta Domiciliar'}`}
+                  ? `Editar ${categoria === 'citologia' ? 'Citologia' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma' : categoria === 'medico' ? 'Médico' : 'Coleta Domiciliar'}`
+                  : `Novo Agendamento: ${categoria === 'citologia' ? 'Citologia (Preventivo)' : categoria === 'eletrocardiograma' ? 'Eletrocardiograma (ECG)' : categoria === 'medico' ? 'Médicos' : 'Coleta Domiciliar'}`}
               </h3>
               <p className="text-xs text-gray-500 font-medium">
                 {data} às {horario} (Slots de 30 min)
@@ -1019,6 +1078,17 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             >
               <span className="text-sm">🫀</span>
               <span>Eletrocardiograma (ECG)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTrocarCategoria('medico')}
+              className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${categoria === 'medico'
+                ? 'bg-teal-600 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-white/70'
+                }`}
+            >
+              <span className="text-sm">🩺</span>
+              <span>Médicos</span>
             </button>
           </div>
 
@@ -1297,9 +1367,101 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Profissional / Coletador(a) Responsável *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-gray-700">
+                    Profissional Responsável *
+                  </label>
+                  {categoria === 'medico' && (
+                    <span className="text-[11px] font-semibold text-[#2952F3]">
+                      {usuariosMatriz.length} usuário(s) em matriz
+                    </span>
+                  )}
+                </div>
+                {categoria === 'medico' ? (
+                  <div className="relative">
+                    <div className="relative flex items-center">
+                      <User className="w-4 h-4 text-gray-400 absolute left-3 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={buscaProfissional}
+                        onFocus={() => setDropdownProfissionalAberto(true)}
+                        onChange={(e) => {
+                          setBuscaProfissional(e.target.value);
+                          setColetadorId(e.target.value);
+                          setDropdownProfissionalAberto(true);
+                        }}
+                        placeholder="Digite ou selecione o responsável"
+                        className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl pl-9 pr-8 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setDropdownProfissionalAberto((p) => !p)}
+                        className="absolute right-2.5 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {dropdownProfissionalAberto && (
+                      <div className="absolute z-50 mt-1.5 w-full bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden">
+                        <div className="flex items-center justify-between px-3.5 py-2 border-b border-gray-100 bg-gray-50/70">
+                          <span className="text-[10px] font-extrabold text-gray-500 uppercase tracking-wider">
+                            Usuários de Matriz
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setDropdownProfissionalAberto(false)}
+                            className="text-gray-400 hover:text-gray-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="max-h-52 overflow-y-auto divide-y divide-gray-50">
+                          {(usuariosMatriz.length > 0 ? usuariosMatriz : coletadoresAtivosLista)
+                            .filter((u) => {
+                              const q = buscaProfissional.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                u.nome.toLowerCase().includes(q) ||
+                                (u.email || '').toLowerCase().includes(q) ||
+                                (u.cargo || '').toLowerCase().includes(q)
+                              );
+                            })
+                            .map((u) => (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => {
+                                  setColetadorId(u.id);
+                                  setBuscaProfissional(u.nome);
+                                  setDropdownProfissionalAberto(false);
+                                }}
+                                className="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 hover:bg-blue-50/60 text-left transition cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-7 h-7 rounded-full bg-blue-100 text-[#2952F3] text-xs font-black flex items-center justify-center shrink-0">
+                                    {u.nome.charAt(0).toUpperCase()}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-gray-900 truncate">
+                                      {u.nome}
+                                    </p>
+                                    {u.email && (
+                                      <p className="text-[10px] text-gray-400 truncate">
+                                        {u.email}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 px-2 py-0.5 rounded-full bg-gray-100 text-[10px] font-bold text-gray-600 uppercase">
+                                  {u.cargo || 'Matriz'}
+                                </span>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <select
                   value={coletadorId}
                   onChange={(e) => setColetadorId(e.target.value)}
@@ -1332,6 +1494,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                     })
                   )}
                 </select>
+                )}
                 {agendamentosNoHorarioSelecionado.length > 0 && (
                   <p className="text-[10px] text-blue-700 font-semibold mt-1 leading-snug">
                     Horário já ocupado por{' '}
@@ -1428,12 +1591,14 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-700 mb-1">CPF</label>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                    {categoria === 'medico' ? 'CRM' : 'CPF'}
+                  </label>
                   <input
                     type="text"
                     value={pacienteCpf}
                     onChange={(e) => setPacienteCpf(e.target.value)}
-                    placeholder="000.000.000-00"
+                    placeholder={categoria === 'medico' ? 'Ex: CRM/UF 12345' : '000.000.000-00'}
                     className="w-full text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-1.5"
                   />
                 </div>
@@ -1576,129 +1741,133 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             )}
 
             {/* 4. Exames & Jejum */}
-            <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
-              <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
-                <FileText className="w-4 h-4 text-purple-600" />
-                {categoria === 'citologia'
-                  ? 'Procedimento / Citologia'
-                  : categoria === 'eletrocardiograma'
-                    ? 'Procedimento / Eletrocardiograma (ECG)'
-                    : 'Exames Solicitados'}{' '}
-                ({exames.length})
-              </span>
+            {categoria !== 'medico' && (
+              <div className="border border-gray-200 rounded-2xl p-4 flex flex-col gap-3 bg-gray-50/50">
+                <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5 uppercase tracking-wide">
+                  <FileText className="w-4 h-4 text-purple-600" />
+                  {categoria === 'citologia'
+                    ? 'Procedimento / Citologia'
+                    : categoria === 'eletrocardiograma'
+                      ? 'Procedimento / Eletrocardiograma (ECG)'
+                      : 'Exames Solicitados'}{' '}
+                  ({exames.length})
+                </span>
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={novoExameNome}
-                  onChange={(e) => setNovoExameNome(e.target.value)}
-                  placeholder="Adicionar exame (ex: Hemograma Completo, Glicemia)"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      adicionarExame();
-                    }
-                  }}
-                  className="flex-1 text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
-                />
-                <button
-                  type="button"
-                  onClick={adicionarExame}
-                  className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Incluir
-                </button>
-              </div>
-
-              {/* Lista dos exames adicionados */}
-              <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-                {exames.map((ex, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 bg-white text-gray-800 rounded-lg border border-gray-200 shadow-2xs"
-                  >
-                    {ex.codigo && (
-                      <span className="text-[#2952F3] font-black">{ex.codigo}:</span>
-                    )}
-                    {ex.nome}
-                    <button
-                      type="button"
-                      onClick={() => removerExame(idx)}
-                      className="text-gray-400 hover:text-rose-600 ml-1"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-200">
                 <div className="flex items-center gap-2">
                   <input
-                    type="checkbox"
-                    id="chk-jejum"
-                    checked={jejumObrigatorio}
-                    onChange={(e) => {
-                      setJejumObrigatorio(e.target.checked);
-                      setInstrucoesPreparo(
-                        e.target.checked
-                          ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
-                          : 'Jejum não obrigatório.'
-                      );
+                    type="text"
+                    value={novoExameNome}
+                    onChange={(e) => setNovoExameNome(e.target.value)}
+                    placeholder="Adicionar exame (ex: Hemograma Completo, Glicemia)"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        adicionarExame();
+                      }
                     }}
-                    className="w-4 h-4 text-[#2952F3] rounded-md border-gray-300 focus:ring-[#2952F3]"
+                    className="flex-1 text-xs font-semibold text-gray-900 bg-white border border-gray-300 rounded-xl px-3 py-2"
                   />
-                  <label
-                    htmlFor="chk-jejum"
-                    className="text-xs font-bold text-gray-800 cursor-pointer"
+                  <button
+                    type="button"
+                    onClick={adicionarExame}
+                    className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer flex items-center gap-1"
                   >
-                    Exige Jejum Obrigatório?
-                  </label>
+                    <Plus className="w-3.5 h-3.5" />
+                    Incluir
+                  </button>
                 </div>
 
-                <div>
-                  <input
-                    type="text"
-                    value={instrucoesPreparo}
-                    onChange={(e) => setInstrucoesPreparo(e.target.value)}
-                    placeholder="Instruções de preparo clínico"
-                    className="w-full text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-xl px-3 py-1.5"
-                  />
+                {/* Lista dos exames adicionados */}
+                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                  {exames.map((ex, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 bg-white text-gray-800 rounded-lg border border-gray-200 shadow-2xs"
+                    >
+                      {ex.codigo && (
+                        <span className="text-[#2952F3] font-black">{ex.codigo}:</span>
+                      )}
+                      {ex.nome}
+                      <button
+                        type="button"
+                        onClick={() => removerExame(idx)}
+                        className="text-gray-400 hover:text-rose-600 ml-1"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-200">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="chk-jejum"
+                      checked={jejumObrigatorio}
+                      onChange={(e) => {
+                        setJejumObrigatorio(e.target.checked);
+                        setInstrucoesPreparo(
+                          e.target.checked
+                            ? 'Jejum obrigatório de 8 a 12 horas. Água permitida com moderação.'
+                            : 'Jejum não obrigatório.'
+                        );
+                      }}
+                      className="w-4 h-4 text-[#2952F3] rounded-md border-gray-300 focus:ring-[#2952F3]"
+                    />
+                    <label
+                      htmlFor="chk-jejum"
+                      className="text-xs font-bold text-gray-800 cursor-pointer"
+                    >
+                      Exige Jejum Obrigatório?
+                    </label>
+                  </div>
+
+                  <div>
+                    <input
+                      type="text"
+                      value={instrucoesPreparo}
+                      onChange={(e) => setInstrucoesPreparo(e.target.value)}
+                      placeholder="Instruções de preparo clínico"
+                      className="w-full text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-xl px-3 py-1.5"
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* 5. Valores */}
-            <div className={categoria === 'coleta_domiciliar' ? 'grid grid-cols-2 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
-              {categoria === 'coleta_domiciliar' && (
+            {categoria !== 'medico' && (
+              <div className={categoria === 'coleta_domiciliar' ? 'grid grid-cols-2 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3'}>
+                {categoria === 'coleta_domiciliar' && (
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1">
+                      Taxa de Deslocamento (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={valorTaxa}
+                      onChange={(e) => setValorTaxa(Number(e.target.value) || 0)}
+                      className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
-                    Taxa de Deslocamento (R$)
+                    {categoria === 'coleta_domiciliar' ? 'Valor Total Geral (R$)' : 'Valor do Procedimento (R$)'}
                   </label>
                   <input
                     type="number"
                     step="0.01"
-                    value={valorTaxa}
-                    onChange={(e) => setValorTaxa(Number(e.target.value) || 0)}
-                    className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2"
+                    value={valorTotal}
+                    onChange={(e) => setValorTotal(Number(e.target.value) || 0)}
+                    className="w-full text-xs font-black text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-xl px-3 py-2"
                   />
                 </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  {categoria === 'coleta_domiciliar' ? 'Valor Total Geral (R$)' : 'Valor do Procedimento (R$)'}
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={valorTotal}
-                  onChange={(e) => setValorTotal(Number(e.target.value) || 0)}
-                  className="w-full text-xs font-black text-emerald-800 bg-emerald-50 border border-emerald-300 rounded-xl px-3 py-2"
-                />
               </div>
-            </div>
+            )}
           </form>
         </div>
 
