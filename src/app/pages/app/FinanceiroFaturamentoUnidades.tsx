@@ -480,6 +480,8 @@ export default function FinanceiroFaturamentoUnidades() {
   const [filtroComissao, setFiltroComissao] = useState<'todas' | 'bonificadas' | 'porto_seguro' | 'ajuda_custo'>('todas');
   const [modoVisualizacaoComissao, setModoVisualizacaoComissao] = useState<'essencial' | 'detalhada' | 'prevista'>('essencial');
   const [diretrizesComissaoExpandidas, setDiretrizesComissaoExpandidas] = useState<boolean>(false);
+  const [modoPagamentosPlanos, setModoPagamentosPlanos] = useState<Record<number, 'juntar' | 'separado'>>({});
+  const [modoPagamentosOngs, setModoPagamentosOngs] = useState<Record<number, 'juntar' | 'separado'>>({});
   const [modalComissaoAberta, setModalComissaoAberta] = useState<{
     unidadeNome: string;
     divisaoId?: string;
@@ -10048,10 +10050,9 @@ export default function FinanceiroFaturamentoUnidades() {
                 </div>
                 <div className="w-28">
                   <select
-                    id="lancamento-diario-dia"
                     value={modalLancamentoManualDiario.dia}
                     onChange={(e) => {
-                      const novoDia = parseInt(e.target.value, 10);
+                      const novoDia = Number(e.target.value);
                       if (!Number.isNaN(novoDia)) {
                         setModalLancamentoManualDiario((prev) =>
                           prev ? { ...prev, dia: novoDia } : null
@@ -13293,66 +13294,105 @@ export default function FinanceiroFaturamentoUnidades() {
                                     </div>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setModalComissaoAberta((prev) => {
-                                        if (!prev) return null;
-                                        const listaAtual = [...(prev.comissoesEspeciais || [])];
-                                        const idxPlano = listaAtual.findIndex((e) => e.categoria === 'plano_saude');
-                                        const baseStr = formatMoney(resumoPlanosModal.totalPago).replace('R$', '').trim();
-                                        const nomePlano =
-                                          resumoPlanosModal.planosDetalhados.map((p) => p.planoSaude).join(', ') ||
-                                          'Plano de Saúde';
-                                        if (idxPlano >= 0) {
-                                          listaAtual[idxPlano] = {
-                                            ...listaAtual[idxPlano],
-                                            base: baseStr,
-                                            nome: listaAtual[idxPlano].nome || nomePlano,
-                                          };
-                                        } else {
-                                          listaAtual.push({
-                                            id: 'esp_plano_saude',
-                                            categoria: 'plano_saude',
-                                            nome: nomePlano,
-                                            percentual: '5.0',
-                                            base: baseStr,
-                                          });
-                                        }
-                                        return {
-                                          ...prev,
-                                          comissoesEspeciais: listaAtual,
-                                        };
-                                      });
-                                    }}
-                                    className="h-8 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-2xs"
-                                    title="Sincronizar a base de plano de saúde com o total de pagamentos recebidos no mês"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Sincronizar Base Plano</span>
-                                  </button>
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                                  {resumoPlanosModal.planosDetalhados.map((p, pIdx) => (
-                                    <div
-                                      key={pIdx}
-                                      className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between text-xs tabular-nums"
-                                    >
-                                      <div className="truncate mr-2">
-                                        <p className="font-bold text-slate-900 truncate" title={p.planoSaude}>
-                                          {p.planoSaude}
-                                        </p>
-                                        <p className="text-[10px] text-slate-500">
-                                          PGTO: {p.dataPagamento ? p.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
-                                          {p.numeroNotaFiscal ? `• NF ${p.numeroNotaFiscal}` : ''}
-                                        </p>
+                                  {resumoPlanosModal.planosDetalhados.map((p, pIdx) => {
+                                    const modoAtual = modoPagamentosPlanos[pIdx] || 'juntar';
+                                    return (
+                                      <div
+                                        key={pIdx}
+                                        className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2 text-xs tabular-nums"
+                                      >
+                                        <div className="truncate min-w-0 flex-1">
+                                          <p className="font-bold text-slate-900 truncate" title={p.planoSaude}>
+                                            {p.planoSaude}
+                                          </p>
+                                          <p className="text-[10px] text-slate-500">
+                                            PGTO: {p.dataPagamento ? p.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
+                                            {p.numeroNotaFiscal ? `• NF ${p.numeroNotaFiscal}` : ''}
+                                          </p>
+                                        </div>
+                                        <div className="flex flex-col items-end gap-1 shrink-0">
+                                          <span className="font-extrabold text-emerald-700">
+                                            {formatMoney(p.valorPago)}
+                                          </span>
+                                          <select
+                                            value={modoAtual}
+                                            onChange={(e) => {
+                                              const novoModo = e.target.value as 'juntar' | 'separado';
+                                              const novosModos = { ...modoPagamentosPlanos, [pIdx]: novoModo };
+                                              setModoPagamentosPlanos(novosModos);
+
+                                              setModalComissaoAberta((prev) => {
+                                                if (!prev) return null;
+                                                let totalJunto = 0;
+                                                const nomesJuntos = new Set<string>();
+                                                const separadosPorPlano = new Map<string, number>();
+
+                                                resumoPlanosModal.planosDetalhados.forEach((item, idx) => {
+                                                  const m = novosModos[idx] || 'juntar';
+                                                  const nome = (item.planoSaude || 'Plano de Saúde').trim();
+                                                  if (m === 'juntar') {
+                                                    totalJunto += item.valorPago || 0;
+                                                    if (nome) nomesJuntos.add(nome);
+                                                  } else {
+                                                    separadosPorPlano.set(nome, (separadosPorPlano.get(nome) || 0) + (item.valorPago || 0));
+                                                  }
+                                                });
+
+                                                // Preserva comissões que não são de plano_saude ou que foram criadas manualmente sem vínculo
+                                                const outrasComissoes = (prev.comissoesEspeciais || []).filter(
+                                                  (c) => c.categoria !== 'plano_saude'
+                                                );
+                                                const existentesPlano = (prev.comissoesEspeciais || []).filter(
+                                                  (c) => c.categoria === 'plano_saude'
+                                                );
+
+                                                const novasComissoesPlano: typeof existentesPlano = [];
+
+                                                if (totalJunto > 0) {
+                                                  const existenteJunto = existentesPlano.find((c) => c.id === 'esp_plano_saude');
+                                                  novasComissoesPlano.push({
+                                                    id: 'esp_plano_saude',
+                                                    categoria: 'plano_saude',
+                                                    nome: Array.from(nomesJuntos).join(', ') || 'Plano de Saúde',
+                                                    percentual: existenteJunto?.percentual || '5.0',
+                                                    base: formatMoney(totalJunto).replace('R$', '').trim(),
+                                                  });
+                                                }
+
+                                                separadosPorPlano.forEach((totalPlano, nomePlano) => {
+                                                  const existenteSep = existentesPlano.find(
+                                                    (c) =>
+                                                      c.id !== 'esp_plano_saude' &&
+                                                      (c.nome || '').trim().toLowerCase() === nomePlano.toLowerCase()
+                                                  );
+                                                  novasComissoesPlano.push({
+                                                    id: existenteSep?.id || `esp_plano_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                                                    categoria: 'plano_saude',
+                                                    nome: nomePlano,
+                                                    percentual: existenteSep?.percentual || '5.0',
+                                                    base: formatMoney(totalPlano).replace('R$', '').trim(),
+                                                  });
+                                                });
+
+                                                return {
+                                                  ...prev,
+                                                  comissoesEspeciais: [...outrasComissoes, ...novasComissoesPlano],
+                                                };
+                                              });
+                                            }}
+                                            className="h-6 px-1.5 rounded-lg border border-blue-200 bg-white text-[10px] font-bold text-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+                                            title="Escolha se este pagamento será juntado ou terá comissão separada"
+                                          >
+                                            <option value="juntar">Juntar</option>
+                                            <option value="separado">Separado</option>
+                                          </select>
+                                        </div>
                                       </div>
-                                      <span className="font-extrabold text-emerald-700 shrink-0">
-                                        {formatMoney(p.valorPago)}
-                                      </span>
-                                    </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               </div>
                             ) : temPlanosVinculados ? (
@@ -13387,71 +13427,105 @@ export default function FinanceiroFaturamentoUnidades() {
                                     </div>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setModalComissaoAberta((prev) => {
-                                        if (!prev) return null;
-                                        const listaAtual = [...(prev.comissoesEspeciais || [])];
-                                        const idxOng = listaAtual.findIndex(
-                                          (e) => e.categoria === 'ong' || e.categoria === 'hospital'
-                                        );
-                                        const baseStr = formatMoney(resumoOngsModal.totalPago).replace('R$', '').trim();
-                                        const nomeOng =
-                                          resumoOngsModal.ongsDetalhadas.map((o) => o.ong).join(', ') ||
-                                          'ONG / Hospital Parceiro';
-                                        const categoriaAlvo = nomeOng.toLowerCase().includes('hospital')
-                                          ? 'hospital'
-                                          : 'ong';
-                                        if (idxOng >= 0) {
-                                          listaAtual[idxOng] = {
-                                            ...listaAtual[idxOng],
-                                            base: baseStr,
-                                            nome: listaAtual[idxOng].nome || nomeOng,
-                                          };
-                                        } else {
-                                          listaAtual.push({
-                                            id: 'esp_ong_hospital',
-                                            categoria: categoriaAlvo,
-                                            nome: nomeOng,
-                                            percentual: '5.0',
-                                            base: baseStr,
-                                          });
-                                        }
-                                        return {
-                                          ...prev,
-                                          comissoesEspeciais: listaAtual,
-                                        };
-                                      });
-                                    }}
-                                    className="h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition shrink-0 cursor-pointer shadow-2xs"
-                                    title="Sincronizar a base de ONG / Hospital Parceiro com o total de pagamentos recebidos no mês"
-                                  >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>Sincronizar Base ONG / Hospital</span>
-                                  </button>
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                                  {resumoOngsModal.ongsDetalhadas.map((o, oIdx) => (
-                                    <div
-                                      key={oIdx}
-                                      className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between text-xs tabular-nums"
-                                    >
-                                      <div className="truncate mr-2">
-                                        <p className="font-bold text-slate-900 truncate" title={o.ong}>
-                                          {o.ong}
-                                        </p>
-                                        <p className="text-[10px] text-slate-500">
-                                          PGTO: {o.dataPagamento ? o.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
-                                          {o.numeroNotaFiscal ? `• NF ${o.numeroNotaFiscal}` : ''}
-                                        </p>
+                                  {resumoOngsModal.ongsDetalhadas.map((o, oIdx) => {
+                                    const modoAtual = modoPagamentosOngs[oIdx] || 'juntar';
+                                    return (
+                                      <div
+                                        key={oIdx}
+                                        className="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2 text-xs tabular-nums"
+                                      >
+                                        <div className="truncate min-w-0 flex-1">
+                                          <p className="font-bold text-slate-900 truncate" title={o.ong}>
+                                            {o.ong}
+                                          </p>
+                                          <p className="text-[10px] text-slate-500">
+                                            PGTO: {o.dataPagamento ? o.dataPagamento.split('T')[0].split('-').reverse().join('/') : '-'}{' '}
+                                            {o.numeroNotaFiscal ? `• NF ${o.numeroNotaFiscal}` : ''}
+                                          </p>
+                                        </div>
+                                        <div className="flex flex-col items-end gap-1 shrink-0">
+                                          <span className="font-extrabold text-emerald-700">
+                                            {formatMoney(o.valorPago)}
+                                          </span>
+                                          <select
+                                            value={modoAtual}
+                                            onChange={(e) => {
+                                              const novoModo = e.target.value as 'juntar' | 'separado';
+                                              const novosModos = { ...modoPagamentosOngs, [oIdx]: novoModo };
+                                              setModoPagamentosOngs(novosModos);
+
+                                              setModalComissaoAberta((prev) => {
+                                                if (!prev) return null;
+                                                let totalJunto = 0;
+                                                const nomesJuntos = new Set<string>();
+                                                const separadosPorOng = new Map<string, number>();
+
+                                                resumoOngsModal.ongsDetalhadas.forEach((item, idx) => {
+                                                  const m = novosModos[idx] || 'juntar';
+                                                  const nome = (item.ong || 'ONG / Hospital Parceiro').trim();
+                                                  if (m === 'juntar') {
+                                                    totalJunto += item.valorPago || 0;
+                                                    if (nome) nomesJuntos.add(nome);
+                                                  } else {
+                                                    separadosPorOng.set(nome, (separadosPorOng.get(nome) || 0) + (item.valorPago || 0));
+                                                  }
+                                                });
+
+                                                const outrasComissoes = (prev.comissoesEspeciais || []).filter(
+                                                  (c) => c.categoria !== 'ong' && c.categoria !== 'hospital'
+                                                );
+                                                const existentesOng = (prev.comissoesEspeciais || []).filter(
+                                                  (c) => c.categoria === 'ong' || c.categoria === 'hospital'
+                                                );
+
+                                                const novasComissoesOng: typeof existentesOng = [];
+
+                                                if (totalJunto > 0) {
+                                                  const nomeJunto = Array.from(nomesJuntos).join(', ') || 'ONG / Hospital Parceiro';
+                                                  const existenteJunto = existentesOng.find((c) => c.id === 'esp_ong_hospital');
+                                                  novasComissoesOng.push({
+                                                    id: 'esp_ong_hospital',
+                                                    categoria: nomeJunto.toLowerCase().includes('hospital') ? 'hospital' : 'ong',
+                                                    nome: nomeJunto,
+                                                    percentual: existenteJunto?.percentual || '5.0',
+                                                    base: formatMoney(totalJunto).replace('R$', '').trim(),
+                                                  });
+                                                }
+
+                                                separadosPorOng.forEach((totalOng, nomeOng) => {
+                                                  const existenteSep = existentesOng.find(
+                                                    (c) =>
+                                                      c.id !== 'esp_ong_hospital' &&
+                                                      (c.nome || '').trim().toLowerCase() === nomeOng.toLowerCase()
+                                                  );
+                                                  novasComissoesOng.push({
+                                                    id: existenteSep?.id || `esp_ong_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                                                    categoria: nomeOng.toLowerCase().includes('hospital') ? 'hospital' : 'ong',
+                                                    nome: nomeOng,
+                                                    percentual: existenteSep?.percentual || '5.0',
+                                                    base: formatMoney(totalOng).replace('R$', '').trim(),
+                                                  });
+                                                });
+
+                                                return {
+                                                  ...prev,
+                                                  comissoesEspeciais: [...outrasComissoes, ...novasComissoesOng],
+                                                };
+                                              });
+                                            }}
+                                            className="h-6 px-1.5 rounded-lg border border-amber-200 bg-white text-[10px] font-bold text-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer"
+                                            title="Escolha se este pagamento será juntado ou terá comissão separada"
+                                          >
+                                            <option value="juntar">Juntar</option>
+                                            <option value="separado">Separado</option>
+                                          </select>
+                                        </div>
                                       </div>
-                                      <span className="font-extrabold text-emerald-700 shrink-0">
-                                        {formatMoney(o.valorPago)}
-                                      </span>
-                                    </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               </div>
                             ) : temOngsVinculadas ? (
