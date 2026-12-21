@@ -21,7 +21,7 @@ import {
 } from '../utils/matrizConfiguracoesApi';
 import { LAB_INFO } from '../data/labInfo';
 
-type UnidadeTabKey = 'dashboard' | 'nova-solicitacao' | 'estoque' | 'historico' | 'amostras' | 'triagem';
+type UnidadeTabKey = 'dashboard' | 'nova-solicitacao' | 'estoque' | 'historico' | 'amostras';
 
 type Props = {
   slug?: string;
@@ -75,13 +75,6 @@ const NAV_ITEMS: Array<{
       icon: TestTube2,
       softBgClass: 'bg-violet-50 text-violet-600',
     },
-    {
-      key: 'triagem',
-      label: 'Triagem das Coletas',
-      description: 'Bipagem física e triagem das coletas.',
-      icon: ClipboardList,
-      softBgClass: 'bg-teal-50 text-teal-600',
-    },
   ];
 
 const getPathByKey = (key: UnidadeTabKey, slug: string) => {
@@ -89,7 +82,6 @@ const getPathByKey = (key: UnidadeTabKey, slug: string) => {
   if (key === 'nova-solicitacao') return `/nova-solicitacao/${slug}`;
   if (key === 'estoque') return `/estoque-unidade/${slug}`;
   if (key === 'amostras') return `/app/amostras?fromUnidade=${encodeURIComponent(slug)}`;
-  if (key === 'triagem') return `/app/coleta?fromUnidade=${encodeURIComponent(slug)}`;
   return `/historico-unidade/${slug}`;
 };
 
@@ -147,9 +139,6 @@ export default function UnidadeOperacionalShell({
     }
     if (item.key === 'amostras') {
       return hasModuleAccess(session, 'amostras', 'read');
-    }
-    if (item.key === 'triagem') {
-      return hasModuleAccess(session, 'coleta', 'read') || hasModuleAccess(session, 'amostras', 'read');
     }
     return true;
   });

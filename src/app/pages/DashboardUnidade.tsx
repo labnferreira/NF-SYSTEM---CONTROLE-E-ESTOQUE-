@@ -295,19 +295,13 @@ export default function DashboardUnidade() {
           <h3 className="text-base font-semibold text-gray-900 mt-0.5 mb-4">
             Outros acessos da unidade
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             {[
               {
                 label: 'Amostras',
                 icon: TestTube2,
                 softBg: 'bg-violet-50 text-violet-600',
                 onClick: () => navigate(`/app/amostras?fromUnidade=${encodeURIComponent(slugAtual)}`),
-              },
-              {
-                label: 'Triagem das Coletas',
-                icon: ClipboardList,
-                softBg: 'bg-teal-50 text-teal-600',
-                onClick: () => navigate(`/app/coleta?fromUnidade=${encodeURIComponent(slugAtual)}`),
               },
             ].map((item) => {
               const IconComp = item.icon;

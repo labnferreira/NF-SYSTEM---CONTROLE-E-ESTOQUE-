@@ -105,6 +105,12 @@ const isUnidadeMatch = (
   return false;
 };
 
+function isCodigoAmostraPadraoValido(codigo?: string | null): boolean {
+  const limpo = String(codigo || '').trim();
+  if (!limpo || limpo === '__BOX__') return true;
+  return /^\d{8}$|^\d{12}$/.test(limpo);
+}
+
 export default function Amostras() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -318,6 +324,11 @@ export default function Amostras() {
       .map((v) => v.trim())
       .filter(Boolean);
   }, [barcodesText]);
+
+  const codigosForaPadrao = useMemo(
+    () => parsedBarcodes.filter((c) => !isCodigoAmostraPadraoValido(c)),
+    [parsedBarcodes]
+  );
 
   const jaEnviouLoteHoje = useMemo(() => {
     if (!registerUnitId) return false;
@@ -811,8 +822,22 @@ export default function Amostras() {
               value={barcodesText}
               onChange={(e) => setBarcodesText(e.target.value)}
               placeholder="Escaneie ou digite os códigos aqui..."
-              className="w-full min-h-[140px] rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all"
+              className={`w-full min-h-[140px] rounded-lg border px-3 py-2 text-sm outline-none transition-all ${
+                codigosForaPadrao.length > 0
+                  ? 'border-red-500 bg-red-50/40 text-red-700 focus:border-red-500 focus:ring-1 focus:ring-red-500'
+                  : 'border-zinc-300 text-zinc-900 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500'
+              }`}
             />
+            {codigosForaPadrao.length > 0 && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 space-y-1">
+                <p className="font-semibold">
+                  Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                </p>
+                <p className="font-mono font-bold text-red-600 break-all">
+                  {codigosForaPadrao.join(', ')}
+                </p>
+              </div>
+            )}
           </div>
 
           {jaEnviouLoteHoje ? (
@@ -909,10 +934,20 @@ export default function Amostras() {
               ) : (
                 lastEvents.map((e) => {
                   const tipoMeta = obterMetaTipoRegistro(e.event_type);
+                  const codigoValido = isCodigoAmostraPadraoValido(e.barcode);
 
                   return (
                     <tr key={e.id} className="border-b border-[#E5E7EB] last:border-b-0">
-                      <td className="px-4 py-4 text-[15px] font-medium text-[#111827]">{e.barcode}</td>
+                      <td className="px-4 py-4 text-[15px] font-medium">
+                        <span className={codigoValido ? 'text-[#111827]' : 'text-red-600 font-bold'}>
+                          {e.barcode}
+                        </span>
+                        {!codigoValido && (
+                          <span className="block text-[11px] font-semibold text-red-600">
+                            Fora do padrão — bipar novamente
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-4">
                         <span className={`inline-flex rounded-md px-2.5 py-1 text-[11px] font-semibold ${tipoMeta.className}`}>
                           {tipoMeta.label}
@@ -937,6 +972,7 @@ export default function Amostras() {
             ) : (
               lastEvents.map((e) => {
                 const tipoMeta = obterMetaTipoRegistro(e.event_type);
+                const codigoValido = isCodigoAmostraPadraoValido(e.barcode);
 
                 return (
                   <div
@@ -944,9 +980,22 @@ export default function Amostras() {
                     className="bg-white border border-zinc-200 rounded-xl p-3.5 shadow-2xs space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold font-mono text-zinc-900 bg-zinc-100 border border-zinc-200 px-2 py-0.5 rounded">
-                        {e.barcode}
-                      </span>
+                      <div className="min-w-0">
+                        <span
+                          className={`text-sm font-bold font-mono px-2 py-0.5 rounded border inline-block ${
+                            codigoValido
+                              ? 'text-zinc-900 bg-zinc-100 border-zinc-200'
+                              : 'text-red-600 bg-red-50 border-red-200'
+                          }`}
+                        >
+                          {e.barcode}
+                        </span>
+                        {!codigoValido && (
+                          <span className="block text-[11px] font-semibold text-red-600 mt-0.5">
+                            Fora do padrão — bipar novamente
+                          </span>
+                        )}
+                      </div>
                       <span className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-bold ${tipoMeta.className}`}>
                         {tipoMeta.label}
                       </span>
