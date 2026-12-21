@@ -35,6 +35,7 @@ interface ItemSolicitado {
   codigo: string;
   unidade: string;
   quantidade: number;
+  estoqueUnidade?: number;
 }
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
@@ -219,6 +220,27 @@ export default function NovaSolicitacao() {
     setItens((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const handleQuantidadeChange = (id: string, valor: number) => {
+    const quantidade = Number.isFinite(valor) && valor >= 1 ? Math.floor(valor) : 1;
+    setItens((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, quantidade } : item))
+    );
+  };
+
+  const handleEstoqueUnidadeChange = (id: string, valorRaw: string) => {
+    if (valorRaw.trim() === '') {
+      setItens((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, estoqueUnidade: undefined } : item))
+      );
+      return;
+    }
+    const valor = Number(valorRaw);
+    const estoqueUnidade = Number.isFinite(valor) && valor >= 0 ? Math.floor(valor) : 0;
+    setItens((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, estoqueUnidade } : item))
+    );
+  };
+
   const handleEnviar = async () => {
     if (itens.length === 0) {
       setFeedback({ msg: 'Selecione pelo menos um grupo para a solicitação', ok: false });
@@ -292,7 +314,7 @@ export default function NovaSolicitacao() {
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-700 shadow-2xs"
                 >
                   <Package2 className="w-3 h-3 text-indigo-500" />
-                  {it.produto}
+                  {it.produto} ({it.quantidade}x)
                 </span>
               ))}
             </div>
@@ -849,13 +871,44 @@ export default function NovaSolicitacao() {
                           </div>
                         </div>
 
-                        <button
-                          onClick={() => handleRemover(item.id)}
-                          className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
-                          title="Remover grupo"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex flex-col items-center">
+                            <span className="text-[9px] font-semibold text-slate-400 uppercase leading-none mb-0.5">
+                              Estoque
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={item.estoqueUnidade ?? ''}
+                              onChange={(e) => handleEstoqueUnidadeChange(item.id, e.target.value)}
+                              placeholder="0"
+                              title="Quantidade atual em estoque na unidade"
+                              aria-label={`Estoque na unidade de ${item.produto}`}
+                              className="w-14 h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-center text-xs font-semibold text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                            />
+                          </div>
+                          <div className="flex flex-col items-center">
+                            <span className="text-[9px] font-semibold text-slate-400 uppercase leading-none mb-0.5">
+                              Solicitado
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.quantidade}
+                              onChange={(e) => handleQuantidadeChange(item.id, Number(e.target.value))}
+                              title="Quantidade solicitada à matriz"
+                              aria-label={`Quantidade de ${item.produto}`}
+                              className="w-14 h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-center text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                            />
+                          </div>
+                          <button
+                            onClick={() => handleRemover(item.id)}
+                            className="w-7 h-7 mt-3 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
+                            title="Remover grupo"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

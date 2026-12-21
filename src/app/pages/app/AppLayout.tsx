@@ -125,7 +125,7 @@ export default function AppLayout() {
           ? [
               {
                 ...UNIDADE_MENU.compras,
-                path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/solicitacoes',
+                path: session?.unidadeSlug ? `/nova-solicitacao/${session.unidadeSlug}` : '/app/solicitacoes',
               },
             ]
           : []),

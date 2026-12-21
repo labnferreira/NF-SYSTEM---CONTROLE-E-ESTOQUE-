@@ -48,6 +48,13 @@ import {
   normalizarItensHistorico,
 } from '../utils/estoqueHistoricoApi';
 import {
+  calcularResumoItemHistorico,
+  calcularResumoMensalUnidadesEMatriz,
+  extrairNomesItensHistorico,
+} from '../utils/estoqueHistoricoResumoItem';
+import { PainelResumoItemHistorico } from '../components/PainelResumoItemHistorico';
+import { PainelResumoUnidadesMes } from '../components/PainelResumoUnidadesMes';
+import {
   construirMarcadorReconciliacao,
   diagnosticarItensEventoHistorico,
   mapearDivergenciasPorEvento,
@@ -1252,6 +1259,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const [historicoFiltroDataFimAplicado, setHistoricoFiltroDataFimAplicado] = useState('');
   const [historicoFiltroTipoAcaoAplicado, setHistoricoFiltroTipoAcaoAplicado] = useState('Todos');
   const [historicoBuscaTextoAplicada, setHistoricoBuscaTextoAplicada] = useState('');
+  const [historicoBuscaInputTexto, setHistoricoBuscaInputTexto] = useState('');
+  const [mostrarSugestoesHistorico, setMostrarSugestoesHistorico] = useState(false);
   const historicoBuscaInputRef = useRef<HTMLInputElement | null>(null);
   const [historicoAtalhoAtivo, setHistoricoAtalhoAtivo] = useState<'todos' | 'hoje' | '7dias' | '30dias' | 'mes'>('todos');
   const [pendingSyncCount, setPendingSyncCount] = useState(() => getPendingEstoqueSyncCount(queueScope, unidadeSlug));
@@ -1719,6 +1728,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     if (historicoBuscaInputRef.current) {
       historicoBuscaInputRef.current.value = '';
     }
+    setHistoricoBuscaInputTexto('');
+    setMostrarSugestoesHistorico(false);
     setHistoricoAtalhoAtivo('todos');
     if (!isUnidade) {
       setHistoricoBuscado(false);
@@ -1854,6 +1865,68 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     historicoFiltroDataFimEfetivo,
     historicoFiltroTipoAcaoEfetivo,
     historicoBuscaTextoEfetiva,
+  ]);
+
+  const itensDisponiveisHistorico = useMemo(() => {
+    if (abaAtiva !== 'historico') return [];
+    return extrairNomesItensHistorico(historico);
+  }, [abaAtiva, historico]);
+
+  const sugestoesItensHistorico = useMemo(() => {
+    const termo = historicoBuscaInputTexto.trim().toLowerCase();
+    if (!termo) return itensDisponiveisHistorico.slice(0, 8);
+    return itensDisponiveisHistorico
+      .filter((nome) => nome.toLowerCase().includes(termo))
+      .slice(0, 8);
+  }, [itensDisponiveisHistorico, historicoBuscaInputTexto]);
+
+  const resumoItemHistorico = useMemo(() => {
+    if (abaAtiva !== 'historico' || !historicoBuscaTextoEfetiva.trim()) return null;
+    return calcularResumoItemHistorico(historicoFiltrado, historicoBuscaTextoEfetiva);
+  }, [abaAtiva, historicoFiltrado, historicoBuscaTextoEfetiva]);
+
+  const resumoUnidadesMesHistorico = useMemo(() => {
+    if (abaAtiva !== 'historico' || historicoBuscaTextoEfetiva.trim()) return null;
+    const temFiltroData = Boolean(historicoFiltroDataInicioEfetivo || historicoFiltroDataFimEfetivo);
+    if (temFiltroData) {
+      const inicio = historicoFiltroDataInicioEfetivo
+        ? historicoFiltroDataInicioEfetivo.split('-').reverse().join('/')
+        : '';
+      const fim = historicoFiltroDataFimEfetivo
+        ? historicoFiltroDataFimEfetivo.split('-').reverse().join('/')
+        : '';
+      const periodoLabel = inicio && fim
+        ? `Período: ${inicio} até ${fim}`
+        : inicio
+          ? `A partir de ${inicio}`
+          : `Até ${fim}`;
+      return {
+        resumo: calcularResumoMensalUnidadesEMatriz(historicoFiltrado),
+        periodoLabel,
+      };
+    }
+
+    const agora = new Date();
+    const mesAtualPrefix = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`;
+    const mesAtualLabel = `Mês atual (${String(agora.getMonth() + 1).padStart(2, '0')}/${agora.getFullYear()})`;
+    const eventosMesAtual = historicoFiltrado.filter((ev) => {
+      if (!ev.at) return false;
+      const d = new Date(ev.at);
+      if (Number.isNaN(d.getTime())) return false;
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      return ym === mesAtualPrefix;
+    });
+
+    return {
+      resumo: calcularResumoMensalUnidadesEMatriz(eventosMesAtual),
+      periodoLabel: mesAtualLabel,
+    };
+  }, [
+    abaAtiva,
+    historicoBuscaTextoEfetiva,
+    historicoFiltrado,
+    historicoFiltroDataInicioEfetivo,
+    historicoFiltroDataFimEfetivo,
   ]);
 
   const historicoAgrupadoPorData = useMemo(() => {
@@ -4414,8 +4487,69 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                 type="text"
                 placeholder="Buscar por produto, lote, fornecedor, etc..."
                 defaultValue={historicoBuscaTexto}
+                onFocus={() => setMostrarSugestoesHistorico(true)}
+                onBlur={() => {
+                  setTimeout(() => setMostrarSugestoesHistorico(false), 150);
+                }}
+                onChange={(e) => {
+                  setHistoricoBuscaInputTexto(e.target.value);
+                  setMostrarSugestoesHistorico(true);
+                }}
                 className="w-full pl-9 pr-8 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs font-medium text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-[#4169E14D] focus:border-[#4169E1] outline-none transition"
               />
+              {historicoBuscaInputTexto && (
+                <button
+                  type="button"
+                  aria-label="Limpar busca"
+                  onClick={() => {
+                    if (historicoBuscaInputRef.current) {
+                      historicoBuscaInputRef.current.value = '';
+                    }
+                    setHistoricoBuscaInputTexto('');
+                    setHistoricoBuscaTexto('');
+                    setHistoricoBuscaTextoAplicada('');
+                    setMostrarSugestoesHistorico(false);
+                  }}
+                  className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+              {mostrarSugestoesHistorico && sugestoesItensHistorico.length > 0 && (
+                <ul
+                  role="listbox"
+                  aria-label="Sugestões de itens"
+                  className="absolute z-30 mt-1 w-full bg-white border border-[#E2E8F0] rounded-xl shadow-lg max-h-56 overflow-y-auto py-1"
+                >
+                  {sugestoesItensHistorico.map((nomeItem) => (
+                    <li key={nomeItem}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (historicoBuscaInputRef.current) {
+                            historicoBuscaInputRef.current.value = nomeItem;
+                          }
+                          setHistoricoBuscaInputTexto(nomeItem);
+                          setHistoricoBuscaTexto(nomeItem);
+                          setHistoricoBuscaTextoAplicada(nomeItem);
+                          setHistoricoFiltroColaboradorAplicado(historicoFiltroColaborador);
+                          setHistoricoFiltroDataInicioAplicado(historicoFiltroDataInicio);
+                          setHistoricoFiltroDataFimAplicado(historicoFiltroDataFim);
+                          setHistoricoFiltroTipoAcaoAplicado(historicoFiltroTipoAcao);
+                          setMostrarSugestoesHistorico(false);
+                          if (!isUnidade && !historicoBuscado) {
+                            setHistoricoBuscado(true);
+                          }
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs text-gray-700 hover:bg-[#EEF2FF] hover:text-[#3558C8] transition cursor-pointer truncate"
+                      >
+                        {nomeItem}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>
@@ -4483,6 +4617,20 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       {/* Linha do Tempo Organizada por Datas */}
       <section className="space-y-4">
+        {resumoItemHistorico && (!isUnidade ? historicoBuscado : true) && !historicoLoading && !historicoErro && (
+          <PainelResumoItemHistorico
+            resumo={resumoItemHistorico}
+            dataInicio={historicoFiltroDataInicioEfetivo}
+            dataFim={historicoFiltroDataFimEfetivo}
+            formatarDataHora={formatarDataHoraHistorico}
+          />
+        )}
+        {!resumoItemHistorico && resumoUnidadesMesHistorico && (!isUnidade ? historicoBuscado : true) && !historicoLoading && !historicoErro && (
+          <PainelResumoUnidadesMes
+            resumo={resumoUnidadesMesHistorico.resumo}
+            periodoLabel={resumoUnidadesMesHistorico.periodoLabel}
+          />
+        )}
         {!isUnidade && !historicoBuscado ? (
           <div className="bg-white rounded-2xl border border-dashed border-[#CBD5E1] shadow-sm p-12 text-center space-y-2">
             <p className="text-sm font-medium text-gray-700">

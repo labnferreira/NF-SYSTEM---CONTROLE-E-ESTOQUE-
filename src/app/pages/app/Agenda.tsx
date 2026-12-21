@@ -35,6 +35,7 @@ import { extrairArquivoOuTextoDoClipboard } from '../../services/agendaWorklabOc
 import {
   listarCategoriasAgendaCustomizadas,
   salvarCategoriaAgendaCustomizada,
+  removerCategoriaAgendaCustomizada,
   type CategoriaAgendaCustomizada,
 } from '../../services/agendaCategoriasService';
 import { AgendaCalendario } from './agenda/AgendaCalendario';
@@ -619,27 +620,44 @@ export default function Agenda() {
         </button>
 
         {categoriasCustomizadas.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setCategoriaFiltro(cat.id)}
-            className={`shrink-0 flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === cat.id
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
-          >
-            <span>
-              {cat.emoji} {cat.nome}
-            </span>
-            <span
-              className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === cat.id
-                ? 'bg-white/20 text-white'
-                : 'bg-indigo-100 text-indigo-800'
+          <div key={cat.id} className="relative inline-flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => setCategoriaFiltro(cat.id)}
+              className={`shrink-0 flex items-center gap-2 pl-4 pr-7 py-2 min-h-[40px] rounded-xl text-xs font-bold transition cursor-pointer ${categoriaFiltro === cat.id
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                 }`}
             >
-              {agendamentos.filter((a) => a.categoria === cat.id).length}
-            </span>
-          </button>
+              <span>
+                {cat.emoji} {cat.nome}
+              </span>
+              <span
+                className={`text-[10px] font-black px-2 py-0.5 rounded-full ${categoriaFiltro === cat.id
+                  ? 'bg-white/20 text-white'
+                  : 'bg-indigo-100 text-indigo-800'
+                  }`}
+              >
+                {agendamentos.filter((a) => a.categoria === cat.id).length}
+              </span>
+            </button>
+            <button
+              type="button"
+              title={`Excluir ${cat.nome}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                removerCategoriaAgendaCustomizada(cat.id);
+                setCategoriasCustomizadas(listarCategoriasAgendaCustomizadas());
+                if (categoriaFiltro === cat.id) setCategoriaFiltro('todos');
+              }}
+              className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-black transition cursor-pointer ${categoriaFiltro === cat.id
+                ? 'text-white/80 hover:text-white hover:bg-white/20'
+                : 'text-gray-400 hover:text-rose-600 hover:bg-rose-50'
+                }`}
+            >
+              ×
+            </button>
+          </div>
         ))}
 
         <button
@@ -879,6 +897,8 @@ export default function Agenda() {
                   setCategoriaFiltro(criada.id);
                   setNovoNomeAgenda('');
                   setModalNovaAgendaAberto(false);
+                  setCategoriaModalForcada(criada.id);
+                  setModalAgendamentoAberto(true);
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-[#2952F3] hover:bg-blue-700 disabled:opacity-50 rounded-xl cursor-pointer"
               >

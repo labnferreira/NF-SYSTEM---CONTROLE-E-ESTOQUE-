@@ -148,6 +148,22 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'solicitacoes',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="solicitacoes">
+            <Solicitacoes />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'separacao/:id',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="solicitacoes">
+            <Separacao />
+          </RequireRole>
+        ),
+      },
+      {
         path: 'exames',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="exames">
@@ -583,11 +599,7 @@ export const router = createBrowserRouter([
   },
   {
     path: '/solicitacoes',
-    element: (
-      <RequireRole allow={OPERATIONAL_ROLES} moduleKey="solicitacoes">
-        <Solicitacoes />
-      </RequireRole>
-    ),
+    element: <Navigate to="/app/solicitacoes" replace />,
   },
   {
     path: '/separacao/:id',

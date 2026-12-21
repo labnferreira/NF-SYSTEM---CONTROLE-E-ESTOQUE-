@@ -36,7 +36,7 @@ export const canTransitionStatus = (from: string, to: string) => {
   if (!t) return false;
   const allowed: Record<string, string[]> = {
     Pendente: ['Aprovada', 'Rejeitada'],
-    Aprovada: ['Enviada'],
+    Aprovada: ['Enviada', 'Rejeitada'],
     Rejeitada: [],
     Enviada: [],
   };

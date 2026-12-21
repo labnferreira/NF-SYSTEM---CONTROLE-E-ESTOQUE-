@@ -974,6 +974,28 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         }).catch((err) => {
           console.warn('[ModalNovoAgendamento] Erro ao disparar notificação de agendamento escalado:', err);
         });
+
+        // Notifica também todos os Gestores sobre qualquer novo agendamento
+        const gestores = usuariosMatriz.filter(
+          (u) =>
+            u.role?.toLowerCase() === 'gestor' ||
+            u.cargo?.toLowerCase().includes('gestor')
+        );
+        gestores.forEach((gestor) => {
+          const gestorDest = gestor.id || gestor.email;
+          if (!gestorDest || gestorDest === destinatarioUserId) return;
+          dispararNotificacaoCentralizada({
+            tipo_evento: 'coleta_escalada',
+            titulo: tituloNotif,
+            mensagem: mensagemNotif,
+            url_destino: linkRotaMaps || '/app/agenda',
+            url_rota: categoria === 'coleta_domiciliar' ? linkRotaMaps : undefined,
+            url_app: '/app/agenda',
+            url_alarme: urlAlarme,
+            actions: actionsNotif,
+            userId: gestorDest,
+          }).catch(() => {});
+        });
       }
 
       resetarFormulario();
