@@ -200,7 +200,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     await waitFor(() => {
       expect(screen.getByText('138940')).toBeInTheDocument();
       expect(screen.getByText('Dra. Fernanda Rocha')).toBeInTheDocument();
-      expect(screen.getByText('Pendente')).toBeInTheDocument();
+      expect(screen.getAllByText('Pendente').length).toBeGreaterThan(0);
       expect(screen.getByText('(0/3 etiquetas)')).toBeInTheDocument();
     });
   });
@@ -221,7 +221,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     );
 
     expect(screen.getByText('0138941')).toBeInTheDocument();
-    expect(screen.getByText('Pendente')).toBeInTheDocument();
+    expect(screen.getAllByText('Pendente').length).toBeGreaterThan(0);
 
     // 2ª Bipagem via leitor rápido
     const barcodeInput = screen.getByPlaceholderText('Bipe a etiqueta física...');
@@ -439,7 +439,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
       expect(screen.getByText('13901201')).toBeInTheDocument();
       expect(screen.getByText('13901202')).toBeInTheDocument();
       expect(screen.getByText('789123456789')).toBeInTheDocument();
-      expect(screen.getAllByText('Coletado').length).toBe(2);
+      expect(screen.getAllByText('Pendente').length).toBeGreaterThanOrEqual(2);
       expect(screen.getAllByText('Não coletado').length).toBe(1);
     });
   });
@@ -753,11 +753,60 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     expect(screen.getByText('1/3 tubos')).toBeInTheDocument();
     expect(screen.getByText('(1/3 etiquetas)')).toBeInTheDocument();
 
-    // 2º e 3º bips juntos na fila -> completa 3/3 tubos e confirma a etiqueta
+    // 2º e 3º bips juntos na fila -> completa 3/3 tubos e confirma a etiqueta como Triado (verde)
     fireEvent.change(inputBip, { target: { value: '12452101\n12452101' } });
     fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
     expect(await screen.findByText('3/3 tubos')).toBeInTheDocument();
     expect(screen.getByText('(3/3 etiquetas)')).toBeInTheDocument();
     expect(screen.getByText('Confirmado')).toBeInTheDocument();
+    expect(screen.getByText('Triado')).toBeInTheDocument();
+  });
+
+  it('exibe amostra não bipada em amarelo como Pendente, após conferência em verde como Triado, e após 1 dia sem conferência em vermelho como Pendente', async () => {
+    const hoje = new Date();
+    const doisDiasAtras = new Date(hoje.getTime() - 2 * 86_400_000);
+    const fmtBr = (d: Date) =>
+      `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+
+    salvarNovoAtendimento({
+      codigo: '139090',
+      data: fmtBr(hoje),
+      coletadora: 'Angelica',
+      unidade: 'MTZ',
+      codigosBarras: ['13909001'],
+    });
+
+    salvarNovoAtendimento({
+      codigo: '139091',
+      data: fmtBr(doisDiasAtras),
+      coletadora: 'Angelica',
+      unidade: 'MTZ',
+      codigosBarras: ['13909101'],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/coleta']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    // Exibe todas as datas para enxergar a coleta atrasada (> 1 dia)
+    fireEvent.click(screen.getByRole('button', { name: /Todos os dias/i }));
+
+    const chipHoje = (await screen.findByText('13909001')).parentElement;
+    const chipAtrasada = (await screen.findByText('13909101')).parentElement;
+    expect(chipHoje?.className).toContain('bg-amber-50');
+    expect(chipAtrasada?.className).toContain('bg-red-50');
+
+    // Confirma a coleta de hoje -> deve mudar para Triado em verde
+    const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
+    fireEvent.change(inputBip, { target: { value: '13909001' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+
+    await waitFor(() => {
+      const chipAtualizado = screen.getByText('13909001').parentElement;
+      expect(chipAtualizado?.className).toContain('bg-emerald-50');
+      expect(screen.getByText('Triado')).toBeInTheDocument();
+    });
   });
 });

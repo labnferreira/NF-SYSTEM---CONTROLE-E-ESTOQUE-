@@ -203,23 +203,12 @@ export default function EstoqueConfiguracoesTab({
   const groupSaveTimersRef = useRef<Record<string, number>>({});
   const flushPalavrasEditandoRef = useRef<(() => string[]) | null>(null);
   const flushPalavrasNovoRef = useRef<(() => string[]) | null>(null);
-  // #region debug-point A:reporter
-  const reportDebug = (hypothesisId: string, msg: string, data: Record<string, unknown> = {}, traceId?: string) =>
-    fetch('http://127.0.0.1:7777/event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: 'group-save-failure',
-        runId: 'pre-fix',
-        hypothesisId,
-        location: 'EstoqueConfiguracoesTab.tsx',
-        msg: `[DEBUG] ${msg}`,
-        data,
-        traceId,
-        ts: Date.now(),
-      }),
-    }).catch(() => {});
-  // #endregion
+  const reportDebug = (
+    _hypothesisId: string,
+    _msg: string,
+    _data: Record<string, unknown> = {},
+    _traceId?: string,
+  ) => Promise.resolve();
   const [itens, setItens] = useState<EstoqueConfiguracaoItem[]>([]);
   const [grupos, setGrupos] = useState<EstoqueGrupo[]>([]);
   const [classificacoes, setClassificacoes] = useState<string[]>([]);

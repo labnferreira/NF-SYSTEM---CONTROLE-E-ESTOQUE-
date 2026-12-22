@@ -53,6 +53,27 @@ type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 
 type DirecaoOrdenacao = 'asc' | 'desc';
 type FiltroRapidoStatus = 'todos' | 'pendentes' | 'confirmados' | 'nao_coletados';
 
+const parseDataBrParaDate = (dataBr: string): Date | null => {
+  const match = String(dataBr || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return null;
+  const dia = Number(match[1]);
+  const mes = Number(match[2]) - 1;
+  const ano = Number(match[3]);
+  const dt = new Date(ano, mes, dia);
+  if (Number.isNaN(dt.getTime())) return null;
+  dt.setHours(0, 0, 0, 0);
+  return dt;
+};
+
+const passouDeUmDiaSemConferencia = (dataBr: string): boolean => {
+  const dt = parseDataBrParaDate(dataBr);
+  if (!dt) return false;
+  const hoje = new Date();
+  hoje.setHours(0, 0, 0, 0);
+  const diffDias = Math.floor((hoje.getTime() - dt.getTime()) / 86_400_000);
+  return diffDias > 1;
+};
+
 const LIMITE_ETIQUETAS_RESUMO = 4;
 
 const obterDataHojeBr = (): string => {
@@ -222,10 +243,7 @@ export default function Coleta() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const intervalId = window.setInterval(() => {
-      void sincronizarColetasRemotas().then((remotos) => {
-        setColetas((prev) => mesclarListasColetas(remotos, prev));
-        marcarHoraSincronizacao();
-      });
+      void sincronizarTudo(false);
     }, 3000);
 
     let bc: BroadcastChannel | null = null;
@@ -1171,17 +1189,17 @@ export default function Coleta() {
                                 a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
                               const isAlicotar = a.decisaoNaoColetado === 'alicotar';
                               const isDescarte = a.decisaoNaoColetado === 'descarte';
+                              const atrasadaSemConferencia =
+                                !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
                               return (
                                 <span
                                   key={a.id}
                                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono ${
-                                    isAlicotar
+                                    isAlicotar || a.bipadoConfirmacao
                                       ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                                      : naoColetadoOrigem || isDescarte
-                                      ? 'bg-red-50 border-red-200 text-red-800'
-                                      : a.bipadoConfirmacao
-                                      ? 'bg-emerald-50/60 border-emerald-200 text-slate-800'
-                                      : 'bg-slate-100 border-slate-200 text-slate-700'
+                                      : naoColetadoOrigem || isDescarte || atrasadaSemConferencia
+                                      ? 'bg-red-50 border-red-300 text-red-900'
+                                      : 'bg-amber-50 border-amber-300 text-amber-900'
                                   }`}
                                 >
                                   <span>{a.codigoBarrasEtiqueta}</span>
@@ -1200,6 +1218,8 @@ export default function Coleta() {
                                       className={`font-sans text-[10px] font-bold px-1 rounded border ${
                                         a.bipadoConfirmacao
                                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : atrasadaSemConferencia
+                                          ? 'bg-red-50 text-red-800 border-red-200'
                                           : 'bg-amber-50 text-amber-800 border-amber-200'
                                       }`}
                                     >
@@ -1218,13 +1238,17 @@ export default function Coleta() {
                                     <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-600 text-white">
                                       Não coletado
                                     </span>
-                                  ) : item.codigo.startsWith('LOTE-') && !a.bipadoConfirmacao ? (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                      Pendente de confirmação
+                                  ) : a.bipadoConfirmacao ? (
+                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      Triado
+                                    </span>
+                                  ) : atrasadaSemConferencia ? (
+                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-100 text-red-800 border border-red-200">
+                                      Pendente
                                     </span>
                                   ) : (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-emerald-100 text-emerald-800">
-                                      Coletado
+                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                      Pendente
                                     </span>
                                   )}
                                 </span>
@@ -1381,22 +1405,29 @@ export default function Coleta() {
                       {/* Tags de amostras */}
                       <div className="flex flex-wrap items-center gap-1 pt-1">
                         {amostrasVisiveis.map((a) => {
-                          const info = obterInfoEtiquetaAmostra(a);
                           const naoColetadoOrigem =
                             a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
+                          const atrasadaSemConferencia =
+                            !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
                           return (
                             <span
                               key={a.id}
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-                                a.conferido
+                                a.bipadoConfirmacao
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                  : naoColetadoOrigem
-                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200'
+                                  : naoColetadoOrigem || atrasadaSemConferencia
+                                  ? 'bg-red-50 text-red-800 border-red-300'
+                                  : 'bg-amber-50 text-amber-800 border-amber-300'
                               }`}
                             >
-                              {info.etiquetaCompleta}
-                              {a.conferido && <CheckCircle2 className="w-3 h-3 text-emerald-600 inline" />}
+                              {a.codigoBarrasEtiqueta}
+                              <span className="font-sans font-bold">
+                                {a.bipadoConfirmacao
+                                  ? 'Triado'
+                                  : naoColetadoOrigem
+                                  ? 'Não coletado'
+                                  : 'Pendente'}
+                              </span>
                             </span>
                           );
                         })}

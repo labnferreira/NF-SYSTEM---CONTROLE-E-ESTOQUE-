@@ -1675,18 +1675,26 @@ export const registrarLoteAmostrasParaColeta = async (
 let ultimaReconciliacaoAmostras: { dataIso: string; timestamp: number } | null = null;
 let reconciliacaoAmostrasEmAndamento: Promise<ColetaAtendimento[]> | null = null;
 
-const converterDataFiltroParaIso = (dataFiltro?: string): string => {
+const converterDataFiltroParaIntervaloIso = (
+  dataFiltro?: string
+): { startDate: string; endDate: string; chaveCache: string } => {
   const limpa = String(dataFiltro || '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) return limpa;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) {
+    return { startDate: limpa, endDate: limpa, chaveCache: limpa };
+  }
   if (/^\d{2}\/\d{2}\/\d{4}$/.test(limpa)) {
     const [dia, mes, ano] = limpa.split('/');
-    return `${ano}-${mes}-${dia}`;
+    const iso = `${ano}-${mes}-${dia}`;
+    return { startDate: iso, endDate: iso, chaveCache: iso };
   }
+  // Quando "Todos os dias" estiver selecionado (filtro vazio), reconcilia os últimos 7 dias
   const agora = new Date();
-  const y = agora.getFullYear();
-  const m = String(agora.getMonth() + 1).padStart(2, '0');
-  const d = String(agora.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const fmtIso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const inicio = new Date(agora.getTime() - 7 * 86_400_000);
+  const endDate = fmtIso(agora);
+  const startDate = fmtIso(inicio);
+  return { startDate, endDate, chaveCache: `${startDate}..${endDate}` };
 };
 
 /**
@@ -1702,12 +1710,12 @@ export const sincronizarLotesAmostrasParaTriagem = async (
     return obterColetas();
   }
 
-  const dataIso = converterDataFiltroParaIso(dataFiltro);
+  const { startDate, endDate, chaveCache } = converterDataFiltroParaIntervaloIso(dataFiltro);
   const agora = Date.now();
   if (
     !opcoes?.forcar &&
     ultimaReconciliacaoAmostras &&
-    ultimaReconciliacaoAmostras.dataIso === dataIso &&
+    ultimaReconciliacaoAmostras.dataIso === chaveCache &&
     agora - ultimaReconciliacaoAmostras.timestamp < 8_000
   ) {
     return obterColetas();
@@ -1722,13 +1730,13 @@ export const sincronizarLotesAmostrasParaTriagem = async (
       const [eventos, unidades] = await Promise.all([
         amostrasListEvents({
           event_type: 'sent',
-          start_date: dataIso,
-          end_date: dataIso,
+          start_date: startDate,
+          end_date: endDate,
         }),
         amostrasListUnits().catch(() => []),
       ]);
 
-      ultimaReconciliacaoAmostras = { dataIso, timestamp: Date.now() };
+      ultimaReconciliacaoAmostras = { dataIso: chaveCache, timestamp: Date.now() };
 
       if (!Array.isArray(eventos) || eventos.length === 0) {
         return obterColetas();
@@ -1763,7 +1771,7 @@ export const sincronizarLotesAmostrasParaTriagem = async (
           unitId;
         if (!unidadeNome) continue;
 
-        const sendDate = String(ev.send_date || dataIso).trim() || dataIso;
+        const sendDate = String(ev.send_date || endDate).trim() || endDate;
         const chave = `${unitId || unidadeNome.toLowerCase()}__${sendDate}`;
 
         const existente = grupos.get(chave);
