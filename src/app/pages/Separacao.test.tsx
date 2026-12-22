@@ -39,7 +39,6 @@ describe('Separacao - Seleção de múltiplos produtos/lotes', () => {
                   codigo: 'grupo:grp-urina',
                   unidade: 'UN',
                   quantidade: 30,
-                  status: 'aprovado',
                 },
               ],
             },

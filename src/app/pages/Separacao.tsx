@@ -170,12 +170,26 @@ export default function Separacao() {
 
         const init: Record<string, SelecaoLote[]> = {};
         const initDecisoes: Record<string, DecisaoItem> = {};
+        const solicitacaoJaAprovada = solResolvida.status === 'Aprovada';
         solResolvida.itens.forEach((it) => {
           init[it.id] = [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
           const temEstoque = lista.some((p) => produtoPertenceAoItem(p, it));
+          const decSalva = solResolvida.decisoes?.[it.id];
+          const statusBruto = (it.status || decSalva?.status) as DecisaoItem['status'] | undefined;
+          const statusFinal: DecisaoItem['status'] =
+            statusBruto === 'rejeitado'
+              ? 'rejeitado'
+              : statusBruto === 'aprovado' || solicitacaoJaAprovada
+                ? 'aprovado'
+                : temEstoque
+                  ? 'pendente'
+                  : 'rejeitado';
           initDecisoes[it.id] = {
-            status: it.status || (temEstoque ? 'pendente' : 'rejeitado'),
-            justificativa: it.justificativa || (temEstoque ? '' : 'Sem estoque disponível na matriz'),
+            status: statusFinal,
+            justificativa:
+              it.justificativa ||
+              decSalva?.justificativa ||
+              (statusFinal === 'rejeitado' && !temEstoque ? 'Sem estoque disponível na matriz' : ''),
           };
         });
         setSelecoes(init);
@@ -288,8 +302,8 @@ export default function Separacao() {
     const acumuladoPorProduto: Record<string, number> = {};
 
     for (const it of solicitacao.itens) {
-      const dec = decisoes[it.id] || { status: 'pendente', justificativa: '' };
-      if (dec.status === 'pendente') {
+      const dec = decisoes[it.id] || { status: enviavel ? 'aprovado' : 'pendente', justificativa: '' };
+      if (!enviavel && dec.status === 'pendente') {
         return `Aprove ou rejeite o item: ${it.produto}`;
       }
       if (dec.status === 'rejeitado') {
