@@ -501,12 +501,12 @@ describe('AmostrasHistorico', () => {
     // O modal abre
     expect(screen.getByText('Editar Lote: Adicionar Novas Amostras')).toBeInTheDocument();
 
-    // Digita uma nova amostra e uma que já existe
+    // Digita uma nova amostra e uma que já existe (padrão 8 dígitos)
     const textareaNovosCodigos = screen.getByPlaceholderText(
       'Cole ou escaneie os novos códigos de barras aqui (um por linha)...'
     );
     fireEvent.change(textareaNovosCodigos, {
-      target: { value: '999111222\n13745688\n888333444' },
+      target: { value: '99911122\n13745688\n88833344' },
     });
 
     // Deve alertar sobre a amostra duplicada 13745688
@@ -526,7 +526,7 @@ describe('AmostrasHistorico', () => {
           unit_id: 'u1',
           send_date: '2026-07-24',
           event_type: 'sent',
-          barcodes: ['999111222', '888333444'],
+          barcodes: ['99911122', '88833344'],
           is_append: true,
           allow_append: true,
         })

@@ -252,4 +252,49 @@ describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na 
       expect(screen.getByText(/Etiqueta "13905001" confirmada manualmente/i)).toBeInTheDocument();
     });
   });
+
+  it('exige a mesma quantidade de bips na matriz quando a unidade envia múltiplos tubos com o mesmo código e reflete o total real de etiquetas', async () => {
+    const hoje = new Date();
+    const dataIsoHoje = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
+
+    await registrarLoteAmostrasParaColeta({
+      unidadeNome: 'Jatobá',
+      unidadeId: 'u-jatoba',
+      usuarioNome: 'Juliane',
+      dataEnvio: dataIsoHoje,
+      codigosBarras: ['15758801', '15758801', '15758801', '15758802'],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/coleta']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    // 3 tubos de 15758801 + 1 tubo de 15758802 = 4 etiquetas no total
+    expect(await screen.findByText('Jatobá')).toBeInTheDocument();
+    expect(screen.getByText('(0/4 etiquetas)')).toBeInTheDocument();
+    expect(screen.getByText('0/3 tubos')).toBeInTheDocument();
+
+    const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
+
+    // 1º bip no código repetido -> 1/3 tubos e (1/4 etiquetas), ainda pendente
+    fireEvent.change(inputBip, { target: { value: '15758801' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(await screen.findByText('1/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(1/4 etiquetas)')).toBeInTheDocument();
+
+    // 2º bip no código repetido -> 2/3 tubos e (2/4 etiquetas), ainda pendente
+    fireEvent.change(inputBip, { target: { value: '15758801' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(await screen.findByText('2/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(2/4 etiquetas)')).toBeInTheDocument();
+
+    // 3º bip no código repetido + bip no segundo código -> 3/3 tubos e (4/4 etiquetas) Confirmado
+    fireEvent.change(inputBip, { target: { value: '15758801\n15758802' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(await screen.findByText('3/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(4/4 etiquetas)')).toBeInTheDocument();
+    expect(screen.getByText('Confirmado')).toBeInTheDocument();
+  });
 });

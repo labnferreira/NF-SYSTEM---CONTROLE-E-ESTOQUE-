@@ -170,16 +170,22 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
       ).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText(/número da comanda/i), {
-      target: { value: '0138940' },
-    });
     fireEvent.change(screen.getByLabelText(/responsável pela coleta/i), {
       target: { value: 'Dra. Fernanda Rocha' },
     });
 
-    // Bipar as etiquetas (uma por linha)
+    // Primeiro tenta bipar códigos fora do padrão -> deve bloquear e exigir padrão Local (8 dígitos) ou Terceirizado (12 dígitos)
     fireEvent.change(screen.getByLabelText(/bipar etiquetas dos tubos e frascos/i), {
-      target: { value: '0138940-1\n0138940-2\n0138940-3' },
+      target: { value: '1\n0138940-1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /confirmar coleta/i }));
+    expect(
+      screen.getByText(/Código fora do padrão \(local: 8 dígitos \| terceirizado: 12 dígitos\)\. Bipe novamente: 1, 0138940-1/i)
+    ).toBeInTheDocument();
+
+    // Bipar as etiquetas válidas no padrão local (8 dígitos)
+    fireEvent.change(screen.getByLabelText(/bipar etiquetas dos tubos e frascos/i), {
+      target: { value: '13894001\n13894002\n13894003' },
     });
 
     // 1º clique em Confirmar Coleta abre a tela de confirmação das etiquetas
@@ -192,7 +198,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     fireEvent.click(screen.getByRole('button', { name: /salvar coleta/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('0138940')).toBeInTheDocument();
+      expect(screen.getByText('138940')).toBeInTheDocument();
       expect(screen.getByText('Dra. Fernanda Rocha')).toBeInTheDocument();
       expect(screen.getByText('Pendente')).toBeInTheDocument();
       expect(screen.getByText('(0/3 etiquetas)')).toBeInTheDocument();
@@ -737,6 +743,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     );
 
     expect(screen.getByText('0/3 tubos')).toBeInTheDocument();
+    expect(screen.getByText('(0/3 etiquetas)')).toBeInTheDocument();
 
     const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
     // 1º bip -> 1/3 tubos (ainda pendente)
@@ -744,13 +751,13 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
     expect(await screen.findByText(/1\/3 tubos.*faltam 2 bip/i)).toBeInTheDocument();
     expect(screen.getByText('1/3 tubos')).toBeInTheDocument();
-    expect(screen.getByText('(0/1 etiquetas)')).toBeInTheDocument();
+    expect(screen.getByText('(1/3 etiquetas)')).toBeInTheDocument();
 
     // 2º e 3º bips juntos na fila -> completa 3/3 tubos e confirma a etiqueta
     fireEvent.change(inputBip, { target: { value: '12452101\n12452101' } });
     fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
     expect(await screen.findByText('3/3 tubos')).toBeInTheDocument();
-    expect(screen.getByText('(1/1 etiquetas)')).toBeInTheDocument();
+    expect(screen.getByText('(3/3 etiquetas)')).toBeInTheDocument();
     expect(screen.getByText('Confirmado')).toBeInTheDocument();
   });
 });

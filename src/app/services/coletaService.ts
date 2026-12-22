@@ -10,6 +10,7 @@ import {
 } from '../types/coleta';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { listarUsuariosEquipe } from '../utils/equipeApi';
+import { amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
 
 export interface AnaliseEtiquetaColeta {
   codigoBarras: string;
@@ -162,14 +163,21 @@ export const recalcularStatusColeta = (amostras: ColetaAmostraItem[]): {
   totalAmostras: number;
   amostrasConfirmadas: number;
 } => {
-  const total = amostras.length;
-  const confirmadas = amostras.filter((a) => a.bipadoConfirmacao).length;
+  const total = amostras.reduce(
+    (acc, a) => acc + Math.max(1, Number(a.quantidadeTubos || 1)),
+    0
+  );
+  const confirmadas = amostras.reduce((acc, a) => {
+    const qtd = Math.max(1, Number(a.quantidadeTubos || 1));
+    if (a.bipadoConfirmacao) return acc + qtd;
+    return acc + Math.min(qtd, Math.max(0, Number(a.bipsConfirmados || 0)));
+  }, 0);
   const amostrasExigemConfirmacao = amostras.filter(
     (a) => !isAmostraMarcadaNaoColetada(a) || a.decisaoNaoColetado === 'alicotar'
   );
   const confirmadasDaOrigem = amostrasExigemConfirmacao.filter((a) => a.bipadoConfirmacao).length;
   const todasNaoColetadasDecididas =
-    total > 0 &&
+    amostras.length > 0 &&
     amostrasExigemConfirmacao.length === 0 &&
     amostras.every((a) => isAmostraMarcadaNaoColetada(a) && Boolean(a.decisaoNaoColetado));
 
@@ -1457,18 +1465,35 @@ export const gerarCodigoLoteColeta = (
  * Como as unidades enviam amostras de múltiplos pacientes por vez, todas as amostras são consolidadas no lote daquele envio.
  */
 export const registrarLoteAmostrasParaColeta = async (
-  input: InputLoteAmostrasParaColeta
+  input: InputLoteAmostrasParaColeta,
+  opcoes?: { pularSyncInicial?: boolean }
 ): Promise<ColetaAtendimento[]> => {
-  const codigosLimpos = Array.from(
-    new Set(
-      (input.codigosBarras || [])
-        .map((c) => String(c || '').trim())
-        .filter((c) => c && c !== '__BOX__')
-    )
-  );
+  // Preserva a quantidade de tubos enviados por código de barras (ex: 3 tubos com mesmo código -> quantidadeTubos: 3)
+  const contagemPorCodigo = new Map<string, { codigoOriginal: string; quantidadeTubos: number }>();
+  for (const raw of input.codigosBarras || []) {
+    const limpo = String(raw || '').trim();
+    if (!limpo || limpo === '__BOX__') continue;
+    const chave = limpo.toLowerCase();
+    const existente = contagemPorCodigo.get(chave);
+    if (existente) {
+      existente.quantidadeTubos += 1;
+    } else {
+      contagemPorCodigo.set(chave, { codigoOriginal: limpo, quantidadeTubos: 1 });
+    }
+  }
 
-  if (codigosLimpos.length === 0) {
+  const entradasUnicas = Array.from(contagemPorCodigo.values());
+  if (entradasUnicas.length === 0) {
     return [];
+  }
+
+  // Garante estado remoto mais recente antes de mesclar para não sobrescrever lotes de outras máquinas
+  if (!opcoes?.pularSyncInicial && !isTestEnv() && typeof fetch === 'function') {
+    try {
+      await sincronizarColetasRemotas();
+    } catch {
+      // prossegue com cache local
+    }
   }
 
   // Formatação de data amigável DD/MM/AAAA
@@ -1495,7 +1520,10 @@ export const registrarLoteAmostrasParaColeta = async (
   const codigoLote = gerarCodigoLoteColeta(unidadeFormatada, input.dataEnvio);
 
   // Análise dos códigos de barras segundo o padrão do laboratório
-  const analises = codigosLimpos.map(analisarEtiquetaColeta);
+  const analises = entradasUnicas.map((entry) => ({
+    ...analisarEtiquetaColeta(entry.codigoOriginal),
+    quantidadeTubos: entry.quantidadeTubos,
+  }));
 
   const todas = obterColetas().map((c) => ({
     ...c,
@@ -1510,38 +1538,71 @@ export const registrarLoteAmostrasParaColeta = async (
   );
 
   if (cIdx !== -1) {
-    // Lote já existe (ex: remessa complementar/append da mesma unidade na mesma data): mesclar novos tubos
+    // Lote já existe (ex: remessa complementar/append da mesma unidade na mesma data): mesclar novos tubos e atualizar quantidades
     const coletaExistente = todas[cIdx];
-    const etiquetasExistentes = new Set(
-      coletaExistente.amostras.map((a) => a.codigoBarrasEtiqueta.trim().toLowerCase())
-    );
+    const amostrasAtualizadas = coletaExistente.amostras.map((a) => ({ ...a }));
+    const indicePorCodigo = new Map<string, number>();
+    amostrasAtualizadas.forEach((a, idx) => {
+      indicePorCodigo.set(a.codigoBarrasEtiqueta.trim().toLowerCase(), idx);
+    });
 
-    const novasAmostras: ColetaAmostraItem[] = [];
+    let alterouAmostras = false;
     analises.forEach((item, itemIdx) => {
-      if (!etiquetasExistentes.has(item.codigoBarras.toLowerCase())) {
-        novasAmostras.push({
+      const chave = item.codigoBarras.toLowerCase();
+      const idxExistente = indicePorCodigo.get(chave);
+      if (idxExistente === undefined) {
+        amostrasAtualizadas.push({
           id: `am-${Date.now()}-${itemIdx}`,
           coletaId: coletaExistente.id,
           codigoBarrasEtiqueta: item.codigoBarras,
           tipoOrigem: item.tipoOrigem,
           codigoTipoExame: item.codigoTipoExame,
           situacaoColeta: 'coletado',
+          quantidadeTubos: Math.max(1, item.quantidadeTubos),
+          bipsConfirmados: 0,
           bipadoRegistro: true,
           dataHoraRegistro: agoraIso,
           bipadoConfirmacao: false,
           statusItem: 'pendente',
         });
+        indicePorCodigo.set(chave, amostrasAtualizadas.length - 1);
+        alterouAmostras = true;
+      } else {
+        const atual = amostrasAtualizadas[idxExistente];
+        const qtdAtual = Math.max(1, Number(atual.quantidadeTubos || 1));
+        const novaQtd = Math.max(qtdAtual, item.quantidadeTubos);
+        if (novaQtd !== qtdAtual) {
+          const bipsAtuais = atual.bipadoConfirmacao
+            ? Math.max(qtdAtual, Number(atual.bipsConfirmados || qtdAtual))
+            : Math.max(0, Number(atual.bipsConfirmados || 0));
+          const aindaConfirmada = bipsAtuais >= novaQtd;
+          amostrasAtualizadas[idxExistente] = {
+            ...atual,
+            quantidadeTubos: novaQtd,
+            bipsConfirmados: Math.min(bipsAtuais, novaQtd),
+            bipadoConfirmacao: aindaConfirmada,
+            statusItem: aindaConfirmada ? 'coletado' : 'pendente',
+          };
+          alterouAmostras = true;
+        }
       }
     });
 
-    if (novasAmostras.length > 0) {
-      const todasAmostras = [...coletaExistente.amostras, ...novasAmostras];
-      const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(todasAmostras);
+    const coletadoraExistenteLimpa = String(coletaExistente.coletadora || '').trim();
+    const deveAtualizarColetadora =
+      (!coletadoraExistenteLimpa || coletadoraExistenteLimpa.toLowerCase() === 'unidade') &&
+      coletadoraFormatada.toLowerCase() !== 'unidade';
+    const coletadoraFinal = deveAtualizarColetadora
+      ? coletadoraFormatada
+      : coletadoraExistenteLimpa || coletadoraFormatada;
+
+    if (alterouAmostras || deveAtualizarColetadora) {
+      const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostrasAtualizadas);
       const atualizada: ColetaAtendimento = {
         ...coletaExistente,
         unidade: coletaExistente.unidade || unidadeFormatada,
-        coletadora: coletaExistente.coletadora || coletadoraFormatada,
-        amostras: todasAmostras,
+        coletadora: coletadoraFinal,
+        amostras: amostrasAtualizadas,
         status,
         totalAmostras,
         amostrasConfirmadas,
@@ -1562,6 +1623,8 @@ export const registrarLoteAmostrasParaColeta = async (
       tipoOrigem: item.tipoOrigem,
       codigoTipoExame: item.codigoTipoExame,
       situacaoColeta: 'coletado',
+      quantidadeTubos: Math.max(1, item.quantidadeTubos),
+      bipsConfirmados: 0,
       bipadoRegistro: true,
       dataHoraRegistro: agoraIso,
       bipadoConfirmacao: false,
@@ -1607,5 +1670,196 @@ export const registrarLoteAmostrasParaColeta = async (
   }
 
   return atendimentosProcessados;
+};
+
+let ultimaReconciliacaoAmostras: { dataIso: string; timestamp: number } | null = null;
+let reconciliacaoAmostrasEmAndamento: Promise<ColetaAtendimento[]> | null = null;
+
+const converterDataFiltroParaIso = (dataFiltro?: string): string => {
+  const limpa = String(dataFiltro || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) return limpa;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(limpa)) {
+    const [dia, mes, ano] = limpa.split('/');
+    return `${ano}-${mes}-${dia}`;
+  }
+  const agora = new Date();
+  const y = agora.getFullYear();
+  const m = String(agora.getMonth() + 1).padStart(2, '0');
+  const d = String(agora.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+/**
+ * Reconcilia os envios de amostras registrados no banco de Amostras (/amostras/samples/events)
+ * com a Triagem de Coleta (/app/coleta), garantindo que envios feitos pelo Histórico de Envios
+ * ou em outros computadores sempre apareçam automaticamente na Triagem.
+ */
+export const sincronizarLotesAmostrasParaTriagem = async (
+  dataFiltro?: string,
+  opcoes?: { forcar?: boolean }
+): Promise<ColetaAtendimento[]> => {
+  if (isTestEnv() || typeof fetch !== 'function') {
+    return obterColetas();
+  }
+
+  const dataIso = converterDataFiltroParaIso(dataFiltro);
+  const agora = Date.now();
+  if (
+    !opcoes?.forcar &&
+    ultimaReconciliacaoAmostras &&
+    ultimaReconciliacaoAmostras.dataIso === dataIso &&
+    agora - ultimaReconciliacaoAmostras.timestamp < 8_000
+  ) {
+    return obterColetas();
+  }
+
+  if (reconciliacaoAmostrasEmAndamento) {
+    return reconciliacaoAmostrasEmAndamento;
+  }
+
+  reconciliacaoAmostrasEmAndamento = (async () => {
+    try {
+      const [eventos, unidades] = await Promise.all([
+        amostrasListEvents({
+          event_type: 'sent',
+          start_date: dataIso,
+          end_date: dataIso,
+        }),
+        amostrasListUnits().catch(() => []),
+      ]);
+
+      ultimaReconciliacaoAmostras = { dataIso, timestamp: Date.now() };
+
+      if (!Array.isArray(eventos) || eventos.length === 0) {
+        return obterColetas();
+      }
+
+      const mapaUnidades = new Map<string, string>();
+      for (const u of unidades || []) {
+        if (u?.id && u?.name) mapaUnidades.set(String(u.id), String(u.name));
+        if (u?.code && u?.name) mapaUnidades.set(String(u.code), String(u.name));
+      }
+
+      type GrupoLote = {
+        unitId: string;
+        unidadeNome: string;
+        sendDate: string;
+        batchId?: string;
+        usuarioNome?: string;
+        codigos: string[];
+      };
+
+      const grupos = new Map<string, GrupoLote>();
+
+      for (const ev of eventos) {
+        if (ev.event_type !== 'sent') continue;
+        const barcode = String(ev.barcode || '').trim();
+        if (!barcode || barcode === '__BOX__') continue;
+
+        const unitId = String(ev.unit_id || '').trim();
+        const unidadeNome =
+          String(ev.unit_name || '').trim() ||
+          (unitId ? mapaUnidades.get(unitId) : '') ||
+          unitId;
+        if (!unidadeNome) continue;
+
+        const sendDate = String(ev.send_date || dataIso).trim() || dataIso;
+        const chave = `${unitId || unidadeNome.toLowerCase()}__${sendDate}`;
+
+        const existente = grupos.get(chave);
+        const userNameLimpo = String(ev.user_name || '').trim();
+
+        if (existente) {
+          existente.codigos.push(barcode);
+          if (!existente.batchId && ev.batch_id) existente.batchId = String(ev.batch_id);
+          if (!existente.usuarioNome && userNameLimpo && userNameLimpo.toLowerCase() !== 'unidade') {
+            existente.usuarioNome = userNameLimpo;
+          }
+        } else {
+          grupos.set(chave, {
+            unitId: unitId || unidadeNome,
+            unidadeNome,
+            sendDate,
+            batchId: ev.batch_id ? String(ev.batch_id) : undefined,
+            usuarioNome:
+              userNameLimpo && userNameLimpo.toLowerCase() !== 'unidade' ? userNameLimpo : undefined,
+            codigos: [barcode],
+          });
+        }
+      }
+
+      if (grupos.size === 0) {
+        return obterColetas();
+      }
+
+      const coletasAtuais = obterColetas();
+      let alterou = false;
+
+      for (const grupo of grupos.values()) {
+        const codigoLote = gerarCodigoLoteColeta(grupo.unidadeNome, grupo.sendDate);
+        const coletaExistente = coletasAtuais.find(
+          (c) => c.codigo.toLowerCase() === codigoLote.toLowerCase()
+        );
+
+        const contagemGrupo = new Map<string, number>();
+        for (const cod of grupo.codigos) {
+          const chave = cod.trim().toLowerCase();
+          if (!chave) continue;
+          contagemGrupo.set(chave, (contagemGrupo.get(chave) || 0) + 1);
+        }
+
+        let precisaAtualizar = !coletaExistente;
+
+        if (coletaExistente) {
+          const mapaExistente = new Map<string, number>();
+          for (const a of coletaExistente.amostras) {
+            mapaExistente.set(
+              a.codigoBarrasEtiqueta.trim().toLowerCase(),
+              Math.max(1, Number(a.quantidadeTubos || 1))
+            );
+          }
+
+          let faltaCodigoOuQuantidade = false;
+          for (const [chave, qtdHistorico] of contagemGrupo.entries()) {
+            const qtdAtual = mapaExistente.get(chave);
+            if (qtdAtual === undefined || qtdAtual < qtdHistorico) {
+              faltaCodigoOuQuantidade = true;
+              break;
+            }
+          }
+
+          const coletadoraPrecisaCorrecao =
+            (!coletaExistente.coletadora ||
+              coletaExistente.coletadora.trim().toLowerCase() === 'unidade') &&
+            Boolean(grupo.usuarioNome);
+          precisaAtualizar = faltaCodigoOuQuantidade || coletadoraPrecisaCorrecao;
+        }
+
+        if (precisaAtualizar) {
+          await registrarLoteAmostrasParaColeta(
+            {
+              batchId: grupo.batchId,
+              unidadeNome: grupo.unidadeNome,
+              unidadeId: grupo.unitId,
+              usuarioNome: grupo.usuarioNome,
+              dataEnvio: grupo.sendDate,
+              codigosBarras: grupo.codigos,
+            },
+            { pularSyncInicial: true }
+          );
+          alterou = true;
+        }
+      }
+
+      return alterou ? obterColetas() : coletasAtuais;
+    } catch (err) {
+      console.warn('Erro ao reconciliar lotes de amostras com Triagem de Coleta:', err);
+      return obterColetas();
+    } finally {
+      reconciliacaoAmostrasEmAndamento = null;
+    }
+  })();
+
+  return reconciliacaoAmostrasEmAndamento;
 };
 

@@ -247,6 +247,21 @@ export default function NovaSolicitacao() {
       return;
     }
 
+    const itensSemEstoque = itens.filter(
+      (item) =>
+        item.estoqueUnidade === undefined ||
+        item.estoqueUnidade === null ||
+        !Number.isFinite(item.estoqueUnidade)
+    );
+    if (itensSemEstoque.length > 0) {
+      setFeedback({
+        msg: 'Informe a quantidade em estoque de todos os grupos para finalizar a solicitação.',
+        ok: false,
+      });
+      setTimeout(() => setFeedback(null), 4000);
+      return;
+    }
+
     try {
       setEnviando(true);
       if (!slugAtual) throw new Error('Unidade inválida');
@@ -874,17 +889,20 @@ export default function NovaSolicitacao() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <div className="flex flex-col items-center">
                             <span className="text-[9px] font-semibold text-slate-400 uppercase leading-none mb-0.5">
-                              Estoque
+                              Estoque <span className="text-rose-500">*</span>
                             </span>
                             <input
                               type="number"
                               min={0}
+                              required
                               value={item.estoqueUnidade ?? ''}
                               onChange={(e) => handleEstoqueUnidadeChange(item.id, e.target.value)}
                               placeholder="0"
-                              title="Quantidade atual em estoque na unidade"
+                              title="Quantidade atual em estoque na unidade (obrigatório)"
                               aria-label={`Estoque na unidade de ${item.produto}`}
-                              className="w-14 h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-center text-xs font-semibold text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                              className={`w-14 h-7 px-1.5 rounded-lg border bg-white text-center text-xs font-semibold text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 ${
+                                item.estoqueUnidade === undefined ? 'border-amber-300' : 'border-slate-200'
+                              }`}
                             />
                           </div>
                           <div className="flex flex-col items-center">

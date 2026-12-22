@@ -16,19 +16,21 @@ type Props = {
   aoSucesso?: (codigo: string) => void;
 };
 
+const obterDataHojeFormatada = (): string => {
+  const hoje = new Date();
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const ano = hoje.getFullYear();
+  return `${dia}/${mes}/${ano}`;
+};
+
 export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props) {
   const session = getSession();
   const usuarioLogadoNome = session?.nome || '';
   const unidadePadrao = session?.unidadeSlug || 'MTZ';
 
   const [codigoComanda, setCodigoComanda] = useState('');
-  const dataHoje = useMemo(() => {
-    const hoje = new Date();
-    const dia = String(hoje.getDate()).padStart(2, '0');
-    const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-    const ano = hoje.getFullYear();
-    return `${dia}/${mes}/${ano}`;
-  }, []);
+  const [dataHoje, setDataHoje] = useState<string>(() => obterDataHojeFormatada());
 
   const [responsavelColeta, setResponsavelColeta] = useState('');
   const [opcoesResponsaveis, setOpcoesResponsaveis] = useState<UsuarioResponsavelColeta[]>([]);
@@ -47,7 +49,56 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
 
   const comandaInputRef = useRef<HTMLInputElement>(null);
   const barcodeInputRef = useRef<HTMLTextAreaElement>(null);
+  const ultimaInteracaoRef = useRef<number>(Date.now());
   const baseId = useId();
+
+  useEffect(() => {
+    const registrarInteracao = () => {
+      ultimaInteracaoRef.current = Date.now();
+    };
+
+    const eventos: Array<keyof WindowEventMap> = [
+      'keydown',
+      'mousedown',
+      'touchstart',
+      'input',
+      'change',
+    ];
+    eventos.forEach((ev) => window.addEventListener(ev, registrarInteracao, { passive: true }));
+
+    const verificarAtualizacaoAutomatica = () => {
+      const temDadosEmAndamento = Boolean(
+        codigoComanda.trim() || barcodesText.trim() || confirmacaoAberta || salvando
+      );
+      if (temDadosEmAndamento) return;
+
+      const tempoOciosoMs = Date.now() - ultimaInteracaoRef.current;
+      const dataAtual = obterDataHojeFormatada();
+      const virouODia = dataAtual !== dataHoje;
+
+      // Atualiza se o dia virou (sem interação nos últimos 30s) ou se ficou 5 min sem uso
+      if ((virouODia && tempoOciosoMs >= 30_000) || tempoOciosoMs >= 5 * 60_000) {
+        if (virouODia) {
+          setDataHoje(dataAtual);
+        }
+        window.location.reload();
+      }
+    };
+
+    const intervalId = window.setInterval(verificarAtualizacaoAutomatica, 30_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        verificarAtualizacaoAutomatica();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      eventos.forEach((ev) => window.removeEventListener(ev, registrarInteracao));
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [codigoComanda, barcodesText, confirmacaoAberta, salvando, dataHoje]);
 
   useEffect(() => {
     void sincronizarColetasRemotas();
@@ -100,6 +151,14 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
     [parsedBarcodes]
   );
 
+  const codigosForaPadrao = useMemo(
+    () =>
+      analiseLote.itensAnalisados
+        .filter((item) => item.tipoOrigem === 'outro')
+        .map((item) => item.codigoBarras),
+    [analiseLote.itensAnalisados]
+  );
+
   const comandaEfetiva = analiseLote.comandaAutomatica ?? codigoComanda;
   const comandaPreenchidaAutomaticamente = Boolean(analiseLote.comandaAutomatica);
 
@@ -119,6 +178,14 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
 
     if (parsedBarcodes.length === 0) {
       setErro('Bipe pelo menos uma etiqueta de amostra (tubo ou frasco).');
+      barcodeInputRef.current?.focus();
+      return;
+    }
+
+    if (codigosForaPadrao.length > 0) {
+      setErro(
+        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadrao.join(', ')}`
+      );
       barcodeInputRef.current?.focus();
       return;
     }
@@ -345,10 +412,31 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
               rows={5}
               autoFocus
               value={barcodesText}
-              onChange={(e) => setBarcodesText(e.target.value)}
+              onChange={(e) => {
+                setBarcodesText(e.target.value);
+                if (erro) setErro(null);
+              }}
               placeholder="Escaneie ou digite as etiquetas aqui (uma por linha)...&#10;Ex. Local (8 dígitos): 13901201&#10;Ex. Terceirizado (12 dígitos): 789123456789"
-              className="w-full rounded-lg border border-slate-300 p-3 text-xs font-mono text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500 transition"
+              className={`w-full rounded-lg border p-3 text-xs font-mono outline-none transition ${
+                codigosForaPadrao.length > 0
+                  ? 'border-red-500 bg-red-50/40 text-red-700 focus:border-red-500 focus:ring-2 focus:ring-red-500/30'
+                  : 'border-slate-300 text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500'
+              }`}
             />
+
+            {codigosForaPadrao.length > 0 && (
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-700 font-semibold flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <p>
+                    Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                  </p>
+                  <p className="font-mono font-bold text-red-600 break-all mt-0.5">
+                    {codigosForaPadrao.join(', ')}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {analiseLote.conflitoComandasLocais && (
               <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-700 font-semibold flex items-start gap-2">
@@ -378,8 +466,8 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
                       </span>
                     )}
                     {analiseLote.qtdOutros > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">
-                        {analiseLote.qtdOutros} Outro(s)
+                      <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">
+                        {analiseLote.qtdOutros} Fora do padrão
                       </span>
                     )}
                   </div>
@@ -406,8 +494,8 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
                           Exame Terceirizado (12 díg.)
                         </span>
                       ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                          Código Livre
+                        <span className="px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 font-bold">
+                          Fora do padrão
                         </span>
                       )}
                     </div>

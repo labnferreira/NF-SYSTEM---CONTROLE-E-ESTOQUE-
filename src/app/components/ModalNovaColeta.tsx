@@ -110,6 +110,16 @@ export default function ModalNovaColeta({
       return;
     }
 
+    const codigosForaPadrao = analiseLote.itensAnalisados
+      .filter((item) => item.tipoOrigem === 'outro')
+      .map((item) => item.codigoBarras);
+    if (codigosForaPadrao.length > 0) {
+      setErro(
+        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadrao.join(', ')}`
+      );
+      return;
+    }
+
     if (analiseLote.conflitoComandasLocais) {
       setErro(
         `Foram bipadas etiquetas locais (8 dígitos) de comandas diferentes na mesma coleta: ${analiseLote.comandasLocaisDetectadas.join(', ')}.`

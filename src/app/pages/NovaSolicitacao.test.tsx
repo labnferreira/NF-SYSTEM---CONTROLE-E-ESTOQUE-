@@ -105,8 +105,18 @@ describe('NovaSolicitacao', () => {
       expect(screen.getByText('Finalizar Solicitação (1 grupo)')).toBeInTheDocument();
     });
 
-    // Clica em Finalizar Solicitação
+    // Tenta finalizar sem informar estoque -> deve bloquear e exibir alerta
     const btnEnviar = screen.getByRole('button', { name: /Finalizar Solicitação/i });
+    fireEvent.click(btnEnviar);
+    expect(
+      await screen.findByText('Informe a quantidade em estoque de todos os grupos para finalizar a solicitação.')
+    ).toBeInTheDocument();
+
+    // Informa o estoque na unidade
+    const inputEstoque = screen.getByLabelText('Estoque na unidade de Agulhas e Seringas');
+    fireEvent.change(inputEstoque, { target: { value: '5' } });
+
+    // Clica em Finalizar Solicitação
     fireEvent.click(btnEnviar);
 
     // Deve chamar fetch com POST

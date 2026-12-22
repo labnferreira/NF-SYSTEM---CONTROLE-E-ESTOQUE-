@@ -476,7 +476,7 @@ export default function Amostras() {
         boxQuantity: Math.max(1, boxQuantity || 1),
         boxRefDates: datesFinal,
         loteId: batchId,
-        usuarioNome: user?.name,
+        usuarioNome: user?.full_name?.trim() || user?.username?.trim() || session?.nome?.trim() || undefined,
         temperaturaEnvio: temperaturaEnvio.trim() || null,
       };
 
@@ -492,7 +492,7 @@ export default function Amostras() {
             batchId,
             unidadeNome: nomeUnidadeSelecionada,
             unidadeId: String(registerUnitId),
-            usuarioNome: user?.name,
+            usuarioNome: user?.full_name?.trim() || user?.username?.trim() || session?.nome?.trim() || undefined,
             dataEnvio: isoToday(),
             codigosBarras: parsedBarcodes,
           });
@@ -861,9 +861,9 @@ export default function Amostras() {
                     : [];
                   const boxToken = parsedCaixa.find((t) => t.startsWith('boxes:'));
                   const refToken = parsedCaixa.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
-                  const qtdAmostrasHoje = new Set(
-                    eventosHoje.map((e) => String(e.barcode || '').trim()).filter((b) => b && b !== '__BOX__')
-                  ).size;
+                  const qtdAmostrasHoje = eventosHoje
+                    .map((e) => String(e.barcode || '').trim())
+                    .filter((b) => b && b !== '__BOX__').length;
                   const evRef = eventoCaixa || eventosHoje[0];
 
                   const dadosReimpressao: DadosEtiquetaLote = {
@@ -875,7 +875,7 @@ export default function Amostras() {
                     boxQuantity: boxToken ? Math.max(1, parseInt(boxToken.split(':')[1], 10) || 1) : 1,
                     boxRefDates: refToken ? refToken.split(':')[1].split(',').filter(Boolean) : [],
                     loteId: evRef?.batch_id || `lote_${registerUnitId}_${hoje}`,
-                    usuarioNome: evRef?.user_name || user?.name,
+                    usuarioNome: evRef?.user_name || user?.full_name?.trim() || user?.username?.trim() || session?.nome?.trim() || undefined,
                     temperaturaEnvio: evRef?.send_temperature || null,
                   };
                   setDadosEtiquetaImpressao(dadosReimpressao);

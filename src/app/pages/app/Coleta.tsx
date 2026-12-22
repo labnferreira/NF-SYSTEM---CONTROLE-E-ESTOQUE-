@@ -37,6 +37,7 @@ import {
   extrairSequenciaCodigosBarrasTexto,
   ItemNaoColetadoBipado,
   sincronizarColetasRemotas,
+  sincronizarLotesAmostrasParaTriagem,
   obterInfoEtiquetaAmostra,
   mesclarListasColetas,
   registrarColetasRecebidas,
@@ -175,11 +176,18 @@ export default function Coleta() {
   };
 
   useEffect(() => {
-    carregarDados();
-    void sincronizarColetasRemotas().then((remotos) => {
+    const sincronizarTudo = async (forcarReconciliacao = false) => {
+      const remotos = await sincronizarColetasRemotas();
       setColetas((prev) => mesclarListasColetas(remotos, prev));
+      const reconciliados = await sincronizarLotesAmostrasParaTriagem(filtros.data, {
+        forcar: forcarReconciliacao,
+      });
+      setColetas((prev) => mesclarListasColetas(reconciliados, prev));
       marcarHoraSincronizacao();
-    });
+    };
+
+    carregarDados();
+    void sincronizarTudo(true);
 
     const handleAtualizacao = (e: Event) => {
       const detail = (e as CustomEvent<ColetaAtendimento[]>)?.detail;
@@ -202,18 +210,12 @@ export default function Coleta() {
 
     const handleFocus = () => {
       carregarDados();
-      void sincronizarColetasRemotas().then((remotos) => {
-        setColetas((prev) => mesclarListasColetas(remotos, prev));
-        marcarHoraSincronizacao();
-      });
+      void sincronizarTudo(false);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         carregarDados();
-        void sincronizarColetasRemotas().then((remotos) => {
-          setColetas((prev) => mesclarListasColetas(remotos, prev));
-          marcarHoraSincronizacao();
-        });
+        void sincronizarTudo(false);
       }
     };
     window.addEventListener('focus', handleFocus);
@@ -281,11 +283,21 @@ export default function Coleta() {
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    void sincronizarLotesAmostrasParaTriagem(filtros.data).then((reconciliados) => {
+      setColetas((prev) => mesclarListasColetas(reconciliados, prev));
+    });
+  }, [filtros.data]);
+
   const handleSincronizarManual = async () => {
     setSincronizando(true);
     try {
       const remotos = await sincronizarColetasRemotas();
       setColetas((prev) => mesclarListasColetas(remotos, prev));
+      const reconciliados = await sincronizarLotesAmostrasParaTriagem(filtros.data, {
+        forcar: true,
+      });
+      setColetas((prev) => mesclarListasColetas(reconciliados, prev));
       marcarHoraSincronizacao();
     } finally {
       setSincronizando(false);

@@ -355,6 +355,17 @@ export default function ModalConfirmarColeta({
                               Terceirizado
                             </span>
                           )}
+                          {(am.quantidadeTubos ?? 1) > 1 && (
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                isConfirmada
+                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                  : 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                              }`}
+                            >
+                              {am.bipsConfirmados ?? 0}/{am.quantidadeTubos} tubos
+                            </span>
+                          )}
                           {isAlicotar ? (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
                               Alicotar

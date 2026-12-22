@@ -40,6 +40,7 @@ import {
 } from '../../utils/amostrasApi';
 import { getSession } from '../../utils/session';
 import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
+import { registrarLoteAmostrasParaColeta } from '../../services/coletaService';
 import { useIsMobile } from '../../components/ui/use-mobile';
 
 type LinhaConferencia = {
@@ -511,9 +512,9 @@ export default function AmostrasHistorico() {
     () =>
       linhasConferencia.reduce(
         (acc, item) => {
-          if (item.status === 'confirmed') acc.confirmed += 1;
-          if (item.status === 'pending') acc.pending += 1;
-          if (item.status === 'extra') acc.extra += 1;
+          if (item.status === 'confirmed') acc.confirmed += Math.max(1, item.receivedCount || item.sentCount);
+          if (item.status === 'pending') acc.pending += Math.max(1, item.sentCount - item.receivedCount);
+          if (item.status === 'extra') acc.extra += Math.max(1, item.receivedCount - item.sentCount);
           return acc;
         },
         { confirmed: 0, pending: 0, extra: 0 },
@@ -836,6 +837,15 @@ export default function AmostrasHistorico() {
     return normalizarCodigos(novosCodigosText);
   }, [novosCodigosText]);
 
+  const codigosForaPadraoNovos = useMemo(
+    () =>
+      novosCodigosDigitados.filter((codigo) => {
+        const limpo = String(codigo || '').trim();
+        return Boolean(limpo) && limpo !== '__BOX__' && !/^\d{8}$|^\d{12}$/.test(limpo);
+      }),
+    [novosCodigosDigitados]
+  );
+
   const codigosJaExistentesDigitados = useMemo(() => {
     const setExistentes = new Set(codigosEnviadosNoLote);
     return novosCodigosDigitados.filter((c) => setExistentes.has(c));
@@ -867,6 +877,13 @@ export default function AmostrasHistorico() {
       return;
     }
 
+    if (codigosForaPadraoNovos.length > 0) {
+      setErroEdicaoLote(
+        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadraoNovos.join(', ')}`
+      );
+      return;
+    }
+
     setSubmittingNovasAmostras(true);
     setErroEdicaoLote(null);
 
@@ -885,6 +902,24 @@ export default function AmostrasHistorico() {
         is_append: true,
         allow_append: true,
       });
+
+      // Integrar todas as amostras do lote (anteriores + novas, preservando duplicidades/tubos) com a Triagem de Coletas (/app/coleta)
+      try {
+        const todosCodigosDoLote = [
+          ...amostrasEnviadasNoLote.map((e) => String(e.barcode || '').trim()).filter(Boolean),
+          ...codigosEfetivosNovos,
+        ];
+        await registrarLoteAmostrasParaColeta({
+          batchId: batchIdExistente,
+          unidadeNome: selectedUnit?.name || 'Unidade',
+          unidadeId: String(selectedUnitId),
+          usuarioNome: user?.full_name?.trim() || user?.username?.trim() || session?.nome?.trim() || undefined,
+          dataEnvio: conferenceDate || isoToday(),
+          codigosBarras: todosCodigosDoLote,
+        });
+      } catch (coletaErr) {
+        console.warn('Erro ao integrar amostras adicionadas no histórico com Triagem de Coletas:', coletaErr);
+      }
 
       const qtdAdicionada = codigosEfetivosNovos.length;
       const textoObs = `Edição do lote: +${qtdAdicionada} nova(s) amostra(s) adicionada(s) ao lote de ${formatarDataBr(conferenceDate || isoToday())}.`;
@@ -962,15 +997,21 @@ export default function AmostrasHistorico() {
       conferenceEvents.find((e) => e.event_type === 'sent' && String(e.unit_id || '') === String(selectedUnitId)) ||
       conferenceEvents.find((e) => e.event_type === 'sent');
 
-    const horaEnvio =
-      eventoRef?.send_time ||
-      (eventoRef?.event_timestamp ? String(eventoRef.event_timestamp).slice(11, 16) : undefined);
+    let horaEnvio = eventoRef?.send_time;
+    if (!horaEnvio && eventoRef?.event_timestamp) {
+      const dt = new Date(eventoRef.event_timestamp);
+      if (!Number.isNaN(dt.getTime())) {
+        horaEnvio = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      } else {
+        horaEnvio = String(eventoRef.event_timestamp).slice(11, 16);
+      }
+    }
 
     const dadosEtiqueta: DadosEtiquetaLote = {
       unidadeNome: selectedUnit?.name || eventoRef?.unit_name || 'Unidade',
       dataEnvio: conferenceDate || isoToday(),
       horaEnvio,
-      qtdAmostras: codigosEnviadosNoLote.length,
+      qtdAmostras: amostrasEnviadasNoLote.length,
       boxStatusEnvio: statusCaixa.envio === 'sent' ? 'sent' : 'not_sent',
       boxQuantity: totalCaixasEnviadas,
       boxRefDates: statusCaixa.refDates,
@@ -1037,7 +1078,7 @@ export default function AmostrasHistorico() {
         unidadeNome: selectedUnit?.name || 'Unidade',
         dataEnvio: conferenceDate || isoToday(),
         horaEnvio: horaLocal,
-        qtdAmostras: codigosEnviadosNoLote.length,
+        qtdAmostras: amostrasEnviadasNoLote.length,
         boxStatusEnvio: 'sent',
         boxQuantity: novaQtdCaixas,
         boxRefDates: novasRefDates,
@@ -1827,7 +1868,7 @@ export default function AmostrasHistorico() {
                 <span className="text-xs font-semibold text-indigo-950">Status do Lote Cadastrado</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
                   <Boxes className="h-3.5 w-3.5" />
-                  {codigosEnviadosNoLote.length} {codigosEnviadosNoLote.length === 1 ? 'amostra já cadastrada' : 'amostras já cadastradas'}
+                  {amostrasEnviadasNoLote.length} {amostrasEnviadasNoLote.length === 1 ? 'amostra já cadastrada' : 'amostras já cadastradas'}
                 </span>
               </div>
               <p className="text-xs text-indigo-800">
@@ -1857,11 +1898,29 @@ export default function AmostrasHistorico() {
 
               <textarea
                 value={novosCodigosText}
-                onChange={(e) => setNovosCodigosText(e.target.value)}
+                onChange={(e) => {
+                  setNovosCodigosText(e.target.value);
+                  if (erroEdicaoLote) setErroEdicaoLote(null);
+                }}
                 placeholder="Cole ou escaneie os novos códigos de barras aqui (um por linha)..."
                 rows={5}
-                className="w-full rounded-xl border border-zinc-300 p-3 text-sm text-zinc-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                className={`w-full rounded-xl border p-3 text-sm outline-none transition ${
+                  codigosForaPadraoNovos.length > 0
+                    ? 'border-red-500 bg-red-50/40 text-red-700 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
+                    : 'border-zinc-300 text-zinc-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
+                }`}
               />
+
+              {codigosForaPadraoNovos.length > 0 ? (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 space-y-1">
+                  <p className="font-semibold">
+                    Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                  </p>
+                  <p className="font-mono font-bold text-red-600 break-all">
+                    {codigosForaPadraoNovos.join(', ')}
+                  </p>
+                </div>
+              ) : null}
 
               {codigosJaExistentesDigitados.length > 0 ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
