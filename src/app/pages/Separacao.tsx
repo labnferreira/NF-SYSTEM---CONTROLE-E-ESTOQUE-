@@ -38,6 +38,12 @@ interface DecisaoItem {
   justificativa: string;
 }
 
+interface SelecaoLote {
+  id: string;
+  produtoId: string;
+  quantidade: number;
+}
+
 interface Solicitacao {
   id: string;
   unidadeSlug: string;
@@ -112,7 +118,7 @@ export default function Separacao() {
   const [aprovando, setAprovando] = useState(false);
   const [decisoes, setDecisoes] = useState<Record<string, DecisaoItem>>({});
   const [enviando, setEnviando] = useState(false);
-  const [selecoes, setSelecoes] = useState<Record<string, { produtoId: string; quantidade: number }>>({});
+  const [selecoes, setSelecoes] = useState<Record<string, SelecaoLote[]>>({});
 
   useEffect(() => {
     if (!id) return;
@@ -147,10 +153,10 @@ export default function Separacao() {
         setSolicitacao(sol);
         setProdutosCentral(lista);
 
-        const init: Record<string, { produtoId: string; quantidade: number }> = {};
+        const init: Record<string, SelecaoLote[]> = {};
         const initDecisoes: Record<string, DecisaoItem> = {};
         sol.itens.forEach((it) => {
-          init[it.id] = { produtoId: '', quantidade: it.quantidade };
+          init[it.id] = [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
           const temEstoque = lista.some((p) => produtoPertenceAoItem(p, it));
           initDecisoes[it.id] = {
             status: it.status || (temEstoque ? 'pendente' : 'rejeitado'),
@@ -182,9 +188,90 @@ export default function Separacao() {
     return out;
   }, [produtosCentral, solicitacao]);
 
+  const obterSelecoesItem = (it: ItemSolicitado): SelecaoLote[] => {
+    const lista = selecoes[it.id];
+    if (Array.isArray(lista) && lista.length > 0) return lista;
+    return [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+  };
+
+  const obterTotalSelecionadoItem = (it: ItemSolicitado): number => {
+    return obterSelecoesItem(it).reduce(
+      (acc, s) => acc + (s.produtoId && Number.isFinite(s.quantidade) && s.quantidade > 0 ? s.quantidade : 0),
+      0
+    );
+  };
+
+  const handleAlterarProdutoLote = (it: ItemSolicitado, loteIdx: number, produtoId: string) => {
+    setSelecoes((prev) => {
+      const atual = prev[it.id] && prev[it.id].length > 0
+        ? [...prev[it.id]]
+        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+
+      const somaOutros = atual.reduce(
+        (acc, s, idx) =>
+          idx === loteIdx
+            ? acc
+            : acc + (s.produtoId && Number.isFinite(s.quantidade) && s.quantidade > 0 ? s.quantidade : 0),
+        0
+      );
+      const restante = Math.max(1, it.quantidade - somaOutros);
+      const prod = produtoId ? produtosPorId.get(produtoId) : undefined;
+      const novaQtd = prod
+        ? Math.max(1, Math.min(restante, prod.qtdDisponivel))
+        : restante;
+
+      atual[loteIdx] = {
+        ...atual[loteIdx],
+        produtoId,
+        quantidade: novaQtd,
+      };
+      return { ...prev, [it.id]: atual };
+    });
+  };
+
+  const handleAlterarQuantidadeLote = (it: ItemSolicitado, loteIdx: number, quantidade: number) => {
+    setSelecoes((prev) => {
+      const atual = prev[it.id] && prev[it.id].length > 0
+        ? [...prev[it.id]]
+        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+      atual[loteIdx] = { ...atual[loteIdx], quantidade };
+      return { ...prev, [it.id]: atual };
+    });
+  };
+
+  const handleAdicionarLote = (it: ItemSolicitado) => {
+    setSelecoes((prev) => {
+      const atual = prev[it.id] && prev[it.id].length > 0
+        ? [...prev[it.id]]
+        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+      const somaAtual = atual.reduce(
+        (acc, s) => acc + (s.produtoId && Number.isFinite(s.quantidade) && s.quantidade > 0 ? s.quantidade : 0),
+        0
+      );
+      const restante = Math.max(1, it.quantidade - somaAtual);
+      atual.push({
+        id: `${it.id}-${Date.now()}-${atual.length}`,
+        produtoId: '',
+        quantidade: restante,
+      });
+      return { ...prev, [it.id]: atual };
+    });
+  };
+
+  const handleRemoverLote = (it: ItemSolicitado, loteIdx: number) => {
+    setSelecoes((prev) => {
+      const atual = prev[it.id] ? [...prev[it.id]] : [];
+      if (atual.length <= 1) return prev;
+      atual.splice(loteIdx, 1);
+      return { ...prev, [it.id]: atual };
+    });
+  };
+
   const validarEnvio = () => {
     if (!solicitacao) return 'Solicitação inválida';
     let aprovados = 0;
+    const acumuladoPorProduto: Record<string, number> = {};
+
     for (const it of solicitacao.itens) {
       const dec = decisoes[it.id] || { status: 'pendente', justificativa: '' };
       if (dec.status === 'pendente') {
@@ -197,12 +284,22 @@ export default function Separacao() {
         continue;
       }
       aprovados++;
-      const sel = selecoes[it.id];
-      if (!sel?.produtoId) return `Selecione o item do estoque para: ${it.produto}`;
-      if (!Number.isFinite(sel.quantidade) || sel.quantidade <= 0) return `Quantidade inválida para: ${it.produto}`;
-      const p = produtosPorId.get(sel.produtoId);
-      if (!p) return `Item do estoque inválido para: ${it.produto}`;
-      if (sel.quantidade > p.qtdDisponivel) return `Quantidade maior que o disponível para: ${it.produto}`;
+      const lista = obterSelecoesItem(it);
+      const preenchidos = lista.filter((s) => Boolean(s.produtoId));
+      if (preenchidos.length === 0) {
+        return `Selecione ao menos um item do estoque para: ${it.produto}`;
+      }
+      for (const sel of preenchidos) {
+        if (!Number.isFinite(sel.quantidade) || sel.quantidade <= 0) {
+          return `Quantidade inválida para: ${it.produto}`;
+        }
+        const p = produtosPorId.get(sel.produtoId);
+        if (!p) return `Item do estoque inválido para: ${it.produto}`;
+        acumuladoPorProduto[sel.produtoId] = (acumuladoPorProduto[sel.produtoId] || 0) + sel.quantidade;
+        if (acumuladoPorProduto[sel.produtoId] > p.qtdDisponivel) {
+          return `Quantidade maior que o disponível (${p.qtdDisponivel}) no lote ${p.lote || p.nome} para: ${it.produto}`;
+        }
+      }
     }
     if (aprovados === 0) {
       return null; // Todos rejeitados -> finalizar como Rejeitada
@@ -239,7 +336,10 @@ export default function Separacao() {
     if (aprovados.length > 0) {
       partes.push(
         `Aprovados para envio: ${aprovados
-          .map((it) => `${it.produto} (${selecoes[it.id]?.quantidade ?? it.quantidade}x)`)
+          .map((it) => {
+            const totalSel = obterTotalSelecionadoItem(it);
+            return `${it.produto} (${totalSel > 0 ? totalSel : it.quantidade}x)`;
+          })
           .join(', ')}`
       );
     }
@@ -344,9 +444,21 @@ export default function Separacao() {
         return;
       }
 
-      const selecoesAprovadas: Record<string, { produtoId: string; quantidade: number }> = {};
+      const selecoesAprovadas: Record<
+        string,
+        { produtoId: string; quantidade: number } | Array<{ produtoId: string; quantidade: number }>
+      > = {};
       aprovadosIds.forEach((itemId) => {
-        if (selecoes[itemId]) selecoesAprovadas[itemId] = selecoes[itemId];
+        const itObj = solicitacao.itens.find((i) => i.id === itemId);
+        if (!itObj) return;
+        const preenchidos = obterSelecoesItem(itObj)
+          .filter((s) => Boolean(s.produtoId) && s.quantidade > 0)
+          .map((s) => ({ produtoId: s.produtoId, quantidade: s.quantidade }));
+        if (preenchidos.length === 1) {
+          selecoesAprovadas[itemId] = preenchidos[0];
+        } else if (preenchidos.length > 1) {
+          selecoesAprovadas[itemId] = preenchidos;
+        }
       });
 
       const res = await fetch(`${API_BASE}/solicitacoes/${solicitacao.id}/enviar`, {
@@ -521,19 +633,26 @@ export default function Separacao() {
                     {solicitacao.itens
                       .filter((it) => aprovavel || decisoes[it.id]?.status !== 'rejeitado')
                       .map((it) => {
-                      const sel = selecoes[it.id] || { produtoId: '', quantidade: it.quantidade };
+                      const listaSel = obterSelecoesItem(it);
                       const dec = decisoes[it.id] || { status: 'pendente', justificativa: '' };
-                      const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
-                      const disponivel = p?.qtdDisponivel ?? 0;
                       const sugestoes = sugestoesPorItem[it.id] || [];
                       const itemAprovado = dec.status === 'aprovado';
                       const itemRejeitado = dec.status === 'rejeitado';
+                      const totalDisponivelGrupo = sugestoes.reduce((acc, s) => acc + (Number(s.qtdDisponivel) || 0), 0);
+                      const totalAEnviar = obterTotalSelecionadoItem(it);
+                      const idsSelecionadosNoItem = new Set(listaSel.map((s) => s.produtoId).filter(Boolean));
 
                       return (
-                        <tr key={it.id} className={`transition ${itemRejeitado ? 'bg-rose-50/40' : 'hover:bg-[#F5F7FB]'}`}>
+                        <tr key={it.id} className={`transition align-top ${itemRejeitado ? 'bg-rose-50/40' : 'hover:bg-[#F5F7FB]'}`}>
                           <td className="px-6 py-4">
                             <div className="text-sm font-medium text-gray-900">{it.produto}</div>
                             <div className="text-xs text-gray-400">{it.codigo ? `Código: ${it.codigo}` : it.unidade}</div>
+                            {!aprovavel && sugestoes.length > 0 && (
+                              <div className="text-[11px] text-gray-500 mt-1">
+                                Estoque total do grupo: <strong className="text-gray-700">{totalDisponivelGrupo}</strong> ({sugestoes.length}{' '}
+                                {sugestoes.length === 1 ? 'lote' : 'lotes'})
+                              </div>
+                            )}
                           </td>
                           {aprovavel ? (
                             <>
@@ -601,41 +720,115 @@ export default function Separacao() {
                           ) : (
                             <>
                               <td className="px-6 py-4">
-                                <select
-                                  value={sel.produtoId}
-                                  onChange={(e) => {
-                                    const pid = e.target.value;
-                                    setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], produtoId: pid } }));
-                                  }}
-                                  className="w-full max-w-[420px] px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
-                                  disabled={!enviavel}
-                                >
-                                  <option value="">
-                                    {sugestoes.length === 0 ? 'Sem estoque disponível na matriz' : 'Selecione...'}
-                                  </option>
-                                  {sugestoes.map((op) => (
-                                    <option key={op.id} value={op.id}>
-                                      {op.nome} · {op.unidade} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp {op.qtdDisponivel}
-                                    </option>
+                                <div className="space-y-2 max-w-[460px]">
+                                  {listaSel.map((sel, loteIdx) => (
+                                    <div key={sel.id} className="flex items-center gap-1.5">
+                                      <select
+                                        aria-label={`Selecionar estoque ${loteIdx + 1} para ${it.produto}`}
+                                        value={sel.produtoId}
+                                        onChange={(e) => handleAlterarProdutoLote(it, loteIdx, e.target.value)}
+                                        className="w-full px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                                        disabled={!enviavel}
+                                      >
+                                        <option value="">
+                                          {sugestoes.length === 0 ? 'Sem estoque disponível na matriz' : 'Selecione...'}
+                                        </option>
+                                        {sugestoes.map((op) => {
+                                          const usadoEmOutro =
+                                            idsSelecionadosNoItem.has(op.id) && op.id !== sel.produtoId;
+                                          return (
+                                            <option key={op.id} value={op.id} disabled={usadoEmOutro}>
+                                              {op.nome} · {op.unidade} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp {op.qtdDisponivel}
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                      {enviavel && listaSel.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoverLote(it, loteIdx)}
+                                          title="Remover produto/lote"
+                                          aria-label={`Remover lote ${loteIdx + 1} de ${it.produto}`}
+                                          className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 text-gray-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition flex items-center justify-center cursor-pointer"
+                                        >
+                                          ✕
+                                        </button>
+                                      )}
+                                    </div>
                                   ))}
-                                </select>
+                                  {enviavel && sugestoes.length > listaSel.length && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdicionarLote(it)}
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#4169E1] hover:text-[#2E52C4] cursor-pointer pt-0.5"
+                                    >
+                                      + Adicionar outro produto/lote
+                                    </button>
+                                  )}
+                                </div>
                               </td>
-                              <td className="px-6 py-4 text-center text-sm font-semibold text-gray-900">{it.quantidade}</td>
-                              <td className="px-6 py-4 text-center text-sm text-gray-600">{p ? disponivel : '—'}</td>
+                              <td className="px-6 py-4 text-center text-sm font-semibold text-gray-900">
+                                {it.quantidade}
+                              </td>
                               <td className="px-6 py-4 text-center">
-                                <input
-                                  type="number"
-                                  inputMode="numeric"
-                                  min={1}
-                                  max={p ? disponivel : undefined}
-                                  value={Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade}
-                                  onChange={(e) => {
-                                    const n = parseInt(e.target.value || '0', 10);
-                                    setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], quantidade: n } }));
-                                  }}
-                                  className="w-24 px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
-                                  disabled={!enviavel || !p}
-                                />
+                                <div className="space-y-2">
+                                  {listaSel.map((sel) => {
+                                    const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
+                                    return (
+                                      <div
+                                        key={sel.id}
+                                        className="h-[38px] flex items-center justify-center text-sm text-gray-600"
+                                      >
+                                        {p ? p.qtdDisponivel : '—'}
+                                      </div>
+                                    );
+                                  })}
+                                  {listaSel.length > 1 && (
+                                    <div className="text-[11px] font-semibold text-gray-500 pt-0.5">
+                                      Total disp:{' '}
+                                      {listaSel.reduce((acc, s) => {
+                                        const p = s.produtoId ? produtosPorId.get(s.produtoId) : undefined;
+                                        return acc + (p?.qtdDisponivel ?? 0);
+                                      }, 0)}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-6 py-4 text-center">
+                                <div className="space-y-2 flex flex-col items-center">
+                                  {listaSel.map((sel, loteIdx) => {
+                                    const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
+                                    const disponivel = p?.qtdDisponivel ?? 0;
+                                    return (
+                                      <input
+                                        key={sel.id}
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={1}
+                                        max={p ? disponivel : undefined}
+                                        aria-label={`Quantidade a enviar ${loteIdx + 1} para ${it.produto}`}
+                                        value={Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade}
+                                        onChange={(e) => {
+                                          const n = parseInt(e.target.value || '0', 10);
+                                          handleAlterarQuantidadeLote(it, loteIdx, n);
+                                        }}
+                                        className="w-24 px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                                        disabled={!enviavel || !p}
+                                      />
+                                    );
+                                  })}
+                                  <div
+                                    className={`text-[11px] font-semibold pt-0.5 ${
+                                      totalAEnviar >= it.quantidade
+                                        ? 'text-emerald-700'
+                                        : totalAEnviar > 0
+                                          ? 'text-amber-700'
+                                          : 'text-gray-400'
+                                    }`}
+                                  >
+                                    Total: {totalAEnviar} / {it.quantidade}
+                                  </div>
+                                </div>
                               </td>
                             </>
                           )}
@@ -647,13 +840,15 @@ export default function Separacao() {
               </div>
             ) : (
               <div className="divide-y divide-[#F1F3F9] p-3 space-y-3">
-                {solicitacao.itens.map((it, idx) => {
-                  const sel = selecoes[it.id] || { produtoId: '', quantidade: it.quantidade };
-                  const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
-                  const disponivel = p?.qtdDisponivel ?? 0;
+                {solicitacao.itens
+                  .filter((it) => aprovavel || decisoes[it.id]?.status !== 'rejeitado')
+                  .map((it, idx) => {
+                  const listaSel = obterSelecoesItem(it);
                   const sugestoes = sugestoesPorItem[it.id] || [];
-                  const itemQtd = Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade;
-                  const itemCompleto = Boolean(sel.produtoId && itemQtd > 0);
+                  const totalAEnviar = obterTotalSelecionadoItem(it);
+                  const totalDisponivelGrupo = sugestoes.reduce((acc, s) => acc + (Number(s.qtdDisponivel) || 0), 0);
+                  const itemCompleto = totalAEnviar > 0;
+                  const idsSelecionadosNoItem = new Set(listaSel.map((s) => s.produtoId).filter(Boolean));
 
                   return (
                     <div key={it.id} className={`p-4 rounded-xl border transition space-y-3 ${itemCompleto ? 'bg-white border-emerald-200' : 'bg-white border-gray-100 shadow-xs'}`}>
@@ -668,30 +863,8 @@ export default function Separacao() {
                           </div>
                         </div>
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${itemCompleto ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
-                          {itemCompleto ? 'Pronto' : 'Pendente'}
+                          Total: {totalAEnviar}/{it.quantidade}
                         </span>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
-                          Selecionar no Estoque Central
-                        </label>
-                        <select
-                          value={sel.produtoId}
-                          onChange={(e) => {
-                            const pid = e.target.value;
-                            setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], produtoId: pid } }));
-                          }}
-                          className="w-full min-h-[44px] px-3 py-2 border border-[#E5E8F0] rounded-xl bg-[#F5F7FB] text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                          disabled={!aprovavel && !enviavel}
-                        >
-                          <option value="">Selecione item do estoque...</option>
-                          {sugestoes.map((op) => (
-                            <option key={op.id} value={op.id}>
-                              {op.nome} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp: {op.qtdDisponivel}
-                            </option>
-                          ))}
-                        </select>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 text-xs bg-gray-50/80 p-2.5 rounded-lg border border-gray-100">
@@ -700,56 +873,104 @@ export default function Separacao() {
                           <span className="font-bold text-gray-900 text-sm">{it.quantidade} <span className="font-normal text-xs text-gray-500">{it.unidade}</span></span>
                         </div>
                         <div>
-                          <span className="text-gray-400 block font-medium">Disponível em Estoque</span>
-                          <span className={`font-bold text-sm ${p ? (disponivel >= it.quantidade ? 'text-emerald-700' : 'text-amber-700') : 'text-gray-400'}`}>
-                            {p ? `${disponivel} ${p.unidade || it.unidade}` : '—'}
+                          <span className="text-gray-400 block font-medium">Disponível Total</span>
+                          <span className={`font-bold text-sm ${totalDisponivelGrupo >= it.quantidade ? 'text-emerald-700' : 'text-amber-700'}`}>
+                            {totalDisponivelGrupo} {it.unidade}
                           </span>
                         </div>
                       </div>
 
-                      {/* Single-handed counter */}
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="text-xs font-semibold text-gray-600">Qtd a Enviar:</span>
-                        <div className="flex items-center gap-1.5">
+                      <div className="space-y-2.5">
+                        {listaSel.map((sel, loteIdx) => {
+                          const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
+                          const disponivel = p?.qtdDisponivel ?? 0;
+                          const itemQtd = Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade;
+
+                          return (
+                            <div key={sel.id} className="p-3 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
+                                  Produto / Lote {listaSel.length > 1 ? `#${loteIdx + 1}` : ''}
+                                </label>
+                                {enviavel && listaSel.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverLote(it, loteIdx)}
+                                    className="text-xs font-semibold text-rose-600 hover:text-rose-700 cursor-pointer"
+                                  >
+                                    Remover
+                                  </button>
+                                )}
+                              </div>
+                              <select
+                                value={sel.produtoId}
+                                onChange={(e) => handleAlterarProdutoLote(it, loteIdx, e.target.value)}
+                                className="w-full min-h-[44px] px-3 py-2 border border-[#E5E8F0] rounded-xl bg-white text-xs font-medium text-gray-800 focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                                disabled={!aprovavel && !enviavel}
+                              >
+                                <option value="">Selecione item do estoque...</option>
+                                {sugestoes.map((op) => {
+                                  const usadoEmOutro =
+                                    idsSelecionadosNoItem.has(op.id) && op.id !== sel.produtoId;
+                                  return (
+                                    <option key={op.id} value={op.id} disabled={usadoEmOutro}>
+                                      {op.nome} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp: {op.qtdDisponivel}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+
+                              <div className="flex items-center justify-between pt-1">
+                                <span className="text-xs font-semibold text-gray-600">
+                                  Qtd a Enviar {p ? `(Disp: ${disponivel})` : ''}:
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAlterarQuantidadeLote(it, loteIdx, Math.max(0, itemQtd - 1))}
+                                    disabled={!enviavel || !p || itemQtd <= 0}
+                                    className="w-10 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 active:bg-gray-300 disabled:opacity-40 text-gray-800 font-bold text-lg flex items-center justify-center transition cursor-pointer"
+                                    title="Diminuir 1"
+                                  >
+                                    -
+                                  </button>
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={1}
+                                    max={p ? disponivel : undefined}
+                                    value={itemQtd}
+                                    onChange={(e) => {
+                                      const n = parseInt(e.target.value || '0', 10);
+                                      handleAlterarQuantidadeLote(it, loteIdx, n);
+                                    }}
+                                    className="w-16 h-10 border border-[#E5E8F0] rounded-xl bg-white text-base font-bold text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
+                                    disabled={!enviavel || !p}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAlterarQuantidadeLote(it, loteIdx, Math.min(p ? disponivel : 9999, itemQtd + 1))}
+                                    disabled={!enviavel || !p || (p && itemQtd >= disponivel)}
+                                    className="w-10 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 active:bg-gray-300 disabled:opacity-40 text-gray-800 font-bold text-lg flex items-center justify-center transition cursor-pointer"
+                                    title="Aumentar 1"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {enviavel && sugestoes.length > listaSel.length && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const prox = Math.max(0, itemQtd - 1);
-                              setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], quantidade: prox } }));
-                            }}
-                            disabled={!enviavel || !p || itemQtd <= 0}
-                            className="w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 active:bg-gray-300 disabled:opacity-40 text-gray-800 font-bold text-lg flex items-center justify-center transition cursor-pointer"
-                            title="Diminuir 1"
+                            onClick={() => handleAdicionarLote(it)}
+                            className="w-full py-2.5 rounded-xl border border-dashed border-[#4169E1]/50 text-xs font-semibold text-[#4169E1] hover:bg-[#4169E1]/5 transition cursor-pointer"
                           >
-                            -
+                            + Adicionar outro produto/lote
                           </button>
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={p ? disponivel : undefined}
-                            value={itemQtd}
-                            onChange={(e) => {
-                              const n = parseInt(e.target.value || '0', 10);
-                              setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], quantidade: n } }));
-                            }}
-                            className="w-16 h-11 border border-[#E5E8F0] rounded-xl bg-white text-base font-bold text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
-                            disabled={!enviavel || !p}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const maxVal = p ? disponivel : 9999;
-                              const prox = Math.min(maxVal, itemQtd + 1);
-                              setSelecoes(prev => ({ ...prev, [it.id]: { ...prev[it.id], quantidade: prox } }));
-                            }}
-                            disabled={!enviavel || !p || (p && itemQtd >= disponivel)}
-                            className="w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 active:bg-gray-300 disabled:opacity-40 text-gray-800 font-bold text-lg flex items-center justify-center transition cursor-pointer"
-                            title="Aumentar 1"
-                          >
-                            +
-                          </button>
-                        </div>
+                        )}
                       </div>
                     </div>
                   );

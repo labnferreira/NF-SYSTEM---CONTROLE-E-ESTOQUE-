@@ -6320,10 +6320,17 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
     const store = await getTenantKvForActor(actor);
     const id = c.req.param("id");
     const body = await c.req.json().catch(() => ({}));
-    const selecoes = (body?.selecoes ?? {}) as Record<string, { produtoId: string; quantidade: number }>;
+    const selecoesRaw = (body?.selecoes ?? {}) as Record<
+      string,
+      { produtoId: string; quantidade: number } | Array<{ produtoId: string; quantidade: number }>
+    >;
 
     const solicitacao = await store.get(`sol:${id}`);
     if (!solicitacao) return c.json({ error: "Solicitação não encontrada" }, 404);
+    const decisoes = (body?.decisoes ?? solicitacao?.decisoes ?? {}) as Record<
+      string,
+      { status?: string; justificativa?: string }
+    >;
     const statusAtual = String(solicitacao?.status || '').trim();
     if (statusAtual !== 'Aprovada') return c.json({ error: `Solicitação precisa estar Aprovada para enviar. Status atual: ${statusAtual}` }, 400);
 
@@ -6343,22 +6350,44 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
       .filter(Boolean);
     const produtosPorId = new Map<string, any>(produtosCentral.map((p: any) => [String(p.id || ''), p]));
 
-    for (const it of itens) {
-      const sel = selecoes?.[String(it.id || '')];
-      if (!sel?.produtoId) return c.json({ error: `Seleção obrigatória para: ${it.produto}` }, 400);
-      const qtd = Number(sel.quantidade || 0) || 0;
-      if (qtd <= 0) return c.json({ error: `Quantidade inválida para: ${it.produto}` }, 400);
-      const prod = produtosPorId.get(String(sel.produtoId || ''));
-      if (!prod) return c.json({ error: `Produto do estoque inválido para: ${it.produto}` }, 400);
-      const disp = Number(prod.qtdDisponivel || 0) || 0;
-      if (qtd > disp) return c.json({ error: `Quantidade maior que o disponível para: ${it.produto}` }, 400);
-    }
+    const normalizarSelecoesItem = (
+      raw: { produtoId: string; quantidade: number } | Array<{ produtoId: string; quantidade: number }> | undefined
+    ): Array<{ produtoId: string; quantidade: number }> => {
+      if (!raw) return [];
+      const arr = Array.isArray(raw) ? raw : [raw];
+      return arr
+        .map((s) => ({
+          produtoId: String(s?.produtoId || '').trim(),
+          quantidade: Number(s?.quantidade || 0) || 0,
+        }))
+        .filter((s) => Boolean(s.produtoId) || s.quantidade > 0);
+    };
+
+    const itensAprovados = itens.filter((it: any) => {
+      const dec = decisoes?.[String(it.id || '')] || solicitacao?.decisoes?.[String(it.id || '')];
+      return dec?.status !== 'rejeitado' && it?.status !== 'rejeitado';
+    });
 
     const deduzir: Record<string, number> = {};
-    for (const it of itens) {
-      const sel = selecoes[String(it.id || '')];
-      const pid = String(sel.produtoId || '');
-      deduzir[pid] = (deduzir[pid] || 0) + (Number(sel.quantidade || 0) || 0);
+    const lotesValidados: Array<{ produtoId: string; quantidade: number }> = [];
+
+    for (const it of itensAprovados) {
+      const listaSel = normalizarSelecoesItem(selecoesRaw?.[String(it.id || '')]);
+      if (listaSel.length === 0) {
+        return c.json({ error: `Seleção obrigatória para: ${it.produto}` }, 400);
+      }
+      for (const sel of listaSel) {
+        if (!sel.produtoId) return c.json({ error: `Seleção obrigatória para: ${it.produto}` }, 400);
+        if (sel.quantidade <= 0) return c.json({ error: `Quantidade inválida para: ${it.produto}` }, 400);
+        const prod = produtosPorId.get(sel.produtoId);
+        if (!prod) return c.json({ error: `Produto do estoque inválido para: ${it.produto}` }, 400);
+        deduzir[sel.produtoId] = (deduzir[sel.produtoId] || 0) + sel.quantidade;
+        const disp = Number(prod.qtdDisponivel || 0) || 0;
+        if (deduzir[sel.produtoId] > disp) {
+          return c.json({ error: `Quantidade maior que o disponível para: ${it.produto}` }, 400);
+        }
+        lotesValidados.push(sel);
+      }
     }
 
     const updatesCentral = Object.entries(deduzir).map(([pid, qtd]) => {
@@ -6376,23 +6405,31 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
       .filter(Boolean);
     const mapUn = new Map<string, any>(estoqueUnidade.map((p: any) => [String(p.id || ''), p]));
 
-    const paraSalvarUnidade: any[] = [];
-    for (const it of itens) {
-      const sel = selecoes[String(it.id || '')];
-      const origem = produtosPorId.get(String(sel.produtoId || ''));
+    const paraSalvarUnidadeMap = new Map<string, any>();
+    for (const sel of lotesValidados) {
+      const origem = produtosPorId.get(sel.produtoId);
       const existente = mapUn.get(String(origem?.id || ''));
-      const qtd = Number(sel.quantidade || 0) || 0;
+      const qtd = sel.quantidade;
       const novo = existente
         ? { ...existente, qtdDisponivel: (Number(existente?.qtdDisponivel || 0) || 0) + qtd }
         : { ...origem, qtdDisponivel: qtd, qtdReservada: 0 };
       mapUn.set(String(novo.id || ''), novo);
-      paraSalvarUnidade.push(novo);
+      paraSalvarUnidadeMap.set(String(novo.id || ''), novo);
     }
-    await Promise.all(paraSalvarUnidade.map((p: any) => store.set(`${unidadeStockPrefix(unidade)}${p.id}`, p)));
+    await Promise.all(
+      Array.from(paraSalvarUnidadeMap.values()).map((p: any) =>
+        store.set(`${unidadeStockPrefix(unidade)}${p.id}`, p)
+      )
+    );
 
     const atualizado = {
       ...solicitacao,
       status: 'Enviada',
+      decisoes: Object.keys(decisoes).length > 0 ? decisoes : solicitacao?.decisoes,
+      mensagemHistorico:
+        typeof body?.mensagemHistorico === 'string' && body.mensagemHistorico.trim()
+          ? body.mensagemHistorico.trim()
+          : solicitacao?.mensagemHistorico,
       atualizadaEm: new Date().toISOString(),
       enviadaEm: new Date().toISOString(),
       autorizadaPor: actor?.email || undefined,
