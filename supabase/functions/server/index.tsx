@@ -5009,7 +5009,12 @@ app.put("/server/estoque-configuracoes", async (c) => {
       const existente = gruposExistentes.find((g: any) => g.id === grupo.id);
       const palavrasEnviadas = grupo.palavrasChave;
       const palavrasFinais = palavrasEnviadas !== undefined ? palavrasEnviadas : existente?.palavrasChave;
-      return normalizeEstoqueGrupo({ ...grupo, palavrasChave: palavrasFinais }, updatedAt);
+      const origensEnviadas = grupo.gruposUnificadosOrigem;
+      const origensFinais = origensEnviadas !== undefined ? origensEnviadas : existente?.gruposUnificadosOrigem;
+      return normalizeEstoqueGrupo(
+        { ...grupo, palavrasChave: palavrasFinais, gruposUnificadosOrigem: origensFinais },
+        updatedAt,
+      );
     });
     const grupoIds = new Set(gruposNormalizados.map((grupo: any) => String(grupo.id || "")));
     const classificacoesNormalizadas = classificacoes.map((classificacao: string) =>
@@ -6173,6 +6178,104 @@ app.get("/server/solicitacoes/:id", async (c) => {
     return c.json({ solicitacao });
   } catch (err) {
     console.log(`[solicitacoes] Erro ao buscar: ${err}`);
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.post("/server/solicitacoes/migrar-grupo", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canManageStock(actor)) && !(await canAccessModule(actor, "solicitacoes", "write"))) {
+    return deny(c, "solicitacoes_write_not_allowed");
+  }
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const grupoOrigemId = String(body?.grupoOrigemId || "").trim();
+    const grupoOrigemNome = String(body?.grupoOrigemNome || "").trim();
+    const grupoDestinoId = String(body?.grupoDestinoId || "").trim();
+    const grupoDestinoNome = String(body?.grupoDestinoNome || "").trim();
+    const grupoDestinoUnidade = String(body?.grupoDestinoUnidade || "").trim();
+
+    if (!grupoOrigemId || !grupoDestinoId || !grupoDestinoNome) {
+      return c.json({ error: "Informe grupoOrigemId, grupoDestinoId e grupoDestinoNome." }, 400);
+    }
+
+    const norm = (v: string) =>
+      String(v || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+
+    const origemNomeNorm = norm(grupoOrigemNome);
+    const entries = await store.getByPrefix("sol:");
+    const solicitacoes = entries
+      .map((e: any) => {
+        try { return typeof e === "string" ? JSON.parse(e) : e; }
+        catch { return null; }
+      })
+      .filter(Boolean);
+
+    let solicitacoesAtualizadas = 0;
+    let itensAtualizados = 0;
+    const agoraIso = new Date().toISOString();
+
+    for (const sol of solicitacoes) {
+      const status = String(sol?.status || "").trim();
+      if (status !== "Pendente" && status !== "Aprovada") continue;
+      const itens = Array.isArray(sol?.itens) ? sol.itens : [];
+      if (itens.length === 0) continue;
+
+      let mudouSol = false;
+      const novosItens = itens.map((it: any) => {
+        const rawCod = String(it?.codigo || "").trim();
+        const codGrupoId = rawCod.toLowerCase().startsWith("grupo:") ? rawCod.slice(6).trim() : "";
+        const bateuId = Boolean(codGrupoId) && codGrupoId === grupoOrigemId;
+        const bateuNome = Boolean(origemNomeNorm) && norm(String(it?.produto || "")) === origemNomeNorm;
+
+        if (!bateuId && !bateuNome) return it;
+
+        mudouSol = true;
+        itensAtualizados += 1;
+        return {
+          ...it,
+          produto: grupoDestinoNome,
+          codigo: `grupo:${grupoDestinoId}`,
+          unidade: grupoDestinoUnidade || it?.unidade || "UN",
+          grupoOriginalNome: it?.grupoOriginalNome || it?.produto || grupoOrigemNome,
+          grupoOriginalCodigo: it?.grupoOriginalCodigo || rawCod || `grupo:${grupoOrigemId}`,
+        };
+      });
+
+      if (mudouSol) {
+        const solAtualizada = {
+          ...sol,
+          itens: novosItens,
+          atualizadaEm: agoraIso,
+        };
+        await store.set(`sol:${sol.id}`, solAtualizada);
+        solicitacoesAtualizadas += 1;
+      }
+    }
+
+    await writeAudit(
+      {
+        type: "solicitacoes_grupo_migrado",
+        grupoOrigemId,
+        grupoOrigemNome,
+        grupoDestinoId,
+        grupoDestinoNome,
+        solicitacoesAtualizadas,
+        itensAtualizados,
+        actor,
+      },
+      store,
+    );
+
+    return c.json({ ok: true, solicitacoesAtualizadas, itensAtualizados });
+  } catch (err) {
     return c.json({ error: `${err}` }, 500);
   }
 });

@@ -61,11 +61,12 @@ export type GenerateContentOptions = {
 };
 
 const CANDIDATE_MODELS = [
-  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite',
 ];
-const DEFAULT_GENERATE_MODEL = 'gemini-3-flash-preview';
+const DEFAULT_GENERATE_MODEL = 'gemini-2.5-flash';
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -143,9 +144,32 @@ export async function geminiGenerateContent(
       clearTimeout(timer);
 
       if (response.status === 429) {
-        const delay = (attempt + 1) * 1500;
-        await sleep(delay);
-        continue;
+        const errBody429 = await response.text().catch(() => '');
+        lastError = new GeminiApiError(
+          'RATE_LIMIT',
+          `Limite de requisições da IA atingido no modelo ${model} (429). ${errBody429.slice(0, 200)}`,
+          { status: 429, details: errBody429 }
+        );
+        if (attempt < maxRetries) {
+          const delay = (attempt + 1) * 1500;
+          await sleep(delay);
+          continue;
+        }
+        const currentIdx429 = CANDIDATE_MODELS.indexOf(model);
+        const nextModel429 =
+          currentIdx429 >= 0 && currentIdx429 < CANDIDATE_MODELS.length - 1
+            ? CANDIDATE_MODELS[currentIdx429 + 1]
+            : currentIdx429 === -1
+            ? CANDIDATE_MODELS[0]
+            : null;
+        if (nextModel429 && nextModel429 !== model) {
+          console.warn(`[Gemini] Modelo ${model} atingiu 429. Tentando fallback para ${nextModel429}...`);
+          return geminiGenerateContent(prompt, {
+            ...options,
+            model: nextModel429,
+          });
+        }
+        throw lastError;
       }
 
       if (!response.ok) {
@@ -156,10 +180,8 @@ export async function geminiGenerateContent(
           const nextModel =
             currentIdx >= 0 && currentIdx < CANDIDATE_MODELS.length - 1
               ? CANDIDATE_MODELS[currentIdx + 1]
-              : model !== 'gemini-3-flash-preview'
-              ? 'gemini-3-flash-preview'
-              : model !== 'gemini-3.5-flash-lite'
-              ? 'gemini-3.5-flash-lite'
+              : currentIdx === -1
+              ? CANDIDATE_MODELS[0]
               : null;
 
           if (nextModel && nextModel !== model) {

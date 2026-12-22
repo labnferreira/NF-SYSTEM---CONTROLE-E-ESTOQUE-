@@ -15,6 +15,12 @@ export type EstoqueConfigItemInput = {
   grupoId?: string;
 };
 
+export type GrupoUnificadoOrigemInput = {
+  id?: string;
+  nome?: string;
+  unificadoEm?: string;
+};
+
 export type EstoqueGrupoInput = {
   id?: string;
   nome?: string;
@@ -24,6 +30,7 @@ export type EstoqueGrupoInput = {
   estoqueMinimo?: number | string;
   unidade?: string;
   palavrasChave?: string[] | string;
+  gruposUnificadosOrigem?: GrupoUnificadoOrigemInput[];
 };
 
 export type EstoqueClassificacaoInput = string;
@@ -128,6 +135,15 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
   const estoqueMinimo = Math.max(0, normalizeNumber(grupo?.estoqueMinimo));
   const unidade = normalizeText(grupo?.unidade, 20).toUpperCase();
   const palavrasChave = normalizePalavrasChave(grupo?.palavrasChave);
+  const gruposUnificadosOrigem = Array.isArray(grupo?.gruposUnificadosOrigem)
+    ? grupo.gruposUnificadosOrigem
+        .map((orig) => ({
+          id: normalizeText(orig?.id, 80),
+          nome: normalizeText(orig?.nome, 120),
+          unificadoEm: normalizeText(orig?.unificadoEm, 40) || undefined,
+        }))
+        .filter((orig) => Boolean(orig.id || orig.nome))
+    : undefined;
   const id =
     normalizeText(grupo?.id, 80) ||
     crypto.randomUUID();
@@ -141,6 +157,9 @@ export const normalizeEstoqueGrupo = (grupo: EstoqueGrupoInput, now = new Date()
     estoqueMinimo,
     unidade: unidade || undefined,
     palavrasChave,
+    ...(gruposUnificadosOrigem && gruposUnificadosOrigem.length > 0
+      ? { gruposUnificadosOrigem }
+      : {}),
     updatedAt: now,
   };
 };

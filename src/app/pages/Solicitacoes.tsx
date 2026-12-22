@@ -20,6 +20,8 @@ import {
 import { useIsMobile } from '../components/ui/use-mobile';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from '../utils/requestAuth';
+import { listarConfiguracoesEstoque } from '../utils/estoqueConfiguracoesApi';
+import { resolverItensSolicitacaoComGrupos } from '../utils/solicitacaoGrupoResolver';
 
 interface SolicitacaoItem {
   id: string;
@@ -27,6 +29,8 @@ interface SolicitacaoItem {
   codigo: string;
   unidade: string;
   quantidade: number;
+  grupoOriginalNome?: string;
+  grupoOriginalCodigo?: string;
 }
 
 interface Solicitacao {
@@ -85,15 +89,25 @@ export default function Solicitacoes() {
     try {
       setLoading(true);
       setErro(null);
-      const res = await fetch(`${API_BASE}/solicitacoes`, {
-        headers: { Authorization: `Bearer ${publicAnonKey}`, ...buildAuthHeaders() },
-      });
+      const [res, configRes] = await Promise.all([
+        fetch(`${API_BASE}/solicitacoes`, {
+          headers: { Authorization: `Bearer ${publicAnonKey}`, ...buildAuthHeaders() },
+        }),
+        listarConfiguracoesEstoque().catch(() => ({ configuracao: null })),
+      ]);
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error || `HTTP ${res.status}`);
       }
       const data = await res.json();
-      const lista: Solicitacao[] = Array.isArray(data?.solicitacoes) ? data.solicitacoes : [];
+      const gruposConfig = Array.isArray(configRes?.configuracao?.grupos)
+        ? configRes.configuracao.grupos
+        : [];
+      const listaRaw: Solicitacao[] = Array.isArray(data?.solicitacoes) ? data.solicitacoes : [];
+      const lista = listaRaw.map((sol) => ({
+        ...sol,
+        itens: resolverItensSolicitacaoComGrupos(sol.itens, gruposConfig),
+      }));
       setSolicitacoes(lista);
     } catch (err) {
       setErro(String(err));
@@ -578,6 +592,11 @@ export default function Solicitacoes() {
                           >
                             <Package2 className="w-3.5 h-3.5 text-[#4169E1]" />
                             <span>{it.produto}</span>
+                            {it.grupoOriginalNome && (
+                              <span className="text-[10px] text-indigo-600 font-normal">
+                                (unificado de {it.grupoOriginalNome})
+                              </span>
+                            )}
                             <span className="px-1.5 py-0.2 rounded bg-white border border-[#E5E8F0] text-[11px] font-bold text-gray-800">
                               {Number(it.quantidade) || 1}x
                             </span>
@@ -651,7 +670,8 @@ export default function Solicitacoes() {
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-[#F5F7FB] border border-[#E5E8F0] text-gray-700"
                           >
                             <Package2 className="w-3 h-3 text-[#4169E1]" />
-                            {it.produto} ({Number(it.quantidade) || 1}x)
+                            {it.produto}
+                            {it.grupoOriginalNome ? ` (de: ${it.grupoOriginalNome})` : ''} ({Number(it.quantidade) || 1}x)
                           </span>
                         ))}
                       </div>

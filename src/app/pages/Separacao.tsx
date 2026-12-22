@@ -4,6 +4,8 @@ import { useIsMobile } from '../components/ui/use-mobile';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from '../utils/requestAuth';
 import { getSession } from '../utils/session';
+import { listarConfiguracoesEstoque } from '../utils/estoqueConfiguracoesApi';
+import { resolverItensSolicitacaoComGrupos } from '../utils/solicitacaoGrupoResolver';
 
 interface Produto {
   id: string;
@@ -31,6 +33,8 @@ interface ItemSolicitado {
   quantidade: number;
   status?: 'pendente' | 'aprovado' | 'rejeitado';
   justificativa?: string;
+  grupoOriginalNome?: string;
+  grupoOriginalCodigo?: string;
 }
 
 interface DecisaoItem {
@@ -139,9 +143,12 @@ export default function Separacao() {
         if (!sol) throw new Error('Solicitação inválida');
 
         let lista: Produto[] = [];
-        const r2 = await fetch(`${API_BASE}/produtos`, {
-          headers: { Authorization: `Bearer ${publicAnonKey}`, ...buildAuthHeaders() },
-        });
+        const [r2, configRes] = await Promise.all([
+          fetch(`${API_BASE}/produtos`, {
+            headers: { Authorization: `Bearer ${publicAnonKey}`, ...buildAuthHeaders() },
+          }),
+          listarConfiguracoesEstoque().catch(() => ({ configuracao: null })),
+        ]);
         if (r2.ok) {
           const d2 = await r2.json().catch(() => ({}));
           lista = Array.isArray(d2?.produtos) ? d2.produtos : [];
@@ -150,12 +157,20 @@ export default function Separacao() {
           throw new Error(d2.error || `HTTP ${r2.status}`);
         }
 
-        setSolicitacao(sol);
+        const gruposConfig = Array.isArray(configRes?.configuracao?.grupos)
+          ? configRes.configuracao.grupos
+          : [];
+        const solResolvida: Solicitacao = {
+          ...sol,
+          itens: resolverItensSolicitacaoComGrupos(sol.itens, gruposConfig, lista),
+        };
+
+        setSolicitacao(solResolvida);
         setProdutosCentral(lista);
 
         const init: Record<string, SelecaoLote[]> = {};
         const initDecisoes: Record<string, DecisaoItem> = {};
-        sol.itens.forEach((it) => {
+        solResolvida.itens.forEach((it) => {
           init[it.id] = [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
           const temEstoque = lista.some((p) => produtoPertenceAoItem(p, it));
           initDecisoes[it.id] = {
@@ -646,6 +661,11 @@ export default function Separacao() {
                         <tr key={it.id} className={`transition align-top ${itemRejeitado ? 'bg-rose-50/40' : 'hover:bg-[#F5F7FB]'}`}>
                           <td className="px-6 py-4">
                             <div className="text-sm font-medium text-gray-900">{it.produto}</div>
+                            {it.grupoOriginalNome && (
+                              <div className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                ⇄ Unificado de: {it.grupoOriginalNome}
+                              </div>
+                            )}
                             <div className="text-xs text-gray-400">{it.codigo ? `Código: ${it.codigo}` : it.unidade}</div>
                             {!aprovavel && sugestoes.length > 0 && (
                               <div className="text-[11px] text-gray-500 mt-1">
@@ -859,6 +879,11 @@ export default function Separacao() {
                           </span>
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-gray-900 leading-tight">{it.produto}</p>
+                            {it.grupoOriginalNome && (
+                              <p className="text-[11px] font-medium text-indigo-700 mt-0.5">
+                                ⇄ Unificado de: {it.grupoOriginalNome}
+                              </p>
+                            )}
                             <p className="text-xs text-gray-400 mt-0.5">{it.codigo ? `Código: ${it.codigo}` : it.unidade}</p>
                           </div>
                         </div>

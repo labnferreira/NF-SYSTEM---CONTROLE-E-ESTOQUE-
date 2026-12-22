@@ -555,13 +555,6 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         resultado.mensagem,
         resultado.extracaoPadronizada
       );
-    } else if (nova === 'medico') {
-      setValorTaxa(0);
-      setJejumObrigatorio(false);
-      setInstrucoesPreparo('');
-      setColetadorId('');
-      setBuscaProfissional('');
-      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setErroOcr(resultado?.mensagem || 'Não foi possível ler os dados do print.');
     }
@@ -581,13 +574,6 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         resultado.mensagem,
         resultado.extracaoPadronizada
       );
-    } else if (nova === 'medico') {
-      setValorTaxa(0);
-      setJejumObrigatorio(false);
-      setInstrucoesPreparo('');
-      setColetadorId('');
-      setBuscaProfissional('');
-      setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
     } else {
       setErroOcr(resultado.mensagem || 'Texto não reconhecido como dados do Worklab.');
     }
@@ -614,11 +600,6 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
     if (d.data) {
       if (!agendamentoEdicao && d.data < hojeYMD) {
         setData(hojeYMD);
-      } else if (nova === 'medico') {
-        setValorTaxa(0);
-        setJejumObrigatorio(false);
-        setInstrucoesPreparo('');
-        setExames([{ codigo: 'MED', nome: 'Visita Comercial / Médico' }]);
       } else {
         setData(d.data);
       }

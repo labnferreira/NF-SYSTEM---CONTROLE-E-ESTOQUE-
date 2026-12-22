@@ -19,6 +19,12 @@ export type EstoqueConfiguracaoItem = {
   updatedAt?: string;
 };
 
+export type GrupoUnificadoOrigem = {
+  id: string;
+  nome: string;
+  unificadoEm?: string;
+};
+
 export type EstoqueGrupo = {
   id: string;
   nome: string;
@@ -28,6 +34,7 @@ export type EstoqueGrupo = {
   estoqueMinimo: number;
   unidade?: string;
   palavrasChave?: string[] | string;
+  gruposUnificadosOrigem?: GrupoUnificadoOrigem[];
   updatedAt?: string;
 };
 
@@ -321,4 +328,31 @@ export const salvarConfiguracoesEstoque = async (
       canManageStock: Boolean(data?.permissions?.canManageStock),
     },
   };
+};
+
+export const migrarGrupoEmSolicitacoes = async (payload: {
+  grupoOrigemId: string;
+  grupoOrigemNome: string;
+  grupoDestinoId: string;
+  grupoDestinoNome: string;
+  grupoDestinoUnidade?: string;
+}): Promise<{ ok: boolean; solicitacoesAtualizadas: number; itensAtualizados: number }> => {
+  try {
+    const { data } = await fetchSupabaseJson<any>(
+      '/solicitacoes/migrar-grupo',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      { retries: 1 },
+    );
+    return {
+      ok: Boolean(data?.ok),
+      solicitacoesAtualizadas: Number(data?.solicitacoesAtualizadas || 0),
+      itensAtualizados: Number(data?.itensAtualizados || 0),
+    };
+  } catch (err) {
+    console.warn('Falha ao migrar grupo unificado nas solicitações no backend:', err);
+    return { ok: false, solicitacoesAtualizadas: 0, itensAtualizados: 0 };
+  }
 };

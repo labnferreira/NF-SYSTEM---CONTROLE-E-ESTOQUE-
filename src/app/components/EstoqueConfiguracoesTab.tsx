@@ -20,6 +20,7 @@ import {
   EstoqueGrupo,
   listarConfiguracoesEstoque,
   salvarConfiguracoesEstoque,
+  migrarGrupoEmSolicitacoes,
   normalizarPalavrasChave,
   matchGrupoComPalavrasChave,
 } from '../utils/estoqueConfiguracoesApi';
@@ -537,16 +538,36 @@ export default function EstoqueConfiguracoesTab({
     setErro(null);
 
     try {
-      // 2. Mesclar palavras-chave no grupo destino (se ativado)
+      // 2. Mesclar palavras-chave no grupo destino (se ativado) e registrar histórico de grupo unificado
       const palavrasOrigem = normalizarPalavrasChave(grupoOrigem.palavrasChave);
       const palavrasDestino = normalizarPalavrasChave(grupoDestino.palavrasChave);
       const novasPalavrasDestino = mesclarPalavrasChave
-        ? Array.from(new Set([...palavrasDestino, ...palavrasOrigem]))
+        ? Array.from(new Set([...palavrasDestino, ...palavrasOrigem, grupoOrigem.nome.trim()].filter(Boolean)))
         : palavrasDestino;
+
+      const origensAnteriores = [
+        ...(Array.isArray(grupoDestino.gruposUnificadosOrigem) ? grupoDestino.gruposUnificadosOrigem : []),
+        ...(Array.isArray(grupoOrigem.gruposUnificadosOrigem) ? grupoOrigem.gruposUnificadosOrigem : []),
+        {
+          id: grupoOrigem.id,
+          nome: grupoOrigem.nome,
+          unificadoEm: new Date().toISOString(),
+        },
+      ];
+      const origensUnicas = origensAnteriores.filter(
+        (orig, idx, arr) =>
+          Boolean(orig?.id || orig?.nome) &&
+          arr.findIndex(
+            (x) =>
+              (orig.id && x.id === orig.id) ||
+              (!orig.id && x.nome.toLowerCase() === orig.nome.toLowerCase()),
+          ) === idx,
+      );
 
       const grupoDestinoAtualizado: EstoqueGrupo = {
         ...grupoDestino,
         palavrasChave: novasPalavrasDestino,
+        gruposUnificadosOrigem: origensUnicas,
       };
 
       // 3. Exclui o grupo de origem e atualiza o grupo destino
@@ -604,14 +625,27 @@ export default function EstoqueConfiguracoesTab({
         await onGrupoUnificado(grupoOrigemId, grupoDestinoId);
       }
 
+      // 9. Atualizar solicitações abertas que referenciavam o grupo antigo para o grupo de destino
+      const migracaoSol = await migrarGrupoEmSolicitacoes({
+        grupoOrigemId,
+        grupoOrigemNome: grupoOrigem.nome,
+        grupoDestinoId,
+        grupoDestinoNome: grupoDestino.nome,
+        grupoDestinoUnidade: grupoDestino.unidade,
+      });
+
       onConfiguracaoAtualizada?.(
         config
           ? { ...config, itens: itensAtualizados, grupos: gruposAtualizados, classificacoes: classificacoesAtualizadas }
           : null,
       );
 
+      const sufixoSol =
+        migracaoSol.solicitacoesAtualizadas > 0
+          ? ` ${migracaoSol.solicitacoesAtualizadas} solicitação(ões) em aberto também foram atualizadas.`
+          : '';
       setFeedback(
-        `Grupo "${grupoOrigem.nome}" unificado com sucesso em "${grupoDestino.nome}". Todos os itens agora pertencem ao novo grupo.`,
+        `Grupo "${grupoOrigem.nome}" unificado com sucesso em "${grupoDestino.nome}". Todos os itens agora pertencem ao novo grupo.${sufixoSol}`,
       );
       setModalUnificarGrupoAberto(false);
       setGrupoParaUnificar(null);

@@ -5,7 +5,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-session-token, x-user-email, x-user-role, x-matriz-slug, x-unidade-slug",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -107,7 +107,12 @@ serve(async (req) => {
       );
     }
 
-    const modelosCandidatos = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
+    const modelosCandidatos = [
+      "gemini-2.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3-flash-preview",
+      "gemini-2.5-flash-lite",
+    ];
     let geminiRes: Response | null = null;
     let lastErrText = "";
 
@@ -151,7 +156,7 @@ serve(async (req) => {
       }
 
       lastErrText = await geminiRes.text();
-      if (geminiRes.status === 404 || geminiRes.status === 503) {
+      if (geminiRes.status === 404 || geminiRes.status === 429 || geminiRes.status === 503) {
         console.warn(`[worklab-ia] Modelo ${model} retornou ${geminiRes.status}. Tentando próximo modelo...`);
         continue;
       }
