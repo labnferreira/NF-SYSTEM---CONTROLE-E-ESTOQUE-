@@ -5,7 +5,7 @@
  * dados clínicos, financeiros, rotas privadas ou de autenticação.
  * ========================================================================= */
 
-const CACHE_NAME = 'nfsystem-static-v1.0.17';
+const CACHE_NAME = 'nfsystem-static-v1.0.18';
 
 // Arquivos base pré-cacheados para abertura instantânea do App Shell
 const PRECACHE_ASSETS = [
@@ -59,8 +59,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. REGRA DE SEGURANÇA: Ignorar chamadas de API, autenticação e dados dinâmicos
+  // 3. REGRA DE SEGURANÇA: Ignorar chamadas de API, autenticação, version.json e dados dinâmicos
   if (
+    url.pathname === '/version.json' ||
     url.pathname.includes('/rest/v1') ||
     url.pathname.includes('/storage/v1') ||
     url.pathname.includes('/auth/v1') ||

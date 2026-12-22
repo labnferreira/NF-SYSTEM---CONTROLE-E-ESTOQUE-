@@ -16,9 +16,38 @@ function figmaAssetResolver() {
   }
 }
 
+const APP_BUILD_VERSION =
+  process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ||
+  process.env.GITHUB_SHA?.slice(0, 12) ||
+  Date.now().toString(36);
+
+function appVersionManifestPlugin() {
+  return {
+    name: 'app-version-manifest',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(
+          {
+            version: APP_BUILD_VERSION,
+            builtAt: new Date().toISOString(),
+          },
+          null,
+          2
+        ),
+      });
+    },
+  };
+}
+
 export default defineConfig({
+  define: {
+    __APP_BUILD_VERSION__: JSON.stringify(APP_BUILD_VERSION),
+  },
   plugins: [
     figmaAssetResolver(),
+    appVersionManifestPlugin(),
     // The React and Tailwind plugins are both required for Make, even if
     // Tailwind is not being actively used – do not remove them
     react(),

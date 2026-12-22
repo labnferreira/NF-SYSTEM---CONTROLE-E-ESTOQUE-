@@ -26,10 +26,10 @@ export function registrarServiceWorker(): void {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
-        // Checa por atualizações a cada 1 hora se a aba permanecer aberta
+        // Checa por atualizações a cada 5 minutos se a aba permanecer aberta
         setInterval(() => {
           registration.update().catch(() => {});
-        }, 60 * 60 * 1000);
+        }, 5 * 60 * 1000);
       })
       .catch((error) => {
         console.warn('[PWA] Falha ao registrar Service Worker:', error);
