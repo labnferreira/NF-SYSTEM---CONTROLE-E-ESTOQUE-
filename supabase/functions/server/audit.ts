@@ -88,7 +88,17 @@ export type AuditEvent =
   | { type: "cotacao_numeracao_reservada"; matrizSlug: string; quantidade: number; ultimoNumero?: string; actor?: Principal | null }
   | { type: "solicitacao_criada"; solicitacaoId: string; unidadeSlug: string; actor?: Principal | null; itens: number }
   | { type: "solicitacao_status"; solicitacaoId: string; from: string; to: string; actor?: Principal | null }
-  | { type: "solicitacao_enviada"; solicitacaoId: string; unidadeSlug: string; actor?: Principal | null; itens: number };
+  | { type: "solicitacao_enviada"; solicitacaoId: string; unidadeSlug: string; actor?: Principal | null; itens: number }
+  | {
+      type: "solicitacoes_grupo_migrado";
+      grupoOrigemId: string;
+      grupoOrigemNome: string;
+      grupoDestinoId: string;
+      grupoDestinoNome: string;
+      solicitacoesAtualizadas: number;
+      itensAtualizados: number;
+      actor?: Principal | null;
+    };
 
 const hub = createKvStore();
 

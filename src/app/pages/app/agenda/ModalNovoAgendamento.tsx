@@ -135,7 +135,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
         );
         setUsuariosMatriz(daMatriz.length > 0 ? daMatriz : lista || []);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       ativo = false;
     };
@@ -975,7 +975,7 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
             url_alarme: urlAlarme,
             actions: actionsNotif,
             userId: gestorDest,
-          }).catch(() => {});
+          }).catch(() => { });
         });
       }
 
@@ -1465,38 +1465,38 @@ export const ModalNovoAgendamento: React.FC<ModalNovoAgendamentoProps> = ({
                     )}
                   </div>
                 ) : (
-                <select
-                  value={coletadorId}
-                  onChange={(e) => setColetadorId(e.target.value)}
-                  disabled={carregandoColetadores || coletadoresAtivosLista.length === 0}
-                  className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white disabled:bg-gray-100 disabled:text-gray-400"
-                >
-                  {carregandoColetadores ? (
-                    <option value="" disabled>
-                      Carregando profissionais...
-                    </option>
-                  ) : coletadoresAtivosLista.length === 0 ? (
-                    <option value="" disabled>
-                      Nenhum profissional cadastrado com esse perfil
-                    </option>
-                  ) : (
-                    coletadoresAtivosLista.map((c) => {
-                      const conflito = encontrarConflitoHorarioColetador(
-                        data,
-                        horario,
-                        c,
-                        agendamentosExistentes,
-                        agendamentoEdicao?.id
-                      );
-                      return (
-                        <option key={c.id} value={c.id} disabled={Boolean(conflito)}>
-                          {c.nome} ({c.cargo || 'Coletador'})
-                          {conflito ? ' — Ocupado neste horário' : ''}
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
+                  <select
+                    value={coletadorId}
+                    onChange={(e) => setColetadorId(e.target.value)}
+                    disabled={carregandoColetadores || coletadoresAtivosLista.length === 0}
+                    className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 focus:ring-2 focus:ring-[#2952F3] focus:bg-white disabled:bg-gray-100 disabled:text-gray-400"
+                  >
+                    {carregandoColetadores ? (
+                      <option value="" disabled>
+                        Carregando profissionais...
+                      </option>
+                    ) : coletadoresAtivosLista.length === 0 ? (
+                      <option value="" disabled>
+                        Nenhum profissional cadastrado com esse perfil
+                      </option>
+                    ) : (
+                      coletadoresAtivosLista.map((c) => {
+                        const conflito = encontrarConflitoHorarioColetador(
+                          data,
+                          horario,
+                          c,
+                          agendamentosExistentes,
+                          agendamentoEdicao?.id
+                        );
+                        return (
+                          <option key={c.id} value={c.id} disabled={Boolean(conflito)}>
+                            {c.nome} ({c.cargo || 'Coletador'})
+                            {conflito ? ' — Ocupado neste horário' : ''}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
                 )}
                 {agendamentosNoHorarioSelecionado.length > 0 && (
                   <p className="text-[10px] text-blue-700 font-semibold mt-1 leading-snug">

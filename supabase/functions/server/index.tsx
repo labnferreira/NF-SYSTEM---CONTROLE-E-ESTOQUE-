@@ -7110,7 +7110,7 @@ app.post("/server/equipamentos", async (c) => {
     const config = cfgRaw ? normalizarConfig(cfgRaw) : CONFIG_PADRAO;
 
     const validacao = normalizarDadosEquipamento(body, config);
-    if (!validacao.ok) {
+    if ('erro' in validacao) {
       return c.json({ error: validacao.erro }, 400);
     }
 
@@ -7212,7 +7212,7 @@ app.put("/server/equipamentos/:id", async (c) => {
 
     const body = await c.req.json().catch(() => ({}));
     const validacao = normalizarDadosEquipamento(body, config);
-    if (!validacao.ok) return c.json({ error: validacao.erro }, 400);
+    if ('erro' in validacao) return c.json({ error: validacao.erro }, 400);
 
     const agora = new Date().toISOString();
     const atualizado: Equipamento = {
