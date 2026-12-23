@@ -175,11 +175,112 @@ describe('Separacao - Seleção de múltiplos produtos/lotes', () => {
       expect(chamadaEnviar).toBeDefined();
       const body = JSON.parse(String(chamadaEnviar![1]?.body || '{}'));
       expect(body.selecoes['it-1']).toEqual([
-        { produtoId: 'p-4', quantidade: 20 },
-        { produtoId: 'p-3', quantidade: 6 },
-        { produtoId: 'p-2', quantidade: 2 },
-        { produtoId: 'p-1', quantidade: 2 },
+        expect.objectContaining({ produtoId: 'p-4', quantidade: 20, modoUnidade: 'disponivel' }),
+        expect.objectContaining({ produtoId: 'p-3', quantidade: 6, modoUnidade: 'disponivel' }),
+        expect.objectContaining({ produtoId: 'p-2', quantidade: 2, modoUnidade: 'disponivel' }),
+        expect.objectContaining({ produtoId: 'p-1', quantidade: 2, modoUnidade: 'disponivel' }),
       ]);
+    });
+  });
+
+  it('permite escolher entre Qtd (embalagem) e Apresentação (conteúdo) ao dar saída via solicitação', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/solicitacoes/sol-2') && (!init?.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          json: async () => ({
+            solicitacao: {
+              id: 'sol-2',
+              unidadeSlug: 'jatoba',
+              unidadeNome: 'Jatobá',
+              criadaEm: '2026-12-23T08:00:00.000Z',
+              status: 'Aprovada',
+              itens: [
+                {
+                  id: 'it-saco',
+                  produto: 'Sacola de lixo hospitalar',
+                  codigo: 'grupo:grp-saco',
+                  unidade: 'UN',
+                  quantidade: 50,
+                },
+              ],
+            },
+          }),
+        } as Response;
+      }
+
+      if (url.includes('/produtos')) {
+        return {
+          ok: true,
+          json: async () => ({
+            produtos: [
+              {
+                id: 'p-saco',
+                codigo: '2001',
+                nome: 'sacola de lixo hospitalar',
+                categoria: 'Descartáveis',
+                grupoId: 'grp-saco',
+                lote: '1',
+                localizacao: 'B1',
+                qtdDisponivel: 5.6,
+                qtdReservada: 0,
+                qtdMinima: 0,
+                validade: '-',
+                fornecedor: 'F1',
+                unidade: 'pct',
+                qtdPorApresentacao: 100,
+                unidadesPorConteudo: 'UN',
+              },
+            ],
+          }),
+        } as Response;
+      }
+
+      if (url.includes('/solicitacoes/sol-2/enviar') && init?.method === 'POST') {
+        return { ok: true, json: async () => ({ ok: true }) } as Response;
+      }
+
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    });
+
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={['/app/solicitacoes/sol-2']}>
+        <Routes>
+          <Route path="/app/solicitacoes/:id" element={<Separacao />} />
+          <Route path="/app/solicitacoes" element={<div>Lista de Solicitações</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Sacola de lixo hospitalar')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Selecionar estoque 1 para Sacola de lixo hospitalar'), {
+      target: { value: 'p-saco' },
+    });
+
+    // Alterna para Apresentação (UN) -> disponível 560 UN, quantidade solicitada 50 UN (= 0.5 pct)
+    const btnApresentacao = await screen.findByRole('button', { name: /Apresentação \(UN\) · 560/i });
+    fireEvent.click(btnApresentacao);
+
+    expect(screen.getByText('560 UN')).toBeInTheDocument();
+    expect(screen.getByText('Total: 50 / 50')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Enviar Itens/i }));
+
+    await waitFor(() => {
+      const chamadaEnviar = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes('/solicitacoes/sol-2/enviar')
+      );
+      expect(chamadaEnviar).toBeDefined();
+      const body = JSON.parse(String(chamadaEnviar![1]?.body || '{}'));
+      expect(body.selecoes['it-saco']).toEqual({
+        produtoId: 'p-saco',
+        quantidade: 0.5,
+        modoUnidade: 'apresentacao',
+        quantidadeInformada: 50,
+      });
     });
   });
 });

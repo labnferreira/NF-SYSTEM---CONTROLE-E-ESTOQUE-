@@ -6488,7 +6488,7 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
         if (!prod) return c.json({ error: `Produto do estoque inválido para: ${it.produto}` }, 400);
         deduzir[sel.produtoId] = (deduzir[sel.produtoId] || 0) + sel.quantidade;
         const disp = Number(prod.qtdDisponivel || 0) || 0;
-        if (deduzir[sel.produtoId] > disp) {
+        if (deduzir[sel.produtoId] > Number((disp + 0.0001).toFixed(4))) {
           return c.json({ error: `Quantidade maior que o disponível para: ${it.produto}` }, 400);
         }
         lotesValidados.push(sel);
@@ -6497,7 +6497,10 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
 
     const updatesCentral = Object.entries(deduzir).map(([pid, qtd]) => {
       const p = produtosPorId.get(pid);
-      return { ...p, qtdDisponivel: Math.max(0, (Number(p?.qtdDisponivel || 0) || 0) - qtd) };
+      return {
+        ...p,
+        qtdDisponivel: Number(Math.max(0, (Number(p?.qtdDisponivel || 0) || 0) - qtd).toFixed(4)),
+      };
     });
     await Promise.all(updatesCentral.map((p: any) => store.set(`produto:${p.id}`, p)));
 
@@ -6516,8 +6519,11 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
       const existente = mapUn.get(String(origem?.id || ''));
       const qtd = sel.quantidade;
       const novo = existente
-        ? { ...existente, qtdDisponivel: (Number(existente?.qtdDisponivel || 0) || 0) + qtd }
-        : { ...origem, qtdDisponivel: qtd, qtdReservada: 0 };
+        ? {
+            ...existente,
+            qtdDisponivel: Number(((Number(existente?.qtdDisponivel || 0) || 0) + qtd).toFixed(4)),
+          }
+        : { ...origem, qtdDisponivel: Number(qtd.toFixed(4)), qtdReservada: 0 };
       mapUn.set(String(novo.id || ''), novo);
       paraSalvarUnidadeMap.set(String(novo.id || ''), novo);
     }

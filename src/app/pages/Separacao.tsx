@@ -6,6 +6,7 @@ import { buildAuthHeaders } from '../utils/requestAuth';
 import { getSession } from '../utils/session';
 import { listarConfiguracoesEstoque } from '../utils/estoqueConfiguracoesApi';
 import { resolverItensSolicitacaoComGrupos } from '../utils/solicitacaoGrupoResolver';
+import { normalizarUnidadeConteudo } from '../utils/conteudo';
 
 interface Produto {
   id: string;
@@ -23,6 +24,12 @@ interface Produto {
   validade: string;
   fornecedor: string;
   unidade: string;
+  qtdPorApresentacao?: number;
+  unidadesPorConteudo?: string;
+  nfeDetails?: {
+    qtdPorApresentacao?: number;
+    unidadesPorConteudo?: string;
+  };
 }
 
 interface ItemSolicitado {
@@ -46,7 +53,38 @@ interface SelecaoLote {
   id: string;
   produtoId: string;
   quantidade: number;
+  modoUnidade?: 'disponivel' | 'apresentacao';
 }
+
+const obterInfoApresentacaoProduto = (p?: Produto) => {
+  const porApres = Number(p?.qtdPorApresentacao ?? p?.nfeDetails?.qtdPorApresentacao ?? 1) || 1;
+  const unPrincipal = String(p?.unidade || 'UN').trim() || 'UN';
+  const unConteudoRaw = String(p?.unidadesPorConteudo ?? p?.nfeDetails?.unidadesPorConteudo ?? '').trim();
+  const unNorm = normalizarUnidadeConteudo(unConteudoRaw);
+  const unConteudo = unNorm === 'ML' ? 'mL' : (unNorm || unConteudoRaw || unPrincipal);
+  const totalApresentacao = porApres > 1 ? Math.round((Number(p?.qtdDisponivel) || 0) * porApres) : (Number(p?.qtdDisponivel) || 0);
+  return {
+    porApres,
+    temFracionamento: porApres > 1,
+    unPrincipal,
+    unConteudo,
+    totalApresentacao,
+  };
+};
+
+const converterParaQtdEmbalagem = (
+  quantidadeInformada: number,
+  modoUnidade: 'disponivel' | 'apresentacao' | undefined,
+  p?: Produto
+): number => {
+  const qtd = Number(quantidadeInformada) || 0;
+  if (qtd <= 0) return 0;
+  const { porApres, temFracionamento } = obterInfoApresentacaoProduto(p);
+  if (modoUnidade === 'apresentacao' && temFracionamento) {
+    return Number((qtd / porApres).toFixed(4));
+  }
+  return qtd;
+};
 
 interface Solicitacao {
   id: string;
@@ -220,7 +258,7 @@ export default function Separacao() {
   const obterSelecoesItem = (it: ItemSolicitado): SelecaoLote[] => {
     const lista = selecoes[it.id];
     if (Array.isArray(lista) && lista.length > 0) return lista;
-    return [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+    return [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade, modoUnidade: 'disponivel' }];
   };
 
   const obterTotalSelecionadoItem = (it: ItemSolicitado): number => {
@@ -234,7 +272,7 @@ export default function Separacao() {
     setSelecoes((prev) => {
       const atual = prev[it.id] && prev[it.id].length > 0
         ? [...prev[it.id]]
-        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
+        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade, modoUnidade: 'disponivel' as const }];
 
       const somaOutros = atual.reduce(
         (acc, s, idx) =>
@@ -245,14 +283,47 @@ export default function Separacao() {
       );
       const restante = Math.max(1, it.quantidade - somaOutros);
       const prod = produtoId ? produtosPorId.get(produtoId) : undefined;
+      const modoAtual = atual[loteIdx]?.modoUnidade || 'disponivel';
+      const infoApres = obterInfoApresentacaoProduto(prod);
+      const dispModo =
+        modoAtual === 'apresentacao' && infoApres.temFracionamento
+          ? infoApres.totalApresentacao
+          : Number(prod?.qtdDisponivel || 0);
       const novaQtd = prod
-        ? Math.max(1, Math.min(restante, prod.qtdDisponivel))
+        ? Math.max(modoAtual === 'apresentacao' ? 1 : 0.01, Math.min(restante, dispModo))
         : restante;
 
       atual[loteIdx] = {
         ...atual[loteIdx],
         produtoId,
-        quantidade: novaQtd,
+        modoUnidade: modoAtual,
+        quantidade: Number(novaQtd.toFixed(4)),
+      };
+      return { ...prev, [it.id]: atual };
+    });
+  };
+
+  const handleAlterarModoUnidadeLote = (
+    it: ItemSolicitado,
+    loteIdx: number,
+    modoUnidade: 'disponivel' | 'apresentacao'
+  ) => {
+    setSelecoes((prev) => {
+      const atual = prev[it.id] && prev[it.id].length > 0
+        ? [...prev[it.id]]
+        : [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade, modoUnidade: 'disponivel' as const }];
+      const lote = atual[loteIdx];
+      const prod = lote?.produtoId ? produtosPorId.get(lote.produtoId) : undefined;
+      const infoApres = obterInfoApresentacaoProduto(prod);
+      const dispModo =
+        modoUnidade === 'apresentacao' && infoApres.temFracionamento
+          ? infoApres.totalApresentacao
+          : Number(prod?.qtdDisponivel || 0);
+      const qtdAjustada = prod ? Math.min(Math.max(1, it.quantidade), dispModo) : Math.max(1, it.quantidade);
+      atual[loteIdx] = {
+        ...lote,
+        modoUnidade,
+        quantidade: Number(qtdAjustada.toFixed(4)),
       };
       return { ...prev, [it.id]: atual };
     });
@@ -324,9 +395,15 @@ export default function Separacao() {
         }
         const p = produtosPorId.get(sel.produtoId);
         if (!p) return `Item do estoque inválido para: ${it.produto}`;
-        acumuladoPorProduto[sel.produtoId] = (acumuladoPorProduto[sel.produtoId] || 0) + sel.quantidade;
-        if (acumuladoPorProduto[sel.produtoId] > p.qtdDisponivel) {
-          return `Quantidade maior que o disponível (${p.qtdDisponivel}) no lote ${p.lote || p.nome} para: ${it.produto}`;
+        const qtdEmbalagem = converterParaQtdEmbalagem(sel.quantidade, sel.modoUnidade, p);
+        acumuladoPorProduto[sel.produtoId] = (acumuladoPorProduto[sel.produtoId] || 0) + qtdEmbalagem;
+        if (acumuladoPorProduto[sel.produtoId] > Number((p.qtdDisponivel + 0.0001).toFixed(4))) {
+          const infoApres = obterInfoApresentacaoProduto(p);
+          const dispLabel =
+            sel.modoUnidade === 'apresentacao' && infoApres.temFracionamento
+              ? `${infoApres.totalApresentacao} ${infoApres.unConteudo}`
+              : `${p.qtdDisponivel} ${infoApres.unPrincipal}`;
+          return `Quantidade maior que o disponível (${dispLabel}) no lote ${p.lote || p.nome} para: ${it.produto}`;
         }
       }
     }
@@ -475,14 +552,24 @@ export default function Separacao() {
 
       const selecoesAprovadas: Record<
         string,
-        { produtoId: string; quantidade: number } | Array<{ produtoId: string; quantidade: number }>
+        | { produtoId: string; quantidade: number; modoUnidade?: 'disponivel' | 'apresentacao'; quantidadeInformada?: number }
+        | Array<{ produtoId: string; quantidade: number; modoUnidade?: 'disponivel' | 'apresentacao'; quantidadeInformada?: number }>
       > = {};
       aprovadosIds.forEach((itemId) => {
         const itObj = solicitacao.itens.find((i) => i.id === itemId);
         if (!itObj) return;
         const preenchidos = obterSelecoesItem(itObj)
           .filter((s) => Boolean(s.produtoId) && s.quantidade > 0)
-          .map((s) => ({ produtoId: s.produtoId, quantidade: s.quantidade }));
+          .map((s) => {
+            const p = produtosPorId.get(s.produtoId);
+            const qtdEmbalagem = converterParaQtdEmbalagem(s.quantidade, s.modoUnidade, p);
+            return {
+              produtoId: s.produtoId,
+              quantidade: qtdEmbalagem,
+              modoUnidade: s.modoUnidade || 'disponivel',
+              quantidadeInformada: s.quantidade,
+            };
+          });
         if (preenchidos.length === 1) {
           selecoesAprovadas[itemId] = preenchidos[0];
         } else if (preenchidos.length > 1) {
@@ -755,41 +842,78 @@ export default function Separacao() {
                             <>
                               <td className="px-6 py-4">
                                 <div className="space-y-2 max-w-[460px]">
-                                  {listaSel.map((sel, loteIdx) => (
-                                    <div key={sel.id} className="flex items-center gap-1.5">
-                                      <select
-                                        aria-label={`Selecionar estoque ${loteIdx + 1} para ${it.produto}`}
-                                        value={sel.produtoId}
-                                        onChange={(e) => handleAlterarProdutoLote(it, loteIdx, e.target.value)}
-                                        className="w-full px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
-                                        disabled={!enviavel}
-                                      >
-                                        <option value="">
-                                          {sugestoes.length === 0 ? 'Sem estoque disponível na matriz' : 'Selecione...'}
-                                        </option>
-                                        {sugestoes.map((op) => {
-                                          const usadoEmOutro =
-                                            idsSelecionadosNoItem.has(op.id) && op.id !== sel.produtoId;
-                                          return (
-                                            <option key={op.id} value={op.id} disabled={usadoEmOutro}>
-                                              {op.nome} · {op.unidade} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp {op.qtdDisponivel}
+                                  {listaSel.map((sel, loteIdx) => {
+                                    const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
+                                    const infoApres = obterInfoApresentacaoProduto(p);
+                                    const modoAtual = sel.modoUnidade || 'disponivel';
+                                    return (
+                                      <div key={sel.id} className="space-y-1.5">
+                                        <div className="flex items-center gap-1.5">
+                                          <select
+                                            aria-label={`Selecionar estoque ${loteIdx + 1} para ${it.produto}`}
+                                            value={sel.produtoId}
+                                            onChange={(e) => handleAlterarProdutoLote(it, loteIdx, e.target.value)}
+                                            className="w-full px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                                            disabled={!enviavel}
+                                          >
+                                            <option value="">
+                                              {sugestoes.length === 0 ? 'Sem estoque disponível na matriz' : 'Selecione...'}
                                             </option>
-                                          );
-                                        })}
-                                      </select>
-                                      {enviavel && listaSel.length > 1 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleRemoverLote(it, loteIdx)}
-                                          title="Remover produto/lote"
-                                          aria-label={`Remover lote ${loteIdx + 1} de ${it.produto}`}
-                                          className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 text-gray-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition flex items-center justify-center cursor-pointer"
-                                        >
-                                          ✕
-                                        </button>
-                                      )}
-                                    </div>
-                                  ))}
+                                            {sugestoes.map((op) => {
+                                              const usadoEmOutro =
+                                                idsSelecionadosNoItem.has(op.id) && op.id !== sel.produtoId;
+                                              const opApres = obterInfoApresentacaoProduto(op);
+                                              return (
+                                                <option key={op.id} value={op.id} disabled={usadoEmOutro}>
+                                                  {op.nome} · {op.unidade} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp {op.qtdDisponivel}
+                                                  {opApres.temFracionamento ? ` (${opApres.totalApresentacao} ${opApres.unConteudo})` : ''}
+                                                </option>
+                                              );
+                                            })}
+                                          </select>
+                                          {enviavel && listaSel.length > 1 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoverLote(it, loteIdx)}
+                                              title="Remover produto/lote"
+                                              aria-label={`Remover lote ${loteIdx + 1} de ${it.produto}`}
+                                              className="h-9 w-9 shrink-0 rounded-lg border border-gray-200 text-gray-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition flex items-center justify-center cursor-pointer"
+                                            >
+                                              ✕
+                                            </button>
+                                          )}
+                                        </div>
+                                        {p && infoApres.temFracionamento && (
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={!enviavel}
+                                              onClick={() => handleAlterarModoUnidadeLote(it, loteIdx, 'disponivel')}
+                                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                                modoAtual === 'disponivel'
+                                                  ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-2xs'
+                                                  : 'bg-white border-[#E2E8F0] text-gray-600 hover:bg-gray-50'
+                                              }`}
+                                            >
+                                              Qtd ({infoApres.unPrincipal}) · {p.qtdDisponivel}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={!enviavel}
+                                              onClick={() => handleAlterarModoUnidadeLote(it, loteIdx, 'apresentacao')}
+                                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                                modoAtual === 'apresentacao'
+                                                  ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-2xs'
+                                                  : 'bg-white border-[#E2E8F0] text-gray-600 hover:bg-gray-50'
+                                              }`}
+                                            >
+                                              Apresentação ({infoApres.unConteudo}) · {infoApres.totalApresentacao}
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                                   {enviavel && sugestoes.length > listaSel.length && (
                                     <button
                                       type="button"
@@ -808,12 +932,18 @@ export default function Separacao() {
                                 <div className="space-y-2">
                                   {listaSel.map((sel) => {
                                     const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
+                                    const infoApres = obterInfoApresentacaoProduto(p);
+                                    const emApres = sel.modoUnidade === 'apresentacao' && infoApres.temFracionamento;
                                     return (
                                       <div
                                         key={sel.id}
-                                        className="h-[38px] flex items-center justify-center text-sm text-gray-600"
+                                        className="h-[38px] flex items-center justify-center text-sm text-gray-600 whitespace-nowrap"
                                       >
-                                        {p ? p.qtdDisponivel : '—'}
+                                        {p
+                                          ? emApres
+                                            ? `${infoApres.totalApresentacao} ${infoApres.unConteudo}`
+                                            : `${p.qtdDisponivel} ${infoApres.unPrincipal}`
+                                          : '—'}
                                       </div>
                                     );
                                   })}
@@ -822,7 +952,9 @@ export default function Separacao() {
                                       Total disp:{' '}
                                       {listaSel.reduce((acc, s) => {
                                         const p = s.produtoId ? produtosPorId.get(s.produtoId) : undefined;
-                                        return acc + (p?.qtdDisponivel ?? 0);
+                                        const infoApres = obterInfoApresentacaoProduto(p);
+                                        const emApres = s.modoUnidade === 'apresentacao' && infoApres.temFracionamento;
+                                        return acc + (p ? (emApres ? infoApres.totalApresentacao : p.qtdDisponivel) : 0);
                                       }, 0)}
                                     </div>
                                   )}
@@ -832,23 +964,36 @@ export default function Separacao() {
                                 <div className="space-y-2 flex flex-col items-center">
                                   {listaSel.map((sel, loteIdx) => {
                                     const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
-                                    const disponivel = p?.qtdDisponivel ?? 0;
+                                    const infoApres = obterInfoApresentacaoProduto(p);
+                                    const emApres = sel.modoUnidade === 'apresentacao' && infoApres.temFracionamento;
+                                    const disponivel = p
+                                      ? emApres
+                                        ? infoApres.totalApresentacao
+                                        : p.qtdDisponivel
+                                      : 0;
                                     return (
-                                      <input
-                                        key={sel.id}
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={1}
-                                        max={p ? disponivel : undefined}
-                                        aria-label={`Quantidade a enviar ${loteIdx + 1} para ${it.produto}`}
-                                        value={Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade}
-                                        onChange={(e) => {
-                                          const n = parseInt(e.target.value || '0', 10);
-                                          handleAlterarQuantidadeLote(it, loteIdx, n);
-                                        }}
-                                        className="w-24 px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
-                                        disabled={!enviavel || !p}
-                                      />
+                                      <div key={sel.id} className="flex items-center gap-1.5">
+                                        <input
+                                          type="number"
+                                          inputMode="decimal"
+                                          step={emApres ? 1 : 'any'}
+                                          min={emApres ? 1 : 0.01}
+                                          max={p ? disponivel : undefined}
+                                          aria-label={`Quantidade a enviar ${loteIdx + 1} para ${it.produto}`}
+                                          value={Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade}
+                                          onChange={(e) => {
+                                            const n = parseFloat(String(e.target.value || '0').replace(',', '.'));
+                                            handleAlterarQuantidadeLote(it, loteIdx, Number.isFinite(n) ? n : 0);
+                                          }}
+                                          className="w-24 px-3 py-2 border border-[#E5E8F0] rounded-lg bg-white text-sm text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                                          disabled={!enviavel || !p}
+                                        />
+                                        {p && (
+                                          <span className="text-[11px] font-semibold text-gray-500">
+                                            {emApres ? infoApres.unConteudo : infoApres.unPrincipal}
+                                          </span>
+                                        )}
+                                      </div>
                                     );
                                   })}
                                   <div
@@ -860,7 +1005,7 @@ export default function Separacao() {
                                           : 'text-gray-400'
                                     }`}
                                   >
-                                    Total: {totalAEnviar} / {it.quantidade}
+                                    Total: {Number(totalAEnviar.toFixed(4))} / {it.quantidade}
                                   </div>
                                 </div>
                               </td>
@@ -922,7 +1067,13 @@ export default function Separacao() {
                       <div className="space-y-2.5">
                         {listaSel.map((sel, loteIdx) => {
                           const p = sel.produtoId ? produtosPorId.get(sel.produtoId) : undefined;
-                          const disponivel = p?.qtdDisponivel ?? 0;
+                          const infoApres = obterInfoApresentacaoProduto(p);
+                          const emApres = sel.modoUnidade === 'apresentacao' && infoApres.temFracionamento;
+                          const disponivel = p
+                            ? emApres
+                              ? infoApres.totalApresentacao
+                              : p.qtdDisponivel
+                            : 0;
                           const itemQtd = Number.isFinite(sel.quantidade) ? sel.quantidade : it.quantidade;
 
                           return (
@@ -951,17 +1102,48 @@ export default function Separacao() {
                                 {sugestoes.map((op) => {
                                   const usadoEmOutro =
                                     idsSelecionadosNoItem.has(op.id) && op.id !== sel.produtoId;
+                                  const opApres = obterInfoApresentacaoProduto(op);
                                   return (
                                     <option key={op.id} value={op.id} disabled={usadoEmOutro}>
                                       {op.nome} · Lote {op.lote || '-'} · Val {op.validade || '-'} · Disp: {op.qtdDisponivel}
+                                      {opApres.temFracionamento ? ` (${opApres.totalApresentacao} ${opApres.unConteudo})` : ''}
                                     </option>
                                   );
                                 })}
                               </select>
 
+                              {p && infoApres.temFracionamento && (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={!enviavel}
+                                    onClick={() => handleAlterarModoUnidadeLote(it, loteIdx, 'disponivel')}
+                                    className={`p-2 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                      !emApres
+                                        ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                                        : 'bg-white border-[#E2E8F0] text-gray-700'
+                                    }`}
+                                  >
+                                    Qtd ({infoApres.unPrincipal}): {p.qtdDisponivel}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!enviavel}
+                                    onClick={() => handleAlterarModoUnidadeLote(it, loteIdx, 'apresentacao')}
+                                    className={`p-2 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                      emApres
+                                        ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                                        : 'bg-white border-[#E2E8F0] text-gray-700'
+                                    }`}
+                                  >
+                                    Apresentação ({infoApres.unConteudo}): {infoApres.totalApresentacao}
+                                  </button>
+                                </div>
+                              )}
+
                               <div className="flex items-center justify-between pt-1">
                                 <span className="text-xs font-semibold text-gray-600">
-                                  Qtd a Enviar {p ? `(Disp: ${disponivel})` : ''}:
+                                  Qtd a Enviar {p ? `(Disp: ${disponivel} ${emApres ? infoApres.unConteudo : infoApres.unPrincipal})` : ''}:
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <button
@@ -975,13 +1157,14 @@ export default function Separacao() {
                                   </button>
                                   <input
                                     type="number"
-                                    inputMode="numeric"
-                                    min={1}
+                                    inputMode="decimal"
+                                    step={emApres ? 1 : 'any'}
+                                    min={emApres ? 1 : 0.01}
                                     max={p ? disponivel : undefined}
                                     value={itemQtd}
                                     onChange={(e) => {
-                                      const n = parseInt(e.target.value || '0', 10);
-                                      handleAlterarQuantidadeLote(it, loteIdx, n);
+                                      const n = parseFloat(String(e.target.value || '0').replace(',', '.'));
+                                      handleAlterarQuantidadeLote(it, loteIdx, Number.isFinite(n) ? n : 0);
                                     }}
                                     className="w-16 h-10 border border-[#E5E8F0] rounded-xl bg-white text-base font-bold text-center focus:ring-2 focus:ring-[#4169E1]/30 focus:border-[#4169E1] outline-none"
                                     disabled={!enviavel || !p}
