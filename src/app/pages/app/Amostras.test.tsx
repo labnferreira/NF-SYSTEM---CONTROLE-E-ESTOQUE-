@@ -486,6 +486,45 @@ describe('Amostras', () => {
     expect(btnRegistrar).not.toBeDisabled();
   });
 
+  it('permite enviar o caixa de uma data anterior quando o lote daquela data foi enviado sem caixa (not_sent)', async () => {
+    resolverCapacidadesAmostrasMock.mockReturnValue({
+      podeSelecionarOutraUnidade: true,
+      podeControlarRecebimento: true,
+      podeExportarDiscrepancias: true,
+    });
+
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 'ev-sem-caixa',
+        unit_id: 'u2',
+        unit_name: 'Vista Serrana',
+        barcode: '15755001',
+        event_type: 'sent',
+        send_date: '2026-08-24',
+        event_timestamp: '2026-08-24T09:00:00Z',
+        box_status: 'not_sent',
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[0], { target: { value: 'u2' } }); // Vista Serrana
+    fireEvent.change(selects[1], { target: { value: 'sent' } }); // Caixa enviado
+
+    const inputDate = screen.getByLabelText(/De quais dias são referentes\?/i);
+    fireEvent.change(inputDate, { target: { value: '2026-08-24' } });
+
+    expect(
+      screen.queryByText(/já foi enviado em um lote anterior por esta unidade/i)
+    ).not.toBeInTheDocument();
+
+    const btnAdicionar = screen.getByRole('button', { name: /\+ Adicionar/i });
+    expect(btnAdicionar).not.toBeDisabled();
+  });
+
   it('exibe modal de erro quando o usuário seleciona mais caixas do que datas referentes informadas', async () => {
     resolverCapacidadesAmostrasMock.mockReturnValue({
       podeSelecionarOutraUnidade: true,

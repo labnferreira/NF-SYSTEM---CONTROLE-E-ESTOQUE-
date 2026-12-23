@@ -971,6 +971,8 @@ export default function AmostrasHistorico() {
       if (e.event_type !== 'sent' || !e.box_status) continue;
       if (selectedUnitId && String(e.unit_id || '') !== String(selectedUnitId)) continue;
       const tokens = String(e.box_status).split('|').map((t) => t.trim());
+      // Só conta como caixa já enviado se o status for efetivamente 'sent' (ignora 'not_sent')
+      if (!tokens.includes('sent')) continue;
       const refToken = tokens.find((t) => t.startsWith('ref:') || t.startsWith('dates:'));
       if (refToken) {
         const dates = refToken.split(':')[1].split(',').filter(Boolean);

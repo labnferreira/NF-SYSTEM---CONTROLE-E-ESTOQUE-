@@ -2964,6 +2964,8 @@ app.post("/server/amostras/samples/batch", async (c) => {
 
           for (const ev of existingEvents) {
             if (!ev || ev.event_type !== "sent" || !ev.box_status) continue;
+            const evTokens = String(ev.box_status).split("|").map((t) => t.trim());
+            if (!evTokens.includes("sent")) continue;
             if (!isUnidadeMatch(ev.unit_id, ev.unit_name)) continue;
             // Quando é append no mesmo lote/data, permite manter as datas já pertencentes a este próprio lote
             if (isAppend && String(ev.send_date || "").trim() === send_date) continue;
