@@ -809,4 +809,48 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
       expect(screen.getByText('Triado')).toBeInTheDocument();
     });
   });
+
+  it('ao bipar amostra não encontrada em /app/coleta abre seleção e classificação para informar origem e coletadora e registra como Triado', async () => {
+    render(
+      <MemoryRouter initialEntries={['/app/coleta']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
+    fireEvent.change(inputBip, { target: { value: '14998801' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+
+    // Abre o modal de classificação para amostra não encontrada
+    expect(
+      await screen.findByRole('dialog', { name: /Classificar Amostra Não Encontrada/i })
+    ).toBeInTheDocument();
+
+    // Seleciona origem (Matriz) e coletadora
+    fireEvent.change(screen.getByLabelText('Origem da amostra 14998801'), {
+      target: { value: 'MTZ' },
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('option', { name: /Coletadora Juliana/i })
+      ).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText('Coletadora da amostra 14998801'), {
+      target: { value: 'Coletadora Juliana' },
+    });
+
+    // Comanda já é extraída automaticamente para etiqueta de 8 dígitos (149988)
+    const inputComanda = screen.getByLabelText('Número da comanda da amostra 14998801') as HTMLInputElement;
+    expect(inputComanda.value).toBe('149988');
+
+    fireEvent.click(screen.getByRole('button', { name: /Registrar e Triar Amostra/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('149988')).toBeInTheDocument();
+      expect(screen.getByText('14998801')).toBeInTheDocument();
+      expect(screen.getByText('Coletadora Juliana')).toBeInTheDocument();
+      expect(screen.getByText('Triado')).toBeInTheDocument();
+    });
+  });
 });

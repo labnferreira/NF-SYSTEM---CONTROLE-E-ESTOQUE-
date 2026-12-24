@@ -39,9 +39,16 @@ import {
   sincronizarColetasRemotas,
   sincronizarLotesAmostrasParaTriagem,
   obterInfoEtiquetaAmostra,
+  analisarEtiquetaColeta,
   mesclarListasColetas,
   registrarColetasRecebidas,
+  salvarNovoAtendimentoAsync,
+  registrarLoteAmostrasParaColeta,
+  carregarUsuariosResponsaveisColeta,
+  filtrarUsuariosResponsaveisColeta,
+  UsuarioResponsavelColeta,
 } from '../../services/coletaService';
+import { amostrasListUnits, AmostrasUnit } from '../../utils/amostrasApi';
 import { getSession } from '../../utils/session';
 import ModalConfirmarColeta from '../../components/ModalConfirmarColeta';
 import ModalDetalheColeta from '../../components/ModalDetalheColeta';
@@ -52,6 +59,17 @@ import { useIsMobile } from '../../components/ui/use-mobile';
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
 type DirecaoOrdenacao = 'asc' | 'desc';
 type FiltroRapidoStatus = 'todos' | 'pendentes' | 'confirmados' | 'nao_coletados';
+
+type AmostraNaoEncontradaClassificacao = {
+  codigoBarras: string;
+  quantidadeTubos: number;
+  unidadeOrigem: string;
+  unidadeCustom: string;
+  coletadora: string;
+  coletadoraCustom: string;
+  tipoClassificacao: 'local' | 'terceirizado';
+  codigoComanda: string;
+};
 
 const parseDataBrParaDate = (dataBr: string): Date | null => {
   const match = String(dataBr || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -175,6 +193,15 @@ export default function Coleta() {
   >({});
   const [erroModalNaoColetados, setErroModalNaoColetados] = useState<string | null>(null);
 
+  // Modal de seleção e classificação para amostras não encontradas na triagem
+  const [itensNaoEncontradosModal, setItensNaoEncontradosModal] = useState<
+    AmostraNaoEncontradaClassificacao[]
+  >([]);
+  const [erroModalNaoEncontrados, setErroModalNaoEncontrados] = useState<string | null>(null);
+  const [salvandoNaoEncontrados, setSalvandoNaoEncontrados] = useState(false);
+  const [opcoesUnidadesOrigem, setOpcoesUnidadesOrigem] = useState<AmostrasUnit[]>([]);
+  const [opcoesColetadorasOrigem, setOpcoesColetadorasOrigem] = useState<UsuarioResponsavelColeta[]>([]);
+
   const codigosBipRapidoFila = useMemo(
     () => extrairSequenciaCodigosBarrasTexto(bipRapidoTexto),
     [bipRapidoTexto]
@@ -209,6 +236,21 @@ export default function Coleta() {
 
     carregarDados();
     void sincronizarTudo(true);
+
+    // Carrega unidades e coletadoras disponíveis para eventual classificação de amostras não encontradas
+    void amostrasListUnits()
+      .then((lista) => {
+        if (Array.isArray(lista)) {
+          setOpcoesUnidadesOrigem(lista.filter((u) => u && u.active !== false));
+        }
+      })
+      .catch(() => {});
+
+    void carregarUsuariosResponsaveisColeta()
+      .then((lista) => {
+        setOpcoesColetadorasOrigem(filtrarUsuariosResponsaveisColeta(lista));
+      })
+      .catch(() => {});
 
     const handleAtualizacao = (e: Event) => {
       const detail = (e as CustomEvent<ColetaAtendimento[]>)?.detail;
@@ -496,6 +538,34 @@ export default function Coleta() {
       setItensNaoColetadosModal(res.naoColetadosBipados);
     }
 
+    if (res.naoEncontrados.length > 0) {
+      const contagemPorCodigo = new Map<string, number>();
+      for (const cod of res.naoEncontrados) {
+        const limpo = String(cod || '').trim();
+        if (!limpo) continue;
+        contagemPorCodigo.set(limpo, (contagemPorCodigo.get(limpo) || 0) + 1);
+      }
+
+      const itensClassificacao: AmostraNaoEncontradaClassificacao[] = Array.from(
+        contagemPorCodigo.entries()
+      ).map(([codigoBarras, quantidadeTubos]) => {
+        const analise = analisarEtiquetaColeta(codigoBarras);
+        return {
+          codigoBarras,
+          quantidadeTubos,
+          unidadeOrigem: '',
+          unidadeCustom: '',
+          coletadora: '',
+          coletadoraCustom: '',
+          tipoClassificacao: analise.tipoOrigem === 'terceirizado' ? 'terceirizado' : 'local',
+          codigoComanda: analise.comandaExtraida || '',
+        };
+      });
+
+      setErroModalNaoEncontrados(null);
+      setItensNaoEncontradosModal(itensClassificacao);
+    }
+
     setBipRapidoFeedback({
       tipo: res.sucesso && res.naoEncontrados.length === 0 ? 'sucesso' : res.sucesso ? 'sucesso' : 'erro',
       mensagem: res.mensagem,
@@ -505,6 +575,147 @@ export default function Coleta() {
     setTimeout(() => {
       setBipRapidoFeedback(null);
     }, 6000);
+  };
+
+  const atualizarItemNaoEncontrado = (
+    idx: number,
+    patch: Partial<AmostraNaoEncontradaClassificacao>
+  ) => {
+    setErroModalNaoEncontrados(null);
+    setItensNaoEncontradosModal((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleConfirmarNaoEncontrados = async () => {
+    if (salvandoNaoEncontrados || itensNaoEncontradosModal.length === 0) return;
+
+    for (const item of itensNaoEncontradosModal) {
+      const unidadeEfetiva =
+        item.unidadeOrigem === '__OUTRO__' ? item.unidadeCustom.trim() : item.unidadeOrigem.trim();
+      const coletadoraEfetiva =
+        item.coletadora === '__OUTRO__' ? item.coletadoraCustom.trim() : item.coletadora.trim();
+
+      if (!unidadeEfetiva) {
+        setErroModalNaoEncontrados(
+          `Selecione de onde vem a amostra "${item.codigoBarras}" (Matriz ou Unidade).`
+        );
+        return;
+      }
+      if (!coletadoraEfetiva) {
+        setErroModalNaoEncontrados(
+          `Informe quem é a coletadora/responsável pela amostra "${item.codigoBarras}".`
+        );
+        return;
+      }
+      if (unidadeEfetiva === 'MTZ' && !item.codigoComanda.trim()) {
+        setErroModalNaoEncontrados(
+          `Informe o número da comanda para a amostra da Matriz "${item.codigoBarras}".`
+        );
+        return;
+      }
+    }
+
+    setSalvandoNaoEncontrados(true);
+    setErroModalNaoEncontrados(null);
+
+    try {
+      const hojeBr = obterDataHojeBr();
+      const hojeIso = brParaIsoDate(hojeBr) || new Date().toISOString().slice(0, 10);
+
+      // Agrupa amostras da Matriz por (comanda, coletadora) e de Unidades por (unidade, coletadora)
+      const gruposMatriz = new Map<
+        string,
+        { codigo: string; coletadora: string; codigos: string[]; tubosPorCodigo: Record<string, number> }
+      >();
+      const gruposUnidade = new Map<
+        string,
+        { unidadeNome: string; coletadora: string; codigos: string[] }
+      >();
+
+      const todosCodigosConfirmar: string[] = [];
+
+      for (const item of itensNaoEncontradosModal) {
+        const unidadeEfetiva =
+          item.unidadeOrigem === '__OUTRO__' ? item.unidadeCustom.trim() : item.unidadeOrigem.trim();
+        const coletadoraEfetiva =
+          item.coletadora === '__OUTRO__' ? item.coletadoraCustom.trim() : item.coletadora.trim();
+
+        for (let q = 0; q < item.quantidadeTubos; q++) {
+          todosCodigosConfirmar.push(item.codigoBarras);
+        }
+
+        if (unidadeEfetiva === 'MTZ') {
+          const comanda = item.codigoComanda.trim();
+          const chave = `${comanda}__${coletadoraEfetiva.toLowerCase()}`;
+          const grp = gruposMatriz.get(chave) || {
+            codigo: comanda,
+            coletadora: coletadoraEfetiva,
+            codigos: [],
+            tubosPorCodigo: {},
+          };
+          grp.codigos.push(item.codigoBarras);
+          grp.tubosPorCodigo[item.codigoBarras] =
+            (grp.tubosPorCodigo[item.codigoBarras] || 0) + item.quantidadeTubos;
+          gruposMatriz.set(chave, grp);
+        } else {
+          const chave = `${unidadeEfetiva.toLowerCase()}__${coletadoraEfetiva.toLowerCase()}`;
+          const grp = gruposUnidade.get(chave) || {
+            unidadeNome: unidadeEfetiva,
+            coletadora: coletadoraEfetiva,
+            codigos: [],
+          };
+          for (let q = 0; q < item.quantidadeTubos; q++) {
+            grp.codigos.push(item.codigoBarras);
+          }
+          gruposUnidade.set(chave, grp);
+        }
+      }
+
+      for (const grp of gruposMatriz.values()) {
+        await salvarNovoAtendimentoAsync({
+          codigo: grp.codigo,
+          data: hojeBr,
+          coletadora: grp.coletadora,
+          unidade: 'MTZ',
+          codigosBarras: grp.codigos,
+          quantidadeTubosPorCodigo: grp.tubosPorCodigo,
+        });
+      }
+
+      for (const grp of gruposUnidade.values()) {
+        const unitMatch = opcoesUnidadesOrigem.find(
+          (u) => u.name.trim().toLowerCase() === grp.unidadeNome.trim().toLowerCase()
+        );
+        await registrarLoteAmostrasParaColeta({
+          unidadeNome: grp.unidadeNome,
+          unidadeId: unitMatch?.id,
+          usuarioNome: grp.coletadora,
+          dataEnvio: hojeIso,
+          codigosBarras: grp.codigos,
+        });
+      }
+
+      // Após registrar a origem e coletadora, confirma a bipagem na triagem
+      const resBip = confirmarBipagemLote(todosCodigosConfirmar, usuarioNome);
+      carregarDados();
+
+      setItensNaoEncontradosModal([]);
+      setErroModalNaoEncontrados(null);
+      setBipRapidoFeedback({
+        tipo: 'sucesso',
+        mensagem: `${itensNaoEncontradosModal.length} amostra(s) classificada(s) e confirmada(s) na triagem. ${resBip.mensagem}`,
+      });
+      setTimeout(() => {
+        setBipRapidoFeedback(null);
+      }, 6000);
+    } catch (err) {
+      setErroModalNaoEncontrados(
+        err instanceof Error ? err.message : 'Não foi possível registrar a classificação da amostra.'
+      );
+    } finally {
+      setSalvandoNaoEncontrados(false);
+    }
   };
 
   const handleBipRapidoSubmit = (e: React.FormEvent) => {
@@ -1664,6 +1875,215 @@ export default function Coleta() {
               >
                 <CheckCircle2 className="w-4 h-4 text-white" />
                 Confirmar Decisão
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Classificação e Origem para Amostras Não Encontradas no Bip */}
+      {itensNaoEncontradosModal.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Classificar Amostra Não Encontrada"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+        >
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-6 py-4 bg-amber-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-500/20 border border-amber-400/30 flex items-center justify-center">
+                  <AlertTriangle className="w-5 h-5 text-amber-300" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold leading-tight">
+                    Amostra(s) Não Encontrada(s) na Triagem
+                  </h2>
+                  <p className="text-xs text-amber-200 mt-0.5">
+                    Classifique a amostra e informe a origem (de onde vem) e quem coletou para incluir e triar.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setItensNaoEncontradosModal([]);
+                  setErroModalNaoEncontrados(null);
+                }}
+                aria-label="Fechar modal de amostra não encontrada"
+                className="text-slate-300 hover:text-white transition p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              {erroModalNaoEncontrados && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-medium">
+                  {erroModalNaoEncontrados}
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {itensNaoEncontradosModal.map((item, idx) => (
+                  <div
+                    key={`${item.codigoBarras}-${idx}`}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-6 h-6 rounded-full bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 flex items-center justify-center">
+                          {idx + 1}
+                        </span>
+                        <span className="font-mono font-bold text-sm text-slate-900">
+                          {item.codigoBarras}
+                        </span>
+                        {item.quantidadeTubos > 1 && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            {item.quantidadeTubos} tubos
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'local' })}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            item.tipoClassificacao === 'local'
+                              ? 'bg-blue-600 text-white border-blue-700'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          Exame Local
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'terceirizado' })}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                            item.tipoClassificacao === 'terceirizado'
+                              ? 'bg-purple-600 text-white border-purple-700'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          Terceirizado
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wide mb-1">
+                          De onde vem (Origem) *
+                        </label>
+                        <select
+                          aria-label={`Origem da amostra ${item.codigoBarras}`}
+                          value={item.unidadeOrigem}
+                          onChange={(e) =>
+                            atualizarItemNaoEncontrado(idx, {
+                              unidadeOrigem: e.target.value,
+                              unidadeCustom: '',
+                            })
+                          }
+                          className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        >
+                          <option value="">Selecione a origem...</option>
+                          <option value="MTZ">Matriz (MTZ)</option>
+                          {opcoesUnidadesOrigem.map((u, uIdx) => (
+                            <option key={u.id || `${u.name}-${uIdx}`} value={u.name}>
+                              Unidade: {u.name}
+                            </option>
+                          ))}
+                          <option value="__OUTRO__">Outra unidade / informar manualmente...</option>
+                        </select>
+                        {item.unidadeOrigem === '__OUTRO__' && (
+                          <input
+                            type="text"
+                            aria-label={`Informar origem manual da amostra ${item.codigoBarras}`}
+                            value={item.unidadeCustom}
+                            onChange={(e) => atualizarItemNaoEncontrado(idx, { unidadeCustom: e.target.value })}
+                            placeholder="Digite o nome da unidade..."
+                            className="mt-1.5 w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wide mb-1">
+                          Coletador(a) *
+                        </label>
+                        <select
+                          aria-label={`Coletadora da amostra ${item.codigoBarras}`}
+                          value={item.coletadora}
+                          onChange={(e) =>
+                            atualizarItemNaoEncontrado(idx, {
+                              coletadora: e.target.value,
+                              coletadoraCustom: '',
+                            })
+                          }
+                          className="w-full px-3 py-2 border border-slate-300 bg-white rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        >
+                          <option value="">Selecione a coletadora...</option>
+                          {opcoesColetadorasOrigem.map((c, cIdx) => (
+                            <option key={c.id || `${c.nome}-${cIdx}`} value={c.nome}>
+                              {c.nome}
+                            </option>
+                          ))}
+                          <option value="__OUTRO__">Outro / Digitar nome...</option>
+                        </select>
+                        {item.coletadora === '__OUTRO__' && (
+                          <input
+                            type="text"
+                            aria-label={`Informar nome da coletadora da amostra ${item.codigoBarras}`}
+                            value={item.coletadoraCustom}
+                            onChange={(e) => atualizarItemNaoEncontrado(idx, { coletadoraCustom: e.target.value })}
+                            placeholder="Digite o nome da coletadora..."
+                            className="mt-1.5 w-full px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {item.unidadeOrigem === 'MTZ' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wide mb-1">
+                          Número da Comanda *
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`Número da comanda da amostra ${item.codigoBarras}`}
+                          value={item.codigoComanda}
+                          onChange={(e) => atualizarItemNaoEncontrado(idx, { codigoComanda: e.target.value })}
+                          placeholder="Ex: 139012"
+                          className="w-full sm:w-56 px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-mono text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+              <button
+                type="button"
+                disabled={salvandoNaoEncontrados}
+                onClick={() => {
+                  setItensNaoEncontradosModal([]);
+                  setErroModalNaoEncontrados(null);
+                }}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-medium transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={salvandoNaoEncontrados}
+                onClick={() => void handleConfirmarNaoEncontrados()}
+                className="px-6 py-2.5 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-60 text-white rounded-lg text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4 text-white" />
+                {salvandoNaoEncontrados ? 'Registrando...' : 'Registrar e Triar Amostra(s)'}
               </button>
             </div>
           </div>
