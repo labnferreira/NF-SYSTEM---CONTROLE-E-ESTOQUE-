@@ -153,6 +153,7 @@ export const getFirstAllowedRoute = (session: Session | null): string => {
   ];
 
   for (const item of moduleRoutes) {
+    if (session.role === 'unidade' && item.key === 'coleta') continue;
     if (hasModuleAccess(session, item.key, 'read')) {
       return item.path;
     }

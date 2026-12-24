@@ -1161,14 +1161,18 @@ export default function AmostrasHistorico() {
               Atualizar
             </button>
 
-            <Link
-              to="/app/coleta"
-              className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 shadow-xs gap-2"
-              title="Ir para Triagem de Amostras com leitor de código de barras"
-            >
-              <Scan className="h-4 w-4" />
-              Triagem de Amostras
-            </Link>
+            {!fromUnidadeSlug &&
+              String(session?.role || '').toLowerCase() !== 'unidade' &&
+              String(user?.role || '').toLowerCase() !== 'unidade' && (
+                <Link
+                  to="/app/coleta"
+                  className="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 shadow-xs gap-2"
+                  title="Ir para Triagem de Amostras com leitor de código de barras"
+                >
+                  <Scan className="h-4 w-4" />
+                  Triagem de Amostras
+                </Link>
+              )}
           </div>
         </div>
 

@@ -206,7 +206,7 @@ export const router = createBrowserRouter([
       {
         path: 'coleta',
         element: (
-          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="coleta">
+          <RequireRole allow={['gestor', 'auditoria', 'tecnico', 'recepcao']} moduleKey="coleta">
             <Coleta />
           </RequireRole>
         ),

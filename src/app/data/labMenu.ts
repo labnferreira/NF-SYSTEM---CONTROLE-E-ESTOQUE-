@@ -70,7 +70,7 @@ export const LAB_MENU: LabMenuItem[] = [
     label: 'Triagem das coletas',
     path: '/app/coleta',
     iconPath: 'M19.428 15.428a2 2 0 00-1.428-.595h-1.5a2 2 0 01-2-2v-1.5a2 2 0 00-.595-1.428l-2.667-2.667a2 2 0 00-1.428-.595H8.5a2 2 0 00-2 2V18.5a2 2 0 002 2H18.5a2 2 0 002-2v-1.238a2 2 0 00-.595-1.428l-.477-.406z',
-    allow: ['gestor', 'tecnico', 'recepcao', 'unidade', 'auditoria'],
+    allow: ['gestor', 'tecnico', 'recepcao', 'auditoria'],
   },
   {
     key: 'financeiro',

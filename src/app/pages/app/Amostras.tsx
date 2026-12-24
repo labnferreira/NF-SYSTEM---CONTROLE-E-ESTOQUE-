@@ -116,6 +116,11 @@ export default function Amostras() {
   const location = useLocation();
   const session = getSession();
   const [user, setUser] = useState<AmostrasUser | null>(null);
+  const fromUnidadeSlug = new URLSearchParams(location.search).get('fromUnidade') || '';
+  const isContextoUnidade =
+    Boolean(fromUnidadeSlug) ||
+    String(session?.role || '').toLowerCase() === 'unidade' ||
+    String(user?.role || '').toLowerCase() === 'unidade';
 
   const [loading, setLoading] = useState(false);
   const [registering, setRegistering] = useState(false);
@@ -314,11 +319,10 @@ export default function Amostras() {
   }, [sendDates, selectedMonth, selectedYear]);
 
   const navegarParaHistorico = (sendDate: string) => {
-    const fromUnidadeSlug = new URLSearchParams(location.search).get('fromUnidade') || '';
     const params = new URLSearchParams();
     params.set('data', sendDate);
     if (fromUnidadeSlug) params.set('fromUnidade', fromUnidadeSlug);
-    navigate(`/app/coleta?${params.toString()}`);
+    navigate(`${isContextoUnidade ? '/app/amostras/historico' : '/app/coleta'}?${params.toString()}`);
   };
 
   const parsedBarcodes = useMemo(() => {
@@ -1269,17 +1273,19 @@ export default function Amostras() {
 
             {/* Ações do Rodapé */}
             <div className="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-zinc-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setModalImpressaoAberto(false);
-                  const dataDestino = dadosEtiquetaImpressao?.dataEnvio || isoToday();
-                  navigate(`/app/coleta?data=${encodeURIComponent(dataDestino)}`);
-                }}
-                className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
-              >
-                Ver na Triagem de Amostras
-              </button>
+              {!isContextoUnidade && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalImpressaoAberto(false);
+                    const dataDestino = dadosEtiquetaImpressao?.dataEnvio || isoToday();
+                    navigate(`/app/coleta?data=${encodeURIComponent(dataDestino)}`);
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition cursor-pointer"
+                >
+                  Ver na Triagem de Amostras
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setModalImpressaoAberto(false)}
