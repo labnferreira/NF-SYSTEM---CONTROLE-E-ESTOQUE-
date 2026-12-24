@@ -818,6 +818,18 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
     );
 
     const inputBip = screen.getByPlaceholderText('Bipe a etiqueta física...');
+
+    // Código fora do padrão (ex: 5 dígitos) não deve abrir o modal de Amostra(s) Não Encontrada(s)
+    fireEvent.change(inputBip, { target: { value: '12345' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(
+      await screen.findByText(/Código fora do padrão \(local: 8 dígitos \| terceirizado: 12 dígitos\)\. Bipe novamente: 12345/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('dialog', { name: /Classificar Amostra Não Encontrada/i })
+    ).not.toBeInTheDocument();
+
+    // Código válido de 8 dígitos abre o modal normalmente
     fireEvent.change(inputBip, { target: { value: '14998801' } });
     fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
 

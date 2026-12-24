@@ -538,37 +538,54 @@ export default function Coleta() {
       setItensNaoColetadosModal(res.naoColetadosBipados);
     }
 
+    let mensagemFeedback = res.mensagem;
+    let tipoFeedback: 'sucesso' | 'erro' =
+      res.sucesso && res.naoEncontrados.length === 0 ? 'sucesso' : res.sucesso ? 'sucesso' : 'erro';
+
     if (res.naoEncontrados.length > 0) {
-      const contagemPorCodigo = new Map<string, number>();
+      const contagemValidos = new Map<string, number>();
+      const codigosInvalidos: string[] = [];
+
       for (const cod of res.naoEncontrados) {
         const limpo = String(cod || '').trim();
         if (!limpo) continue;
-        contagemPorCodigo.set(limpo, (contagemPorCodigo.get(limpo) || 0) + 1);
+        if (!/^\d{8}$|^\d{12}$/.test(limpo)) {
+          if (!codigosInvalidos.includes(limpo)) codigosInvalidos.push(limpo);
+          continue;
+        }
+        contagemValidos.set(limpo, (contagemValidos.get(limpo) || 0) + 1);
       }
 
-      const itensClassificacao: AmostraNaoEncontradaClassificacao[] = Array.from(
-        contagemPorCodigo.entries()
-      ).map(([codigoBarras, quantidadeTubos]) => {
-        const analise = analisarEtiquetaColeta(codigoBarras);
-        return {
-          codigoBarras,
-          quantidadeTubos,
-          unidadeOrigem: '',
-          unidadeCustom: '',
-          coletadora: '',
-          coletadoraCustom: '',
-          tipoClassificacao: analise.tipoOrigem === 'terceirizado' ? 'terceirizado' : 'local',
-          codigoComanda: analise.comandaExtraida || '',
-        };
-      });
+      if (contagemValidos.size > 0) {
+        const itensClassificacao: AmostraNaoEncontradaClassificacao[] = Array.from(
+          contagemValidos.entries()
+        ).map(([codigoBarras, quantidadeTubos]) => {
+          const analise = analisarEtiquetaColeta(codigoBarras);
+          return {
+            codigoBarras,
+            quantidadeTubos,
+            unidadeOrigem: '',
+            unidadeCustom: '',
+            coletadora: '',
+            coletadoraCustom: '',
+            tipoClassificacao: analise.tipoOrigem === 'terceirizado' ? 'terceirizado' : 'local',
+            codigoComanda: analise.comandaExtraida || '',
+          };
+        });
 
-      setErroModalNaoEncontrados(null);
-      setItensNaoEncontradosModal(itensClassificacao);
+        setErroModalNaoEncontrados(null);
+        setItensNaoEncontradosModal(itensClassificacao);
+      }
+
+      if (codigosInvalidos.length > 0) {
+        tipoFeedback = 'erro';
+        mensagemFeedback = `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosInvalidos.join(', ')}`;
+      }
     }
 
     setBipRapidoFeedback({
-      tipo: res.sucesso && res.naoEncontrados.length === 0 ? 'sucesso' : res.sucesso ? 'sucesso' : 'erro',
-      mensagem: res.mensagem,
+      tipo: tipoFeedback,
+      mensagem: mensagemFeedback,
     });
 
     setBipRapidoTexto('');
@@ -591,6 +608,12 @@ export default function Coleta() {
     if (salvandoNaoEncontrados || itensNaoEncontradosModal.length === 0) return;
 
     for (const item of itensNaoEncontradosModal) {
+      if (!/^\d{8}$|^\d{12}$/.test(item.codigoBarras.trim())) {
+        setErroModalNaoEncontrados(
+          `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${item.codigoBarras}`
+        );
+        return;
+      }
       const unidadeEfetiva =
         item.unidadeOrigem === '__OUTRO__' ? item.unidadeCustom.trim() : item.unidadeOrigem.trim();
       const coletadoraEfetiva =
