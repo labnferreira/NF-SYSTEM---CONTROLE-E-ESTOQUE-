@@ -198,20 +198,48 @@ export default function Separacao() {
         const gruposConfig = Array.isArray(configRes?.configuracao?.grupos)
           ? configRes.configuracao.grupos
           : [];
+        const itensConfig = Array.isArray(configRes?.configuracao?.itens)
+          ? configRes.configuracao.itens
+          : [];
+
+        const mapaConfigPorCodigo = new Map<string, (typeof itensConfig)[number]>();
+        const mapaConfigPorNome = new Map<string, (typeof itensConfig)[number]>();
+        for (const cfg of itensConfig) {
+          const cod = normalize(cfg?.codigo || '');
+          const nom = normalize(cfg?.produto || '');
+          if (cod && !mapaConfigPorCodigo.has(cod)) mapaConfigPorCodigo.set(cod, cfg);
+          if (nom && !mapaConfigPorNome.has(nom)) mapaConfigPorNome.set(nom, cfg);
+        }
+
+        const listaEnriquecida = lista.map((p) => {
+          const temApresNoProd = Number(p.qtdPorApresentacao ?? p.nfeDetails?.qtdPorApresentacao ?? 0) > 1;
+          if (temApresNoProd) return p;
+          const cfgMatch =
+            mapaConfigPorCodigo.get(normalize(p.codigo || '')) ||
+            mapaConfigPorNome.get(normalize(p.nome || ''));
+          if (!cfgMatch) return p;
+          const cfgApres = Number(cfgMatch.qtdPorApresentacao || 0);
+          return {
+            ...p,
+            qtdPorApresentacao: cfgApres > 1 ? cfgApres : p.qtdPorApresentacao,
+            unidadesPorConteudo: p.unidadesPorConteudo || cfgMatch.unidadesPorConteudo || undefined,
+          };
+        });
+
         const solResolvida: Solicitacao = {
           ...sol,
-          itens: resolverItensSolicitacaoComGrupos(sol.itens, gruposConfig, lista),
+          itens: resolverItensSolicitacaoComGrupos(sol.itens, gruposConfig, listaEnriquecida),
         };
 
         setSolicitacao(solResolvida);
-        setProdutosCentral(lista);
+        setProdutosCentral(listaEnriquecida);
 
         const init: Record<string, SelecaoLote[]> = {};
         const initDecisoes: Record<string, DecisaoItem> = {};
         const solicitacaoJaAprovada = solResolvida.status === 'Aprovada';
         solResolvida.itens.forEach((it) => {
           init[it.id] = [{ id: `${it.id}-0`, produtoId: '', quantidade: it.quantidade }];
-          const temEstoque = lista.some((p) => produtoPertenceAoItem(p, it));
+          const temEstoque = listaEnriquecida.some((p) => produtoPertenceAoItem(p, it));
           const decSalva = solResolvida.decisoes?.[it.id];
           const statusBruto = (it.status || decSalva?.status) as DecisaoItem['status'] | undefined;
           const statusFinal: DecisaoItem['status'] =

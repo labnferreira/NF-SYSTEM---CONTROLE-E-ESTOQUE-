@@ -112,9 +112,22 @@ describe('NovaSolicitacao', () => {
       await screen.findByText('Informe a quantidade em estoque de todos os grupos para finalizar a solicitação.')
     ).toBeInTheDocument();
 
-    // Informa o estoque na unidade
+    // Informa o estoque na unidade, mas mantém quantidade solicitada vazia -> deve bloquear
     const inputEstoque = screen.getByLabelText('Estoque na unidade de Agulhas e Seringas');
     fireEvent.change(inputEstoque, { target: { value: '5' } });
+
+    const inputQuantidade = screen.getByLabelText('Quantidade de Agulhas e Seringas') as HTMLInputElement;
+    expect(inputQuantidade.value).toBe('');
+
+    fireEvent.click(btnEnviar);
+    expect(
+      await screen.findByText(
+        'Informe a quantidade solicitada (maior que zero) de todos os grupos para finalizar a solicitação.'
+      )
+    ).toBeInTheDocument();
+
+    // Informa a quantidade solicitada
+    fireEvent.change(inputQuantidade, { target: { value: '3' } });
 
     // Clica em Finalizar Solicitação
     fireEvent.click(btnEnviar);

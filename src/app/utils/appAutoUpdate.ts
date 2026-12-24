@@ -73,6 +73,16 @@ const recarregarComSeguranca = (novaVersao: string): void => {
   } catch {
     // ignora erro de sessionStorage
   }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.update().catch(() => {}))
+      .catch(() => {})
+      .finally(() => {
+        window.location.reload();
+      });
+    return;
+  }
   window.location.reload();
 };
 

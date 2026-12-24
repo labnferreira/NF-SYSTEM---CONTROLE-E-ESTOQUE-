@@ -34,7 +34,7 @@ interface ItemSolicitado {
   produto: string;
   codigo: string;
   unidade: string;
-  quantidade: number;
+  quantidade?: number;
   estoqueUnidade?: number;
 }
 
@@ -172,7 +172,7 @@ export default function NovaSolicitacao() {
           produto: nome,
           codigo,
           unidade: 'Grupo',
-          quantidade: 1,
+          quantidade: undefined,
         },
       ]);
       setFeedback({ msg: `${nome} adicionado à solicitação`, ok: true });
@@ -195,7 +195,7 @@ export default function NovaSolicitacao() {
           produto: nome,
           codigo,
           unidade: 'Grupo',
-          quantidade: 1,
+          quantidade: undefined,
         });
         adicionados++;
       }
@@ -220,8 +220,15 @@ export default function NovaSolicitacao() {
     setItens((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleQuantidadeChange = (id: string, valor: number) => {
-    const quantidade = Number.isFinite(valor) && valor >= 1 ? Math.floor(valor) : 1;
+  const handleQuantidadeChange = (id: string, valorRaw: string) => {
+    if (valorRaw.trim() === '') {
+      setItens((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, quantidade: undefined } : item))
+      );
+      return;
+    }
+    const valor = Number(valorRaw);
+    const quantidade = Number.isFinite(valor) && valor >= 0 ? Math.floor(valor) : 0;
     setItens((prev) =>
       prev.map((item) => (item.id === id ? { ...item, quantidade } : item))
     );
@@ -256,6 +263,22 @@ export default function NovaSolicitacao() {
     if (itensSemEstoque.length > 0) {
       setFeedback({
         msg: 'Informe a quantidade em estoque de todos os grupos para finalizar a solicitação.',
+        ok: false,
+      });
+      setTimeout(() => setFeedback(null), 4000);
+      return;
+    }
+
+    const itensSemQuantidade = itens.filter(
+      (item) =>
+        item.quantidade === undefined ||
+        item.quantidade === null ||
+        !Number.isFinite(item.quantidade) ||
+        item.quantidade <= 0
+    );
+    if (itensSemQuantidade.length > 0) {
+      setFeedback({
+        msg: 'Informe a quantidade solicitada (maior que zero) de todos os grupos para finalizar a solicitação.',
         ok: false,
       });
       setTimeout(() => setFeedback(null), 4000);
@@ -907,16 +930,22 @@ export default function NovaSolicitacao() {
                           </div>
                           <div className="flex flex-col items-center">
                             <span className="text-[9px] font-semibold text-slate-400 uppercase leading-none mb-0.5">
-                              Solicitado
+                              Solicitado <span className="text-rose-500">*</span>
                             </span>
                             <input
                               type="number"
                               min={1}
-                              value={item.quantidade}
-                              onChange={(e) => handleQuantidadeChange(item.id, Number(e.target.value))}
-                              title="Quantidade solicitada à matriz"
+                              required
+                              value={item.quantidade ?? ''}
+                              onChange={(e) => handleQuantidadeChange(item.id, e.target.value)}
+                              placeholder="0"
+                              title="Quantidade solicitada à matriz (obrigatório)"
                               aria-label={`Quantidade de ${item.produto}`}
-                              className="w-14 h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-center text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                              className={`w-14 h-7 px-1.5 rounded-lg border bg-white text-center text-xs font-bold text-slate-800 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 ${
+                                item.quantidade === undefined || item.quantidade <= 0
+                                  ? 'border-amber-300'
+                                  : 'border-slate-200'
+                              }`}
                             />
                           </div>
                           <button
