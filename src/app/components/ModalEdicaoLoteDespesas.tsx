@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Layers, Loader2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Layers,
+  Loader2,
+  SkipForward,
+  Sparkles,
+} from 'lucide-react';
 import {
   FinanceiroCatalogos,
   FinanceiroDespesa,
   FinanceiroDespesaPayload,
+  FinanceiroRegraImportacao,
   financeiroAtualizarDespesa,
+  financeiroListarRegrasImportacao,
+  financeiroObterRegrasImportacaoLocal,
 } from '../utils/financeiroApi';
 import {
   formatCurrencyInput,
@@ -13,6 +26,7 @@ import {
   sortValues,
   toCompetenciaApi,
 } from '../utils/financeiroFormatters';
+import { encontrarRegraAplicavel } from '../utils/financeiroImportRulesDefaults';
 import { normalizarNomeUnidade } from '../utils/unidadesOficiais';
 
 export type DespesaLoteItem = FinanceiroDespesa & {
@@ -33,6 +47,8 @@ type CampoLoteKey =
   | 'valor';
 
 type ModoDescricao = 'manter' | 'substituir' | 'definir';
+type AbaModalLote = 'campos' | 'regras';
+type StatusRevisaoRegra = 'aplicada' | 'pulada';
 
 interface ModalEdicaoLoteDespesasProps {
   open: boolean;
@@ -41,6 +57,7 @@ interface ModalEdicaoLoteDespesasProps {
   catalogos: FinanceiroCatalogos;
   unidadesOptions: string[];
   formasPagamentoOptions: string[];
+  regrasImportacao?: FinanceiroRegraImportacao[];
   onPartialRefresh?: () => void | Promise<void>;
   onSuccess: (info: {
     totalRegistrosAtualizados: number;
@@ -109,9 +126,11 @@ export default function ModalEdicaoLoteDespesas({
   catalogos,
   unidadesOptions,
   formasPagamentoOptions,
+  regrasImportacao,
   onPartialRefresh,
   onSuccess,
 }: ModalEdicaoLoteDespesasProps) {
+  const [abaModal, setAbaModal] = useState<AbaModalLote>('campos');
   const [enabledFields, setEnabledFields] = useState<Record<CampoLoteKey, boolean>>(INITIAL_ENABLED);
   const [values, setValues] = useState(INITIAL_VALUES);
   const [modoDescricao, setModoDescricao] = useState<ModoDescricao>('manter');
@@ -124,8 +143,19 @@ export default function ModalEdicaoLoteDespesas({
   const [erro, setErro] = useState<string | null>(null);
   const [teveAtualizacaoParcial, setTeveAtualizacaoParcial] = useState(false);
 
+  // Estados da aba "Reaplicar regras de importação (uma a uma)"
+  const [regras, setRegras] = useState<FinanceiroRegraImportacao[]>(() => regrasImportacao || []);
+  const [carregandoRegras, setCarregandoRegras] = useState(false);
+  const [indiceRegraAtual, setIndiceRegraAtual] = useState(0);
+  const [sobrescreverComRegra, setSobrescreverComRegra] = useState(true);
+  const [regraManualPorDespesa, setRegraManualPorDespesa] = useState<Record<number, string>>({});
+  const [statusRevisaoPorDespesa, setStatusRevisaoPorDespesa] = useState<Record<number, StatusRevisaoRegra>>({});
+  const [aplicandoRegraIndividual, setAplicandoRegraIndividual] = useState(false);
+  const [feedbackRegra, setFeedbackRegra] = useState<string | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    setAbaModal('campos');
     setEnabledFields(INITIAL_ENABLED);
     setValues(INITIAL_VALUES);
     setModoDescricao('manter');
@@ -137,10 +167,47 @@ export default function ModalEdicaoLoteDespesas({
     setProgresso(null);
     setErro(null);
     setTeveAtualizacaoParcial(false);
-  }, [open]);
+    setIndiceRegraAtual(0);
+    setSobrescreverComRegra(true);
+    setRegraManualPorDespesa({});
+    setStatusRevisaoPorDespesa({});
+    setAplicandoRegraIndividual(false);
+    setFeedbackRegra(null);
+
+    if (Array.isArray(regrasImportacao)) {
+      setRegras(regrasImportacao);
+      return;
+    }
+
+    const fallbackLocal =
+      typeof financeiroObterRegrasImportacaoLocal === 'function' ? financeiroObterRegrasImportacaoLocal() : [];
+    if (Array.isArray(fallbackLocal) && fallbackLocal.length > 0) {
+      setRegras(fallbackLocal);
+    }
+
+    if (typeof financeiroListarRegrasImportacao === 'function') {
+      let ativo = true;
+      setCarregandoRegras(true);
+      Promise.resolve(financeiroListarRegrasImportacao())
+        .then((lista) => {
+          if (ativo && Array.isArray(lista)) {
+            setRegras(lista);
+          }
+        })
+        .catch(() => {
+          // mantém fallback local em caso de falha de rede
+        })
+        .finally(() => {
+          if (ativo) setCarregandoRegras(false);
+        });
+      return () => {
+        ativo = false;
+      };
+    }
+  }, [open, regrasImportacao]);
 
   const handleFechar = () => {
-    if (saving) return;
+    if (saving || aplicandoRegraIndividual) return;
     if (teveAtualizacaoParcial) {
       void onPartialRefresh?.();
     }
@@ -264,7 +331,186 @@ export default function ModalEdicaoLoteDespesas({
     return resumo;
   }, [enabledFields, values, modoDescricao, descBuscar, descSubstituir, descNova]);
 
+  const resolverRegraItem = (item: DespesaLoteItem): FinanceiroRegraImportacao | null => {
+    const manualId = regraManualPorDespesa[item.id];
+    if (manualId === '__NONE__') return null;
+    if (manualId) {
+      const encontrada = regras.find((r) => r.id === manualId);
+      if (encontrada) return encontrada;
+    }
+    return encontrarRegraAplicavel(
+      item as unknown as Record<string, unknown>,
+      String(item.descricao || ''),
+      regras,
+    );
+  };
+
+  const montarPayloadDeRegra = (
+    item: DespesaLoteItem,
+    regra: FinanceiroRegraImportacao,
+  ): FinanceiroDespesaPayload => {
+    const payload: FinanceiroDespesaPayload = {};
+    const podeAlterar = (atual: string | null | undefined) =>
+      sobrescreverComRegra || !String(atual || '').trim();
+
+    if (regra.custo && podeAlterar(item.custo) && String(regra.custo).trim() !== String(item.custo || '').trim()) {
+      payload.custo = regra.custo;
+    }
+    if (regra.tipo && podeAlterar(item.tipo) && String(regra.tipo).trim() !== String(item.tipo || '').trim()) {
+      payload.tipo = regra.tipo;
+    }
+    if (
+      regra.fonte_financeira &&
+      podeAlterar(item.fonte_financeira) &&
+      String(regra.fonte_financeira).trim() !== String(item.fonte_financeira || '').trim()
+    ) {
+      payload.fonte_financeira = regra.fonte_financeira;
+    }
+    if (
+      regra.forma_pagamento &&
+      podeAlterar(item.forma_pagamento) &&
+      String(regra.forma_pagamento).trim() !== String(item.forma_pagamento || '').trim()
+    ) {
+      payload.forma_pagamento = regra.forma_pagamento;
+    }
+    if (regra.unidade && podeAlterar(item.unidade)) {
+      const unidNorm = normalizarNomeUnidade(regra.unidade, item.descricao);
+      if (unidNorm && unidNorm !== normalizarNomeUnidade(item.unidade, item.descricao)) {
+        payload.unidade = unidNorm;
+      } else if (!String(item.unidade || '').trim() && unidNorm) {
+        payload.unidade = unidNorm;
+      }
+    }
+    return payload;
+  };
+
+  const analiseRegrasPorDespesa = useMemo(() => {
+    return despesas.map((item) => {
+      const regra = resolverRegraItem(item);
+      const payload = regra ? montarPayloadDeRegra(item, regra) : {};
+      const temAlteracao = Object.keys(payload).length > 0;
+      return { item, regra, payload, temAlteracao };
+    });
+  }, [despesas, regras, regraManualPorDespesa, sobrescreverComRegra]);
+
+  const indiceSeguro = Math.min(indiceRegraAtual, Math.max(0, analiseRegrasPorDespesa.length - 1));
+  const itemRegraAtual = analiseRegrasPorDespesa[indiceSeguro] || null;
+  const totalComRegraAlteravel = analiseRegrasPorDespesa.filter((a) => a.temAlteracao).length;
+  const totalAplicadas = Object.values(statusRevisaoPorDespesa).filter((s) => s === 'aplicada').length;
+
   if (!open) return null;
+
+  const avancarParaProxima = (fromIndex: number) => {
+    if (fromIndex + 1 < analiseRegrasPorDespesa.length) {
+      setIndiceRegraAtual(fromIndex + 1);
+    }
+  };
+
+  const handleAplicarRegraIndividual = async (avancar = true) => {
+    if (!itemRegraAtual || !itemRegraAtual.regra) return;
+    const { item, regra, payload } = itemRegraAtual;
+    if (Object.keys(payload).length === 0) {
+      setFeedbackRegra('Esta despesa já está idêntica aos campos da regra selecionada.');
+      setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'pulada' }));
+      if (avancar) avancarParaProxima(indiceSeguro);
+      return;
+    }
+
+    setErro(null);
+    setFeedbackRegra(null);
+    setAplicandoRegraIndividual(true);
+
+    const ids = item.idsAgrupados && item.idsAgrupados.length > 0 ? item.idsAgrupados : [item.id];
+    try {
+      for (const id of ids) {
+        await financeiroAtualizarDespesa(id, payload);
+      }
+      setTeveAtualizacaoParcial(true);
+      setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'aplicada' }));
+      setFeedbackRegra(
+        `Regra "${regra.palavra_chave}" aplicada em "${item.descricao || `#${item.id}`}".`,
+      );
+      if (avancar) avancarParaProxima(indiceSeguro);
+    } catch (err) {
+      setErro(`Falha ao aplicar regra em "${item.descricao || item.id}": ${String(err)}`);
+    } finally {
+      setAplicandoRegraIndividual(false);
+    }
+  };
+
+  const handlePularIndividual = () => {
+    if (!itemRegraAtual) return;
+    setFeedbackRegra(null);
+    setErro(null);
+    setStatusRevisaoPorDespesa((prev) => ({ ...prev, [itemRegraAtual.item.id]: 'pulada' }));
+    avancarParaProxima(indiceSeguro);
+  };
+
+  const handleAplicarRegrasEmTodas = async () => {
+    const alvos = analiseRegrasPorDespesa.filter(
+      (a) => a.temAlteracao && statusRevisaoPorDespesa[a.item.id] !== 'aplicada',
+    );
+    if (alvos.length === 0) {
+      setErro('Nenhuma despesa selecionada possui alterações pendentes pelas regras de importação.');
+      return;
+    }
+
+    setErro(null);
+    setFeedbackRegra(null);
+    setSaving(true);
+
+    const registrosParaSalvar: Array<{ id: number; linhaId: number; payload: FinanceiroDespesaPayload }> = [];
+    for (const alvo of alvos) {
+      const ids =
+        alvo.item.idsAgrupados && alvo.item.idsAgrupados.length > 0 ? alvo.item.idsAgrupados : [alvo.item.id];
+      for (const id of ids) {
+        registrosParaSalvar.push({ id, linhaId: alvo.item.id, payload: alvo.payload });
+      }
+    }
+
+    setProgresso({ atual: 0, total: registrosParaSalvar.length });
+    let atualizados = 0;
+    const linhasAplicadas = new Set<number>();
+    const falhas: Array<{ id: number; erro: string }> = [];
+
+    try {
+      for (let i = 0; i < registrosParaSalvar.length; i++) {
+        const reg = registrosParaSalvar[i];
+        try {
+          await financeiroAtualizarDespesa(reg.id, reg.payload);
+          atualizados++;
+          linhasAplicadas.add(reg.linhaId);
+        } catch (err) {
+          falhas.push({ id: reg.id, erro: String(err) });
+        }
+        setProgresso({ atual: i + 1, total: registrosParaSalvar.length });
+      }
+
+      if (linhasAplicadas.size > 0) {
+        setStatusRevisaoPorDespesa((prev) => {
+          const next = { ...prev };
+          for (const lid of linhasAplicadas) next[lid] = 'aplicada';
+          return next;
+        });
+      }
+
+      if (falhas.length > 0) {
+        if (atualizados > 0) setTeveAtualizacaoParcial(true);
+        setErro(
+          `${atualizados} registro(s) atualizado(s), mas ${falhas.length} falharam. Último erro: ${falhas[falhas.length - 1].erro}`,
+        );
+        return;
+      }
+
+      await onSuccess({
+        totalRegistrosAtualizados: atualizados,
+        totalLinhas: linhasAplicadas.size,
+        resumoCampos: [`Regras de importação reaplicadas em ${linhasAplicadas.size} despesa(s)`],
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const toggleField = (key: CampoLoteKey, checked: boolean) => {
     setEnabledFields((prev) => ({ ...prev, [key]: checked }));
@@ -447,12 +693,54 @@ export default function ModalEdicaoLoteDespesas({
           <button
             type="button"
             onClick={handleFechar}
-            disabled={saving}
+            disabled={saving || aplicandoRegraIndividual}
             className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-60 transition cursor-pointer"
           >
             Fechar
           </button>
         </div>
+
+        {/* Alternador entre Edição em Massa vs Reaplicar Regras uma a uma */}
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 border border-slate-200">
+          <button
+            type="button"
+            disabled={saving || aplicandoRegraIndividual}
+            onClick={() => {
+              setErro(null);
+              setAbaModal('campos');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              abaModal === 'campos'
+                ? 'bg-white text-[#2952F3] shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Edição em massa (mesmos campos)
+          </button>
+          <button
+            type="button"
+            disabled={saving || aplicandoRegraIndividual}
+            onClick={() => {
+              setErro(null);
+              setAbaModal('regras');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              abaModal === 'regras'
+                ? 'bg-white text-[#2952F3] shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Repassar regras de importação (uma a uma)
+            <span className="ml-1 rounded-full bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-bold text-[#2952F3]">
+              {regras.length}
+            </span>
+          </button>
+        </div>
+
+        {abaModal === 'campos' ? (
+        <>
 
         {/* Resumo dos valores atuais no lote */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
@@ -784,6 +1072,278 @@ export default function ModalEdicaoLoteDespesas({
             Aplicar em {despesas.length} despesa(s)
           </button>
         </div>
+        </>
+        ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-slate-800">
+                Repassar regras de importação nas despesas selecionadas ({despesas.length})
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {carregandoRegras
+                  ? 'Carregando regras cadastradas...'
+                  : `${regras.length} regra(s) disponível(is) • ${totalComRegraAlteravel} despesa(s) com alteração sugerida • ${totalAplicadas} aplicada(s) nesta sessão`}
+              </p>
+            </div>
+            <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200">
+              <button
+                type="button"
+                disabled={saving || aplicandoRegraIndividual}
+                onClick={() => setSobrescreverComRegra(true)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  sobrescreverComRegra ? 'bg-[#2952F3] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sobrescrever com a regra
+              </button>
+              <button
+                type="button"
+                disabled={saving || aplicandoRegraIndividual}
+                onClick={() => setSobrescreverComRegra(false)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  !sobrescreverComRegra ? 'bg-[#2952F3] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Só campos vazios
+              </button>
+            </div>
+          </div>
+
+          {itemRegraAtual ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+              {/* Barra de navegação 1 a 1 */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#F0F4FF] border border-[#D0DEFF] px-2.5 py-0.5 text-xs font-bold text-[#2952F3]">
+                    Despesa {indiceSeguro + 1} de {analiseRegrasPorDespesa.length}
+                  </span>
+                  {statusRevisaoPorDespesa[itemRegraAtual.item.id] === 'aplicada' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" /> Regra aplicada
+                    </span>
+                  ) : statusRevisaoPorDespesa[itemRegraAtual.item.id] === 'pulada' ? (
+                    <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                      Pulada
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={indiceSeguro === 0 || saving || aplicandoRegraIndividual}
+                    onClick={() => {
+                      setFeedbackRegra(null);
+                      setIndiceRegraAtual((idx) => Math.max(0, idx - 1));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" /> Anterior
+                  </button>
+                  <button
+                    type="button"
+                    disabled={indiceSeguro >= analiseRegrasPorDespesa.length - 1 || saving || aplicandoRegraIndividual}
+                    onClick={() => {
+                      setFeedbackRegra(null);
+                      setIndiceRegraAtual((idx) => Math.min(analiseRegrasPorDespesa.length - 1, idx + 1));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Próxima <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Dados da despesa atual */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Despesa atual</p>
+                  <p className="text-sm font-bold text-slate-900 break-words">
+                    {itemRegraAtual.item.descricao || '—'}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Data: <strong>{itemRegraAtual.item.data_transacao || '—'}</strong> • Valor:{' '}
+                    <strong>{formatMoney(itemRegraAtual.item.valor)}</strong>
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-slate-700">
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                      Custo: <strong>{itemRegraAtual.item.custo || 'Em branco'}</strong>
+                    </span>
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                      Tipo: <strong>{itemRegraAtual.item.tipo || 'Em branco'}</strong>
+                    </span>
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                      Unidade: <strong>{itemRegraAtual.item.unidade || 'Em branco'}</strong>
+                    </span>
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                      Fonte: <strong>{itemRegraAtual.item.fonte_financeira || 'Em branco'}</strong>
+                    </span>
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5">
+                      Pagamento: <strong>{itemRegraAtual.item.forma_pagamento || 'Em branco'}</strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Seletor da regra + prévia Antes -> Depois */}
+                <div className="rounded-xl border border-blue-200 bg-blue-50/30 p-3 space-y-2">
+                  <div className="space-y-1">
+                    <label htmlFor="lote-regra-selecionada" className="text-[11px] font-bold uppercase tracking-wide text-[#2952F3]">
+                      Regra de importação para esta despesa
+                    </label>
+                    <select
+                      id="lote-regra-selecionada"
+                      aria-label="Regra de importação para esta despesa"
+                      value={regraManualPorDespesa[itemRegraAtual.item.id] ?? (itemRegraAtual.regra?.id || '__NONE__')}
+                      disabled={saving || aplicandoRegraIndividual}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRegraManualPorDespesa((prev) => ({
+                          ...prev,
+                          [itemRegraAtual.item.id]: val,
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                    >
+                      <option value="__NONE__">Nenhuma regra selecionada</option>
+                      {regras.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.palavra_chave}
+                          {r.custo || r.tipo ? ` (${[r.custo, r.tipo].filter(Boolean).join(' • ')})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {!itemRegraAtual.regra ? (
+                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                      Nenhuma regra automática correspondeu a esta descrição. Escolha uma regra acima ou clique em{' '}
+                      <strong>Pular</strong>.
+                    </p>
+                  ) : !itemRegraAtual.temAlteracao ? (
+                    <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-2">
+                      Regra <strong>&ldquo;{itemRegraAtual.regra.palavra_chave}&rdquo;</strong> identificada — todos os campos já estão preenchidos conforme a regra.
+                    </p>
+                  ) : (
+                    <div className="space-y-1 rounded-lg bg-white border border-blue-200 p-2.5 text-xs">
+                      <p className="font-semibold text-[#2952F3]">
+                        Alterações pela regra &ldquo;{itemRegraAtual.regra.palavra_chave}&rdquo;:
+                      </p>
+                      {itemRegraAtual.payload.custo !== undefined ? (
+                        <p>
+                          Custo: <span className="text-slate-400">{itemRegraAtual.item.custo || 'Em branco'}</span> →{' '}
+                          <strong className="text-slate-900">{itemRegraAtual.payload.custo}</strong>
+                        </p>
+                      ) : null}
+                      {itemRegraAtual.payload.tipo !== undefined ? (
+                        <p>
+                          Tipo: <span className="text-slate-400">{itemRegraAtual.item.tipo || 'Em branco'}</span> →{' '}
+                          <strong className="text-slate-900">{itemRegraAtual.payload.tipo}</strong>
+                        </p>
+                      ) : null}
+                      {itemRegraAtual.payload.unidade !== undefined ? (
+                        <p>
+                          Unidade: <span className="text-slate-400">{itemRegraAtual.item.unidade || 'Em branco'}</span> →{' '}
+                          <strong className="text-slate-900">{itemRegraAtual.payload.unidade}</strong>
+                        </p>
+                      ) : null}
+                      {itemRegraAtual.payload.fonte_financeira !== undefined ? (
+                        <p>
+                          Fonte: <span className="text-slate-400">{itemRegraAtual.item.fonte_financeira || 'Em branco'}</span> →{' '}
+                          <strong className="text-slate-900">{itemRegraAtual.payload.fonte_financeira}</strong>
+                        </p>
+                      ) : null}
+                      {itemRegraAtual.payload.forma_pagamento !== undefined ? (
+                        <p>
+                          Pagamento: <span className="text-slate-400">{itemRegraAtual.item.forma_pagamento || 'Em branco'}</span> →{' '}
+                          <strong className="text-slate-900">{itemRegraAtual.payload.forma_pagamento}</strong>
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Botões de ação 1 a 1 */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={saving || aplicandoRegraIndividual}
+                  onClick={handlePularIndividual}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Pular despesa
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    saving ||
+                    aplicandoRegraIndividual ||
+                    !itemRegraAtual.regra ||
+                    !itemRegraAtual.temAlteracao
+                  }
+                  onClick={() => handleAplicarRegraIndividual(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2952F3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F46DE] disabled:opacity-50 cursor-pointer"
+                >
+                  {aplicandoRegraIndividual ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {indiceSeguro < analiseRegrasPorDespesa.length - 1
+                    ? 'Aplicar regra e ir para próxima'
+                    : 'Aplicar regra nesta despesa'}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {feedbackRegra && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+              {feedbackRegra}
+            </div>
+          )}
+
+          {erro && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{erro}</div>
+          )}
+
+          {saving && progresso && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+                <span>Reaplicando regras nas despesas...</span>
+                <span>
+                  {progresso.atual} de {progresso.total}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-[#2952F3] transition-all duration-150"
+                  style={{
+                    width: `${progresso.total > 0 ? Math.round((progresso.atual / progresso.total) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EAECF0]">
+            <button
+              type="button"
+              onClick={handleFechar}
+              disabled={saving || aplicandoRegraIndividual}
+              className="rounded-lg border border-[#D0D5DD] bg-white px-4 py-2 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-60 transition cursor-pointer"
+            >
+              {teveAtualizacaoParcial ? 'Concluir e atualizar lista' : 'Fechar'}
+            </button>
+            <button
+              type="button"
+              onClick={handleAplicarRegrasEmTodas}
+              disabled={saving || aplicandoRegraIndividual || totalComRegraAlteravel === 0}
+              className="inline-flex items-center justify-center rounded-lg border border-[#2952F3] bg-[#F0F4FF] px-4 py-2 text-sm font-semibold text-[#1F46DE] hover:bg-[#E4ECFF] disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+              Aplicar automaticamente em todas com regra ({totalComRegraAlteravel})
+            </button>
+          </div>
+        </div>
+        )}
       </div>
     </div>
   );

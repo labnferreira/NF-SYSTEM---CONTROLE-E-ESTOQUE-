@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FinanceiroListagem from './FinanceiroListagem';
@@ -21,6 +21,8 @@ vi.mock('../../utils/financeiroApi', () => ({
   financeiroListarDespesas: vi.fn().mockResolvedValue([]),
   financeiroAtualizarDespesa: vi.fn().mockResolvedValue({}),
   financeiroExcluirDespesa: vi.fn().mockResolvedValue({}),
+  financeiroListarRegrasImportacao: vi.fn().mockResolvedValue([]),
+  financeiroObterRegrasImportacaoLocal: vi.fn().mockReturnValue([]),
 }));
 
 vi.mock('../../utils/unidadesApi', () => ({
@@ -620,5 +622,117 @@ describe('FinanceiroListagem', () => {
     fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
     expect(await screen.findByText('Despesa Avulsa Sem Categoria')).toBeInTheDocument();
     expect(screen.queryByText('Folha Complementar Sem Custo')).not.toBeInTheDocument();
+  });
+
+  it('permite repassar regras de importação uma a uma nas despesas selecionadas dentro de Editar despesas em lote', async () => {
+    const {
+      financeiroListarDespesas,
+      financeiroListarCatalogos,
+      financeiroListarRegrasImportacao,
+      financeiroAtualizarDespesa,
+    } = await import('../../utils/financeiroApi');
+
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Fixo', 'Variável'],
+      fonte_financeira: ['SICREDI'],
+      unidade: ['Matriz'],
+      tipo: ['Energia', 'Aluguel', 'Insumos'],
+      forma_pagamento: ['PIX', 'Boleto'],
+    });
+    vi.mocked(financeiroListarRegrasImportacao).mockResolvedValue([
+      {
+        id: 'regra-energisa',
+        palavra_chave: 'energisa',
+        custo: 'Fixo',
+        tipo: 'Energia',
+        fonte_financeira: 'SICREDI',
+        forma_pagamento: 'Boleto',
+        unidade: 'Matriz',
+      },
+      {
+        id: 'regra-reagente',
+        palavra_chave: 'reagente',
+        custo: 'Variável',
+        tipo: 'Insumos',
+        unidade: 'Matriz',
+      },
+    ]);
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 701,
+        data_transacao: '2026-07-10',
+        descricao: 'Fatura Energisa Matriz',
+        custo: '',
+        tipo: '',
+        unidade: 'Matriz',
+        valor: 1200,
+      },
+      {
+        id: 702,
+        data_transacao: '2026-07-11',
+        descricao: 'Despesa sem regra correspondente',
+        custo: '',
+        tipo: '',
+        unidade: 'Matriz',
+        valor: 300,
+      },
+      {
+        id: 703,
+        data_transacao: '2026-07-12',
+        descricao: 'Compra Reagente Bioquimica',
+        custo: '',
+        tipo: '',
+        unidade: 'Matriz',
+        valor: 950,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    const inputsDate = document.querySelectorAll('input[type="date"]');
+    fireEvent.change(inputsDate[0], { target: { value: '2026-07-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Editar filtradas \(3\)/i }));
+    const dialog = await screen.findByRole('dialog');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Repassar regras de importação \(uma a uma\)/i }));
+
+    // Ordenação padrão da tabela é data decrescente: 703 (12/07), 702 (11/07), 701 (10/07)
+    // Item 1 (703): regra reagente encontrada automaticamente -> aplica e vai para próxima
+    expect(await within(dialog).findByText('Despesa 1 de 3')).toBeInTheDocument();
+    expect(within(dialog).getByText('Compra Reagente Bioquimica')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Aplicar regra e ir para próxima/i }));
+
+    await waitFor(() => {
+      expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(703, {
+        custo: 'Variável',
+        tipo: 'Insumos',
+      });
+    });
+
+    // Item 2 (702): sem regra -> pula para a próxima
+    expect(await within(dialog).findByText('Despesa 2 de 3')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Pular despesa/i }));
+
+    // Item 3 (701): regra energisa -> aplica
+    expect(await within(dialog).findByText('Despesa 3 de 3')).toBeInTheDocument();
+    expect(within(dialog).getByText('Fatura Energisa Matriz')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Aplicar regra nesta despesa/i }));
+
+    await waitFor(() => {
+      expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(701, {
+        custo: 'Fixo',
+        tipo: 'Energia',
+        fonte_financeira: 'SICREDI',
+        forma_pagamento: 'Boleto',
+      });
+    });
+    expect(financeiroAtualizarDespesa).not.toHaveBeenCalledWith(702, expect.anything());
   });
 });
