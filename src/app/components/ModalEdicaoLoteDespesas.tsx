@@ -16,6 +16,7 @@ import {
   FinanceiroDespesaPayload,
   FinanceiroRegraImportacao,
   financeiroAtualizarDespesa,
+  financeiroCriarRegraImportacao,
   financeiroListarRegrasImportacao,
   financeiroObterRegrasImportacaoLocal,
 } from '../utils/financeiroApi';
@@ -26,7 +27,10 @@ import {
   sortValues,
   toCompetenciaApi,
 } from '../utils/financeiroFormatters';
-import { encontrarRegraAplicavel } from '../utils/financeiroImportRulesDefaults';
+import {
+  encontrarRegraAplicavel,
+  extrairPalavraChaveDeNomeArquivo,
+} from '../utils/financeiroImportRulesDefaults';
 import { normalizarNomeUnidade } from '../utils/unidadesOficiais';
 
 export type DespesaLoteItem = FinanceiroDespesa & {
@@ -152,6 +156,16 @@ export default function ModalEdicaoLoteDespesas({
   const [statusRevisaoPorDespesa, setStatusRevisaoPorDespesa] = useState<Record<number, StatusRevisaoRegra>>({});
   const [aplicandoRegraIndividual, setAplicandoRegraIndividual] = useState(false);
   const [feedbackRegra, setFeedbackRegra] = useState<string | null>(null);
+  const [novaRegraForm, setNovaRegraForm] = useState({
+    itemId: 0,
+    palavra_chave: '',
+    custo: '',
+    tipo: '',
+    unidade: '',
+    fonte_financeira: '',
+    forma_pagamento: '',
+    salvarRegraFixa: true,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -398,6 +412,28 @@ export default function ModalEdicaoLoteDespesas({
   const totalComRegraAlteravel = analiseRegrasPorDespesa.filter((a) => a.temAlteracao).length;
   const totalAplicadas = Object.values(statusRevisaoPorDespesa).filter((s) => s === 'aplicada').length;
 
+  useEffect(() => {
+    if (!open || !itemRegraAtual) return;
+    const item = itemRegraAtual.item;
+    setNovaRegraForm((prev) => {
+      if (prev.itemId === item.id) return prev;
+      const keywordSugerida =
+        (typeof extrairPalavraChaveDeNomeArquivo === 'function'
+          ? extrairPalavraChaveDeNomeArquivo(String(item.descricao || ''))
+          : '') || String(item.descricao || '').trim();
+      return {
+        itemId: item.id,
+        palavra_chave: keywordSugerida,
+        custo: String(item.custo || '').trim(),
+        tipo: String(item.tipo || '').trim(),
+        unidade: '',
+        fonte_financeira: '',
+        forma_pagamento: '',
+        salvarRegraFixa: true,
+      };
+    });
+  }, [open, itemRegraAtual?.item.id]);
+
   if (!open) return null;
 
   const avancarParaProxima = (fromIndex: number) => {
@@ -406,13 +442,89 @@ export default function ModalEdicaoLoteDespesas({
     }
   };
 
+  const montarPayloadClassificacaoAvulsa = (item: DespesaLoteItem): FinanceiroDespesaPayload => {
+    const payload: FinanceiroDespesaPayload = {};
+    if (novaRegraForm.custo && novaRegraForm.custo !== String(item.custo || '').trim()) {
+      payload.custo = novaRegraForm.custo;
+    }
+    if (novaRegraForm.tipo && novaRegraForm.tipo !== String(item.tipo || '').trim()) {
+      payload.tipo = novaRegraForm.tipo;
+    }
+    if (novaRegraForm.unidade) {
+      const unidNorm = normalizarNomeUnidade(novaRegraForm.unidade, item.descricao);
+      if (unidNorm !== normalizarNomeUnidade(item.unidade || '', item.descricao) || !String(item.unidade || '').trim()) {
+        payload.unidade = unidNorm;
+      }
+    }
+    if (
+      novaRegraForm.fonte_financeira &&
+      novaRegraForm.fonte_financeira !== String(item.fonte_financeira || '').trim()
+    ) {
+      payload.fonte_financeira = novaRegraForm.fonte_financeira;
+    }
+    if (
+      novaRegraForm.forma_pagamento &&
+      novaRegraForm.forma_pagamento !== String(item.forma_pagamento || '').trim()
+    ) {
+      payload.forma_pagamento = novaRegraForm.forma_pagamento;
+    }
+    return payload;
+  };
+
   const handleAplicarRegraIndividual = async (avancar = true) => {
-    if (!itemRegraAtual || !itemRegraAtual.regra) return;
-    const { item, regra, payload } = itemRegraAtual;
-    if (Object.keys(payload).length === 0) {
-      setFeedbackRegra('Esta despesa já está idêntica aos campos da regra selecionada.');
-      setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'pulada' }));
-      if (avancar) avancarParaProxima(indiceSeguro);
+    if (!itemRegraAtual) return;
+    const { item, regra } = itemRegraAtual;
+
+    // Caso 1: Existe regra selecionada/encontrada -> aplica campos da regra
+    if (regra) {
+      const { payload } = itemRegraAtual;
+      if (Object.keys(payload).length === 0) {
+        setFeedbackRegra('Esta despesa já está idêntica aos campos da regra selecionada.');
+        setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'pulada' }));
+        if (avancar) avancarParaProxima(indiceSeguro);
+        return;
+      }
+
+      setErro(null);
+      setFeedbackRegra(null);
+      setAplicandoRegraIndividual(true);
+
+      const ids = item.idsAgrupados && item.idsAgrupados.length > 0 ? item.idsAgrupados : [item.id];
+      try {
+        for (const id of ids) {
+          await financeiroAtualizarDespesa(id, payload);
+        }
+        setTeveAtualizacaoParcial(true);
+        setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'aplicada' }));
+        setFeedbackRegra(
+          `Regra "${regra.palavra_chave}" aplicada em "${item.descricao || `#${item.id}`}".`,
+        );
+        if (avancar) avancarParaProxima(indiceSeguro);
+      } catch (err) {
+        setErro(`Falha ao aplicar regra em "${item.descricao || item.id}": ${String(err)}`);
+      } finally {
+        setAplicandoRegraIndividual(false);
+      }
+      return;
+    }
+
+    // Caso 2: Nenhuma regra correspondente -> classifica avulso e opcionalmente cria a regra de importação
+    const payloadAvulso = montarPayloadClassificacaoAvulsa(item);
+    const temCampoParaRegra = Boolean(
+      novaRegraForm.custo ||
+        novaRegraForm.tipo ||
+        novaRegraForm.unidade ||
+        novaRegraForm.fonte_financeira ||
+        novaRegraForm.forma_pagamento,
+    );
+
+    if (Object.keys(payloadAvulso).length === 0 && !(novaRegraForm.salvarRegraFixa && temCampoParaRegra)) {
+      setErro('Preencha ao menos um campo (como Custo ou Tipo) para classificar ou criar a regra.');
+      return;
+    }
+
+    if (novaRegraForm.salvarRegraFixa && !novaRegraForm.palavra_chave.trim()) {
+      setErro('Informe a palavra-chave para salvar a nova regra de importação.');
       return;
     }
 
@@ -420,19 +532,39 @@ export default function ModalEdicaoLoteDespesas({
     setFeedbackRegra(null);
     setAplicandoRegraIndividual(true);
 
-    const ids = item.idsAgrupados && item.idsAgrupados.length > 0 ? item.idsAgrupados : [item.id];
     try {
-      for (const id of ids) {
-        await financeiroAtualizarDespesa(id, payload);
+      let msgRegra = '';
+      if (novaRegraForm.salvarRegraFixa && typeof financeiroCriarRegraImportacao === 'function') {
+        const criada = await financeiroCriarRegraImportacao({
+          palavra_chave: novaRegraForm.palavra_chave.trim(),
+          custo: novaRegraForm.custo || null,
+          tipo: novaRegraForm.tipo || null,
+          unidade: novaRegraForm.unidade || null,
+          fonte_financeira: novaRegraForm.fonte_financeira || null,
+          forma_pagamento: novaRegraForm.forma_pagamento || null,
+        });
+        if (criada && criada.id) {
+          setRegras((prev) => [...prev, criada]);
+          setRegraManualPorDespesa((prev) => ({ ...prev, [item.id]: criada.id }));
+        }
+        msgRegra = ` e regra "${novaRegraForm.palavra_chave.trim()}" cadastrada`;
       }
-      setTeveAtualizacaoParcial(true);
+
+      if (Object.keys(payloadAvulso).length > 0) {
+        const ids = item.idsAgrupados && item.idsAgrupados.length > 0 ? item.idsAgrupados : [item.id];
+        for (const id of ids) {
+          await financeiroAtualizarDespesa(id, payloadAvulso);
+        }
+        setTeveAtualizacaoParcial(true);
+      }
+
       setStatusRevisaoPorDespesa((prev) => ({ ...prev, [item.id]: 'aplicada' }));
       setFeedbackRegra(
-        `Regra "${regra.palavra_chave}" aplicada em "${item.descricao || `#${item.id}`}".`,
+        `Despesa "${item.descricao || `#${item.id}`}" atualizada${msgRegra}.`,
       );
       if (avancar) avancarParaProxima(indiceSeguro);
     } catch (err) {
-      setErro(`Falha ao aplicar regra em "${item.descricao || item.id}": ${String(err)}`);
+      setErro(`Falha ao classificar/criar regra para "${item.descricao || item.id}": ${String(err)}`);
     } finally {
       setAplicandoRegraIndividual(false);
     }
@@ -1215,10 +1347,122 @@ export default function ModalEdicaoLoteDespesas({
                   </div>
 
                   {!itemRegraAtual.regra ? (
-                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
-                      Nenhuma regra automática correspondeu a esta descrição. Escolha uma regra acima ou clique em{' '}
-                      <strong>Pular</strong>.
-                    </p>
+                    <div className="space-y-2.5 rounded-lg bg-white border border-amber-200 p-3 text-xs">
+                      <p className="text-amber-800 font-medium">
+                        Nenhuma regra automática correspondeu. Preencha abaixo para classificar agora e/ou cadastrar uma nova regra:
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label htmlFor="nova-regra-custo" className="text-[11px] font-semibold text-slate-600">
+                            Custo
+                          </label>
+                          <select
+                            id="nova-regra-custo"
+                            aria-label="Novo Custo"
+                            value={novaRegraForm.custo}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) => setNovaRegraForm((f) => ({ ...f, custo: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="">Manter atual</option>
+                            {custoOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="nova-regra-tipo" className="text-[11px] font-semibold text-slate-600">
+                            Tipo
+                          </label>
+                          <select
+                            id="nova-regra-tipo"
+                            aria-label="Novo Tipo"
+                            value={novaRegraForm.tipo}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) => setNovaRegraForm((f) => ({ ...f, tipo: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="">Manter atual</option>
+                            {tipoOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="nova-regra-unidade" className="text-[11px] font-semibold text-slate-600">
+                            Unidade
+                          </label>
+                          <select
+                            id="nova-regra-unidade"
+                            aria-label="Nova Unidade"
+                            value={novaRegraForm.unidade}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) => setNovaRegraForm((f) => ({ ...f, unidade: e.target.value }))}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="">Manter atual</option>
+                            {unidadesOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label htmlFor="nova-regra-fonte" className="text-[11px] font-semibold text-slate-600">
+                            Fonte Financeira
+                          </label>
+                          <select
+                            id="nova-regra-fonte"
+                            aria-label="Nova Fonte Financeira"
+                            value={novaRegraForm.fonte_financeira}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) =>
+                              setNovaRegraForm((f) => ({ ...f, fonte_financeira: e.target.value }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="">Manter atual</option>
+                            {fonteOptions.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={novaRegraForm.salvarRegraFixa}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) =>
+                              setNovaRegraForm((f) => ({ ...f, salvarRegraFixa: e.target.checked }))
+                            }
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#2952F3]"
+                          />
+                          Salvar também como nova regra de importação (para futuras e próximas despesas)
+                        </label>
+                        {novaRegraForm.salvarRegraFixa && (
+                          <input
+                            aria-label="Palavra-chave da nova regra"
+                            value={novaRegraForm.palavra_chave}
+                            disabled={saving || aplicandoRegraIndividual}
+                            onChange={(e) =>
+                              setNovaRegraForm((f) => ({ ...f, palavra_chave: e.target.value }))
+                            }
+                            placeholder="Palavra-chave (ex: CUSTAS DO PROCESSO)"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                        )}
+                      </div>
+                    </div>
                   ) : !itemRegraAtual.temAlteracao ? (
                     <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-2">
                       Regra <strong>&ldquo;{itemRegraAtual.regra.palavra_chave}&rdquo;</strong> identificada — todos os campos já estão preenchidos conforme a regra.
@@ -1279,16 +1523,35 @@ export default function ModalEdicaoLoteDespesas({
                   disabled={
                     saving ||
                     aplicandoRegraIndividual ||
-                    !itemRegraAtual.regra ||
-                    !itemRegraAtual.temAlteracao
+                    (itemRegraAtual.regra
+                      ? !itemRegraAtual.temAlteracao
+                      : Object.keys(montarPayloadClassificacaoAvulsa(itemRegraAtual.item)).length === 0 &&
+                        !(
+                          novaRegraForm.salvarRegraFixa &&
+                          Boolean(
+                            novaRegraForm.custo ||
+                              novaRegraForm.tipo ||
+                              novaRegraForm.unidade ||
+                              novaRegraForm.fonte_financeira ||
+                              novaRegraForm.forma_pagamento,
+                          )
+                        ))
                   }
                   onClick={() => handleAplicarRegraIndividual(true)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#2952F3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1F46DE] disabled:opacity-50 cursor-pointer"
                 >
                   {aplicandoRegraIndividual ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {indiceSeguro < analiseRegrasPorDespesa.length - 1
-                    ? 'Aplicar regra e ir para próxima'
-                    : 'Aplicar regra nesta despesa'}
+                  {!itemRegraAtual.regra
+                    ? novaRegraForm.salvarRegraFixa
+                      ? indiceSeguro < analiseRegrasPorDespesa.length - 1
+                        ? 'Criar regra, aplicar e ir para próxima'
+                        : 'Criar regra e aplicar nesta despesa'
+                      : indiceSeguro < analiseRegrasPorDespesa.length - 1
+                        ? 'Salvar classificação e ir para próxima'
+                        : 'Salvar classificação nesta despesa'
+                    : indiceSeguro < analiseRegrasPorDespesa.length - 1
+                      ? 'Aplicar regra e ir para próxima'
+                      : 'Aplicar regra nesta despesa'}
                 </button>
               </div>
             </div>

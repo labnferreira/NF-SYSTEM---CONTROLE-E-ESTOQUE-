@@ -5,9 +5,9 @@ import FinanceiroListagem from './FinanceiroListagem';
 
 // Mock do ResizeObserver para o Recharts rodar no ambiente de testes jsdom
 global.ResizeObserver = class ResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() { }
+  unobserve() { }
+  disconnect() { }
 };
 
 vi.mock('../../utils/financeiroApi', () => ({
@@ -23,6 +23,7 @@ vi.mock('../../utils/financeiroApi', () => ({
   financeiroExcluirDespesa: vi.fn().mockResolvedValue({}),
   financeiroListarRegrasImportacao: vi.fn().mockResolvedValue([]),
   financeiroObterRegrasImportacaoLocal: vi.fn().mockReturnValue([]),
+  financeiroCriarRegraImportacao: vi.fn().mockResolvedValue({ id: 'regra-nova' }),
 }));
 
 vi.mock('../../utils/unidadesApi', () => ({
@@ -734,5 +735,100 @@ describe('FinanceiroListagem', () => {
       });
     });
     expect(financeiroAtualizarDespesa).not.toHaveBeenCalledWith(702, expect.anything());
+  });
+
+  it('permite classificar e criar uma nova regra de importação na hora quando a despesa não possui regra correspondente', async () => {
+    const {
+      financeiroListarDespesas,
+      financeiroListarCatalogos,
+      financeiroListarRegrasImportacao,
+      financeiroCriarRegraImportacao,
+      financeiroAtualizarDespesa,
+    } = await import('../../utils/financeiroApi');
+
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Fixo', 'Variável'],
+      fonte_financeira: ['Sicredi'],
+      unidade: ['Matriz'],
+      tipo: ['Despesas Jurídicas', 'Outros'],
+      forma_pagamento: ['Pix'],
+    });
+    vi.mocked(financeiroListarRegrasImportacao).mockResolvedValue([]);
+    vi.mocked(financeiroCriarRegraImportacao).mockResolvedValue({
+      id: 'regra-custas',
+      palavra_chave: 'CUSTAS DO PROCESSO',
+      custo: 'Fixo',
+      tipo: 'Despesas Jurídicas',
+    });
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 801,
+        data_transacao: '2026-08-02',
+        descricao: 'CUSTAS DO PROCESSO CF 2',
+        custo: '',
+        tipo: '',
+        unidade: 'Matriz',
+        valor: 500,
+      },
+      {
+        id: 802,
+        data_transacao: '2026-08-01',
+        descricao: 'CUSTAS DO PROCESSO CF 1',
+        custo: '',
+        tipo: '',
+        unidade: 'Matriz',
+        valor: 800,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    const inputsDate = document.querySelectorAll('input[type="date"]');
+    fireEvent.change(inputsDate[0], { target: { value: '2026-08-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Editar filtradas \(2\)/i }));
+    const dialog = await screen.findByRole('dialog');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Repassar regras de importação \(uma a uma\)/i }));
+    expect(await within(dialog).findByText('Despesa 1 de 2')).toBeInTheDocument();
+
+    // Sem regra automática: preenche Novo Custo, Novo Tipo, ajusta palavra-chave e cria regra + aplica
+    fireEvent.change(within(dialog).getByLabelText('Novo Custo'), { target: { value: 'Fixo' } });
+    fireEvent.change(within(dialog).getByLabelText('Novo Tipo'), { target: { value: 'Despesas Jurídicas' } });
+    fireEvent.change(within(dialog).getByLabelText('Palavra-chave da nova regra'), {
+      target: { value: 'CUSTAS DO PROCESSO' },
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Criar regra, aplicar e ir para próxima/i }));
+
+    await waitFor(() => {
+      expect(financeiroCriarRegraImportacao).toHaveBeenCalledWith({
+        palavra_chave: 'CUSTAS DO PROCESSO',
+        custo: 'Fixo',
+        tipo: 'Despesas Jurídicas',
+        unidade: null,
+        fonte_financeira: null,
+        forma_pagamento: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(801, {
+        custo: 'Fixo',
+        tipo: 'Despesas Jurídicas',
+      });
+    });
+
+    // Como a nova regra foi adicionada em memória, a despesa 2 já reconhece automaticamente
+    expect(await within(dialog).findByText('Despesa 2 de 2')).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: /Aplicar regra nesta despesa/i }),
+    ).toBeEnabled();
   });
 });
