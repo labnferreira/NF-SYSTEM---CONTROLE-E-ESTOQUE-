@@ -35,6 +35,7 @@ import ControleCaixasDevidosView from '../../components/ControleCaixasDevidosVie
 import ModalRastreamentoEnvioCaixas from '../../components/ModalRastreamentoEnvioCaixas';
 import {
   conciliarFaturamentoComCaixas,
+  gerarChaveConciliacao,
   RelatorioCaixasDevidosGeral,
   MapaRegrasDuplicidadesCaixa,
   obterRegrasDuplicidadesCaixas,
@@ -209,25 +210,36 @@ const SESSION_RECEITA_STATUS = 'financeiro_receita_status_filtro';
 const SESSION_RECEITA_BUSCA = 'financeiro_receita_busca';
 const SESSION_RECEITA_DATA_FILTRO = 'financeiro_receita_data_filtro';
 const SESSION_RECEITA_ABA_ATIVA = 'financeiro_receita_aba_ativa';
+const SESSION_RECEITA_SUBABA_CONFERENCIA = 'financeiro_receita_subaba_conferencia';
+
+type AbaReceitaAtiva = 'dashboard' | 'caixas_diarios' | 'conferencia_caixas' | 'caixas_resolver';
+type SubAbaConferenciaCaixas = 'pendentes' | 'nao_enviados';
 
 export default function FinanceiroReceita() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const getAbaFromPath = (
-    pathname: string
-  ): 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos' => {
+  const getAbaFromPath = (pathname: string): AbaReceitaAtiva => {
     const p = pathname.toLowerCase();
     if (p.includes('/receita/dashboard') || p.includes('/receita/dashbord')) return 'dashboard';
     if (p.includes('/receita/diarios') || p.includes('/receita/diários')) return 'caixas_diarios';
-    if (p.includes('/receita/pendentes')) return 'caixas_pendentes';
     if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) return 'caixas_resolver';
-    if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) return 'caixas_devidos';
+    if (
+      p.includes('/receita/pendentes') ||
+      p.includes('/receita/caixas-devidos') ||
+      p.includes('/receita/devidos') ||
+      p.includes('/receita/conferencia')
+    ) {
+      return 'conferencia_caixas';
+    }
 
     try {
       const saved = sessionStorage.getItem(SESSION_RECEITA_ABA_ATIVA);
-      if (saved && ['dashboard', 'caixas_diarios', 'caixas_pendentes', 'caixas_resolver', 'caixas_devidos'].includes(saved)) {
-        return saved as any;
+      if (saved === 'caixas_pendentes' || saved === 'caixas_devidos') {
+        return 'conferencia_caixas';
+      }
+      if (saved && ['dashboard', 'caixas_diarios', 'conferencia_caixas', 'caixas_resolver'].includes(saved)) {
+        return saved as AbaReceitaAtiva;
       }
     } catch {
       // fallback
@@ -235,28 +247,65 @@ export default function FinanceiroReceita() {
     return 'caixas_diarios';
   };
 
-  const [abaAtiva, setAbaAtivaState] = useState<
-    'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos'
-  >(() => {
+  const getSubAbaFromPath = (pathname: string): SubAbaConferenciaCaixas => {
+    const p = pathname.toLowerCase();
+    if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) return 'nao_enviados';
+    if (p.includes('/receita/pendentes')) return 'pendentes';
+
+    try {
+      const savedLegacy = sessionStorage.getItem(SESSION_RECEITA_ABA_ATIVA);
+      if (savedLegacy === 'caixas_devidos') return 'nao_enviados';
+      if (savedLegacy === 'caixas_pendentes') return 'pendentes';
+      const savedSub = sessionStorage.getItem(SESSION_RECEITA_SUBABA_CONFERENCIA);
+      if (savedSub === 'pendentes' || savedSub === 'nao_enviados') {
+        return savedSub;
+      }
+    } catch {
+      // fallback
+    }
+    return 'pendentes';
+  };
+
+  const [abaAtiva, setAbaAtivaState] = useState<AbaReceitaAtiva>(() => {
     return getAbaFromPath(location.pathname);
   });
+
+  const [subAbaConferencia, setSubAbaConferenciaState] = useState<SubAbaConferenciaCaixas>(() => {
+    return getSubAbaFromPath(location.pathname);
+  });
+
+  const [filtroUnidadeConferencia, setFiltroUnidadeConferencia] = useState<string>('');
 
   // Mantém a aba ativa em sincronia caso a URL mude externamente com rota explícita
   useEffect(() => {
     const p = location.pathname.toLowerCase();
     if (p.includes('/receita/dashboard') || p.includes('/receita/dashbord')) setAbaAtivaState('dashboard');
     else if (p.includes('/receita/diarios') || p.includes('/receita/diários')) setAbaAtivaState('caixas_diarios');
-    else if (p.includes('/receita/pendentes')) setAbaAtivaState('caixas_pendentes');
     else if (p.includes('/receita/caixas-a-serem-resolvidos') || p.includes('/receita/resolver')) setAbaAtivaState('caixas_resolver');
-    else if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) setAbaAtivaState('caixas_devidos');
+    else if (p.includes('/receita/pendentes')) {
+      setAbaAtivaState('conferencia_caixas');
+      setSubAbaConferenciaState('pendentes');
+    } else if (p.includes('/receita/caixas-devidos') || p.includes('/receita/devidos')) {
+      setAbaAtivaState('conferencia_caixas');
+      setSubAbaConferenciaState('nao_enviados');
+    } else if (p.includes('/receita/conferencia')) {
+      setAbaAtivaState('conferencia_caixas');
+    }
   }, [location.pathname]);
 
-  const setAbaAtiva = (
-    novaAba: 'dashboard' | 'caixas_diarios' | 'caixas_pendentes' | 'caixas_resolver' | 'caixas_devidos'
-  ) => {
+  const setAbaAtiva = (novaAba: AbaReceitaAtiva) => {
     setAbaAtivaState(novaAba);
     try {
       sessionStorage.setItem(SESSION_RECEITA_ABA_ATIVA, novaAba);
+    } catch {
+      // ignore
+    }
+  };
+
+  const setSubAbaConferencia = (novaSubAba: SubAbaConferenciaCaixas) => {
+    setSubAbaConferenciaState(novaSubAba);
+    try {
+      sessionStorage.setItem(SESSION_RECEITA_SUBABA_CONFERENCIA, novaSubAba);
     } catch {
       // ignore
     }
@@ -492,28 +541,6 @@ export default function FinanceiroReceita() {
       window.removeEventListener('unidades_status_updated', recarregar);
     };
   }, [carregarFaturamentoDevidos, competenciaDevidos]);
-
-  const relatorioDevidos = useMemo(() => {
-    const dataHojeIso = new Date().toISOString().slice(0, 10);
-    return conciliarFaturamentoComCaixas(
-      faturamentoItensDevidos,
-      todosCaixasLancadosDb,
-      dataHojeIso,
-      competenciaDevidos,
-      regrasDuplicidades,
-      configUnidadesDevidos,
-      faturamentoMensalItensDevidos,
-      unidadesCadastradasDevidos
-    );
-  }, [
-    faturamentoItensDevidos,
-    todosCaixasLancadosDb,
-    competenciaDevidos,
-    regrasDuplicidades,
-    configUnidadesDevidos,
-    faturamentoMensalItensDevidos,
-    unidadesCadastradasDevidos,
-  ]);
 
   const handleLancarCaixaDevido = (unidadeNome: string, dataCaixaIso: string) => {
     setCaixaEditandoId(null);
@@ -1770,8 +1797,42 @@ export default function FinanceiroReceita() {
     return todosCaixasAbertos.filter((item) => item.statusEnvio === 'nao_recebido');
   }, [todosCaixasAbertos]);
 
+  const faturamentoPorChaveDiaMap = useMemo(() => {
+    const mapa = new Map<string, number>();
+    for (const it of faturamentoItensDevidos || []) {
+      if (!it?.data || !it?.unidadeNome) continue;
+      const chave = gerarChaveConciliacao(it.data, it.unidadeNome);
+      mapa.set(chave, (mapa.get(chave) || 0) + (Number(it.valorTotal) || 0));
+    }
+    return mapa;
+  }, [faturamentoItensDevidos]);
+
+  const relatorioDevidos = useMemo(() => {
+    const dataHojeIso = new Date().toISOString().slice(0, 10);
+    return conciliarFaturamentoComCaixas(
+      faturamentoItensDevidos,
+      todosCaixasLancadosDb,
+      dataHojeIso,
+      competenciaDevidos,
+      regrasDuplicidades,
+      configUnidadesDevidos,
+      faturamentoMensalItensDevidos,
+      unidadesCadastradasDevidos,
+      todosCaixasAbertos
+    );
+  }, [
+    faturamentoItensDevidos,
+    todosCaixasLancadosDb,
+    competenciaDevidos,
+    regrasDuplicidades,
+    configUnidadesDevidos,
+    faturamentoMensalItensDevidos,
+    unidadesCadastradasDevidos,
+    todosCaixasAbertos,
+  ]);
+
   const pendentesFiltrados = useMemo(() => {
-    return [...caixasPendentesVisiveis].sort((a, b) => {
+    const lista = [...caixasPendentesVisiveis].sort((a, b) => {
       const cmpUnidade = a.unidadeNome.localeCompare(b.unidadeNome, 'pt-BR', { sensitivity: 'base' });
       if (cmpUnidade !== 0) return cmpUnidade;
 
@@ -1781,7 +1842,11 @@ export default function FinanceiroReceita() {
 
       return String(b.dataEnvio || '').localeCompare(String(a.dataEnvio || ''));
     });
-  }, [caixasPendentesVisiveis]);
+
+    if (!filtroUnidadeConferencia.trim()) return lista;
+    const termo = filtroUnidadeConferencia.trim().toLowerCase();
+    return lista.filter((item) => item.unidadeNome.toLowerCase().includes(termo));
+  }, [caixasPendentesVisiveis, filtroUnidadeConferencia]);
 
   const resolverFiltrados = useMemo(() => {
     return [...caixasResolverVisiveis].sort((a, b) => {
@@ -1949,7 +2014,7 @@ export default function FinanceiroReceita() {
         </div>
       </div>
 
-      {/* Navegação Superior com Abas e Rotas dedicadas: Dashboard | Caixas Diários | Caixas Pendentes | Caixas a serem resolvidos */}
+      {/* Navegação Superior com Abas Unificadas: Dashboard | Caixas Diários | Conferência de Caixas | Caixas a serem resolvidos */}
       <div className="rounded-2xl border border-[#E5E8F0] bg-white p-2">
         <nav className="flex flex-wrap gap-2" aria-label="Navegação de receitas">
           <button
@@ -1978,21 +2043,22 @@ export default function FinanceiroReceita() {
           <button
             type="button"
             onClick={() => {
-              setAbaAtiva('caixas_pendentes');
+              setAbaAtiva('conferencia_caixas');
               void carregarCaixasPendentes();
             }}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_pendentes'
+            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'conferencia_caixas'
               ? 'bg-[#2952F3] text-white shadow-sm'
               : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
               }`}
           >
-            <span>Caixas Pendentes</span>
-            {caixasPendentesVisiveis.length > 0 ? (
+            <Package className="w-4 h-4" />
+            <span>Conferência de Caixas</span>
+            {caixasPendentesVisiveis.length + relatorioDevidos.totalGeralCaixasDevendo > 0 ? (
               <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'caixas_pendentes' ? 'bg-white text-[#2952F3]' : 'bg-amber-100 text-amber-800'
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'conferencia_caixas' ? 'bg-white text-[#2952F3]' : 'bg-amber-100 text-amber-800'
                   }`}
               >
-                {caixasPendentesVisiveis.length}
+                {caixasPendentesVisiveis.length + relatorioDevidos.totalGeralCaixasDevendo}
               </span>
             ) : null}
           </button>
@@ -2012,26 +2078,6 @@ export default function FinanceiroReceita() {
                   }`}
               >
                 {caixasResolverVisiveis.length}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setAbaAtiva('caixas_devidos')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition cursor-pointer flex items-center gap-2 ${abaAtiva === 'caixas_devidos'
-              ? 'bg-[#2952F3] text-white shadow-sm'
-              : 'text-[#475467] hover:bg-[#F5F7FB] hover:text-[#101828]'
-              }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Caixas Não Enviados</span>
-            {relatorioDevidos.totalGeralCaixasDevendo > 0 ? (
-              <span
-                className={`px-2 py-0.5 rounded-full text-xs font-bold ${abaAtiva === 'caixas_devidos' ? 'bg-white text-rose-700' : 'bg-rose-100 text-rose-800 animate-pulse'
-                  }`}
-              >
-                {relatorioDevidos.totalGeralCaixasDevendo}
               </span>
             ) : null}
           </button>
@@ -2582,298 +2628,500 @@ export default function FinanceiroReceita() {
         </div>
       ) : null}
 
-      {/* ABA 2: Caixas Pendentes de Envio das Unidades (/app/amostras) */}
-      {abaAtiva === 'caixas_pendentes' ? (
-        <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                <Package className="w-5 h-5 text-[#2952F3]" />
-                Lotes Enviados pelas Unidades
-              </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Caixas chegam como Pendente até serem recebidos e conferidos por algum usuário para liberação do lançamento
-              </p>
-            </div>
+      {/* ABA 2 UNIFICADA: Conferência de Caixas (Caixas Pendentes + Caixas Não Enviados) */}
+      {abaAtiva === 'conferencia_caixas' ? (
+        <div className="space-y-5">
+          {/* Painel Superior Unificado + Indicadores Cruzados */}
+          <div className="rounded-3xl border border-[#E5E8F0] bg-white p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+                  <Package className="w-5 h-5 text-[#2952F3]" />
+                  Conferência de Caixas
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Visão unificada dos caixas enviados pelas unidades em /app/amostras e dos caixas não enviados pelo faturamento (D+1)
+                </p>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setModalRastreamentoAberto(true)}
-                className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-bold shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
-                title="Rastrear envio e status de caixas térmicas das filiais em tempo real"
-              >
-                <Truck className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Rastrear Envio de Caixas</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void carregarCaixasPendentes()}
-                disabled={carregandoPendentes}
-                className="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                title="Atualizar lista de caixas e lotes pendentes"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#2952F3] ${carregandoPendentes ? 'animate-spin' : ''}`} />
-                <span>Atualizar</span>
-              </button>
-
-              {contadoresEsquematica.pendentesRecebimento > 0 && (
+              {/* Subvisões integradas */}
+              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#F5F7FB] p-1.5 border border-[#E5E8F0]">
                 <button
                   type="button"
-                  onClick={() => void handleReceberTodosPendentes()}
-                  className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2952F3] border border-blue-200 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                  title="Marcar todos os caixas pendentes como recebidos na Matriz"
+                  onClick={() => {
+                    setSubAbaConferencia('pendentes');
+                    void carregarCaixasPendentes();
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                    subAbaConferencia === 'pendentes'
+                      ? 'bg-[#2952F3] text-white shadow-xs'
+                      : 'text-[#475467] hover:bg-white hover:text-gray-900'
+                  }`}
                 >
-                  <Truck className="w-3.5 h-3.5" />
-                  Receber Todos ({contadoresEsquematica.pendentesRecebimento})
+                  <Boxes className="w-3.5 h-3.5" />
+                  <span>Caixas Pendentes (Recebimento)</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                      subAbaConferencia === 'pendentes'
+                        ? 'bg-white text-[#2952F3]'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {caixasPendentesVisiveis.length}
+                  </span>
                 </button>
-              )}
-              {contadoresEsquematica.recebidosAguardandoConferencia > 0 && (
+
                 <button
                   type="button"
-                  onClick={() => void handleConferirTodosRecebidos()}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                  title="Conferir todos os caixas já recebidos"
+                  onClick={() => setSubAbaConferencia('nao_enviados')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
+                    subAbaConferencia === 'nao_enviados'
+                      ? 'bg-[#2952F3] text-white shadow-xs'
+                      : 'text-[#475467] hover:bg-white hover:text-gray-900'
+                  }`}
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  Conferir Todos ({contadoresEsquematica.recebidosAguardandoConferencia})
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Caixas Não Enviados (Faturamento)</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                      subAbaConferencia === 'nao_enviados'
+                        ? 'bg-white text-rose-700'
+                        : relatorioDevidos.totalGeralCaixasDevendo > 0
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {relatorioDevidos.totalGeralCaixasDevendo}
+                  </span>
                 </button>
-              )}
-            </div>
-          </div>
-
-          {/* Esteira Esquemática de Recebimento e Conferência */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Boxes className="w-4 h-4 text-[#2952F3]" />
-                Esquemática do Fluxo de Caixas Pendentes
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500">
-                {pendentesFiltrados.length} caixa(s) sob controle
-              </span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-              {/* Etapa 1 */}
-              <div className="p-3 rounded-xl bg-white border border-amber-200 shadow-2xs space-y-1">
+            {/* 4 KPIs Unificados Clicáveis */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setSubAbaConferencia('pendentes')}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
+                  subAbaConferencia === 'pendentes'
+                    ? 'border-amber-300 bg-amber-50/70 shadow-2xs'
+                    : 'border-slate-200 bg-slate-50/60 hover:bg-amber-50/40'
+                }`}
+              >
                 <div className="flex items-center justify-between text-amber-900 font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <Package className="w-4 h-4 text-amber-600" />
-                    1. Envio da Unidade
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
-                    {contadoresEsquematica.pendentesRecebimento} pendente(s)
-                  </span>
+                  <span>Aguardando Conferência</span>
+                  <Truck className="w-4 h-4 text-amber-600" />
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Chega como <strong>Pendente</strong> no sistema aguardando transporte e recebimento físico.
-                </p>
-              </div>
-
-              {/* Etapa 2 */}
-              <div className="p-3 rounded-xl bg-white border border-blue-200 shadow-2xs space-y-1">
-                <div className="flex items-center justify-between text-blue-900 font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <Truck className="w-4 h-4 text-blue-600" />
-                    2. Recebido (Matriz)
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 text-[10px] font-extrabold">
-                    {contadoresEsquematica.recebidosAguardandoConferencia} recebido(s)
-                  </span>
+                <div className="text-xl font-extrabold text-amber-950">
+                  {contadoresEsquematica.pendentesRecebimento + contadoresEsquematica.recebidosAguardandoConferencia}
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Caixa recebido fisicamente pela equipe. Aguarda conferência de algum usuário.
+                <p className="text-[11px] text-amber-800/80">
+                  {contadoresEsquematica.pendentesRecebimento} pendente(s) · {contadoresEsquematica.recebidosAguardandoConferencia} recebido(s)
                 </p>
-              </div>
+              </button>
 
-              {/* Etapa 3 */}
-              <div className="p-3 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-1">
+              <button
+                type="button"
+                onClick={() => setSubAbaConferencia('pendentes')}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
+                  subAbaConferencia === 'pendentes'
+                    ? 'border-emerald-300 bg-emerald-50/70 shadow-2xs'
+                    : 'border-slate-200 bg-slate-50/60 hover:bg-emerald-50/40'
+                }`}
+              >
                 <div className="flex items-center justify-between text-emerald-900 font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    3. Conferido
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
-                    {contadoresEsquematica.conferidosProntos} conferido(s)
-                  </span>
+                  <span>Conferidos (Prontos p/ Lançar)</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Conferência física concluída por algum usuário. Caixa apto para lançamento financeiro.
+                <div className="text-xl font-extrabold text-emerald-950">
+                  {contadoresEsquematica.conferidosProntos}
+                </div>
+                <p className="text-[11px] text-emerald-800/80">
+                  Liberados para lançamento nos Caixas Diários
                 </p>
-              </div>
+              </button>
 
-              {/* Etapa 4 */}
-              <div className="p-3 rounded-xl bg-white border border-indigo-200 shadow-2xs space-y-1">
-                <div className="flex items-center justify-between text-indigo-900 font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <DollarSign className="w-4 h-4 text-indigo-600" />
-                    4. Lançar Caixa
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
-                    Liberado
-                  </span>
+              <button
+                type="button"
+                onClick={() => setSubAbaConferencia('nao_enviados')}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
+                  subAbaConferencia === 'nao_enviados'
+                    ? 'border-rose-300 bg-rose-50/70 shadow-2xs'
+                    : 'border-slate-200 bg-slate-50/60 hover:bg-rose-50/40'
+                }`}
+              >
+                <div className="flex items-center justify-between text-rose-900 font-bold">
+                  <span>Não Enviados (Faturamento)</span>
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Lançamento liberado para registro dos valores nos Caixas Diários de Receita.
+                <div className="text-xl font-extrabold text-rose-950">
+                  {relatorioDevidos.totalGeralCaixasDevendo}
+                </div>
+                <p className="text-[11px] text-rose-800/80">
+                  {relatorioDevidos.totalUnidadesComAtraso} unidade(s) com atraso D+1
                 </p>
-              </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAbaAtiva('caixas_resolver')}
+                className="text-left p-3.5 rounded-2xl border border-rose-200 bg-white hover:bg-rose-50/60 transition cursor-pointer space-y-1"
+              >
+                <div className="flex items-center justify-between text-rose-900 font-bold">
+                  <span>A Resolver (Não Recebidos)</span>
+                  <AlertCircle className="w-4 h-4 text-rose-600" />
+                </div>
+                <div className="text-xl font-extrabold text-rose-950">
+                  {caixasResolverVisiveis.length}
+                </div>
+                <p className="text-[11px] text-rose-700 font-medium">
+                  Abrir aba dedicada de resolução
+                </p>
+              </button>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-950 flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 text-[#2952F3] shrink-0" />
-            <span>
-              <strong>Regra de Conferência:</strong> O lançamento de caixa é permitido somente para caixas marcados como <strong className="text-emerald-700">Conferido</strong>. Altere o status do caixa para &quot;Conferido&quot; após a conferência para liberar o lançamento.
-            </span>
-          </div>
+          {/* SUBVISÃO 1: Caixas Pendentes (Recebimento e Conferência dos Lotes Enviados) */}
+          {subAbaConferencia === 'pendentes' ? (
+            <div className="rounded-3xl border border-[#E5E8F0] bg-white p-6 shadow-sm space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                    <Package className="w-5 h-5 text-[#2952F3]" />
+                    Lotes Enviados pelas Unidades
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Caixas chegam como Pendente até serem recebidos e conferidos por algum usuário para liberação do lançamento
+                  </p>
+                </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[#E5E8F0] text-xs font-semibold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
-                  <th className="py-3 px-4 rounded-l-xl">Unidade</th>
-                  <th className="py-3 px-4 text-center">Qtd. Caixas</th>
-                  <th className="py-3 px-4">Lote do dia</th>
-                  <th className="py-3 px-4">Dias Referentes das Caixas</th>
-                  <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-center rounded-r-xl">Ação</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5E8F0]">
-                {carregandoPendentes && pendentesFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
-                      <div className="flex flex-col items-center justify-center space-y-3">
-                        <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3] animate-pulse">
-                          <Boxes className="w-6 h-6 animate-bounce" />
-                        </div>
-                        <div className="flex items-center justify-center gap-2 font-semibold text-gray-800">
-                          <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
-                          <span>Buscando remessas e lotes pendentes...</span>
-                        </div>
-                        <p className="text-xs text-gray-400 max-w-sm">
-                          Buscando envios, status de recebimento e caixas pendentes de lançamento.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : pendentesFiltrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
-                      <div className="flex flex-col items-center justify-center space-y-2">
-                        <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-600">
-                          <CheckCircle2 className="w-6 h-6" />
-                        </div>
-                        <p className="font-semibold text-gray-700">Nenhum caixa pendente de recebimento</p>
-                        <p className="text-xs text-gray-400 max-w-sm">
-                          Quando alguma unidade marcar "Caixa Enviado" no módulo de Amostras, o registro aparecerá aqui automaticamente.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  pendentesFiltrados.map((item) => (
-                    <tr key={item.id} className="hover:bg-[#F8FAFF] transition">
-                      <td className="py-3.5 px-4 font-bold text-gray-900">
-                        <div className="flex items-center gap-2">
-                          <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
-                            <Building2 className="w-4 h-4" />
-                          </span>
-                          <div className="flex flex-col">
-                            <span>{item.unidadeNome}</span>
-                            {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1 ? (
-                              <span className="text-[11px] font-semibold text-[#2952F3]">
-                                Caixa {item.numeroCaixa} de {item.totalCaixasLote}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                          <Boxes className="w-3.5 h-3.5" />
-                          {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1
-                            ? `Caixa ${item.numeroCaixa}/${item.totalCaixasLote}`
-                            : `${item.boxesCount} ${item.boxesCount > 1 ? 'caixas' : 'caixa'}`}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-gray-700 font-semibold whitespace-nowrap">
-                        <div className="flex flex-col">
-                          <span>{formatDate(item.dataEnvio)}</span>
-                          {item.horaEnvio ? (
-                            <span className="text-[11px] font-normal text-gray-500">às {item.horaEnvio}</span>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-gray-600">
-                        <div className="flex flex-wrap gap-1.5">
-                          {item.refDates.map((rd, i) => (
-                            <span
-                              key={`${rd}-${i}`}
-                              className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#2952F3] text-xs font-medium border border-[#D0DEFF]"
-                            >
-                              {formatDate(rd)}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        <select
-                          aria-label={`Status do lote ${item.unidadeNome}${item.numeroCaixa ? ` Caixa ${item.numeroCaixa}` : ''}`}
-                          value={item.statusEnvio}
-                          onChange={(e) =>
-                            void handleAlterarStatusPendente(
-                              item,
-                              e.target.value as 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
-                            )
-                          }
-                          className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${item.statusEnvio === 'conferido'
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
-                            : item.statusEnvio === 'recebido'
-                              ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
-                              : item.statusEnvio === 'nao_recebido'
-                                ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
-                                : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
-                            }`}
-                        >
-                          <option value="pendente">Pendente</option>
-                          <option value="nao_recebido">Não recebido</option>
-                          <option value="recebido">Recebido (Matriz)</option>
-                          <option value="conferido">Conferido</option>
-                        </select>
-                      </td>
-                      <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        {item.statusEnvio === 'nao_recebido' ? (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200">
-                            Não recebido na matriz
-                          </span>
-                        ) : item.statusEnvio === 'conferido' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirRegistroParaPendente(item)}
-                            className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
-                          >
-                            Lançar Caixa
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled
-                            title="O caixa precisa ser marcado como Conferido para permitir o lançamento financeiro"
-                            className="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-400 border border-gray-200 text-xs font-semibold cursor-not-allowed"
-                          >
-                            Aguardando conferência
-                          </button>
-                        )}
-                      </td>
+                <div className="flex flex-wrap items-center gap-2">
+                  {filtroUnidadeConferencia && (
+                    <button
+                      type="button"
+                      onClick={() => setFiltroUnidadeConferencia('')}
+                      className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold transition cursor-pointer"
+                    >
+                      Unidade: {filtroUnidadeConferencia} ×
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setModalRastreamentoAberto(true)}
+                    className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-bold shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+                    title="Rastrear envio e status de caixas térmicas das filiais em tempo real"
+                  >
+                    <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Rastrear Envio de Caixas</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void carregarCaixasPendentes()}
+                    disabled={carregandoPendentes}
+                    className="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Atualizar lista de caixas e lotes pendentes"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#2952F3] ${carregandoPendentes ? 'animate-spin' : ''}`} />
+                    <span>Atualizar</span>
+                  </button>
+
+                  {contadoresEsquematica.pendentesRecebimento > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReceberTodosPendentes()}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2952F3] border border-blue-200 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                      title="Marcar todos os caixas pendentes como recebidos na Matriz"
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      Receber Todos ({contadoresEsquematica.pendentesRecebimento})
+                    </button>
+                  )}
+                  {contadoresEsquematica.recebidosAguardandoConferencia > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleConferirTodosRecebidos()}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                      title="Conferir todos os caixas já recebidos"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      Conferir Todos ({contadoresEsquematica.recebidosAguardandoConferencia})
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Esteira Esquemática de Recebimento e Conferência */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                    <Boxes className="w-4 h-4 text-[#2952F3]" />
+                    Esquemática do Fluxo de Caixas Pendentes
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {pendentesFiltrados.length} caixa(s) sob controle
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  {/* Etapa 1 */}
+                  <div className="p-3 rounded-xl bg-white border border-amber-200 shadow-2xs space-y-1">
+                    <div className="flex items-center justify-between text-amber-900 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-amber-600" />
+                        1. Envio da Unidade
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">
+                        {contadoresEsquematica.pendentesRecebimento} pendente(s)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-tight">
+                      Chega como <strong>Pendente</strong> no sistema aguardando transporte e recebimento físico.
+                    </p>
+                  </div>
+
+                  {/* Etapa 2 */}
+                  <div className="p-3 rounded-xl bg-white border border-blue-200 shadow-2xs space-y-1">
+                    <div className="flex items-center justify-between text-blue-900 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <Truck className="w-4 h-4 text-blue-600" />
+                        2. Recebido (Matriz)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 text-[10px] font-extrabold">
+                        {contadoresEsquematica.recebidosAguardandoConferencia} recebido(s)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-tight">
+                      Caixa recebido fisicamente pela equipe. Aguarda conferência de algum usuário.
+                    </p>
+                  </div>
+
+                  {/* Etapa 3 */}
+                  <div className="p-3 rounded-xl bg-white border border-emerald-200 shadow-2xs space-y-1">
+                    <div className="flex items-center justify-between text-emerald-900 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        3. Conferido
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
+                        {contadoresEsquematica.conferidosProntos} conferido(s)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-tight">
+                      Conferência física concluída por algum usuário. Caixa apto para lançamento financeiro.
+                    </p>
+                  </div>
+
+                  {/* Etapa 4 */}
+                  <div className="p-3 rounded-xl bg-white border border-indigo-200 shadow-2xs space-y-1">
+                    <div className="flex items-center justify-between text-indigo-900 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <DollarSign className="w-4 h-4 text-indigo-600" />
+                        4. Lançar Caixa
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
+                        Liberado
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-tight">
+                      Lançamento liberado para registro dos valores nos Caixas Diários de Receita.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-blue-100 bg-blue-50/70 p-3.5 text-xs text-blue-950 flex items-center gap-2.5">
+                <AlertCircle className="w-4 h-4 text-[#2952F3] shrink-0" />
+                <span>
+                  <strong>Regra de Conferência:</strong> O lançamento de caixa é permitido somente para caixas marcados como <strong className="text-emerald-700">Conferido</strong>. Altere o status do caixa para &quot;Conferido&quot; após a conferência para liberar o lançamento.
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#E5E8F0] text-xs font-semibold text-gray-500 uppercase tracking-wider bg-[#F8FAFC]">
+                      <th className="py-3 px-4 rounded-l-xl">Unidade</th>
+                      <th className="py-3 px-4 text-center">Qtd. Caixas</th>
+                      <th className="py-3 px-4">Lote do dia</th>
+                      <th className="py-3 px-4">Dias Referentes das Caixas</th>
+                      <th className="py-3 px-4 text-center">Status</th>
+                      <th className="py-3 px-4 text-center rounded-r-xl">Ação</th>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E8F0]">
+                    {carregandoPendentes && pendentesFiltrados.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                          <div className="flex flex-col items-center justify-center space-y-3">
+                            <div className="p-3 rounded-2xl bg-blue-50 text-[#2952F3] animate-pulse">
+                              <Boxes className="w-6 h-6 animate-bounce" />
+                            </div>
+                            <div className="flex items-center justify-center gap-2 font-semibold text-gray-800">
+                              <RefreshCw className="w-4 h-4 text-[#2952F3] animate-spin" />
+                              <span>Buscando remessas e lotes pendentes...</span>
+                            </div>
+                            <p className="text-xs text-gray-400 max-w-sm">
+                              Buscando envios, status de recebimento e caixas pendentes de lançamento.
+                            </p>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : pendentesFiltrados.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-12 text-center text-gray-500 text-sm">
+                          <div className="flex flex-col items-center justify-center space-y-2">
+                            <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-600">
+                              <CheckCircle2 className="w-6 h-6" />
+                            </div>
+                            <p className="font-semibold text-gray-700">Nenhum caixa pendente de recebimento</p>
+                            <p className="text-xs text-gray-400 max-w-sm">
+                              Quando alguma unidade marcar &quot;Caixa Enviado&quot; no módulo de Amostras, o registro aparecerá aqui automaticamente.
+                            </p>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      pendentesFiltrados.map((item) => {
+                        const faturadoRef = item.refDates.reduce((acc, rd) => {
+                          const v = faturamentoPorChaveDiaMap.get(
+                            gerarChaveConciliacao(rd, item.unidadeNome)
+                          );
+                          return acc + (v || 0);
+                        }, 0);
+
+                        return (
+                          <tr key={item.id} className="hover:bg-[#F8FAFF] transition">
+                            <td className="py-3.5 px-4 font-bold text-gray-900">
+                              <div className="flex items-center gap-2">
+                                <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
+                                  <Building2 className="w-4 h-4" />
+                                </span>
+                                <div className="flex flex-col">
+                                  <span>{item.unidadeNome}</span>
+                                  {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1 ? (
+                                    <span className="text-[11px] font-semibold text-[#2952F3]">
+                                      Caixa {item.numeroCaixa} de {item.totalCaixasLote}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Boxes className="w-3.5 h-3.5" />
+                                {item.numeroCaixa && item.totalCaixasLote && item.totalCaixasLote > 1
+                                  ? `Caixa ${item.numeroCaixa}/${item.totalCaixasLote}`
+                                  : `${item.boxesCount} ${item.boxesCount > 1 ? 'caixas' : 'caixa'}`}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-gray-700 font-semibold whitespace-nowrap">
+                              <div className="flex flex-col">
+                                <span>{formatDate(item.dataEnvio)}</span>
+                                {item.horaEnvio ? (
+                                  <span className="text-[11px] font-normal text-gray-500">às {item.horaEnvio}</span>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 text-gray-600">
+                              <div className="flex flex-wrap gap-1.5">
+                                {item.refDates.map((rd, i) => (
+                                  <span
+                                    key={`${rd}-${i}`}
+                                    className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-[#2952F3] text-xs font-medium border border-[#D0DEFF]"
+                                  >
+                                    {formatDate(rd)}
+                                  </span>
+                                ))}
+                              </div>
+                              {faturadoRef > 0 ? (
+                                <span className="block text-[11px] font-semibold text-emerald-700 mt-1">
+                                  Faturado ref.: {formatMoney(faturadoRef)}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <select
+                                aria-label={`Status do lote ${item.unidadeNome}${item.numeroCaixa ? ` Caixa ${item.numeroCaixa}` : ''}`}
+                                value={item.statusEnvio}
+                                onChange={(e) =>
+                                  void handleAlterarStatusPendente(
+                                    item,
+                                    e.target.value as 'pendente' | 'nao_recebido' | 'recebido' | 'conferido'
+                                  )
+                                }
+                                className={`rounded-full px-3 py-1 text-xs font-bold border transition cursor-pointer outline-none ${item.statusEnvio === 'conferido'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 focus:ring-2 focus:ring-emerald-400'
+                                  : item.statusEnvio === 'recebido'
+                                    ? 'bg-blue-50 text-blue-800 border-blue-300 focus:ring-2 focus:ring-blue-400'
+                                    : item.statusEnvio === 'nao_recebido'
+                                      ? 'bg-rose-50 text-rose-800 border-rose-300 focus:ring-2 focus:ring-rose-400'
+                                      : 'bg-amber-50 text-amber-800 border-amber-300 focus:ring-2 focus:ring-amber-400'
+                                  }`}
+                              >
+                                <option value="pendente">Pendente</option>
+                                <option value="nao_recebido">Não recebido</option>
+                                <option value="recebido">Recebido (Matriz)</option>
+                                <option value="conferido">Conferido</option>
+                              </select>
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              {item.statusEnvio === 'nao_recebido' ? (
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200">
+                                  Não recebido na matriz
+                                </span>
+                              ) : item.statusEnvio === 'conferido' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAbrirRegistroParaPendente(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-[#2952F3] text-white text-xs font-semibold hover:bg-[#1F3C88] shadow-xs transition cursor-pointer"
+                                >
+                                  Lançar Caixa
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title="O caixa precisa ser marcado como Conferido para permitir o lançamento financeiro"
+                                  className="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-400 border border-gray-200 text-xs font-semibold cursor-not-allowed"
+                                >
+                                  Aguardando conferência
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* SUBVISÃO 2: Caixas Não Enviados (Conciliação D+1 com Faturamento) */
+            <ControleCaixasDevidosView
+              relatorio={relatorioDevidos}
+              carregando={carregandoFaturamentoDevidos}
+              onRecarregar={carregarFaturamentoDevidos}
+              onLancarCaixa={handleLancarCaixaDevido}
+              onLancarCaixaPendente={(pendenteId) => {
+                const alvo = todosCaixasAbertos.find((x) => x.id === pendenteId);
+                if (alvo) {
+                  handleAbrirRegistroParaPendente(alvo);
+                }
+              }}
+              onIrParaConferencia={(unidadeNome) => {
+                setFiltroUnidadeConferencia(unidadeNome);
+                setSubAbaConferencia('pendentes');
+              }}
+              onIrParaResolver={() => setAbaAtiva('caixas_resolver')}
+              competenciaSelecionada={competenciaDevidos}
+              onMudarCompetencia={setCompetenciaDevidos}
+              regrasDuplicidades={regrasDuplicidades}
+              onSalvarRegrasDuplicidades={handleSalvarRegrasDuplicidades}
+            />
+          )}
         </div>
       ) : null}
 
@@ -3043,20 +3291,6 @@ export default function FinanceiroReceita() {
             </table>
           </div>
         </div>
-      ) : null}
-
-      {/* ABA 4: Caixas Devidos pelas Unidades (Conciliação D+1 com Faturamento Diário) */}
-      {abaAtiva === 'caixas_devidos' ? (
-        <ControleCaixasDevidosView
-          relatorio={relatorioDevidos}
-          carregando={carregandoFaturamentoDevidos}
-          onRecarregar={carregarFaturamentoDevidos}
-          onLancarCaixa={handleLancarCaixaDevido}
-          competenciaSelecionada={competenciaDevidos}
-          onMudarCompetencia={setCompetenciaDevidos}
-          regrasDuplicidades={regrasDuplicidades}
-          onSalvarRegrasDuplicidades={handleSalvarRegrasDuplicidades}
-        />
       ) : null}
 
       {/* Modal Registrar Caixa Diário */}
@@ -3801,7 +4035,8 @@ export default function FinanceiroReceita() {
         dataReferenciaIso={dataInicioFiltro || new Date().toISOString().split('T')[0]}
         onAbrirConferenciaUnidade={(_unidadeId, _dataIso) => {
           setModalRastreamentoAberto(false);
-          setAbaAtiva('caixas_pendentes');
+          setAbaAtiva('conferencia_caixas');
+          setSubAbaConferencia('pendentes');
         }}
       />
     </div>

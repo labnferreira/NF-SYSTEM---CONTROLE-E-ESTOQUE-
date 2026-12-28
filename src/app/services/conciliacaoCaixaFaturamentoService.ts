@@ -12,6 +12,15 @@ import { normalizarTexto, obterNomeCanonicoUnidade } from '../utils/planilhaFatu
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { getSession } from '../utils/session';
 
+export interface CaixaEnvioPendenteConciliacao {
+  id: string;
+  unidadeNome: string;
+  unitId?: string;
+  dataEnvio: string;
+  refDates?: string[];
+  statusEnvio: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido';
+}
+
 export interface CaixaDevidoItem {
   dataFaturamento: string; // 'YYYY-MM-DD'
   unidadeNome: string;
@@ -26,7 +35,9 @@ export interface CaixaDevidoItem {
   valorOutros: number;
   dataLimiteEnvio: string; // 'YYYY-MM-DD' (D+1 dia útil)
   diasEmAtraso: number; // 0 se no prazo, >= 1 se em atraso
-  status: 'enviado' | 'no_prazo' | 'em_atraso';
+  status: 'enviado' | 'no_prazo' | 'em_atraso' | 'em_conferencia' | 'nao_recebido';
+  statusPendenteAmostras?: 'pendente' | 'nao_recebido' | 'recebido' | 'conferido';
+  pendenteCaixaId?: string;
   caixaRegistradoId?: string;
   dataRecebimentoCaixa?: string;
   duplicidadeDispensada?: boolean;
@@ -63,6 +74,8 @@ export interface ResumoCaixasUnidade {
   totalCaixasEnviados: number;
   totalCaixasDevendo: number;
   totalCaixasNoPrazo: number;
+  totalCaixasEmConferencia?: number;
+  totalCaixasNaoRecebidos?: number;
   valorTotalFaturadoSemCaixa: number;
   valorTotalDinheiroSemCaixa: number;
   maiorAtrasoDias: number;
@@ -78,6 +91,7 @@ export interface RelatorioCaixasDevidosGeral {
   competencia: string; // 'YYYY-MM' ou 'Todos'
   totalGeralCaixasDevendo: number;
   totalGeralCaixasEnviados: number;
+  totalGeralCaixasEmConferencia?: number;
   totalUnidadesComAtraso: number;
   valorGeralRetidoSemEnvio: number;
   valorGeralDinheiroSemEnvio: number;
@@ -465,7 +479,8 @@ export const conciliarFaturamentoComCaixas = (
   regrasDuplicidades?: MapaRegrasDuplicidadesCaixa,
   configUnidades?: MapaConfiguracaoUnidades,
   faturamentoMensalItens?: FaturamentoUnidadeMesItem[],
-  unidadesCadastradas?: { nome: string; id?: string }[]
+  _unidadesCadastradas?: { nome: string; id?: string }[],
+  caixasPendentesAbertos?: CaixaEnvioPendenteConciliacao[]
 ): RelatorioCaixasDevidosGeral => {
   // 1. Indexa os caixas registrados na matriz por chave (dataCaixa + unidade) e agrupa por unidade no mês
   const caixasMap = new Map<string, CaixaDiarioItem>();
@@ -488,6 +503,41 @@ export const conciliarFaturamentoComCaixas = (
         caixasPorUnidadeNoMesMap.set(normU, listaCx);
       }
       listaCx.push(c);
+    }
+  }
+
+  // 1.1 Indexa os caixas enviados em /app/amostras que estão na esteira de conferência ou em resolução
+  const prioridadeStatusPendente = (s: CaixaEnvioPendenteConciliacao['statusEnvio']) => {
+    if (s === 'conferido') return 4;
+    if (s === 'recebido') return 3;
+    if (s === 'pendente') return 2;
+    return 1; // 'nao_recebido'
+  };
+  const pendentesMap = new Map<string, CaixaEnvioPendenteConciliacao>();
+  const pendentesPorUnidadeNoMesMap = new Map<string, CaixaEnvioPendenteConciliacao[]>();
+
+  for (const p of caixasPendentesAbertos || []) {
+    if (!p?.unidadeNome) continue;
+    const datas = p.refDates && p.refDates.length > 0 ? p.refDates : [p.dataEnvio];
+    const canonU = obterNomeCanonicoUnidade(p.unidadeNome);
+    const normU = normalizarTexto(canonU);
+
+    for (const dtRaw of datas) {
+      const dt = String(dtRaw || '').trim().slice(0, 10);
+      if (!dt) continue;
+      const chave = gerarChaveConciliacao(dt, p.unidadeNome);
+      const ex = pendentesMap.get(chave);
+      if (!ex || prioridadeStatusPendente(p.statusEnvio) > prioridadeStatusPendente(ex.statusEnvio)) {
+        pendentesMap.set(chave, p);
+      }
+      if (!competenciaFiltro || dt.startsWith(competenciaFiltro)) {
+        let arr = pendentesPorUnidadeNoMesMap.get(normU);
+        if (!arr) {
+          arr = [];
+          pendentesPorUnidadeNoMesMap.set(normU, arr);
+        }
+        arr.push(p);
+      }
     }
   }
 
@@ -718,14 +768,21 @@ export const conciliarFaturamentoComCaixas = (
   // 4.1 Processa unidades que possuem faturamento diário detalhado
   for (const [chave, faturamento] of faturamentosPorDiaMap.entries()) {
     const caixaExistente = caixasMap.get(chave);
+    const pendenteCorrespondente = pendentesMap.get(chave);
     const dataLimite = calcularDataLimiteEnvio(faturamento.data);
     const { diasEmAtraso, status: statusCalculado } = calcularDiasAtraso(dataLimite, dataHojeIso);
 
-    const statusFinal: 'enviado' | 'no_prazo' | 'em_atraso' = caixaExistente
-      ? 'enviado'
-      : statusCalculado === 'em_atraso'
-      ? 'em_atraso'
-      : 'no_prazo';
+    let statusFinal: CaixaDevidoItem['status'];
+    if (caixaExistente) {
+      statusFinal = 'enviado';
+    } else if (pendenteCorrespondente) {
+      statusFinal =
+        pendenteCorrespondente.statusEnvio === 'nao_recebido'
+          ? 'nao_recebido'
+          : 'em_conferencia';
+    } else {
+      statusFinal = statusCalculado === 'em_atraso' ? 'em_atraso' : 'no_prazo';
+    }
 
     const itemConciliado: CaixaDevidoItem = {
       dataFaturamento: faturamento.data,
@@ -742,6 +799,8 @@ export const conciliarFaturamentoComCaixas = (
       dataLimiteEnvio: dataLimite,
       diasEmAtraso: statusFinal === 'em_atraso' ? diasEmAtraso : 0,
       status: statusFinal,
+      statusPendenteAmostras: !caixaExistente ? pendenteCorrespondente?.statusEnvio : undefined,
+      pendenteCaixaId: !caixaExistente ? pendenteCorrespondente?.id : undefined,
       caixaRegistradoId: caixaExistente?.id,
       dataRecebimentoCaixa: caixaExistente?.dataRecebimento,
     };
@@ -772,6 +831,8 @@ export const conciliarFaturamentoComCaixas = (
         totalCaixasEnviados: 0,
         totalCaixasDevendo: 0,
         totalCaixasNoPrazo: 0,
+        totalCaixasEmConferencia: 0,
+        totalCaixasNaoRecebidos: 0,
         valorTotalFaturadoSemCaixa: 0,
         valorTotalDinheiroSemCaixa: 0,
         maiorAtrasoDias: 0,
@@ -790,6 +851,10 @@ export const conciliarFaturamentoComCaixas = (
 
     if (statusFinal === 'enviado') {
       resumoUnidade.totalCaixasEnviados += 1;
+    } else if (statusFinal === 'em_conferencia') {
+      resumoUnidade.totalCaixasEmConferencia = (resumoUnidade.totalCaixasEmConferencia || 0) + 1;
+    } else if (statusFinal === 'nao_recebido') {
+      resumoUnidade.totalCaixasNaoRecebidos = (resumoUnidade.totalCaixasNaoRecebidos || 0) + 1;
     } else if (statusFinal === 'em_atraso') {
       resumoUnidade.totalCaixasDevendo += 1;
       resumoUnidade.valorTotalFaturadoSemCaixa += faturamento.valorTotal;
@@ -827,6 +892,7 @@ export const conciliarFaturamentoComCaixas = (
 
     const caixasNoMes = caixasPorUnidadeNoMesMap.get(normUnidade) || [];
     const qtdCaixasEnviados = caixasNoMes.length;
+    const pendentesNoMes = pendentesPorUnidadeNoMesMap.get(normUnidade) || [];
 
     let anoCompetencia = new Date().getFullYear();
     let mesCompetencia = new Date().getMonth() + 1;
@@ -849,6 +915,8 @@ export const conciliarFaturamentoComCaixas = (
       totalCaixasEnviados: qtdCaixasEnviados,
       totalCaixasDevendo: 0,
       totalCaixasNoPrazo: 0,
+      totalCaixasEmConferencia: 0,
+      totalCaixasNaoRecebidos: 0,
       valorTotalFaturadoSemCaixa: 0,
       valorTotalDinheiroSemCaixa: 0,
       maiorAtrasoDias: 0,
@@ -880,6 +948,37 @@ export const conciliarFaturamentoComCaixas = (
           caixaRegistradoId: cx.id,
           dataRecebimentoCaixa: cx.dataRecebimento,
         });
+      });
+    } else if (pendentesNoMes.length > 0) {
+      const melhorPendente = [...pendentesNoMes].sort(
+        (a, b) => prioridadeStatusPendente(b.statusEnvio) - prioridadeStatusPendente(a.statusEnvio)
+      )[0];
+      const ehNaoRecebido = melhorPendente.statusEnvio === 'nao_recebido';
+
+      resumoUnidade.statusGeral = ehNaoRecebido ? 'atencao' : 'em_dia';
+      if (ehNaoRecebido) {
+        resumoUnidade.totalCaixasNaoRecebidos = 1;
+      } else {
+        resumoUnidade.totalCaixasEmConferencia = 1;
+      }
+
+      resumoUnidade.todosOsDias.push({
+        dataFaturamento: dataRefFaturamento,
+        unidadeNome: fatMensal.unidadeNome,
+        unidadeCanonico: fatMensal.unidadeCanonico,
+        divisaoId: fatMensal.divisaoId,
+        divisaoNome: fatMensal.divisaoNome,
+        valorFaturadoTotal: fatMensal.valorTotal,
+        valorDinheiro: fatMensal.valorDinheiro,
+        valorPix: fatMensal.valorPix,
+        valorDebito: fatMensal.valorDebito,
+        valorCredito: fatMensal.valorCredito,
+        valorOutros: fatMensal.valorOutros,
+        dataLimiteEnvio: dataLimite,
+        diasEmAtraso: 0,
+        status: ehNaoRecebido ? 'nao_recebido' : 'em_conferencia',
+        statusPendenteAmostras: melhorPendente.statusEnvio,
+        pendenteCaixaId: melhorPendente.id,
       });
     } else {
       // Unidade faturou em /app/financeiro/faturamento/unidades, mas NÃO enviou caixa à matriz
@@ -954,6 +1053,7 @@ export const conciliarFaturamentoComCaixas = (
   // 6. Consolida totais gerais
   let totalGeralCaixasDevendo = 0;
   let totalGeralCaixasEnviados = 0;
+  let totalGeralCaixasEmConferencia = 0;
   let totalUnidadesComAtraso = 0;
   let valorGeralRetidoSemEnvio = 0;
   let valorGeralDinheiroSemEnvio = 0;
@@ -963,6 +1063,7 @@ export const conciliarFaturamentoComCaixas = (
   for (const u of listaUnidades) {
     totalGeralCaixasDevendo += u.totalCaixasDevendo;
     totalGeralCaixasEnviados += u.totalCaixasEnviados;
+    totalGeralCaixasEmConferencia += u.totalCaixasEmConferencia || 0;
     if (u.totalCaixasDevendo > 0) {
       totalUnidadesComAtraso += 1;
       valorGeralRetidoSemEnvio += u.valorTotalFaturadoSemCaixa;
@@ -986,6 +1087,7 @@ export const conciliarFaturamentoComCaixas = (
     competencia: competenciaFiltro || 'Todos',
     totalGeralCaixasDevendo,
     totalGeralCaixasEnviados,
+    totalGeralCaixasEmConferencia,
     totalUnidadesComAtraso,
     valorGeralRetidoSemEnvio,
     valorGeralDinheiroSemEnvio,

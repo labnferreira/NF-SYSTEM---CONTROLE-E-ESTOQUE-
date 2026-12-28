@@ -88,7 +88,8 @@ describe('FinanceiroReceita', () => {
 
     // Abas
     expect(screen.getByRole('button', { name: 'Caixas Diários' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Caixas Pendentes/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Conferência de Caixas/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Caixas a serem resolvidos/i })).toBeInTheDocument();
 
     // Indicadores
     expect(screen.getByText('Total Conferido (Recebido)')).toBeInTheDocument();
@@ -119,7 +120,7 @@ describe('FinanceiroReceita', () => {
     expect(screen.getAllByText('Matriz').length).toBeGreaterThanOrEqual(1);
 
     // Alterna para a aba de Caixas Pendentes
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     expect(screen.getByRole('heading', { name: /Lotes Enviados pelas Unidades/i })).toBeInTheDocument();
@@ -149,7 +150,7 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     // Alterna para a aba de Caixas Pendentes
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     // Verifica que São Bento aparece nos caixas pendentes
@@ -209,7 +210,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     expect(await screen.findByText('Caixa 1 de 2')).toBeInTheDocument();
@@ -292,7 +293,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     // Deve exibir as duas caixas divididas
@@ -348,13 +349,13 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     expect(await screen.findByText('Patos')).toBeInTheDocument();
 
     // Enquanto está pendente, o botão "Lançar Caixa" fica desabilitado como "Aguardando conferência"
-    const btnAguardando = screen.getByRole('button', { name: /Aguardando conferência/i });
+    const btnAguardando = screen.getByRole('button', { name: /^Aguardando conferência$/i });
     expect(btnAguardando).toBeInTheDocument();
     expect(btnAguardando).toBeDisabled();
     expect(screen.queryByRole('button', { name: /Lançar Caixa/i })).not.toBeInTheDocument();
@@ -362,7 +363,7 @@ describe('FinanceiroReceita', () => {
     // Marca como Recebido (Matriz) — ainda deve continuar bloqueado
     const statusSelect = screen.getByLabelText(/Status do lote Patos/i);
     fireEvent.change(statusSelect, { target: { value: 'recebido' } });
-    expect(screen.getByRole('button', { name: /Aguardando conferência/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Aguardando conferência$/i })).toBeDisabled();
 
     // Marca como Conferido — agora o botão "Lançar Caixa" é liberado!
     fireEvent.change(statusSelect, { target: { value: 'conferido' } });
@@ -411,7 +412,7 @@ describe('FinanceiroReceita', () => {
 
     const { unmount } = renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     expect(await screen.findByText('São Bento')).toBeInTheDocument();
@@ -460,7 +461,7 @@ describe('FinanceiroReceita', () => {
     expect(await screen.findByText('São Bento', {}, { timeout: 6000 })).toBeInTheDocument();
 
     // E na aba de caixas pendentes, NÃO volta a aparecer
-    const btnAbaPendentesReload = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentesReload = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentesReload);
 
     await waitFor(() => {
@@ -529,7 +530,7 @@ describe('FinanceiroReceita', () => {
     expect(spyExcluir).toHaveBeenCalledWith('cx-999', 'São Bento', '2026-08-26');
 
     // Ao ir para caixas pendentes, o caixa excluído NÃO retorna para pendentes
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     await waitFor(() => {
@@ -581,7 +582,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     // Deve exibir o horário de ambos os lotes
@@ -618,7 +619,7 @@ describe('FinanceiroReceita', () => {
     renderWithPeriod();
 
     // O lote já veio como 'not_received', então NÃO deve estar em Caixas Pendentes
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
     expect(await screen.findByText(/Nenhum caixa pendente de recebimento/i)).toBeInTheDocument();
 
@@ -731,7 +732,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     // Em Caixas Pendentes: apenas a Caixa 1/2 (recebida) deve aparecer
@@ -1175,7 +1176,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     expect(await screen.findByText('Brejinho')).toBeInTheDocument();
@@ -1625,15 +1626,17 @@ describe('FinanceiroReceita', () => {
       </MemoryRouter>,
     );
 
-    // O botão da aba Caixas Não Enviados deve exibir o badge com "1"
-    const btnAbaDevidos = await screen.findByRole('button', { name: /Caixas Não Enviados/i });
-    expect(btnAbaDevidos).toBeInTheDocument();
+    // O botão da aba Conferência de Caixas deve exibir o badge com "1"
+    const btnAbaConferencia = await screen.findByRole('button', { name: /Conferência de Caixas/i });
+    expect(btnAbaConferencia).toBeInTheDocument();
     await waitFor(() => {
-      expect(within(btnAbaDevidos).getByText('1')).toBeInTheDocument();
+      expect(within(btnAbaConferencia).getByText('1')).toBeInTheDocument();
     });
 
-    // Clica na aba Caixas Não Enviados
-    fireEvent.click(btnAbaDevidos);
+    // Abre Conferência de Caixas e alterna para a subvisão Caixas Não Enviados (Faturamento)
+    fireEvent.click(btnAbaConferencia);
+    const btnSubNaoEnviados = await screen.findByRole('button', { name: /Caixas Não Enviados \(Faturamento\)/i });
+    fireEvent.click(btnSubNaoEnviados);
 
     // A tela de controle de caixas não enviados deve renderizar
     expect(await screen.findByText('Controle de Caixas Não Enviados pelas Unidades')).toBeInTheDocument();
@@ -1726,8 +1729,10 @@ describe('FinanceiroReceita', () => {
       </MemoryRouter>,
     );
 
-    const btnAbaDevidos = await screen.findByRole('button', { name: /Caixas Não Enviados/i });
-    fireEvent.click(btnAbaDevidos);
+    const btnAbaConferencia = await screen.findByRole('button', { name: /Conferência de Caixas/i });
+    fireEvent.click(btnAbaConferencia);
+    const btnSubNaoEnviados = await screen.findByRole('button', { name: /Caixas Não Enviados \(Faturamento\)/i });
+    fireEvent.click(btnSubNaoEnviados);
 
     // Ambas as unidades com faturamento devem estar presentes na tabela
     expect(await screen.findByText('Petrolina')).toBeInTheDocument();
@@ -1807,7 +1812,7 @@ describe('FinanceiroReceita', () => {
 
     renderWithPeriod();
 
-    const btnAbaPendentes = screen.getByRole('button', { name: /Caixas Pendentes/i });
+    const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
     // Ambos os lotes novos enviados devem aparecer na tabela de caixas pendentes!
@@ -1879,5 +1884,86 @@ describe('FinanceiroReceita', () => {
     // O modal de rastreamento deve abrir
     expect(await screen.findByText('Rastreamento de Envio de Caixas')).toBeInTheDocument();
     expect(screen.getByText(/Acompanhe em tempo real o despacho, transporte e conferência física/i)).toBeInTheDocument();
+  });
+
+  it('cruza envios de /app/amostras com faturamento em Conferência de Caixas para não acusar "Não Enviado" quando o lote já está em conferência', async () => {
+    const agora = new Date();
+    const anoAtual = agora.getFullYear();
+    const mesAtual = agora.getMonth() + 1;
+    const mesStr = String(mesAtual).padStart(2, '0');
+    const dataMock = `${anoAtual}-${mesStr}-05`;
+
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-monteiro', name: 'Monteiro', code: 'MT' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: dataMock, count: 1 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-mt-1',
+        unit_id: 'u-monteiro',
+        unit_name: 'Monteiro',
+        send_date: dataMock,
+        event_type: 'sent',
+        box_status: `sent|boxes:1|ref:${dataMock}`,
+        event_timestamp: `${dataMock}T14:00:00Z`,
+        barcode: '__BOX__',
+      },
+    ]);
+    vi.spyOn(faturamentoUnidadesService, 'obterFaturamentoDiarioUnidadesMes').mockResolvedValue([
+      {
+        unidadeId: 'u-monteiro',
+        unidadeNome: 'Monteiro',
+        data: dataMock,
+        valorTotal: 980,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    const btnAbaConferencia = await screen.findByRole('button', { name: /Conferência de Caixas/i });
+    fireEvent.click(btnAbaConferencia);
+
+    // Na subvisão de Pendentes, Monteiro aparece com o valor faturado de referência
+    expect(await screen.findByText('Monteiro')).toBeInTheDocument();
+    expect(await screen.findByText(/Faturado ref\.:/i)).toBeInTheDocument();
+
+    // Na subvisão Não Enviados (Faturamento), Monteiro NÃO conta como atraso pois já enviou e está em conferência
+    const btnSubNaoEnviados = screen.getByRole('button', { name: /Caixas Não Enviados \(Faturamento\)/i });
+    fireEvent.click(btnSubNaoEnviados);
+
+    expect(await screen.findByText('1 em conferência')).toBeInTheDocument();
+    expect(within(btnSubNaoEnviados).getByText('0')).toBeInTheDocument();
+
+    // Ao abrir detalhes da unidade, permite ir direto para a conferência
+    fireEvent.click(screen.getByRole('button', { name: /Ver Detalhes/i }));
+    expect(await screen.findByText(/Enviado — Pendente na Matriz/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Ir para Conferência/i }));
+
+    expect(await screen.findByRole('heading', { name: /Lotes Enviados pelas Unidades/i })).toBeInTheDocument();
+  });
+
+  it('abre diretamente a subvisão correta pelas rotas /receita/caixas-devidos e /receita/caixas-a-serem-resolvidos', async () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/app/financeiro/receita/caixas-devidos']}>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Controle de Caixas Não Enviados pelas Unidades')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/app/financeiro/receita/caixas-a-serem-resolvidos']}>
+        <FinanceiroReceita />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: /Caixas a serem resolvidos/i })).toBeInTheDocument();
   });
 });

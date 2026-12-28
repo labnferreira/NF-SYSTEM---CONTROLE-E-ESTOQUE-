@@ -43,6 +43,9 @@ interface ControleCaixasDevidosViewProps {
   carregando?: boolean;
   onRecarregar?: () => void;
   onLancarCaixa?: (unidadeNome: string, dataCaixaIso: string) => void;
+  onLancarCaixaPendente?: (pendenteId: string) => void;
+  onIrParaConferencia?: (unidadeNome: string) => void;
+  onIrParaResolver?: () => void;
   competenciaSelecionada: string; // 'YYYY-MM'
   onMudarCompetencia: (novaCompetencia: string) => void;
   regrasDuplicidades?: MapaRegrasDuplicidadesCaixa;
@@ -87,6 +90,9 @@ export default function ControleCaixasDevidosView({
   carregando = false,
   onRecarregar,
   onLancarCaixa,
+  onLancarCaixaPendente,
+  onIrParaConferencia,
+  onIrParaResolver,
   competenciaSelecionada,
   onMudarCompetencia,
   regrasDuplicidades,
@@ -619,6 +625,16 @@ export default function ControleCaixasDevidosView({
                             <span>{u.totalCaixasDevendo} {u.totalCaixasDevendo === 1 ? 'caixa' : 'caixas'}</span>
                             <span className="text-[10px] text-rose-700 font-semibold">(Falta mandar)</span>
                           </span>
+                        ) : (u.totalCaixasNaoRecebidos || 0) > 0 ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                            <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>{u.totalCaixasNaoRecebidos} a resolver</span>
+                          </span>
+                        ) : (u.totalCaixasEmConferencia || 0) > 0 ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-semibold">
+                            <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span>{u.totalCaixasEmConferencia} em conferência</span>
+                          </span>
                         ) : u.totalCaixasNoPrazo > 0 ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-100 border border-blue-200 text-blue-800 text-[11px] font-semibold">
                             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -825,13 +841,17 @@ export default function ControleCaixasDevidosView({
                   const isAtrasado = item.status === 'em_atraso';
                   const isNoPrazo = item.status === 'no_prazo';
                   const isEnviado = item.status === 'enviado';
+                  const isEmConferencia = item.status === 'em_conferencia';
+                  const isNaoRecebido = item.status === 'nao_recebido';
 
                   return (
                     <div
                       key={item.dataFaturamento}
                       className={`p-3.5 rounded-2xl border transition-all ${
-                        isAtrasado
+                        isAtrasado || isNaoRecebido
                           ? 'border-rose-300 bg-rose-50/40'
+                          : isEmConferencia
+                          ? 'border-indigo-200 bg-indigo-50/35'
                           : isNoPrazo
                           ? 'border-blue-200 bg-blue-50/30'
                           : 'border-emerald-200 bg-emerald-50/20'
@@ -839,7 +859,7 @@ export default function ControleCaixasDevidosView({
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold text-gray-900">
                               {formatarData(item.dataFaturamento)}
                             </span>
@@ -849,6 +869,20 @@ export default function ControleCaixasDevidosView({
                             {isAtrasado && (
                               <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
                                 {item.diasEmAtraso} {item.diasEmAtraso === 1 ? 'dia de atraso' : 'dias de atraso'}
+                              </span>
+                            )}
+                            {isEmConferencia && (
+                              <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                                {item.statusPendenteAmostras === 'conferido'
+                                  ? 'Enviado — Conferido (Pronto p/ Lançar)'
+                                  : item.statusPendenteAmostras === 'recebido'
+                                  ? 'Enviado — Recebido na Matriz'
+                                  : 'Enviado — Pendente na Matriz'}
+                              </span>
+                            )}
+                            {isNaoRecebido && (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                Marcado como Não Recebido (A Resolver)
                               </span>
                             )}
                             {isNoPrazo && (
@@ -882,20 +916,65 @@ export default function ControleCaixasDevidosView({
                           </div>
                         </div>
 
-                        {/* Botão de Lançar Caixa se estiver devendo ou no prazo */}
-                        {!isEnviado && onLancarCaixa && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onLancarCaixa(item.unidadeNome, item.dataFaturamento);
-                              setUnidadeModalAberta(null);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer self-start sm:self-center"
-                            title="Lançar e conferir o caixa referente a este dia"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Lançar este Caixa</span>
-                          </button>
+                        {/* Ações contextuais conforme status */}
+                        {isEmConferencia ? (
+                          item.statusPendenteAmostras === 'conferido' &&
+                          onLancarCaixaPendente &&
+                          item.pendenteCaixaId ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onLancarCaixaPendente(item.pendenteCaixaId!);
+                                setUnidadeModalAberta(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2952F3] hover:bg-[#1F3C88] text-white text-xs font-semibold shadow-xs transition cursor-pointer self-start sm:self-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Lançar Caixa</span>
+                            </button>
+                          ) : onIrParaConferencia ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onIrParaConferencia(item.unidadeNome);
+                                setUnidadeModalAberta(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-semibold shadow-2xs transition cursor-pointer self-start sm:self-center"
+                            >
+                              <ArrowRight className="w-3.5 h-3.5" />
+                              <span>Ir para Conferência</span>
+                            </button>
+                          ) : null
+                        ) : isNaoRecebido ? (
+                          onIrParaResolver ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onIrParaResolver();
+                                setUnidadeModalAberta(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-semibold shadow-2xs transition cursor-pointer self-start sm:self-center"
+                            >
+                              <AlertCircle className="w-3.5 h-3.5" />
+                              <span>Ver em Caixas a Resolver</span>
+                            </button>
+                          ) : null
+                        ) : (
+                          !isEnviado &&
+                          onLancarCaixa && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onLancarCaixa(item.unidadeNome, item.dataFaturamento);
+                                setUnidadeModalAberta(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer self-start sm:self-center"
+                              title="Lançar e conferir o caixa referente a este dia"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Lançar este Caixa</span>
+                            </button>
+                          )
                         )}
                       </div>
                     </div>
