@@ -41,6 +41,7 @@ import {
   obterRegrasDuplicidadesCaixas,
   salvarRegrasDuplicidadesCaixas,
 } from '../../services/conciliacaoCaixaFaturamentoService';
+import { normalizarTexto } from '../../utils/planilhaFaturamentoParser';
 import {
   obterFaturamentoDiarioUnidadesMes,
   FaturamentoDiarioUnidadeItem,
@@ -1655,12 +1656,16 @@ export default function FinanceiroReceita() {
 
   const todosCaixasAbertos = useMemo(() => {
     const itensResultado: CaixaPendenteEnvio[] = [];
+    const todosOsCaixasDiarios = deduplicarCaixas([...todosCaixasLancadosDb, ...caixas]);
 
     for (const p of caixasPendentesAmostras) {
+      const normalizarNomeUnidadeExato = (nome: string) =>
+        normalizarTexto(nome || '').replace(/^(unidade|posto|laboratorio)\s+/, '').trim();
+
       const matchUnidade = (c: CaixaDiarioItem | CaixaExcluidoItem) => {
-        const cNome = String(c.unidadeNome || '').trim().toLowerCase();
-        const pNome = String(p.unidadeNome || '').trim().toLowerCase();
-        if (cNome && pNome && cNome === pNome) return true;
+        const cNorm = normalizarNomeUnidadeExato(c.unidadeNome || '');
+        const pNorm = normalizarNomeUnidadeExato(p.unidadeNome || '');
+        if (cNorm && pNorm && cNorm === pNorm) return true;
         if (
           'unidadeSlug' in c &&
           c.unidadeSlug &&
@@ -1688,28 +1693,35 @@ export default function FinanceiroReceita() {
         );
       };
 
-      const isItemLancado = (itemId: string, dt: string, idx: number) => {
-        // Verifica contra todos os caixas lançados no sistema (todosCaixasLancadosDb),
-        // e também contra os caixas do estado atual para reatividade imediata.
-        const matchLoteVinculado = (c: CaixaDiarioItem) =>
-          c.origemPendenteId === itemId ||
-          c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
-          c.origemPendenteId === p.id ||
-          (p.loteId && c.origemPendenteId === p.loteId) ||
-          (totalEsperado === 1 &&
-            matchUnidade(c) &&
-            String(c.dataCaixa || '').trim() === String(dt || '').trim() &&
-            String(c.dataRecebimento || c.dataCaixa || '').trim() >= String(p.dataEnvio || '').trim());
-
-        const listaParaChecar = todosCaixasLancadosDb.length > 0 ? todosCaixasLancadosDb : caixas;
-        return listaParaChecar.some(matchLoteVinculado) || caixas.some(matchLoteVinculado);
-      };
-
       let todasDatas = p.refDates && p.refDates.length > 0 ? [...p.refDates] : [];
       const totalEsperado = Math.max(p.boxesCount || 1, todasDatas.length || 1);
       while (todasDatas.length < totalEsperado) {
         todasDatas.push(p.dataEnvio || new Date().toISOString().slice(0, 10));
       }
+
+      const isItemLancado = (itemId: string, dt: string, idx: number) => {
+        const dataRef = String(dt || '').trim().slice(0, 10);
+        const vinculadoPorOrigem = todosOsCaixasDiarios.some(
+          (c) =>
+            c.origemPendenteId === itemId ||
+            c.origemPendenteId === `${p.id}-cx-${idx + 1}` ||
+            c.origemPendenteId === p.id ||
+            (p.loteId && c.origemPendenteId === p.loteId)
+        );
+        if (vinculadoPorOrigem) return true;
+
+        // Se já existe caixa cadastrado em Caixas Diários para a mesma unidade e data referente
+        // (mesmo sem vínculo de origem / sem alterar status em Lotes Enviados pelas Unidades),
+        // ele deve sair automaticamente de Lotes Enviados pelas Unidades.
+        const ocorrenciaDataNoLote = todasDatas
+          .slice(0, idx)
+          .filter((d) => String(d || '').trim().slice(0, 10) === dataRef).length;
+        const caixasMesmaUnidadeEData = todosOsCaixasDiarios.filter(
+          (c) => matchUnidade(c) && String(c.dataCaixa || '').trim().slice(0, 10) === dataRef
+        );
+
+        return caixasMesmaUnidadeEData.length > ocorrenciaDataNoLote;
+      };
 
       // Filtra apenas as caixas que NÃO foram lançadas E NÃO foram excluídas
       const caixasNaoLancados: { index: number; dataRef: string }[] = [];
@@ -2652,20 +2664,18 @@ export default function FinanceiroReceita() {
                     setSubAbaConferencia('pendentes');
                     void carregarCaixasPendentes();
                   }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-                    subAbaConferencia === 'pendentes'
-                      ? 'bg-[#2952F3] text-white shadow-xs'
-                      : 'text-[#475467] hover:bg-white hover:text-gray-900'
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${subAbaConferencia === 'pendentes'
+                    ? 'bg-[#2952F3] text-white shadow-xs'
+                    : 'text-[#475467] hover:bg-white hover:text-gray-900'
+                    }`}
                 >
                   <Boxes className="w-3.5 h-3.5" />
                   <span>Caixas Pendentes (Recebimento)</span>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
-                      subAbaConferencia === 'pendentes'
-                        ? 'bg-white text-[#2952F3]'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${subAbaConferencia === 'pendentes'
+                      ? 'bg-white text-[#2952F3]'
+                      : 'bg-amber-100 text-amber-800'
+                      }`}
                   >
                     {caixasPendentesVisiveis.length}
                   </span>
@@ -2674,22 +2684,20 @@ export default function FinanceiroReceita() {
                 <button
                   type="button"
                   onClick={() => setSubAbaConferencia('nao_enviados')}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-                    subAbaConferencia === 'nao_enviados'
-                      ? 'bg-[#2952F3] text-white shadow-xs'
-                      : 'text-[#475467] hover:bg-white hover:text-gray-900'
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${subAbaConferencia === 'nao_enviados'
+                    ? 'bg-[#2952F3] text-white shadow-xs'
+                    : 'text-[#475467] hover:bg-white hover:text-gray-900'
+                    }`}
                 >
                   <Clock className="w-3.5 h-3.5" />
                   <span>Caixas Não Enviados (Faturamento)</span>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
-                      subAbaConferencia === 'nao_enviados'
-                        ? 'bg-white text-rose-700'
-                        : relatorioDevidos.totalGeralCaixasDevendo > 0
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${subAbaConferencia === 'nao_enviados'
+                      ? 'bg-white text-rose-700'
+                      : relatorioDevidos.totalGeralCaixasDevendo > 0
                         ? 'bg-rose-100 text-rose-800'
                         : 'bg-emerald-100 text-emerald-800'
-                    }`}
+                      }`}
                   >
                     {relatorioDevidos.totalGeralCaixasDevendo}
                   </span>
@@ -2702,11 +2710,10 @@ export default function FinanceiroReceita() {
               <button
                 type="button"
                 onClick={() => setSubAbaConferencia('pendentes')}
-                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
-                  subAbaConferencia === 'pendentes'
-                    ? 'border-amber-300 bg-amber-50/70 shadow-2xs'
-                    : 'border-slate-200 bg-slate-50/60 hover:bg-amber-50/40'
-                }`}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${subAbaConferencia === 'pendentes'
+                  ? 'border-amber-300 bg-amber-50/70 shadow-2xs'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-amber-50/40'
+                  }`}
               >
                 <div className="flex items-center justify-between text-amber-900 font-bold">
                   <span>Aguardando Conferência</span>
@@ -2723,11 +2730,10 @@ export default function FinanceiroReceita() {
               <button
                 type="button"
                 onClick={() => setSubAbaConferencia('pendentes')}
-                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
-                  subAbaConferencia === 'pendentes'
-                    ? 'border-emerald-300 bg-emerald-50/70 shadow-2xs'
-                    : 'border-slate-200 bg-slate-50/60 hover:bg-emerald-50/40'
-                }`}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${subAbaConferencia === 'pendentes'
+                  ? 'border-emerald-300 bg-emerald-50/70 shadow-2xs'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-emerald-50/40'
+                  }`}
               >
                 <div className="flex items-center justify-between text-emerald-900 font-bold">
                   <span>Conferidos (Prontos p/ Lançar)</span>
@@ -2744,11 +2750,10 @@ export default function FinanceiroReceita() {
               <button
                 type="button"
                 onClick={() => setSubAbaConferencia('nao_enviados')}
-                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${
-                  subAbaConferencia === 'nao_enviados'
-                    ? 'border-rose-300 bg-rose-50/70 shadow-2xs'
-                    : 'border-slate-200 bg-slate-50/60 hover:bg-rose-50/40'
-                }`}
+                className={`text-left p-3.5 rounded-2xl border transition cursor-pointer space-y-1 ${subAbaConferencia === 'nao_enviados'
+                  ? 'border-rose-300 bg-rose-50/70 shadow-2xs'
+                  : 'border-slate-200 bg-slate-50/60 hover:bg-rose-50/40'
+                  }`}
               >
                 <div className="flex items-center justify-between text-rose-900 font-bold">
                   <span>Não Enviados (Faturamento)</span>

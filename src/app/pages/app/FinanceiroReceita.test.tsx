@@ -1010,7 +1010,7 @@ describe('FinanceiroReceita', () => {
   });
 
   it('impede que o mesmo responsável pelo fechamento cadastre mais de um caixa na mesma data', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => { });
     const spySalvar = vi.spyOn(financeiroApi, 'financeiroSalvarCaixaDiario');
 
     const hoje = new Date().toISOString().slice(0, 10);
@@ -1199,7 +1199,7 @@ describe('FinanceiroReceita', () => {
   });
 
   it('exibe a tela e sinalização de carregamento enquanto os caixas e lotes estão sendo carregados ao selecionar período', async () => {
-    let resolverCaixas: (val: any) => void = () => {};
+    let resolverCaixas: (val: any) => void = () => { };
     const promiseCaixas = new Promise((res) => {
       resolverCaixas = res;
     });
@@ -1458,7 +1458,7 @@ describe('FinanceiroReceita', () => {
   });
 
   it('exibe modal de carregamento para Intervalo de Datas no Dashboard enquanto busca os dados', async () => {
-    let resolverDash: (val: any) => void = () => {};
+    let resolverDash: (val: any) => void = () => { };
     const promiseDash = new Promise((res) => {
       resolverDash = res;
     });
@@ -1761,7 +1761,7 @@ describe('FinanceiroReceita', () => {
     expect(screen.getByText('Arcoverde')).toBeInTheDocument();
   });
 
-  it('exibe como pendente lotes novos enviados mesmo se já existir caixa diário lançado na data referente e não confunde Brejinho com PM Brejinho', async () => {
+  it('remove de Lotes Enviados pelas Unidades o caixa que já foi cadastrado em Caixas Diários sem modificar o lote e não confunde Brejinho com PM Brejinho', async () => {
     vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
       { id: 'u-bj', name: 'Brejinho', code: 'BJ' },
       { id: 'u-pmbj', name: 'PM Brejinho', code: 'PMBJ' },
@@ -1815,14 +1815,62 @@ describe('FinanceiroReceita', () => {
     const btnAbaPendentes = screen.getByRole('button', { name: /Conferência de Caixas/i });
     fireEvent.click(btnAbaPendentes);
 
-    // Ambos os lotes novos enviados devem aparecer na tabela de caixas pendentes!
+    // PM Brejinho continua pendente; Brejinho sumiu porque já consta em Caixas Diários na data 2026-11-10
     expect(await screen.findByText('PM Brejinho')).toBeInTheDocument();
-    expect(screen.getByText('Brejinho')).toBeInTheDocument();
+    expect(screen.queryByText('Brejinho')).not.toBeInTheDocument();
 
     // O botão Atualizar está presente e funcional
     const btnAtualizar = screen.getByRole('button', { name: /Atualizar/i });
     expect(btnAtualizar).toBeInTheDocument();
     fireEvent.click(btnAtualizar);
+  });
+
+  it('ao cadastrar manualmente em Caixas Diários um dia de um lote com múltiplas caixas, remove apenas o caixa já cadastrado de Lotes Enviados pelas Unidades', async () => {
+    vi.spyOn(amostrasApi, 'amostrasListUnits').mockResolvedValue([
+      { id: 'u-bj', name: 'Brejinho', code: 'BJ' },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListSendDates').mockResolvedValue([
+      { send_date: '2026-11-12', count: 2 },
+    ]);
+    vi.spyOn(amostrasApi, 'amostrasListEvents').mockResolvedValue([
+      {
+        id: 'evt-bj-mult',
+        unit_id: 'u-bj',
+        unit_name: 'Brejinho',
+        send_date: '2026-11-12',
+        event_type: 'sent',
+        box_status: 'sent|boxes:2|ref:2026-11-10,2026-11-11',
+        event_timestamp: '2026-11-12T10:00:00Z',
+      },
+    ]);
+    vi.spyOn(financeiroApi, 'financeiroListarCaixasDiarios').mockResolvedValue({
+      items: [],
+      excluidos: [],
+    });
+
+    renderWithPeriod();
+
+    // Cadastra manualmente o dia 2026-11-10 via Registrar Caixa Diário (sem alterar nada em Lotes Enviados)
+    fireEvent.click(screen.getByRole('button', { name: /Registrar Caixa Diário/i }));
+    fireEvent.change(screen.getByPlaceholderText('Digite ou selecione a unidade...'), {
+      target: { value: 'Brejinho' },
+    });
+    fireEvent.change(screen.getByLabelText('Data do Caixa (Referente)'), {
+      target: { value: '2026-11-10' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Digite ou selecione o responsável...'), {
+      target: { value: 'Operador Manual' },
+    });
+    const inputs = screen.getAllByPlaceholderText('0,00');
+    fireEvent.change(inputs[0], { target: { value: '200,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Salvar Caixa Diário/i }));
+
+    expect(await screen.findByText('Caixa diário registrado com sucesso!')).toBeInTheDocument();
+
+    // Ao abrir Lotes Enviados pelas Unidades, apenas 11/11/2026 deve permanecer; 10/11/2026 sumiu
+    fireEvent.click(screen.getByRole('button', { name: /Conferência de Caixas/i }));
+    expect(await screen.findByText('11/11/2026')).toBeInTheDocument();
+    expect(screen.queryByText('10/11/2026')).not.toBeInTheDocument();
   });
 
   it('impede duplicação de caixas cadastrados e salva somente uma vez mesmo com cliques rápidos', async () => {
