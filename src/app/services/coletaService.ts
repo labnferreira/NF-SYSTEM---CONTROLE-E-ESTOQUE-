@@ -517,23 +517,193 @@ export const normalizarColetaAtendimento = (item: ColetaAtendimento): ColetaAten
   };
 };
 
+const gerarIdLoteUnidade = (codigoLote: string, dataBr: string): string => {
+  const codNorm = String(codigoLote || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const dataDigits = String(dataBr || '').replace(/\D/g, '');
+  return `lote-${codNorm}-${dataDigits || 'semdata'}`;
+};
+
+const isLoteUnidadeAtendimento = (
+  item: Pick<ColetaAtendimento, 'id' | 'codigo' | 'pacienteNome'>
+): boolean => {
+  const id = String(item?.id || '').trim().toLowerCase();
+  const pac = String(item?.pacienteNome || '').trim();
+  return id.startsWith('lote-') || /^lote\s+/i.test(pac);
+};
+
+const chaveUnicaLoteUnidade = (
+  item: Pick<ColetaAtendimento, 'codigo' | 'data'>
+): string => {
+  const cod = String(item?.codigo || '').trim().toLowerCase();
+  const dataDigits = String(item?.data || '').replace(/\D/g, '');
+  return `${cod}__${dataDigits}`;
+};
+
+const mesclarAmostrasAtendimentos = (
+  base: ColetaAmostraItem[],
+  extra: ColetaAmostraItem[],
+  coletaIdFinal: string
+): ColetaAmostraItem[] => {
+  const mapa = new Map<string, ColetaAmostraItem>();
+
+  const aplicar = (am: ColetaAmostraItem) => {
+    const codLimpo = String(am?.codigoBarrasEtiqueta || '').trim();
+    if (!codLimpo) return;
+    const chave = codLimpo.toLowerCase();
+    const existente = mapa.get(chave);
+    if (!existente) {
+      mapa.set(chave, { ...am, coletaId: coletaIdFinal });
+      return;
+    }
+
+    const qtdMax = Math.max(
+      1,
+      Number(existente.quantidadeTubos || 1),
+      Number(am.quantidadeTubos || 1)
+    );
+    const bipsConfirmados = Math.max(
+      existente.bipadoConfirmacao ? Math.max(1, Number(existente.quantidadeTubos || 1)) : 0,
+      am.bipadoConfirmacao ? Math.max(1, Number(am.quantidadeTubos || 1)) : 0,
+      Number(existente.bipsConfirmados || 0),
+      Number(am.bipsConfirmados || 0)
+    );
+    const bipadoConfirmacao =
+      Boolean(existente.bipadoConfirmacao || am.bipadoConfirmacao) ||
+      bipsConfirmados >= qtdMax;
+    const decisaoNaoColetado = existente.decisaoNaoColetado || am.decisaoNaoColetado;
+
+    mapa.set(chave, {
+      ...existente,
+      coletaId: coletaIdFinal,
+      tipoOrigem: existente.tipoOrigem || am.tipoOrigem,
+      codigoTipoExame: existente.codigoTipoExame || am.codigoTipoExame,
+      quantidadeTubos: qtdMax,
+      bipsConfirmados: Math.min(qtdMax, bipsConfirmados),
+      bipadoConfirmacao,
+      dataHoraConfirmacao: existente.dataHoraConfirmacao || am.dataHoraConfirmacao,
+      conferenteNome: existente.conferenteNome || am.conferenteNome,
+      decisaoNaoColetado,
+      dataHoraDecisaoNaoColetado:
+        existente.dataHoraDecisaoNaoColetado || am.dataHoraDecisaoNaoColetado,
+      statusItem: bipadoConfirmacao
+        ? 'coletado'
+        : existente.statusItem === 'nao_coletado' || am.statusItem === 'nao_coletado'
+        ? 'nao_coletado'
+        : 'pendente',
+    });
+  };
+
+  for (const a of base || []) aplicar(a);
+  for (const b of extra || []) aplicar(b);
+
+  return Array.from(mapa.values());
+};
+
+const mesclarRegistrosLoteDuplicados = (
+  atual: ColetaAtendimento,
+  incoming: ColetaAtendimento
+): ColetaAtendimento => {
+  const idCanonico = gerarIdLoteUnidade(atual.codigo || incoming.codigo, atual.data || incoming.data);
+  const amostras = mesclarAmostrasAtendimentos(atual.amostras, incoming.amostras, idCanonico);
+  const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostras);
+
+  const coletadoraAtual = String(atual.coletadora || '').trim();
+  const coletadoraIncoming = String(incoming.coletadora || '').trim();
+  const coletadora =
+    coletadoraAtual && coletadoraAtual.toLowerCase() !== 'unidade'
+      ? coletadoraAtual
+      : coletadoraIncoming && coletadoraIncoming.toLowerCase() !== 'unidade'
+      ? coletadoraIncoming
+      : coletadoraAtual || coletadoraIncoming || 'Unidade';
+
+  const criadoEm =
+    atual.criadoEm && incoming.criadoEm
+      ? String(atual.criadoEm) <= String(incoming.criadoEm)
+        ? atual.criadoEm
+        : incoming.criadoEm
+      : atual.criadoEm || incoming.criadoEm;
+  const atualizadoEm =
+    atual.atualizadoEm && incoming.atualizadoEm
+      ? String(atual.atualizadoEm) >= String(incoming.atualizadoEm)
+        ? atual.atualizadoEm
+        : incoming.atualizadoEm
+      : atual.atualizadoEm || incoming.atualizadoEm;
+
+  return {
+    ...atual,
+    ...incoming,
+    id: idCanonico,
+    unidade: atual.unidade || incoming.unidade,
+    coletadora,
+    conferente: atual.conferente || incoming.conferente,
+    amostras,
+    status,
+    totalAmostras,
+    amostrasConfirmadas,
+    criadoEm,
+    atualizadoEm,
+  };
+};
+
+const idsLotesDuplicadosPendentesExclusao = new Set<string>();
+
 export const mesclarListasColetas = (
   remota: ColetaAtendimento[],
   local: ColetaAtendimento[]
 ): ColetaAtendimento[] => {
-  const mapa = new Map<string, ColetaAtendimento>();
+  const mapaPorId = new Map<string, ColetaAtendimento>();
   for (const item of remota) {
-    if (item?.id) mapa.set(item.id, normalizarColetaAtendimento(item));
+    if (item?.id) mapaPorId.set(item.id, normalizarColetaAtendimento(item));
   }
   for (const item of local) {
     if (!item?.id) continue;
     const norm = normalizarColetaAtendimento(item);
-    const existente = mapa.get(norm.id);
+    const existente = mapaPorId.get(norm.id);
     if (!existente || String(norm.atualizadoEm || '') >= String(existente.atualizadoEm || '')) {
-      mapa.set(norm.id, norm);
+      mapaPorId.set(norm.id, norm);
     }
   }
-  return Array.from(mapa.values()).sort((a, b) =>
+
+  // Deduplica lotes de unidade repetidos (mesmo código + data) gerados por concorrência
+  const resultado: ColetaAtendimento[] = [];
+  const lotesPorChave = new Map<string, number>();
+
+  for (const item of mapaPorId.values()) {
+    if (!isLoteUnidadeAtendimento(item)) {
+      resultado.push(item);
+      continue;
+    }
+
+    const chave = chaveUnicaLoteUnidade(item);
+    const idxExistente = lotesPorChave.get(chave);
+    if (idxExistente === undefined) {
+      const idCanonico = gerarIdLoteUnidade(item.codigo, item.data);
+      if (item.id !== idCanonico) {
+        idsLotesDuplicadosPendentesExclusao.add(item.id);
+      }
+      const normalizado =
+        item.id === idCanonico
+          ? item
+          : {
+              ...item,
+              id: idCanonico,
+              amostras: item.amostras.map((a) => ({ ...a, coletaId: idCanonico })),
+            };
+      lotesPorChave.set(chave, resultado.length);
+      resultado.push(normalizado);
+    } else {
+      const anterior = resultado[idxExistente];
+      const mesclado = mesclarRegistrosLoteDuplicados(anterior, item);
+      if (anterior.id !== mesclado.id) idsLotesDuplicadosPendentesExclusao.add(anterior.id);
+      if (item.id !== mesclado.id) idsLotesDuplicadosPendentesExclusao.add(item.id);
+      resultado[idxExistente] = mesclado;
+    }
+  }
+
+  return resultado.sort((a, b) =>
     String(b.criadoEm || '').localeCompare(String(a.criadoEm || ''))
   );
 };
@@ -542,7 +712,7 @@ const lerListaJsonSegura = (raw: string | null): ColetaAtendimento[] => {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(normalizarColetaAtendimento) : [];
+    return Array.isArray(parsed) ? mesclarListasColetas(parsed, []) : [];
   } catch {
     return [];
   }
@@ -619,6 +789,34 @@ interface ResultadoBuscaRemotaColetas {
   ok: boolean;
   itens: ColetaAtendimento[];
 }
+
+export const excluirItensDuplicadosSupabase = async (): Promise<void> => {
+  if (
+    isTestEnv() ||
+    typeof fetch !== 'function' ||
+    idsLotesDuplicadosPendentesExclusao.size === 0
+  ) {
+    return;
+  }
+
+  const ids = Array.from(idsLotesDuplicadosPendentesExclusao);
+  idsLotesDuplicadosPendentesExclusao.clear();
+
+  for (const id of ids) {
+    try {
+      const key = `${SUPABASE_COLETA_ITEM_PREFIX}${id}`;
+      await fetch(`${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(key)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+    } catch {
+      // ignora falha pontual na limpeza de duplicado
+    }
+  }
+};
 
 export const salvarItensIndividuaisSupabase = async (
   itens: ColetaAtendimento[]
@@ -877,6 +1075,7 @@ export const persistirColetasRemotas = (
         await Promise.all([
           enviarListaParaSupabase(consolidada),
           salvarItensIndividuaisSupabase(consolidada.slice(0, 150)),
+          excluirItensDuplicadosSupabase(),
         ]);
         notificarAbasColetas(consolidada);
         return consolidada;
@@ -920,8 +1119,11 @@ export const sincronizarColetasRemotas = async (): Promise<ColetaAtendimento[]> 
     salvarNoStorageLocalSeguro(mesclados);
     window.dispatchEvent(new CustomEvent('labstock:coletas-atualizadas', { detail: mesclados }));
 
-    // Se houver itens locais/memória mais novos ou pendentes que ainda não subiram ao banco remoto, envia em background
-    if (precisaSubirParaRemoto(itensRemotos, mesclados)) {
+    // Se houver itens locais/memória mais novos, pendentes ou duplicados consolidados que precisam limpar chaves antigas no banco remoto
+    if (
+      idsLotesDuplicadosPendentesExclusao.size > 0 ||
+      precisaSubirParaRemoto(itensRemotos, mesclados)
+    ) {
       void persistirColetasRemotas(mesclados);
     }
 
@@ -1752,7 +1954,20 @@ export const gerarCodigoLoteColeta = (
  * Converte o lote enviado pela unidade em lote de triagem na Matriz sob o código do lote (ex: bre1111).
  * Como as unidades enviam amostras de múltiplos pacientes por vez, todas as amostras são consolidadas no lote daquele envio.
  */
-export const registrarLoteAmostrasParaColeta = async (
+let filaRegistroLoteAmostras: Promise<ColetaAtendimento[]> = Promise.resolve([]);
+
+export const registrarLoteAmostrasParaColeta = (
+  input: InputLoteAmostrasParaColeta,
+  opcoes?: { pularSyncInicial?: boolean }
+): Promise<ColetaAtendimento[]> => {
+  const execucao = filaRegistroLoteAmostras
+    .catch(() => [] as ColetaAtendimento[])
+    .then(() => executarRegistrarLoteAmostrasParaColeta(input, opcoes));
+  filaRegistroLoteAmostras = execucao;
+  return execucao;
+};
+
+const executarRegistrarLoteAmostrasParaColeta = async (
   input: InputLoteAmostrasParaColeta,
   opcoes?: { pularSyncInicial?: boolean }
 ): Promise<ColetaAtendimento[]> => {
@@ -1806,6 +2021,7 @@ export const registrarLoteAmostrasParaColeta = async (
   // Código oficial criado para o lote do envio da unidade em /app/coleta.
   // Exemplo da regra do usuário: lote de Brejinho do dia 11/11 -> código: "bre1111".
   const codigoLote = gerarCodigoLoteColeta(unidadeFormatada, input.dataEnvio);
+  const idDeterministicoLote = gerarIdLoteUnidade(codigoLote, dataFormatada);
 
   // Análise dos códigos de barras segundo o padrão do laboratório
   const analises = entradasUnicas.map((entry) => ({
@@ -1822,13 +2038,18 @@ export const registrarLoteAmostrasParaColeta = async (
   const atendimentosProcessados: ColetaAtendimento[] = [];
 
   const cIdx = todas.findIndex(
-    (c) => c.codigo.toLowerCase() === codigoLote.toLowerCase()
+    (c) =>
+      c.id === idDeterministicoLote ||
+      chaveUnicaLoteUnidade(c) === `${codigoLote.toLowerCase()}__${dataFormatada.replace(/\D/g, '')}`
   );
 
   if (cIdx !== -1) {
     // Lote já existe (ex: remessa complementar/append da mesma unidade na mesma data): mesclar novos tubos e atualizar quantidades
     const coletaExistente = todas[cIdx];
-    const amostrasAtualizadas = coletaExistente.amostras.map((a) => ({ ...a }));
+    const amostrasAtualizadas = coletaExistente.amostras.map((a) => ({
+      ...a,
+      coletaId: idDeterministicoLote,
+    }));
     const indicePorCodigo = new Map<string, number>();
     amostrasAtualizadas.forEach((a, idx) => {
       indicePorCodigo.set(a.codigoBarrasEtiqueta.trim().toLowerCase(), idx);
@@ -1841,7 +2062,7 @@ export const registrarLoteAmostrasParaColeta = async (
       if (idxExistente === undefined) {
         amostrasAtualizadas.push({
           id: `am-${Date.now()}-${itemIdx}`,
-          coletaId: coletaExistente.id,
+          coletaId: idDeterministicoLote,
           codigoBarrasEtiqueta: item.codigoBarras,
           tipoOrigem: item.tipoOrigem,
           codigoTipoExame: item.codigoTipoExame,
@@ -1884,10 +2105,14 @@ export const registrarLoteAmostrasParaColeta = async (
       ? coletadoraFormatada
       : coletadoraExistenteLimpa || coletadoraFormatada;
 
-    if (alterouAmostras || deveAtualizarColetadora) {
+    if (alterouAmostras || deveAtualizarColetadora || coletaExistente.id !== idDeterministicoLote) {
+      if (coletaExistente.id !== idDeterministicoLote) {
+        idsLotesDuplicadosPendentesExclusao.add(coletaExistente.id);
+      }
       const { status, totalAmostras, amostrasConfirmadas } = recalcularStatusColeta(amostrasAtualizadas);
       const atualizada: ColetaAtendimento = {
         ...coletaExistente,
+        id: idDeterministicoLote,
         unidade: coletaExistente.unidade || unidadeFormatada,
         coletadora: coletadoraFinal,
         amostras: amostrasAtualizadas,
@@ -1902,10 +2127,10 @@ export const registrarLoteAmostrasParaColeta = async (
       atendimentosProcessados.push(coletaExistente);
     }
   } else {
-    // Novo lote de remessa recebido da unidade
-    const novoId = `col-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    // Novo lote de remessa recebido da unidade (ID determinístico evita duplicação em múltiplos computadores)
+    const novoId = idDeterministicoLote;
     const amostrasItems: ColetaAmostraItem[] = analises.map((item, itemIdx) => ({
-      id: `am-${Date.now()}-${itemIdx}`,
+      id: `am-${codigoLote.toLowerCase()}-${itemIdx}`,
       coletaId: novoId,
       codigoBarrasEtiqueta: item.codigoBarras,
       tipoOrigem: item.tipoOrigem,
@@ -2015,7 +2240,8 @@ export const sincronizarLotesAmostrasParaTriagem = async (
 
   reconciliacaoAmostrasEmAndamento = (async () => {
     try {
-      const [eventos, unidades] = await Promise.all([
+      const [, eventos, unidades] = await Promise.all([
+        sincronizarColetasRemotas(),
         amostrasListEvents({
           event_type: 'sent',
           start_date: startDate,

@@ -9,6 +9,7 @@ import {
   confirmarBipagemLote,
   obterColetaPorCodigo,
   gerarCodigoLoteColeta,
+  mesclarListasColetas,
 } from '../../services/coletaService';
 
 describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na Matriz', () => {
@@ -296,5 +297,131 @@ describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na 
     expect(await screen.findByText('3/3 tubos')).toBeInTheDocument();
     expect(screen.getByText('(4/4 etiquetas)')).toBeInTheDocument();
     expect(screen.getByText('Confirmado')).toBeInTheDocument();
+  });
+
+  it('não duplica o lote na Triagem quando registrarLoteAmostrasParaColeta é disparado simultaneamente para a mesma unidade e data', async () => {
+    const codigosA = ['15790408', '15791808', '708243959511'];
+    const codigosB = ['708243959511', '15790408', '15791808'];
+
+    await Promise.all([
+      registrarLoteAmostrasParaColeta({
+        batchId: 'lote_condado_2026-12-28',
+        unidadeNome: 'Condado',
+        unidadeId: 'u-condado',
+        usuarioNome: 'SORAIA',
+        dataEnvio: '2026-12-28',
+        codigosBarras: codigosA,
+      }),
+      registrarLoteAmostrasParaColeta({
+        batchId: 'lote_condado_2026-12-28',
+        unidadeNome: 'Condado',
+        unidadeId: 'u-condado',
+        usuarioNome: 'SORAIA',
+        dataEnvio: '2026-12-28',
+        codigosBarras: codigosB,
+      }),
+      registrarLoteAmostrasParaColeta({
+        batchId: 'lote_condado_2026-12-28',
+        unidadeNome: 'Condado',
+        unidadeId: 'u-condado',
+        usuarioNome: 'Unidade',
+        dataEnvio: '2026-12-28',
+        codigosBarras: codigosB,
+      }),
+    ]);
+
+    const coletasCondado = obterColetas().filter((c) => c.codigo === 'con2812');
+    expect(coletasCondado).toHaveLength(1);
+    expect(coletasCondado[0].id).toBe('lote-con2812-28122026');
+    expect(coletasCondado[0].coletadora).toBe('SORAIA');
+    expect(coletasCondado[0].totalAmostras).toBe(3);
+  });
+
+  it('consolida automaticamente lotes duplicados antigos do mesmo código e data preservando confirmações', () => {
+    const baseAmostra1 = {
+      id: 'am-1',
+      coletaId: 'col-1',
+      codigoBarrasEtiqueta: '15790408',
+      tipoOrigem: 'local' as const,
+      situacaoColeta: 'coletado' as const,
+      quantidadeTubos: 1,
+      bipsConfirmados: 1,
+      bipadoRegistro: true,
+      bipadoConfirmacao: true,
+      statusItem: 'coletado' as const,
+    };
+    const baseAmostra2 = {
+      id: 'am-2',
+      coletaId: 'col-1',
+      codigoBarrasEtiqueta: '708243959511',
+      tipoOrigem: 'terceirizado' as const,
+      situacaoColeta: 'coletado' as const,
+      quantidadeTubos: 1,
+      bipsConfirmados: 0,
+      bipadoRegistro: true,
+      bipadoConfirmacao: false,
+      statusItem: 'pendente' as const,
+    };
+
+    const consolidada = mesclarListasColetas(
+      [
+        {
+          id: 'col-1798457340000-1',
+          codigo: 'con2812',
+          data: '28/12/2026',
+          pacienteNome: 'Lote CON2812 - Condado',
+          unidade: 'Condado',
+          coletadora: 'SORAIA',
+          status: 'pendente',
+          amostras: [baseAmostra1, baseAmostra2],
+          totalAmostras: 2,
+          amostrasConfirmadas: 1,
+          criadoEm: '2026-12-28T08:29:00.000Z',
+          atualizadoEm: '2026-12-28T08:29:00.000Z',
+        },
+        {
+          id: 'col-1798457400000-2',
+          codigo: 'con2812',
+          data: '28/12/2026',
+          pacienteNome: 'Lote CON2812 - Condado',
+          unidade: 'Condado',
+          coletadora: 'SORAIA',
+          status: 'pendente',
+          amostras: [
+            { ...baseAmostra2, id: 'am-2b', coletaId: 'col-2' },
+            { ...baseAmostra1, id: 'am-1b', coletaId: 'col-2', bipsConfirmados: 0, bipadoConfirmacao: false, statusItem: 'pendente' },
+          ],
+          totalAmostras: 2,
+          amostrasConfirmadas: 0,
+          criadoEm: '2026-12-28T08:30:00.000Z',
+          atualizadoEm: '2026-12-28T08:30:00.000Z',
+        },
+      ],
+      [
+        {
+          id: 'col-1798457640000-3',
+          codigo: 'con2812',
+          data: '28/12/2026',
+          pacienteNome: 'Lote CON2812 - Condado',
+          unidade: 'Condado',
+          coletadora: 'Unidade',
+          status: 'pendente',
+          amostras: [
+            { ...baseAmostra2, id: 'am-2c', coletaId: 'col-3' },
+            { ...baseAmostra1, id: 'am-1c', coletaId: 'col-3', bipsConfirmados: 0, bipadoConfirmacao: false, statusItem: 'pendente' },
+          ],
+          totalAmostras: 2,
+          amostrasConfirmadas: 0,
+          criadoEm: '2026-12-28T08:34:00.000Z',
+          atualizadoEm: '2026-12-28T08:34:00.000Z',
+        },
+      ]
+    );
+
+    expect(consolidada).toHaveLength(1);
+    expect(consolidada[0].id).toBe('lote-con2812-28122026');
+    expect(consolidada[0].coletadora).toBe('SORAIA');
+    expect(consolidada[0].totalAmostras).toBe(2);
+    expect(consolidada[0].amostrasConfirmadas).toBe(1);
   });
 });
