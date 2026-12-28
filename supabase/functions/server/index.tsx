@@ -4564,6 +4564,151 @@ app.post("/server/financeiro/caixas-excluidos", async (c) => {
   }
 });
 
+// ==================== FINANCEIRO: DASHBOARD EXECUTIVO CONFIG & PROJETOS ROI ====================
+const financeiroDashboardConfigKey = () => `financeiro:dashboard_executivo_config`;
+const financeiroProjetosRoiKey = () => `financeiro:dashboard_projetos_roi`;
+
+app.get("/server/financeiro/dashboard-config", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const config = await store.get(financeiroDashboardConfigKey());
+    const projetosRaw = await store.get(financeiroProjetosRoiKey());
+    const projetosRoi = Array.isArray(projetosRaw)
+      ? projetosRaw
+      : Array.isArray(config?.projetosRoi)
+        ? config.projetosRoi
+        : [];
+    return c.json({
+      ...(config && typeof config === "object" ? config : {}),
+      projetosRoi,
+    });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.put("/server/financeiro/dashboard-config", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const now = new Date().toISOString();
+    const projetosRoi = Array.isArray(body?.projetosRoi) ? body.projetosRoi : undefined;
+    const atual = (await store.get(financeiroDashboardConfigKey())) || {};
+    const payload = {
+      ...atual,
+      ...(body && typeof body === "object" ? body : {}),
+      updatedAt: now,
+    };
+    await store.set(financeiroDashboardConfigKey(), payload);
+    if (projetosRoi) {
+      await store.set(financeiroProjetosRoiKey(), projetosRoi);
+    }
+    return c.json(payload);
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.get("/server/financeiro/projetos-roi", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "read"))) return deny(c, "financeiro_read_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const raw = await store.get(financeiroProjetosRoiKey());
+    return c.json({ items: Array.isArray(raw) ? raw : [] });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.post("/server/financeiro/projetos-roi", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const body = await c.req.json().catch(() => ({}));
+    const raw = await store.get(financeiroProjetosRoiKey());
+    const lista = Array.isArray(raw) ? [...raw] : [];
+    const now = new Date().toISOString();
+    const item = {
+      id: String(body?.id || `roi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      nome: String(body?.nome || "").trim(),
+      categoria: String(body?.categoria || "Equipamento").trim(),
+      unidadeNome: String(body?.unidadeNome || "Matriz").trim(),
+      valorInvestido: Number(body?.valorInvestido) || 0,
+      retornoAcumulado: Number(body?.retornoAcumulado) || 0,
+      dataInicio: String(body?.dataInicio || now.slice(0, 10)).trim(),
+      dataFim: body?.dataFim ? String(body.dataFim).trim() : undefined,
+      status: ["ativo", "concluido", "planejado", "pausado"].includes(String(body?.status))
+        ? body.status
+        : "ativo",
+      observacoes: body?.observacoes ? String(body.observacoes).trim() : undefined,
+      createdAt: body?.createdAt || now,
+      updatedAt: now,
+    };
+    if (!item.nome) return c.json({ error: "Nome do projeto é obrigatório." }, 400);
+    const idx = lista.findIndex((p: any) => p?.id === item.id);
+    if (idx >= 0) lista[idx] = item;
+    else lista.unshift(item);
+    await store.set(financeiroProjetosRoiKey(), lista);
+    return c.json(item, 201);
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.put("/server/financeiro/projetos-roi/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "write"))) return deny(c, "financeiro_write_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const id = String(c.req.param("id") || "").trim();
+    const body = await c.req.json().catch(() => ({}));
+    const raw = await store.get(financeiroProjetosRoiKey());
+    const lista = Array.isArray(raw) ? [...raw] : [];
+    const idx = lista.findIndex((p: any) => p?.id === id);
+    if (idx < 0) return c.json({ error: "Projeto ROI não encontrado." }, 404);
+    const atualizado = {
+      ...lista[idx],
+      ...body,
+      id,
+      valorInvestido: body?.valorInvestido != null ? Number(body.valorInvestido) || 0 : lista[idx].valorInvestido,
+      retornoAcumulado: body?.retornoAcumulado != null ? Number(body.retornoAcumulado) || 0 : lista[idx].retornoAcumulado,
+      updatedAt: new Date().toISOString(),
+    };
+    lista[idx] = atualizado;
+    await store.set(financeiroProjetosRoiKey(), lista);
+    return c.json(atualizado);
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
+app.delete("/server/financeiro/projetos-roi/:id", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  if (!actor) return deny(c, "missing_principal");
+  if (!(await canAccessModule(actor, "financeiro", "delete"))) return deny(c, "financeiro_delete_not_allowed");
+  try {
+    const store = await getTenantKvForActor(actor);
+    const id = String(c.req.param("id") || "").trim();
+    const raw = await store.get(financeiroProjetosRoiKey());
+    const lista = Array.isArray(raw) ? raw.filter((p: any) => p?.id !== id) : [];
+    await store.set(financeiroProjetosRoiKey(), lista);
+    return c.json({ deleted: true, id });
+  } catch (err) {
+    return c.json({ error: `${err}` }, 500);
+  }
+});
+
 app.get("/server/unidades", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   if (!actor) return deny(c, "missing_principal");

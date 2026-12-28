@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
+  BarChart3,
   Building2,
   ChevronRight,
   Clock,
@@ -22,6 +23,7 @@ type ModuloEmBreve =
   | 'faturamento_prefeituras'
   | 'faturamento_unidades'
   | 'faturamento_planos'
+  | 'dashboard_financeiro'
   | null;
 
 const CARD_BASE_CLASS =
@@ -179,6 +181,31 @@ export default function FinanceiroHome() {
               </div>
               <ChevronRight className="h-5 w-5 text-slate-400 shrink-0 group-hover:text-slate-600 group-hover:translate-x-0.5 transition" />
             </button>
+          </div>
+
+          {/* 5. Dashboard Financeiro -> Visão executiva consolidada */}
+          <div className="w-full rounded-2xl border border-[#D0DEFF] bg-gradient-to-br from-white via-white to-[#F5F7FF] p-4 sm:p-5 shadow-sm space-y-3">
+            <Link
+              to="/app/financeiro/dashboard"
+              className="w-full flex items-center gap-3.5 text-left rounded-xl p-1 -m-1 hover:bg-[#F0F4FF]/60 active:scale-[0.99] transition cursor-pointer group"
+            >
+              <div className={`${ICON_BOX_BASE_CLASS} bg-gradient-to-br from-[#2952F3] to-violet-600`}>
+                <BarChart3 className="h-5 w-5" />
+              </div>
+              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-900 text-base leading-snug break-words">
+                  Dashboard Financeiro
+                </span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F0F4FF] border border-[#D0DEFF] text-[10px] font-semibold text-[#2952F3] uppercase tracking-wider">
+                  Visão Executiva
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 text-[#2952F3]/70 shrink-0 group-hover:text-[#2952F3] group-hover:translate-x-0.5 transition" />
+            </Link>
+
+            <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed border-t border-[#E6EDFF] pt-3">
+              Visão executiva consolidada do laboratório, reunindo receitas, despesas, faturamento e os principais indicadores financeiros — como lucro bruto e líquido, margens, ponto de equilíbrio, liquidez corrente, EBITDA, ticket médio e ROI — para acompanhar a saúde financeira e apoiar decisões estratégicas.
+            </p>
           </div>
         </>
       ) : visao === 'contas' ? (

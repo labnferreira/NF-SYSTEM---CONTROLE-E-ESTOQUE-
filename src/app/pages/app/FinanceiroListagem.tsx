@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ArrowLeft, BarChart3, Download, Filter, Loader2, Pencil, Search, Table, Trash2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Download, Filter, Layers, Loader2, Pencil, Search, Table, Trash2 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
 import FinanceiroDespesasDashboardView from '../../components/FinanceiroDespesasDashboardView';
+import ModalEdicaoLoteDespesas from '../../components/ModalEdicaoLoteDespesas';
 import ModalExportarPlanilhaDespesas from '../../components/ModalExportarPlanilhaDespesas';
 import {
   FinanceiroCatalogos,
@@ -16,11 +17,14 @@ import {
 import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { extrairDataDespesa, unificarDespesasRepetidas } from '../../utils/financeiroDeduplicacao';
-
-const formatMoney = (value?: number | null) => {
-  if (value == null || Number.isNaN(value)) return '—';
-  return Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-};
+import {
+  formatCurrencyInput,
+  formatMoney,
+  parseCurrencyInput,
+  sortValues,
+  toCompetenciaApi,
+  toCompetenciaInput,
+} from '../../utils/financeiroFormatters';
 
 type FinanceiroFiltros = {
   dataInicio: string;
@@ -56,46 +60,9 @@ const normalizeText = (value?: string | null) =>
     .toLowerCase()
     .trim();
 
-const sortValues = (values: string[]) =>
-  Array.from(new Set(values.map((item) => String(item || '').trim()).filter(Boolean))).sort((a, b) =>
-    a.localeCompare(b, 'pt-BR'),
-  );
-
 const formatDateForExport = (value?: string | null) => String(value || '').trim();
 
 const csvEscape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-
-const currencyFormatter = new Intl.NumberFormat('pt-BR', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const parseCurrencyInput = (value: string) => {
-  const digits = String(value || '').replace(/\D/g, '');
-  if (!digits) return null;
-  const parsed = Number(digits) / 100;
-  return Number.isFinite(parsed) ? parsed : null;
-};
-
-const formatCurrencyInput = (value: unknown) => {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return '';
-  return currencyFormatter.format(parsed);
-};
-
-const toCompetenciaInput = (value: unknown) => {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text.slice(0, 7);
-  if (/^\d{4}-\d{2}$/.test(text)) return text;
-  return '';
-};
-
-const toCompetenciaApi = (value: unknown) => {
-  const text = toCompetenciaInput(value);
-  if (!text) return '';
-  return `${text}-01`;
-};
 
 export default function FinanceiroListagem() {
   const [items, setItems] = useState<FinanceiroDespesa[]>([]);
@@ -113,6 +80,8 @@ export default function FinanceiroListagem() {
   const [error, setError] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [modalExportarAberto, setModalExportarAberto] = useState(false);
+  const [modalLoteAberto, setModalLoteAberto] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [edicao, setEdicao] = useState<(FinanceiroDespesaPayload & { id: number; competenciaInput?: string; idsAgrupados?: number[] }) | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -250,16 +219,49 @@ export default function FinanceiroListagem() {
 
   const totalDuplicadosUnificados = totalRegistrosOriginais - itemsFiltrados.length;
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const todasSelecionadas =
+    itemsFiltrados.length > 0 && itemsFiltrados.every((item) => selectedSet.has(item.id));
+
+  const despesasParaLote = useMemo(
+    () => (selectedIds.length > 0 ? itemsFiltrados.filter((item) => selectedSet.has(item.id)) : itemsFiltrados),
+    [itemsFiltrados, selectedIds.length, selectedSet],
+  );
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.length === 0) return prev;
+      const validIds = new Set(itemsFiltrados.map((item) => item.id));
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [itemsFiltrados]);
+
+  const toggleSelectId = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    if (todasSelecionadas) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(itemsFiltrados.map((item) => item.id));
+    }
+  };
+
   const atualizarFiltro = (key: keyof FinanceiroFiltros, value: string) => {
     setFiltrosRascunho((current) => ({ ...current, [key]: value }));
   };
 
   const handleAtualizar = () => {
+    setSelectedIds([]);
     setFiltrosAplicados(filtrosRascunho);
     void load();
   };
 
   const limparFiltros = () => {
+    setSelectedIds([]);
     setFiltrosRascunho(filtrosIniciais);
     setFiltrosAplicados(filtrosIniciais);
   };
@@ -647,6 +649,29 @@ export default function FinanceiroListagem() {
                 Limpar Filtros
               </button>
             )}
+            {temFiltroAtivo && itemsFiltrados.length > 0 && (
+              <>
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 transition cursor-pointer"
+                  >
+                    Limpar seleção ({selectedIds.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setModalLoteAberto(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#2952F3]/30 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-[#1F46DE] transition hover:bg-blue-100 cursor-pointer"
+                >
+                  <Layers className="h-4 w-4" />
+                  {selectedIds.length > 0
+                    ? `Editar selecionadas (${selectedIds.length})`
+                    : `Editar filtradas (${itemsFiltrados.length})`}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setModalExportarAberto(true)}
@@ -692,6 +717,16 @@ export default function FinanceiroListagem() {
             <table className="min-w-full divide-y divide-zinc-200">
               <thead className="bg-zinc-50">
                 <tr>
+                  <th className="w-10 px-4 py-3 text-left">
+                    <input
+                      type="checkbox"
+                      aria-label="Selecionar todas as despesas filtradas"
+                      checked={todasSelecionadas}
+                      disabled={itemsFiltrados.length === 0}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 rounded border-zinc-300 text-[#2952F3] cursor-pointer disabled:opacity-50"
+                    />
+                  </th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Data</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Descrição</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">Unidade</th>
@@ -703,15 +738,29 @@ export default function FinanceiroListagem() {
               <tbody className="bg-white divide-y divide-zinc-200">
                 {itemsFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-zinc-500">
                       <Search className="w-6 h-6 mx-auto mb-2 text-zinc-400" />
                       <p className="font-semibold text-zinc-700">Nenhuma despesa encontrada com os filtros selecionados.</p>
                       <p className="text-xs text-zinc-400 mt-0.5">Ajuste os filtros acima para encontrar outros registros.</p>
                     </td>
                   </tr>
                 ) : (
-                  itemsFiltrados.map((item) => (
-                    <tr key={item.id} className="hover:bg-zinc-50 transition-colors">
+                  itemsFiltrados.map((item) => {
+                    const isSelected = selectedSet.has(item.id);
+                    return (
+                    <tr
+                      key={item.id}
+                      className={`transition-colors ${isSelected ? 'bg-blue-50/50 hover:bg-blue-50/70' : 'hover:bg-zinc-50'}`}
+                    >
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Selecionar despesa ${item.descricao || item.id}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectId(item.id)}
+                          className="h-4 w-4 rounded border-zinc-300 text-[#2952F3] cursor-pointer"
+                        />
+                      </td>
                       <td className="px-4 py-3 text-sm text-zinc-600">{item.data_transacao || '—'}</td>
                       <td className="px-4 py-3 text-sm text-zinc-900 font-medium">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -765,7 +814,8 @@ export default function FinanceiroListagem() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -960,6 +1010,30 @@ export default function FinanceiroListagem() {
         onSuccess={({ totalExportado }) => {
           setMensagemSucesso(`Planilha gerada e exportada com sucesso (${totalExportado} registros incluídos)!`);
           setTimeout(() => setMensagemSucesso(null), 5000);
+        }}
+      />
+
+      <ModalEdicaoLoteDespesas
+        open={modalLoteAberto}
+        onClose={() => setModalLoteAberto(false)}
+        despesas={despesasParaLote}
+        catalogos={catalogos}
+        unidadesOptions={unidadesOptions}
+        formasPagamentoOptions={formasPagamentoOptions}
+        onPartialRefresh={load}
+        onSuccess={async ({ totalRegistrosAtualizados, totalLinhas, resumoCampos }) => {
+          setModalLoteAberto(false);
+          setSelectedIds([]);
+          await load();
+          const detalheCampos = resumoCampos.length > 0 ? ` (${resumoCampos.join(' • ')})` : '';
+          const sufixoUnificados =
+            totalRegistrosAtualizados > totalLinhas
+              ? ` em ${totalRegistrosAtualizados} lançamentos`
+              : '';
+          setMensagemSucesso(
+            `${totalLinhas} despesa(s) atualizada(s)${sufixoUnificados} com sucesso!${detalheCampos}`,
+          );
+          setTimeout(() => setMensagemSucesso(null), 7000);
         }}
       />
     </div>

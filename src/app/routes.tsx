@@ -37,6 +37,7 @@ import FinanceiroContasReceber from './pages/app/FinanceiroContasReceber';
 import FinanceiroArquivosDigitaisPagos from './pages/app/FinanceiroArquivosDigitaisPagos';
 import FinanceiroListagem from './pages/app/FinanceiroListagem';
 import FinanceiroDespesasDashboard from './pages/app/FinanceiroDespesasDashboard';
+import FinanceiroDashboard from './pages/app/FinanceiroDashboard';
 import FinanceiroConfiguracoes from './pages/app/FinanceiroConfiguracoes';
 import ConfiguracoesMatriz from './pages/app/ConfiguracoesMatriz';
 import ConfiguracoesEquipe from './pages/app/ConfiguracoesEquipe';
@@ -455,7 +456,15 @@ export const router = createBrowserRouter([
         path: 'financeiro/dashboard',
         element: (
           <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
-            <Navigate to="/app/financeiro/listagem?tab=dashboard" replace />
+            <FinanceiroDashboard />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'financeiro/dashbord',
+        element: (
+          <RequireRole allow={OPERATIONAL_ROLES} moduleKey="financeiro">
+            <Navigate to="/app/financeiro/dashboard" replace />
           </RequireRole>
         ),
       },

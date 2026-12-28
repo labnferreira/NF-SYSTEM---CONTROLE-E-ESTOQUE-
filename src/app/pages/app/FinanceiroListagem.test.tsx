@@ -352,4 +352,188 @@ describe('FinanceiroListagem', () => {
     expect(screen.queryByText('Serviço de Nuvem')).not.toBeInTheDocument();
     expect(screen.getByText(/💳 Boleto/i)).toBeInTheDocument();
   });
+
+  it('permite editar em lote todas as despesas filtradas de uma vez só (ex: corrigir Tipo e Custo)', async () => {
+    const {
+      financeiroListarCatalogos,
+      financeiroListarDespesas,
+      financeiroAtualizarDespesa,
+    } = await import('../../utils/financeiroApi');
+
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Fixo', 'Variável'],
+      fonte_financeira: ['Conta Principal'],
+      unidade: ['Matriz'],
+      tipo: ['Laboratório de Apoio', 'Fornecedor'],
+      forma_pagamento: ['PIX', 'Boleto'],
+    });
+
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 401,
+        data_transacao: '2026-06-15',
+        descricao: 'CDH Reagentes',
+        valor: 1229.96,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+        custo: 'Fixo',
+        forma_pagamento: 'PIX',
+      },
+      {
+        id: 402,
+        data_transacao: '2026-06-09',
+        descricao: 'CDH Reagentes 1 de 3',
+        valor: 581.05,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+        custo: 'Fixo',
+        forma_pagamento: 'PIX',
+      },
+      {
+        id: 403,
+        data_transacao: '2026-06-09',
+        descricao: 'CDH Reagentes 1 de 3',
+        valor: 581.05,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+        custo: 'Fixo',
+        forma_pagamento: 'PIX',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    const inputDescricao = screen.getByPlaceholderText(/Buscar por descrição/i);
+    fireEvent.change(inputDescricao, { target: { value: 'cdh' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+
+    // 402 e 403 são unificados em 1 linha exibida -> 2 registros exibidos
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    const btnEditarLote = screen.getByRole('button', { name: /Editar filtradas \(2\)/i });
+    fireEvent.click(btnEditarLote);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Editar despesas em lote')).toBeInTheDocument();
+
+    // Seleciona novo Tipo e novo Custo
+    fireEvent.change(within(dialog).getByLabelText('Tipo'), {
+      target: { value: 'Fornecedor' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Categoria (Custo)'), {
+      target: { value: 'Variável' },
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Aplicar em 2 despesa\(s\)/i }));
+
+    expect(
+      await screen.findByText(/2 despesa\(s\) atualizada\(s\) em 3 lançamentos com sucesso!/i),
+    ).toBeInTheDocument();
+
+    // Deve ter atualizado os 3 IDs reais (401, 402 e 403) apenas com os campos alterados
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledTimes(3);
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(401, {
+      tipo: 'Fornecedor',
+      custo: 'Variável',
+    });
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(402, {
+      tipo: 'Fornecedor',
+      custo: 'Variável',
+    });
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(403, {
+      tipo: 'Fornecedor',
+      custo: 'Variável',
+    });
+  });
+
+  it('permite selecionar despesas específicas na tabela e substituir trecho da descrição em lote', async () => {
+    const {
+      financeiroListarCatalogos,
+      financeiroListarDespesas,
+      financeiroAtualizarDespesa,
+    } = await import('../../utils/financeiroApi');
+
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Fixo', 'Variável'],
+      fonte_financeira: [],
+      unidade: ['Matriz'],
+      tipo: ['Laboratório de Apoio', 'Fornecedor'],
+      forma_pagamento: ['PIX'],
+    });
+
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 501,
+        data_transacao: '2026-06-10',
+        descricao: 'CDH Reagentes 1 de 3',
+        valor: 500,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+      },
+      {
+        id: 502,
+        data_transacao: '2026-06-08',
+        descricao: 'CDH Reagentes 2 de 3',
+        valor: 700,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+      },
+      {
+        id: 503,
+        data_transacao: '2026-06-05',
+        descricao: 'Outro Lab Apoio',
+        valor: 300,
+        unidade: 'Matriz',
+        tipo: 'Laboratório de Apoio',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    const inputsDate = document.querySelectorAll('input[type="date"]');
+    fireEvent.change(inputsDate[0], { target: { value: '2026-06-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+
+    // Marca apenas as duas despesas do CDH
+    fireEvent.click(screen.getByLabelText('Selecionar despesa CDH Reagentes 1 de 3'));
+    fireEvent.click(screen.getByLabelText('Selecionar despesa CDH Reagentes 2 de 3'));
+
+    const btnEditarSelecionadas = screen.getByRole('button', { name: /Editar selecionadas \(2\)/i });
+    fireEvent.click(btnEditarSelecionadas);
+
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Tipo'), {
+      target: { value: 'Fornecedor' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Substituir trecho' }));
+    fireEvent.change(within(dialog).getByLabelText('Texto a localizar'), {
+      target: { value: 'CDH Reagentes' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Substituir por'), {
+      target: { value: 'CDH Fornecedor' },
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Aplicar em 2 despesa\(s\)/i }));
+
+    expect(await screen.findByText(/2 despesa\(s\) atualizada\(s\) com sucesso!/i)).toBeInTheDocument();
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledTimes(2);
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(501, {
+      tipo: 'Fornecedor',
+      descricao: 'CDH Fornecedor 1 de 3',
+    });
+    expect(financeiroAtualizarDespesa).toHaveBeenCalledWith(502, {
+      tipo: 'Fornecedor',
+      descricao: 'CDH Fornecedor 2 de 3',
+    });
+    expect(financeiroAtualizarDespesa).not.toHaveBeenCalledWith(503, expect.anything());
+  });
 });

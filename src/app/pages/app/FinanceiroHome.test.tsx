@@ -42,6 +42,14 @@ describe('FinanceiroHome', () => {
 
     const receitaLink = screen.getByRole('link', { name: /Receita/i });
     expect(receitaLink).toHaveAttribute('href', '/app/financeiro/receita');
+
+    // Botão Dashboard Financeiro com descrição logo abaixo dos 4 campos
+    const linkDashboardFinanceiro = screen.getByRole('link', { name: /Dashboard Financeiro/i });
+    expect(linkDashboardFinanceiro).toBeInTheDocument();
+    expect(linkDashboardFinanceiro).toHaveAttribute('href', '/app/financeiro/dashboard');
+    expect(
+      screen.getByText(/Visão executiva consolidada do laboratório/i),
+    ).toBeInTheDocument();
   });
 
   it('abre o Hub de Arquivos Digitais ao clicar em Arquivos Digitais e permite voltar ao painel', async () => {

@@ -1,0 +1,1120 @@
+import type {
+  CanalReceitaFiltro,
+  ComparativoIndicadorRow,
+  DashboardDadosBrutos,
+  DashboardFinanceiroConfig,
+  DashboardFinanceiroResultado,
+  DashboardFiltros,
+  DiagnosticoItem,
+  DreLinha,
+  IndicadorChave,
+  NaturezaCustoGerencial,
+  ProjecaoFluxoDia,
+  ProjetoRoiCalculado,
+  SerieMensalDashboard,
+} from '../types/financeiroDashboard';
+import type { FinanceiroDespesa, CaixaDiarioItem } from './financeiroApi';
+import { deduplicarCaixas } from './financeiroApi';
+import { extrairDataDespesa, unificarDespesasRepetidas } from './financeiroDeduplicacao';
+import { normalizarNomeUnidade } from './unidadesOficiais';
+
+export const criarConfigPadraoDashboard = (): DashboardFinanceiroConfig => ({
+  parametros: {
+    saldoCaixaBancos: 0,
+    ativoCirculanteOutros: 0,
+    passivoCirculanteOutros: 0,
+    investimentoTotal: 0,
+    patrimonioLiquido: 0,
+    aliquotaImpostoPadraoPct: 0,
+    depreciacaoAmortizacaoMensal: 0,
+  },
+  classificacaoPorDespesaId: {},
+  classificacaoPorTipo: {},
+  classificacaoPorCusto: {},
+  metas: {
+    faturamento: { indicadorChave: 'faturamento', metaValor: null, referenciaMercado: null },
+    lucro_bruto: { indicadorChave: 'lucro_bruto', metaValor: null, referenciaMercado: null },
+    ponto_equilibrio: { indicadorChave: 'ponto_equilibrio', metaValor: null, referenciaMercado: null },
+    margem_lucro: { indicadorChave: 'margem_lucro', metaValor: 15, referenciaMercado: 12 },
+    margem_contribuicao: { indicadorChave: 'margem_contribuicao', metaValor: 55, referenciaMercado: 50 },
+    liquidez_corrente: { indicadorChave: 'liquidez_corrente', metaValor: 1.5, referenciaMercado: 1.2 },
+    ebitda: { indicadorChave: 'ebitda', metaValor: null, referenciaMercado: null },
+    lucratividade: { indicadorChave: 'lucratividade', metaValor: 15, referenciaMercado: 12 },
+    rentabilidade: { indicadorChave: 'rentabilidade', metaValor: 3, referenciaMercado: 2 },
+    roi: { indicadorChave: 'roi', metaValor: 25, referenciaMercado: 20 },
+    ticket_medio: { indicadorChave: 'ticket_medio', metaValor: null, referenciaMercado: null },
+    giro_estoque: { indicadorChave: 'giro_estoque', metaValor: 2, referenciaMercado: 1.5 },
+    custos_fixos_pct: { indicadorChave: 'custos_fixos_pct', metaValor: 35, referenciaMercado: 40 },
+    roe: { indicadorChave: 'roe', metaValor: 18, referenciaMercado: 15 },
+    cobertura_juros: { indicadorChave: 'cobertura_juros', metaValor: 3, referenciaMercado: 2.5 },
+    tpv: { indicadorChave: 'tpv', metaValor: null, referenciaMercado: null },
+  },
+  projetosRoi: [],
+});
+
+const normTexto = (v?: string | null) =>
+  String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+const MESES_PT_ABREV: Record<string, string> = {
+  jan: '01',
+  fev: '02',
+  mar: '03',
+  abr: '04',
+  mai: '05',
+  jun: '06',
+  jul: '07',
+  ago: '08',
+  set: '09',
+  out: '10',
+  nov: '11',
+  dez: '12',
+};
+
+const parseIsoDate = (raw?: string | null): string => {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(txt)) return txt.slice(0, 10);
+  if (/^\d{4}-\d{2}$/.test(txt)) return `${txt}-01`;
+  const isoSlash = txt.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
+  if (isoSlash) return `${isoSlash[1]}-${isoSlash[2]}-${isoSlash[3]}`;
+  const ymSlash = txt.match(/^(\d{4})\/(\d{2})$/);
+  if (ymSlash) return `${ymSlash[1]}-${ymSlash[2]}-01`;
+  const br = txt.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  const mySlash = txt.match(/^(\d{2})\/(\d{4})$/);
+  if (mySlash) return `${mySlash[2]}-${mySlash[1]}-01`;
+  const mesPt = normTexto(txt).match(/^(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[\/\-](\d{4})$/);
+  if (mesPt && MESES_PT_ABREV[mesPt[1]]) return `${mesPt[2]}-${MESES_PT_ABREV[mesPt[1]]}-01`;
+  return '';
+};
+
+const calcularValorCaixaLiquido = (cx: Partial<CaixaDiarioItem> | null | undefined): number => {
+  if (!cx) return 0;
+  const entradas =
+    (Number(cx.valorDinheiro) || 0) +
+    (Number(cx.valorPix) || 0) +
+    (Number(cx.valorDebito) || 0) +
+    (Number(cx.valorCredito) || 0) +
+    (Number(cx.valorOutros) || 0);
+  const saidas = Number(cx.valorSaida) || 0;
+  if (entradas > 0 || saidas > 0) {
+    return Math.max(0, entradas - saidas);
+  }
+  return Math.max(0, Number(cx.valorTotal) || 0);
+};
+
+const isCaixaPendenteRecebimento = (status?: string | null): boolean => {
+  const s = String(status || '').trim().toLowerCase();
+  if (!s) return false;
+  if (s === 'pendente') return true;
+  const tokens = s.split('|').map((t) => t.trim()).filter(Boolean);
+  if (tokens.includes('conferido') || tokens.includes('checked') || tokens.includes('received')) {
+    return false;
+  }
+  return tokens.includes('not_received') || tokens.includes('not_sent');
+};
+
+const filtrarCaixasValidos = (
+  caixas: CaixaDiarioItem[] = [],
+  caixasExcluidos: DashboardDadosBrutos['caixasExcluidos'] = [],
+): CaixaDiarioItem[] => {
+  const idsExcluidos = new Set(
+    (caixasExcluidos || []).map((e) => String(e?.id || '').trim()).filter(Boolean),
+  );
+  const validos = (caixas || []).filter((c) => {
+    if (!c) return false;
+    const resp = String(c.responsavel || '').trim();
+    if (resp === 'Central Worklab (8188)' || resp === 'Lançamento Oficial Worklab') {
+      return false;
+    }
+    const cId = String(c.id || '').trim();
+    if (cId && idsExcluidos.has(cId)) return false;
+    return true;
+  });
+  return deduplicarCaixas(validos);
+};
+
+const resolverUnidadePorVinculo = (
+  unidadeExplicita: string | undefined | null,
+  nomeParceiro: string | undefined | null,
+  vinculos?: Record<string, string>,
+): string => {
+  const u = String(unidadeExplicita || '').trim();
+  if (u) return u;
+  const parceiroNorm = normTexto(nomeParceiro);
+  if (!parceiroNorm || !vinculos) return '';
+  for (const [k, v] of Object.entries(vinculos)) {
+    if (normTexto(k) === parceiroNorm && v && v.trim()) {
+      return v.trim();
+    }
+  }
+  return '';
+};
+
+const dentroDoPeriodo = (dataIso: string, inicio: string, fim: string): boolean => {
+  if (!dataIso) return false;
+  if (inicio && dataIso < inicio) return false;
+  if (fim && dataIso > fim) return false;
+  return true;
+};
+
+const unidadeCorresponde = (unidadeItem: string | undefined | null, filtroUnidade: string): boolean => {
+  if (!filtroUnidade || filtroUnidade === 'TODAS') return true;
+  const normItem = normTexto(normalizarNomeUnidade(unidadeItem || 'Matriz'));
+  const normFiltro = normTexto(normalizarNomeUnidade(filtroUnidade));
+  return normItem === normFiltro;
+};
+
+export const classificarNaturezaDespesa = (
+  despesa: FinanceiroDespesa,
+  config: DashboardFinanceiroConfig,
+): { natureza: NaturezaCustoGerencial; explicita: boolean } => {
+  const idKey = despesa.id != null ? String(despesa.id) : '';
+  if (idKey && config.classificacaoPorDespesaId?.[idKey]) {
+    return { natureza: config.classificacaoPorDespesaId[idKey], explicita: true };
+  }
+
+  const tipoKey = normTexto(despesa.tipo);
+  const custoKey = normTexto(despesa.custo);
+  const desc = normTexto(despesa.descricao);
+
+  // 1. Se a despesa foi explicitamente lançada no módulo Despesas com Custo = Fixo / Variável (ou Imposto / Juros)
+  if (custoKey) {
+    if (custoKey.includes('depreci') || custoKey.includes('amortiz')) {
+      return { natureza: 'depreciacao_amortizacao', explicita: true };
+    }
+    if (custoKey.includes('juro')) {
+      return { natureza: 'juros', explicita: true };
+    }
+    if (custoKey.includes('impost') || custoKey.includes('tribut')) {
+      return { natureza: 'imposto', explicita: true };
+    }
+    if (custoKey.includes('invest')) {
+      return { natureza: 'investimento', explicita: true };
+    }
+    if (custoKey.includes('fix')) {
+      // Se o tipo/descrição indicar imposto/juros/D&A, respeita exceção contábil se mapeada no tipo
+      const tipoMapeado = Object.entries(config.classificacaoPorTipo || {}).find(
+        ([k]) => normTexto(k) === tipoKey,
+      )?.[1];
+      if (tipoMapeado && tipoMapeado !== 'fixo' && tipoMapeado !== 'variavel') {
+        return { natureza: tipoMapeado, explicita: true };
+      }
+      return { natureza: 'fixo', explicita: true };
+    }
+    if (custoKey.includes('var')) {
+      const tipoMapeado = Object.entries(config.classificacaoPorTipo || {}).find(
+        ([k]) => normTexto(k) === tipoKey,
+      )?.[1];
+      if (tipoMapeado && tipoMapeado !== 'fixo' && tipoMapeado !== 'variavel') {
+        return { natureza: tipoMapeado, explicita: true };
+      }
+      return { natureza: 'variavel', explicita: true };
+    }
+  }
+
+  for (const [k, nat] of Object.entries(config.classificacaoPorCusto || {})) {
+    if (normTexto(k) === custoKey && nat) return { natureza: nat, explicita: true };
+  }
+  for (const [k, nat] of Object.entries(config.classificacaoPorTipo || {})) {
+    if (normTexto(k) === tipoKey && nat) return { natureza: nat, explicita: true };
+  }
+
+  const combinado = `${custoKey} ${tipoKey} ${desc}`;
+
+  if (/\b(depreciacao|amortizacao)\b/.test(combinado)) {
+    return { natureza: 'depreciacao_amortizacao', explicita: false };
+  }
+  if (/\b(juro|juros|encargo bancario|tarifa bancaria|iof|multa financeira)\b/.test(combinado)) {
+    return { natureza: 'juros', explicita: false };
+  }
+  if (/\b(imposto|tributo|das|iss|irpj|csll|pis|cofins|inss|fgts|icms|simples nacional|guia tributaria)\b/.test(combinado)) {
+    return { natureza: 'imposto', explicita: false };
+  }
+  if (/\b(investimento|equipamento|reforma|aquisicao|imobilizado|capex)\b/.test(combinado)) {
+    return { natureza: 'investimento', explicita: false };
+  }
+  if (
+    /\b(variavel|insumo|reagente|material hospitalar|coleta|embalagem|frete|comissao|apoio|laboratorio de apoio|terceirizado|exame|descartavel|seringa|agulha|tubo|fornecedor)\b/.test(
+      combinado,
+    )
+  ) {
+    return { natureza: 'variavel', explicita: false };
+  }
+  if (
+    !custoKey &&
+    /\b(fixo|aluguel|salario|folha|pro-labore|prolabore|energia|agua|internet|telefonia|software|sistema|contabilidade|seguro|limpeza|seguranca|condominio|manutencao)\b/.test(
+      combinado,
+    )
+  ) {
+    return { natureza: 'fixo', explicita: false };
+  }
+
+  // Fallback transparente: não mistura despesas sem classificação de custo dentro dos Custos Fixos
+  return { natureza: 'nao_classificado', explicita: false };
+};
+
+const extrairValorUnitarioProduto = (p: DashboardDadosBrutos['produtosEstoque'][number]): number => {
+  const candidatos = [
+    p.custoUnitario,
+    p.valorUnitario,
+    p.precoUnitario,
+    Number(p.nfeDetails?.valorUnitario),
+  ];
+  for (const c of candidatos) {
+    if (typeof c === 'number' && Number.isFinite(c) && c > 0) return c;
+  }
+  const vTotal = Number(p.nfeDetails?.valorTotal);
+  const qtd = Number(p.qtdDisponivel);
+  if (Number.isFinite(vTotal) && vTotal > 0 && Number.isFinite(qtd) && qtd > 0) {
+    return vTotal / qtd;
+  }
+  return 0;
+};
+
+const mesesNoIntervalo = (inicio: string, fim: string): number => {
+  if (!inicio || !fim) return 1;
+  const [ai, mi] = inicio.slice(0, 7).split('-').map(Number);
+  const [af, mf] = fim.slice(0, 7).split('-').map(Number);
+  if (!ai || !mi || !af || !mf) return 1;
+  return Math.max(1, (af - ai) * 12 + (mf - mi) + 1);
+};
+
+const obterPeriodoAnterior = (inicio: string, fim: string): { inicio: string; fim: string } => {
+  if (!inicio || !fim) return { inicio: '', fim: '' };
+  const dIni = new Date(`${inicio}T12:00:00`);
+  const dFim = new Date(`${fim}T12:00:00`);
+  if (Number.isNaN(dIni.getTime()) || Number.isNaN(dFim.getTime())) return { inicio: '', fim: '' };
+  const diffDias = Math.max(1, Math.round((dFim.getTime() - dIni.getTime()) / 86_400_000) + 1);
+  const prevFim = new Date(dIni.getTime() - 86_400_000);
+  const prevIni = new Date(prevFim.getTime() - (diffDias - 1) * 86_400_000);
+  return {
+    inicio: prevIni.toISOString().slice(0, 10),
+    fim: prevFim.toISOString().slice(0, 10),
+  };
+};
+
+const adicionarDiasIso = (baseIso: string, dias: number): string => {
+  const dt = new Date(`${baseIso}T12:00:00`);
+  dt.setDate(dt.getDate() + dias);
+  return dt.toISOString().slice(0, 10);
+};
+
+const calcularNucleoPeriodo = (
+  dados: DashboardDadosBrutos,
+  filtros: DashboardFiltros,
+) => {
+  const despesasUnicas = unificarDespesasRepetidas(dados.despesas || []);
+  const config = dados.config || criarConfigPadraoDashboard();
+
+  let custosFixos = 0;
+  let custosFixosExplicitos = 0;
+  let custosFixosInferidos = 0;
+  let custosVariaveis = 0;
+  let custosVariaveisExplicitos = 0;
+  let custosVariaveisInferidos = 0;
+  let impostos = 0;
+  let juros = 0;
+  let depreciacaoAmortizacao = 0;
+  let investimentosDespesa = 0;
+  let despesasNaoClassificadas = 0;
+  let despesasSemClassificacaoExplicit = 0;
+
+  const detalhesPorNatureza: Record<NaturezaCustoGerencial, Map<string, number>> = {
+    fixo: new Map(),
+    variavel: new Map(),
+    imposto: new Map(),
+    juros: new Map(),
+    depreciacao_amortizacao: new Map(),
+    investimento: new Map(),
+    nao_classificado: new Map(),
+  };
+
+  for (const d of despesasUnicas) {
+    if (!unidadeCorresponde(d.unidade, filtros.unidade)) continue;
+    const dataRef =
+      filtros.regime === 'caixa'
+        ? parseIsoDate(d.data_pagamento) || parseIsoDate(d.data_transacao)
+        : parseIsoDate(d.competencia) || parseIsoDate(extrairDataDespesa(d));
+
+    if (filtros.regime === 'caixa' && !d.data_pagamento && !d.data_transacao) continue;
+    if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
+
+    const valor = Number(d.valor) || 0;
+    if (valor <= 0) continue;
+
+    const { natureza, explicita } = classificarNaturezaDespesa(d, config);
+    if (!explicita) despesasSemClassificacaoExplicit += 1;
+
+    const catNome = String(d.tipo || d.custo || 'Outros').trim();
+    detalhesPorNatureza[natureza].set(catNome, (detalhesPorNatureza[natureza].get(catNome) || 0) + valor);
+
+    switch (natureza) {
+      case 'fixo':
+        custosFixos += valor;
+        if (explicita) custosFixosExplicitos += valor;
+        else custosFixosInferidos += valor;
+        break;
+      case 'variavel':
+        custosVariaveis += valor;
+        if (explicita) custosVariaveisExplicitos += valor;
+        else custosVariaveisInferidos += valor;
+        break;
+      case 'imposto':
+        impostos += valor;
+        break;
+      case 'juros':
+        juros += valor;
+        break;
+      case 'depreciacao_amortizacao':
+        depreciacaoAmortizacao += valor;
+        break;
+      case 'investimento':
+        investimentosDespesa += valor;
+        break;
+      case 'nao_classificado':
+        despesasNaoClassificadas += valor;
+        break;
+    }
+  }
+
+  // Receitas por canal
+  let recCaixas = 0;
+  let recPrefeituras = 0;
+  let recPlanos = 0;
+  let recOngs = 0;
+  let quantidadeVendas = 0;
+
+  let tpvPix = 0;
+  let tpvDebito = 0;
+  let tpvCredito = 0;
+  let tpvOutros = 0;
+  let dinheiro = 0;
+
+  const incluirCanal = (c: CanalReceitaFiltro) => filtros.canal === 'TODOS' || filtros.canal === c;
+  const caixasValidos = filtrarCaixasValidos(dados.caixas, dados.caixasExcluidos);
+
+  if (incluirCanal('CAIXA_UNIDADES')) {
+    for (const cx of caixasValidos) {
+      if (!unidadeCorresponde(cx.unidadeNome, filtros.unidade)) continue;
+      if (filtros.regime === 'caixa' && isCaixaPendenteRecebimento(cx.status)) continue;
+      const dataRef =
+        filtros.regime === 'caixa'
+          ? parseIsoDate(cx.dataRecebimento) || parseIsoDate(cx.dataCaixa)
+          : parseIsoDate(cx.dataCaixa);
+      if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
+
+      const pix = Number(cx.valorPix) || 0;
+      const deb = Number(cx.valorDebito) || 0;
+      const cred = Number(cx.valorCredito) || 0;
+      const out = Number(cx.valorOutros) || 0;
+      const din = Number(cx.valorDinheiro) || 0;
+      const total = calcularValorCaixaLiquido(cx);
+
+      recCaixas += total;
+      tpvPix += pix;
+      tpvDebito += deb;
+      tpvCredito += cred;
+      tpvOutros += out;
+      dinheiro += din;
+      if (total > 0) quantidadeVendas += 1;
+    }
+  }
+
+  if (incluirCanal('PREFEITURAS')) {
+    for (const p of dados.faturamentosPrefeituras || []) {
+      const unidPref = resolverUnidadePorVinculo(
+        (p as { unidadeNome?: string }).unidadeNome,
+        p.prefeitura,
+        dados.vinculosPrefeituras,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPref, filtros.unidade)) continue;
+      const dataRef =
+        filtros.regime === 'caixa'
+          ? parseIsoDate(p.dataPagamento)
+          : parseIsoDate(p.dataEmissao) || parseIsoDate(p.periodoFinal) || parseIsoDate(p.periodoInicial);
+      if (filtros.regime === 'caixa' && !(Number(p.valorPago) > 0)) continue;
+      if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
+      const val =
+        filtros.regime === 'caixa'
+          ? Number(p.valorPago) || 0
+          : Number(p.valorTotal) || Number(p.valorFaturamento) || 0;
+      recPrefeituras += val;
+      if (val > 0) quantidadeVendas += 1;
+    }
+  }
+
+  if (incluirCanal('PLANOS_SAUDE')) {
+    for (const ps of dados.faturamentosPlanos || []) {
+      const unidPlano = resolverUnidadePorVinculo(
+        ps.unidadeNome || ps.unidade,
+        ps.planoSaude,
+        dados.vinculosPlanos,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPlano, filtros.unidade)) continue;
+      const dataRef =
+        filtros.regime === 'caixa'
+          ? parseIsoDate(ps.dataPagamento)
+          : parseIsoDate(ps.dataEmissao) || parseIsoDate(ps.periodoFinal) || parseIsoDate(ps.periodoInicial);
+      if (filtros.regime === 'caixa' && !(Number(ps.valorPago) > 0)) continue;
+      if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
+      const val =
+        filtros.regime === 'caixa'
+          ? Number(ps.valorPago) || 0
+          : Number(ps.valorTotal) || Number(ps.valorFaturamento) || 0;
+      recPlanos += val;
+      if (val > 0) quantidadeVendas += 1;
+    }
+  }
+
+  if (incluirCanal('ONGS_HOSPITAIS')) {
+    for (const ong of dados.faturamentosOngs || []) {
+      const unidOng = resolverUnidadePorVinculo(
+        (ong as { unidadeNome?: string }).unidadeNome,
+        ong.ong,
+        dados.vinculosOngs,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidOng, filtros.unidade)) continue;
+      const dataRef =
+        filtros.regime === 'caixa'
+          ? parseIsoDate(ong.dataPagamento)
+          : parseIsoDate(ong.dataEmissao) || parseIsoDate(ong.periodoFinal) || parseIsoDate(ong.periodoInicial);
+      if (filtros.regime === 'caixa' && !(Number(ong.valorPago) > 0)) continue;
+      if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
+      const val =
+        filtros.regime === 'caixa'
+          ? Number(ong.valorPago) || 0
+          : Number(ong.valorTotal) || Number(ong.valorFaturamento) || 0;
+      recOngs += val;
+      if (val > 0) quantidadeVendas += 1;
+    }
+  }
+
+  const faturamento = recCaixas + recPrefeituras + recPlanos + recOngs;
+  const numMeses = mesesNoIntervalo(filtros.dataInicio, filtros.dataFim);
+
+  // Se não houver despesas lançadas como imposto e o usuário configurou alíquota padrão, aplica estimativa
+  if (impostos === 0 && (config.parametros?.aliquotaImpostoPadraoPct || 0) > 0 && faturamento > 0) {
+    impostos = (faturamento * Number(config.parametros.aliquotaImpostoPadraoPct)) / 100;
+  }
+
+  if (depreciacaoAmortizacao === 0 && (config.parametros?.depreciacaoAmortizacaoMensal || 0) > 0) {
+    depreciacaoAmortizacao = Number(config.parametros.depreciacaoAmortizacaoMensal) * numMeses;
+  }
+
+  const lucroBruto = faturamento - custosVariaveis;
+  const margemContribuicao = faturamento > 0 ? (lucroBruto / faturamento) * 100 : 0;
+
+  const pontoEquilibrio =
+    margemContribuicao > 0 ? custosFixos / (margemContribuicao / 100) : null;
+  const pontoEquilibrioAtingidoPct =
+    pontoEquilibrio && pontoEquilibrio > 0 ? (faturamento / pontoEquilibrio) * 100 : null;
+  const faltaParaPontoEquilibrio =
+    pontoEquilibrio && pontoEquilibrio > faturamento ? pontoEquilibrio - faturamento : 0;
+
+  const ebitda = faturamento - custosVariaveis - custosFixos - despesasNaoClassificadas - impostos;
+  const margemEbitda = faturamento > 0 ? (ebitda / faturamento) * 100 : 0;
+
+  const lucroOperacional = ebitda - depreciacaoAmortizacao;
+  const lucroLiquido = lucroOperacional - juros;
+
+  const margemLucro = faturamento > 0 ? (lucroLiquido / faturamento) * 100 : 0;
+  const lucratividade = margemLucro;
+
+  const totalTpv = tpvPix + tpvDebito + tpvCredito + tpvOutros;
+
+  return {
+    faturamento,
+    recCaixas,
+    recPrefeituras,
+    recPlanos,
+    recOngs,
+    quantidadeVendas,
+    custosFixos,
+    custosFixosExplicitos,
+    custosFixosInferidos,
+    custosVariaveis,
+    custosVariaveisExplicitos,
+    custosVariaveisInferidos,
+    impostos,
+    juros,
+    depreciacaoAmortizacao,
+    investimentosDespesa,
+    despesasNaoClassificadas,
+    despesasSemClassificacaoExplicit,
+    detalhesPorNatureza,
+    lucroBruto,
+    margemContribuicao,
+    pontoEquilibrio,
+    pontoEquilibrioAtingidoPct,
+    faltaParaPontoEquilibrio,
+    ebitda,
+    margemEbitda,
+    lucroOperacional,
+    lucroLiquido,
+    margemLucro,
+    lucratividade,
+    tpv: {
+      totalTpv,
+      participacaoSobreFaturamentoPct: faturamento > 0 ? (totalTpv / faturamento) * 100 : 0,
+      pix: tpvPix,
+      debito: tpvDebito,
+      credito: tpvCredito,
+      outrosEletronicos: tpvOutros,
+      dinheiro,
+    },
+  };
+};
+
+export const calcularDashboardFinanceiro = (
+  dados: DashboardDadosBrutos,
+  filtros: DashboardFiltros,
+): DashboardFinanceiroResultado => {
+  const config = dados.config || criarConfigPadraoDashboard();
+  const atual = calcularNucleoPeriodo(dados, filtros);
+  const prevRange = obterPeriodoAnterior(filtros.dataInicio, filtros.dataFim);
+  const anterior = prevRange.inicio
+    ? calcularNucleoPeriodo(dados, { ...filtros, dataInicio: prevRange.inicio, dataFim: prevRange.fim })
+    : null;
+
+  // Recebíveis pendentes e atrasados (independente do filtro de data, pois compõem o Ativo Circulante atual)
+  const caixasValidos = filtrarCaixasValidos(dados.caixas, dados.caixasExcluidos);
+  let pendCaixas = 0;
+  for (const cx of caixasValidos) {
+    if (!unidadeCorresponde(cx.unidadeNome, filtros.unidade)) continue;
+    if (isCaixaPendenteRecebimento(cx.status)) pendCaixas += calcularValorCaixaLiquido(cx);
+  }
+  let pendPrefeituras = 0;
+  let atrasPrefeituras = 0;
+  const hojeIso = new Date().toISOString().slice(0, 10);
+
+  for (const p of dados.faturamentosPrefeituras || []) {
+    const unidPref = resolverUnidadePorVinculo(
+      (p as { unidadeNome?: string }).unidadeNome,
+      p.prefeitura,
+      dados.vinculosPrefeituras,
+    );
+    if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPref, filtros.unidade)) continue;
+    const stUpper = String(p.status || '').toUpperCase();
+    const tot = Number(p.valorTotal) || Number(p.valorFaturamento) || 0;
+    const pag = Number(p.valorPago) || 0;
+    const pend = p.valorPendente != null ? Math.max(0, Number(p.valorPendente) || 0) : Math.max(0, tot - pag);
+    if (pend > 0 && stUpper !== 'PAGO') {
+      pendPrefeituras += pend;
+      const vencIso = parseIsoDate(p.vencimento);
+      if (stUpper === 'VENCIDO' || (vencIso && vencIso < hojeIso)) atrasPrefeituras += pend;
+    }
+  }
+  let pendPlanos = 0;
+  let atrasPlanos = 0;
+  for (const ps of dados.faturamentosPlanos || []) {
+    const unidPlano = resolverUnidadePorVinculo(
+      ps.unidadeNome || ps.unidade,
+      ps.planoSaude,
+      dados.vinculosPlanos,
+    );
+    if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPlano, filtros.unidade)) continue;
+    const stUpper = String(ps.status || '').toUpperCase();
+    const tot = Number(ps.valorTotal) || Number(ps.valorFaturamento) || 0;
+    const pag = Number(ps.valorPago) || 0;
+    const pend = ps.valorPendente != null ? Math.max(0, Number(ps.valorPendente) || 0) : Math.max(0, tot - pag);
+    if (pend > 0 && stUpper !== 'PAGO') {
+      pendPlanos += pend;
+      const vencIso = parseIsoDate(ps.vencimento);
+      if (stUpper === 'VENCIDO' || (vencIso && vencIso < hojeIso)) atrasPlanos += pend;
+    }
+  }
+  let pendOngs = 0;
+  let atrasOngs = 0;
+  for (const ong of dados.faturamentosOngs || []) {
+    const unidOng = resolverUnidadePorVinculo(
+      (ong as { unidadeNome?: string }).unidadeNome,
+      ong.ong,
+      dados.vinculosOngs,
+    );
+    if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidOng, filtros.unidade)) continue;
+    const stUpper = String(ong.status || '').toUpperCase();
+    const tot = Number(ong.valorTotal) || Number(ong.valorFaturamento) || 0;
+    const pag = Number(ong.valorPago) || 0;
+    const pend = ong.valorPendente != null ? Math.max(0, Number(ong.valorPendente) || 0) : Math.max(0, tot - pag);
+    if (pend > 0 && stUpper !== 'PAGO') {
+      pendOngs += pend;
+      const vencIso = parseIsoDate(ong.vencimento);
+      if (stUpper === 'VENCIDO' || (vencIso && vencIso < hojeIso)) atrasOngs += pend;
+    }
+  }
+
+  const recebiveisPendentesTotal = pendCaixas + pendPrefeituras + pendPlanos + pendOngs;
+  const recebiveisAtrasadosTotal = atrasPrefeituras + atrasPlanos + atrasOngs;
+
+  // Obrigações pendentes (Contas a Pagar + Despesas Previstas não vinculadas/não cadastradas)
+  const idsPrevistasVinculadas = new Set(
+    (dados.contasPagar || [])
+      .map((cp) => String(cp.contaReceberVinculadaId || '').trim())
+      .filter(Boolean),
+  );
+  let obrigacoesPendentesTotal = 0;
+  for (const cp of dados.contasPagar || []) {
+    if (!unidadeCorresponde(cp.unidadeNome, filtros.unidade)) continue;
+    const stUpper = String(cp.status || '').toUpperCase();
+    if (stUpper === 'PENDENTE' || stUpper === 'VENCIDO') {
+      obrigacoesPendentesTotal += Math.max(0, Number(cp.valor) || 0);
+    }
+  }
+  for (const dp of dados.despesasPrevistas || []) {
+    if (!unidadeCorresponde(dp.unidadeNome, filtros.unidade)) continue;
+    if (dp.contaPagarVinculadaId || (dp.id && idsPrevistasVinculadas.has(String(dp.id)))) continue;
+    const stUpper = String(dp.status || '').toUpperCase();
+    if (stUpper === 'CADASTRADO' || dp.dataRecebimentoEfetivo) continue;
+    if (stUpper === 'PENDENTE' || stUpper === 'ATRASADO' || stUpper === 'A_VENCER') {
+      obrigacoesPendentesTotal += Math.max(0, Number(dp.valorPrevisto) || 0);
+    }
+  }
+
+  // Estoque & Giro de Estoque
+  let valorEstoqueAtual = 0;
+  let estoqueTemValorUnitario = false;
+  const mapaValorUnitario = new Map<string, number>();
+
+  for (const prod of dados.produtosEstoque || []) {
+    const vUnit = extrairValorUnitarioProduto(prod);
+    const qtd = Number(prod.qtdDisponivel) || 0;
+    if (vUnit > 0) {
+      estoqueTemValorUnitario = true;
+      if (prod.id) mapaValorUnitario.set(String(prod.id), vUnit);
+      if (prod.nome) mapaValorUnitario.set(normTexto(prod.nome), vUnit);
+      if (qtd > 0) valorEstoqueAtual += vUnit * qtd;
+    }
+  }
+
+  let cmvPeriodo = 0;
+  for (const ev of dados.estoqueHistorico || []) {
+    if (filtros.unidade !== 'TODAS' && ev.unidadeSlug && !unidadeCorresponde(ev.unidadeSlug, filtros.unidade)) continue;
+    const dataEv = parseIsoDate(ev.at);
+    if (!dentroDoPeriodo(dataEv, filtros.dataInicio, filtros.dataFim)) continue;
+    if (ev.movimento === 'saida' || ev.type === 'movimentacao') {
+      if (ev.produtoId && ev.quantidade) {
+        const vu = mapaValorUnitario.get(String(ev.produtoId)) || 0;
+        if (vu > 0) cmvPeriodo += vu * Math.abs(Number(ev.quantidade));
+      }
+      for (const it of ev.itens || []) {
+        const vu =
+          (it.id ? mapaValorUnitario.get(String(it.id)) : 0) ||
+          (it.nome ? mapaValorUnitario.get(normTexto(it.nome)) : 0) ||
+          0;
+        if (vu > 0 && it.quantidade) cmvPeriodo += vu * Math.abs(Number(it.quantidade));
+      }
+    }
+  }
+  if (cmvPeriodo === 0 && atual.custosVariaveis > 0) {
+    cmvPeriodo = atual.custosVariaveis;
+  }
+
+  const giroEstoque = valorEstoqueAtual > 0 ? cmvPeriodo / valorEstoqueAtual : null;
+
+  // Balanço simplificado & Liquidez Corrente
+  const p = config.parametros || criarConfigPadraoDashboard().parametros;
+  const saldoCaixa = Number(p.saldoCaixaBancos) || 0;
+  const ativoCirculante = saldoCaixa + recebiveisPendentesTotal + valorEstoqueAtual + (Number(p.ativoCirculanteOutros) || 0);
+  const passivoCirculante = obrigacoesPendentesTotal + (Number(p.passivoCirculanteOutros) || 0);
+
+  const liquidezCorrente = passivoCirculante > 0 ? ativoCirculante / passivoCirculante : null;
+  const capitalGiro = ativoCirculante - passivoCirculante;
+
+  const investimentoTotal = Number(p.investimentoTotal) || 0;
+  const patrimonioLiquido = Number(p.patrimonioLiquido) || 0;
+
+  const rentabilidade = investimentoTotal > 0 ? (atual.lucroLiquido / investimentoTotal) * 100 : null;
+  const roe = patrimonioLiquido > 0 ? (atual.lucroLiquido / patrimonioLiquido) * 100 : null;
+  const indiceCoberturaJuros = atual.juros > 0 ? atual.lucroOperacional / atual.juros : null;
+  const ticketMedio = atual.quantidadeVendas > 0 ? atual.faturamento / atual.quantidadeVendas : null;
+
+  // Projetos ROI
+  const projetosRoiCalculados: ProjetoRoiCalculado[] = (config.projetosRoi || []).map((proj) => {
+    const inv = Number(proj.valorInvestido) || 0;
+    const ret = Number(proj.retornoAcumulado) || 0;
+    const lucro = ret - inv;
+    return {
+      ...proj,
+      lucroLiquidoProjeto: lucro,
+      roiPct: inv > 0 ? (lucro / inv) * 100 : 0,
+    };
+  });
+  const totalInvRoi = projetosRoiCalculados.reduce((acc, item) => acc + (Number(item.valorInvestido) || 0), 0);
+  const totalRetRoi = projetosRoiCalculados.reduce((acc, item) => acc + (Number(item.retornoAcumulado) || 0), 0);
+  const roiConsolidado = totalInvRoi > 0 ? ((totalRetRoi - totalInvRoi) / totalInvRoi) * 100 : null;
+
+  // DRE Gerencial
+  const pctFat = (v: number) => (atual.faturamento > 0 ? (v / atual.faturamento) * 100 : 0);
+  const toDetalhes = (m: Map<string, number>) =>
+    Array.from(m.entries())
+      .map(([categoria, valor]) => ({ categoria, valor }))
+      .sort((a, b) => b.valor - a.valor);
+
+  const receitaLiquida = atual.faturamento - atual.impostos;
+  const dre: DreLinha[] = [
+    { chave: 'receita_bruta', rotulo: '(+) Receita Bruta / Faturamento', valor: atual.faturamento, percentualSobreFaturamento: 100, tipo: 'receita', destaque: true },
+    { chave: 'impostos', rotulo: '(-) Impostos e Deduções', valor: -atual.impostos, percentualSobreFaturamento: pctFat(atual.impostos), tipo: 'deducao', detalhes: toDetalhes(atual.detalhesPorNatureza.imposto) },
+    { chave: 'receita_liquida', rotulo: '(=) Receita Líquida', valor: receitaLiquida, percentualSobreFaturamento: pctFat(receitaLiquida), tipo: 'subtotal' },
+    { chave: 'custos_variaveis', rotulo: '(-) Custos Variáveis', valor: -atual.custosVariaveis, percentualSobreFaturamento: pctFat(atual.custosVariaveis), tipo: 'despesa', detalhes: toDetalhes(atual.detalhesPorNatureza.variavel) },
+    { chave: 'lucro_bruto', rotulo: '(=) Lucro Bruto / Margem de Contribuição', valor: atual.lucroBruto, percentualSobreFaturamento: atual.margemContribuicao, tipo: 'subtotal', destaque: true },
+    { chave: 'custos_fixos', rotulo: '(-) Custos e Despesas Fixas', valor: -atual.custosFixos, percentualSobreFaturamento: pctFat(atual.custosFixos), tipo: 'despesa', detalhes: toDetalhes(atual.detalhesPorNatureza.fixo) },
+    ...(atual.despesasNaoClassificadas > 0
+      ? [
+          {
+            chave: 'despesas_nao_classificadas',
+            rotulo: '(-) Outras Despesas (Sem Classificação Fixo/Variável)',
+            valor: -atual.despesasNaoClassificadas,
+            percentualSobreFaturamento: pctFat(atual.despesasNaoClassificadas),
+            tipo: 'despesa' as const,
+            detalhes: toDetalhes(atual.detalhesPorNatureza.nao_classificado),
+          },
+        ]
+      : []),
+    { chave: 'ebitda', rotulo: '(=) EBITDA', valor: atual.ebitda, percentualSobreFaturamento: atual.margemEbitda, tipo: 'subtotal', destaque: true },
+    { chave: 'da', rotulo: '(-) Depreciação e Amortização', valor: -atual.depreciacaoAmortizacao, percentualSobreFaturamento: pctFat(atual.depreciacaoAmortizacao), tipo: 'deducao', detalhes: toDetalhes(atual.detalhesPorNatureza.depreciacao_amortizacao) },
+    { chave: 'lajir', rotulo: '(=) Lucro Operacional (LAJIR)', valor: atual.lucroOperacional, percentualSobreFaturamento: pctFat(atual.lucroOperacional), tipo: 'subtotal' },
+    { chave: 'juros', rotulo: '(-) Juros e Encargos Financeiros', valor: -atual.juros, percentualSobreFaturamento: pctFat(atual.juros), tipo: 'despesa', detalhes: toDetalhes(atual.detalhesPorNatureza.juros) },
+    { chave: 'lucro_liquido', rotulo: '(=) Lucro Líquido do Período', valor: atual.lucroLiquido, percentualSobreFaturamento: atual.margemLucro, tipo: 'resultado', destaque: true },
+  ];
+
+  // Série Mensal (últimos 6 meses encerrando no mês de dataFim)
+  const refFim = filtros.dataFim || hojeIso;
+  const [anoRef, mesRef] = refFim.slice(0, 7).split('-').map(Number);
+  const serieMensal: SerieMensalDashboard[] = [];
+  let saldoAcumulado = saldoCaixa;
+  const nomesMeses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+  for (let i = 5; i >= 0; i--) {
+    const dt = new Date(anoRef || 2026, (mesRef || 1) - 1 - i, 1);
+    const comp = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+    const mInicio = `${comp}-01`;
+    const mFim = `${comp}-${String(lastDay).padStart(2, '0')}`;
+    const rComp = calcularNucleoPeriodo(dados, { ...filtros, regime: 'competencia', dataInicio: mInicio, dataFim: mFim });
+    const rCaixa = calcularNucleoPeriodo(dados, { ...filtros, regime: 'caixa', dataInicio: mInicio, dataFim: mFim });
+    const saidasCaixa =
+      rCaixa.custosFixos +
+      rCaixa.custosVariaveis +
+      rCaixa.despesasNaoClassificadas +
+      rCaixa.impostos +
+      rCaixa.juros +
+      rCaixa.investimentosDespesa;
+    saldoAcumulado += rCaixa.faturamento - saidasCaixa;
+
+    serieMensal.push({
+      competencia: comp,
+      rotulo: `${nomesMeses[dt.getMonth()]}/${String(dt.getFullYear()).slice(-2)}`,
+      faturamento: rComp.faturamento,
+      custosVariaveis: rComp.custosVariaveis,
+      custosFixos: rComp.custosFixos,
+      impostos: rComp.impostos,
+      ebitda: rComp.ebitda,
+      lucroLiquido: rComp.lucroLiquido,
+      entradasCaixa: rCaixa.faturamento,
+      saidasCaixa,
+      saldoAcumulado,
+    });
+  }
+
+  // Projeção de Fluxo de Caixa (30 / 60 / 90 dias)
+  const calcularProjecao = (dias: 30 | 60 | 90): ProjecaoFluxoDia => {
+    const limiteIso = adicionarDiasIso(hojeIso, dias);
+    let recPrev = pendCaixas;
+    let pagPrev = 0;
+
+    for (const p of dados.faturamentosPrefeituras || []) {
+      const unidPref = resolverUnidadePorVinculo(
+        (p as { unidadeNome?: string }).unidadeNome,
+        p.prefeitura,
+        dados.vinculosPrefeituras,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPref, filtros.unidade)) continue;
+      const tot = Number(p.valorTotal) || Number(p.valorFaturamento) || 0;
+      const pag = Number(p.valorPago) || 0;
+      const pend = p.valorPendente != null ? Math.max(0, Number(p.valorPendente) || 0) : Math.max(0, tot - pag);
+      const vencIso = parseIsoDate(p.vencimento);
+      if (String(p.status || '').toUpperCase() !== 'PAGO' && pend > 0 && (!vencIso || vencIso <= limiteIso)) {
+        recPrev += pend;
+      }
+    }
+    for (const ps of dados.faturamentosPlanos || []) {
+      const unidPlano = resolverUnidadePorVinculo(
+        ps.unidadeNome || ps.unidade,
+        ps.planoSaude,
+        dados.vinculosPlanos,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidPlano, filtros.unidade)) continue;
+      const tot = Number(ps.valorTotal) || Number(ps.valorFaturamento) || 0;
+      const pag = Number(ps.valorPago) || 0;
+      const pend = ps.valorPendente != null ? Math.max(0, Number(ps.valorPendente) || 0) : Math.max(0, tot - pag);
+      const vencIso = parseIsoDate(ps.vencimento);
+      if (String(ps.status || '').toUpperCase() !== 'PAGO' && pend > 0 && (!vencIso || vencIso <= limiteIso)) {
+        recPrev += pend;
+      }
+    }
+    for (const ong of dados.faturamentosOngs || []) {
+      const unidOng = resolverUnidadePorVinculo(
+        (ong as { unidadeNome?: string }).unidadeNome,
+        ong.ong,
+        dados.vinculosOngs,
+      );
+      if (filtros.unidade !== 'TODAS' && !unidadeCorresponde(unidOng, filtros.unidade)) continue;
+      const tot = Number(ong.valorTotal) || Number(ong.valorFaturamento) || 0;
+      const pag = Number(ong.valorPago) || 0;
+      const pend = ong.valorPendente != null ? Math.max(0, Number(ong.valorPendente) || 0) : Math.max(0, tot - pag);
+      const vencIso = parseIsoDate(ong.vencimento);
+      if (String(ong.status || '').toUpperCase() !== 'PAGO' && pend > 0 && (!vencIso || vencIso <= limiteIso)) {
+        recPrev += pend;
+      }
+    }
+    for (const cp of dados.contasPagar || []) {
+      if (!unidadeCorresponde(cp.unidadeNome, filtros.unidade)) continue;
+      const stUpper = String(cp.status || '').toUpperCase();
+      const vencIso = parseIsoDate(cp.dataVencimento);
+      if ((stUpper === 'PENDENTE' || stUpper === 'VENCIDO') && (!vencIso || vencIso <= limiteIso)) {
+        pagPrev += Math.max(0, Number(cp.valor) || 0);
+      }
+    }
+    for (const dp of dados.despesasPrevistas || []) {
+      if (!unidadeCorresponde(dp.unidadeNome, filtros.unidade)) continue;
+      if (dp.contaPagarVinculadaId || (dp.id && idsPrevistasVinculadas.has(String(dp.id)))) continue;
+      const stUpper = String(dp.status || '').toUpperCase();
+      if (stUpper === 'CADASTRADO' || dp.dataRecebimentoEfetivo) continue;
+      const vencIso = parseIsoDate(dp.dataVencimentoPrevista) || parseIsoDate(dp.dataEmissao);
+      if ((stUpper === 'PENDENTE' || stUpper === 'ATRASADO' || stUpper === 'A_VENCER') && (!vencIso || vencIso <= limiteIso)) {
+        pagPrev += Math.max(0, Number(dp.valorPrevisto) || 0);
+      }
+    }
+
+    return {
+      horizonteDias: dias,
+      rotulo: `Próximos ${dias} dias`,
+      saldoInicial: saldoCaixa,
+      recebimentosPrevistos: recPrev,
+      pagamentosPrevistos: pagPrev,
+      saldoProjetado: saldoCaixa + recPrev - pagPrev,
+    };
+  };
+
+  const projecaoFluxo: ProjecaoFluxoDia[] = [30, 60, 90].map((d) => calcularProjecao(d as 30 | 60 | 90));
+
+  const custosFixosPct = atual.faturamento > 0 ? (atual.custosFixos / atual.faturamento) * 100 : 0;
+  const custosVariaveisPct = atual.faturamento > 0 ? (atual.custosVariaveis / atual.faturamento) * 100 : 0;
+
+  // Tabela comparativa (Realizado vs Anterior vs Meta vs Mercado)
+  const calcVar = (a: number | null, b: number | null): number | null => {
+    if (a == null || b == null || b === 0) return null;
+    return ((a - b) / Math.abs(b)) * 100;
+  };
+  const evalStatus = (
+    val: number | null,
+    meta: number | null,
+    menorMelhor = false,
+  ): ComparativoIndicadorRow['status'] => {
+    if (val == null || meta == null) return 'sem_referencia';
+    if (menorMelhor) {
+      if (val <= meta) return 'acima_meta';
+      if (val <= meta * 1.15) return 'na_faixa';
+      return 'abaixo_meta';
+    }
+    if (val >= meta) return 'acima_meta';
+    if (val >= meta * 0.85) return 'na_faixa';
+    return 'abaixo_meta';
+  };
+
+  const metas = config.metas || criarConfigPadraoDashboard().metas;
+  const row = (
+    chave: IndicadorChave,
+    nome: string,
+    unidadeFormato: ComparativoIndicadorRow['unidadeFormato'],
+    val: number | null,
+    valAnt: number | null,
+    formula: string,
+    menorMelhor = false,
+  ): ComparativoIndicadorRow => {
+    const m = metas[chave];
+    const metaVal = m?.metaValor ?? null;
+    const mercVal = m?.referenciaMercado ?? null;
+    return {
+      chave,
+      nome,
+      unidadeFormato,
+      atual: val,
+      anterior: valAnt,
+      meta: metaVal,
+      mercado: mercVal,
+      variacaoPct: calcVar(val, valAnt),
+      status: evalStatus(val, metaVal, menorMelhor),
+      formula,
+    };
+  };
+
+  const comparativoIndicadores: ComparativoIndicadorRow[] = [
+    row('faturamento', '1. Faturamento (Receita Bruta)', 'moeda', atual.faturamento, anterior?.faturamento ?? null, 'Soma das receitas brutas no período'),
+    row('lucro_bruto', '2. Lucro Bruto', 'moeda', atual.lucroBruto, anterior?.lucroBruto ?? null, 'Faturamento − Custos variáveis'),
+    row('ponto_equilibrio', '3. Ponto de Equilíbrio', 'moeda', atual.pontoEquilibrio, anterior?.pontoEquilibrio ?? null, 'Custos fixos ÷ Margem de contribuição (%)', true),
+    row('margem_lucro', '4. Margem de Lucro', 'percentual', atual.margemLucro, anterior?.margemLucro ?? null, '(Lucro líquido ÷ Faturamento) × 100'),
+    row('margem_contribuicao', '5. Margem de Contribuição', 'percentual', atual.margemContribuicao, anterior?.margemContribuicao ?? null, '(Lucro bruto ÷ Faturamento) × 100'),
+    row('liquidez_corrente', '6. Liquidez Corrente', 'indice', liquidezCorrente, null, 'Ativo circulante ÷ Passivo circulante'),
+    row('ebitda', '7. EBITDA', 'moeda', atual.ebitda, anterior?.ebitda ?? null, 'Lucro líquido + Juros + Impostos + Depreciação + Amortização'),
+    row('lucratividade', '8. Lucratividade', 'percentual', atual.lucratividade, anterior?.lucratividade ?? null, '(Lucro líquido ÷ Faturamento) × 100'),
+    row('rentabilidade', '9. Rentabilidade', 'percentual', rentabilidade, null, '(Lucro líquido ÷ Investimento total) × 100'),
+    row('roi', '10. ROI (Projetos / Ações)', 'percentual', roiConsolidado, null, '((Retorno − Investimento) ÷ Investimento) × 100'),
+    row('ticket_medio', '11. Ticket Médio', 'moeda', ticketMedio, anterior && anterior.quantidadeVendas > 0 ? anterior.faturamento / anterior.quantidadeVendas : null, 'Faturamento ÷ Quantidade de vendas/lançamentos'),
+    row('giro_estoque', '12. Giro de Estoque', 'vezes', giroEstoque, null, 'Custo das mercadorias consumidas ÷ Estoque médio'),
+    row('custos_fixos_pct', '13. Peso dos Custos Fixos', 'percentual', custosFixosPct, anterior && anterior.faturamento > 0 ? (anterior.custosFixos / anterior.faturamento) * 100 : null, '(Custos fixos ÷ Faturamento) × 100', true),
+    row('roe', '14. ROE (Retorno s/ Patrimônio)', 'percentual', roe, null, '(Lucro líquido ÷ Patrimônio líquido) × 100'),
+    row('cobertura_juros', '15. Cobertura de Juros', 'vezes', indiceCoberturaJuros, null, 'Lucro operacional ÷ Despesas com juros'),
+    row('tpv', 'TPV (Pagamentos Eletrônicos)', 'moeda', atual.tpv.totalTpv, anterior?.tpv.totalTpv ?? null, 'Pix + Débito + Crédito + Outros meios eletrônicos'),
+  ];
+
+  // Diagnóstico Automático (7 passos da avaliação)
+  const diagnosticos: DiagnosticoItem[] = [];
+
+  if (liquidezCorrente != null) {
+    if (liquidezCorrente < 1) {
+      diagnosticos.push({
+        id: 'liq-baixa',
+        nivel: 'critico',
+        indicador: 'liquidez_corrente',
+        titulo: `Liquidez corrente em ${liquidezCorrente.toFixed(2)} (abaixo de 1,00)`,
+        descricao: 'As obrigações de curto prazo superam os ativos circulantes disponíveis.',
+        acaoRecomendada: 'Priorizar cobrança de recebíveis pendentes, renegociar vencimentos e conter novas saídas.',
+      });
+    } else if (liquidezCorrente >= (metas.liquidez_corrente?.metaValor || 1.5)) {
+      diagnosticos.push({
+        id: 'liq-ok',
+        nivel: 'forte',
+        indicador: 'liquidez_corrente',
+        titulo: `Liquidez corrente saudável (${liquidezCorrente.toFixed(2)})`,
+        descricao: 'Capacidade confortável de honrar compromissos financeiros de curto prazo.',
+        acaoRecomendada: 'Avaliar reserva de caixa para investimentos de maior retorno ou antecipação com desconto.',
+      });
+    }
+  }
+
+  if (atual.pontoEquilibrio != null && atual.pontoEquilibrio > 0) {
+    if (atual.faturamento < atual.pontoEquilibrio) {
+      diagnosticos.push({
+        id: 'pe-pendente',
+        nivel: 'atencao',
+        indicador: 'ponto_equilibrio',
+        titulo: `Abaixo do ponto de equilíbrio (${(atual.pontoEquilibrioAtingidoPct || 0).toFixed(1)}%)`,
+        descricao: `Ainda faltam R$ ${atual.faltaParaPontoEquilibrio.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} em faturamento para cobrir os custos fixos do período.`,
+        acaoRecomendada: 'Acelerar campanhas comerciais ou revisar custos fixos não essenciais.',
+      });
+    } else {
+      diagnosticos.push({
+        id: 'pe-atingido',
+        nivel: 'forte',
+        indicador: 'ponto_equilibrio',
+        titulo: 'Ponto de equilíbrio superado no período',
+        descricao: 'A operação já cobriu os custos fixos e variáveis e está gerando margem operacional positiva.',
+        acaoRecomendada: 'Focar em expansão de margem de contribuição nos canais de maior rentabilidade.',
+      });
+    }
+  }
+
+  if (atual.faturamento > 0 && atual.margemLucro < (metas.margem_lucro?.metaValor ?? 10)) {
+    diagnosticos.push({
+      id: 'margem-baixa',
+      nivel: atual.margemLucro < 0 ? 'critico' : 'atencao',
+      indicador: 'margem_lucro',
+      titulo: `Margem líquida de ${atual.margemLucro.toFixed(1)}% abaixo da meta`,
+      descricao: 'Custos operacionais, despesas fixas ou deduções estão comprimindo o lucro final.',
+      acaoRecomendada: 'Revisar tabela de preços, renegociar insumos variáveis e auditar despesas classificadas como fixas.',
+    });
+  }
+
+  if (recebiveisAtrasadosTotal > 0) {
+    diagnosticos.push({
+      id: 'recebiveis-atrasados',
+      nivel: 'atencao',
+      titulo: `Recebíveis em atraso somam R$ ${recebiveisAtrasadosTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      descricao: 'Há faturas de convênios, prefeituras ou parceiros vencidas e ainda não liquidadas.',
+      acaoRecomendada: 'Acionar cobrança nos módulos de Faturamento para converter pendências em caixa real.',
+    });
+  }
+
+  if (atual.custosFixosInferidos > 0 || atual.despesasNaoClassificadas > 0) {
+    diagnosticos.push({
+      id: 'despesas-sem-custo-explicito',
+      nivel: 'atencao',
+      titulo: `${atual.despesasSemClassificacaoExplicit} despesa(s) sem classificação explícita de Custo (Fixo/Variável)`,
+      descricao: `No módulo Despesas, R$ ${atual.custosFixosExplicitos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} estão explicitamente marcados como Custo Fixo; R$ ${atual.custosFixosInferidos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} foram inferidos como Fixos pela categoria e R$ ${atual.despesasNaoClassificadas.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ficaram sem classificação.`,
+      acaoRecomendada: 'Preencher o campo Custo (Fixo/Variável) nos lançamentos em /app/financeiro/despesas para conciliação exata entre os módulos.',
+    });
+  }
+
+  return {
+    faturamento: atual.faturamento,
+    lucroBruto: atual.lucroBruto,
+    pontoEquilibrio: atual.pontoEquilibrio,
+    pontoEquilibrioAtingidoPct: atual.pontoEquilibrioAtingidoPct,
+    faltaParaPontoEquilibrio: atual.faltaParaPontoEquilibrio,
+    margemLucro: atual.margemLucro,
+    margemContribuicao: atual.margemContribuicao,
+    liquidezCorrente,
+    ebitda: atual.ebitda,
+    margemEbitda: atual.margemEbitda,
+    lucratividade: atual.lucratividade,
+    rentabilidade,
+    roiConsolidado,
+    ticketMedio,
+    quantidadeVendas: atual.quantidadeVendas,
+    giroEstoque,
+    custosFixos: atual.custosFixos,
+    custosVariaveis: atual.custosVariaveis,
+    custosFixosPct,
+    custosVariaveisPct,
+    roe,
+    indiceCoberturaJuros,
+    tpv: atual.tpv,
+    capitalGiro,
+    impostos: atual.impostos,
+    juros: atual.juros,
+    depreciacaoAmortizacao: atual.depreciacaoAmortizacao,
+    investimentosDespesa: atual.investimentosDespesa,
+    despesasNaoClassificadas: atual.despesasNaoClassificadas,
+    custosFixosExplicitos: atual.custosFixosExplicitos,
+    custosFixosInferidos: atual.custosFixosInferidos,
+    custosVariaveisExplicitos: atual.custosVariaveisExplicitos,
+    custosVariaveisInferidos: atual.custosVariaveisInferidos,
+    lucroOperacional: atual.lucroOperacional,
+    lucroLiquido: atual.lucroLiquido,
+    ativoCirculante,
+    passivoCirculante,
+    recebiveisPendentesTotal,
+    recebiveisAtrasadosTotal,
+    obrigacoesPendentesTotal,
+    valorEstoqueAtual,
+    cmvPeriodo,
+    estoqueTemValorUnitario,
+    despesasSemClassificacaoExplicit: atual.despesasSemClassificacaoExplicit,
+    receitaPorCanal: [
+      { canal: 'CAIXA_UNIDADES', nome: 'Caixas & Receita Direta', valor: atual.recCaixas, pendente: pendCaixas },
+      { canal: 'PREFEITURAS', nome: 'Prefeituras', valor: atual.recPrefeituras, pendente: pendPrefeituras },
+      { canal: 'PLANOS_SAUDE', nome: 'Planos de Saúde', valor: atual.recPlanos, pendente: pendPlanos },
+      { canal: 'ONGS_HOSPITAIS', nome: 'ONGs e Hospitais', valor: atual.recOngs, pendente: pendOngs },
+    ],
+    dre,
+    serieMensal,
+    projecaoFluxo,
+    projetosRoiCalculados,
+    comparativoIndicadores,
+    diagnosticos,
+    completude: {
+      temParametrosPatrimoniais: saldoCaixa > 0 || investimentoTotal > 0 || patrimonioLiquido > 0,
+      temPatrimonioLiquido: patrimonioLiquido > 0,
+      temInvestimentoTotal: investimentoTotal > 0,
+      temSaldoCaixa: saldoCaixa > 0,
+      temProjetosRoi: projetosRoiCalculados.length > 0,
+      temEstoqueValorado: estoqueTemValorUnitario,
+    },
+  };
+};
