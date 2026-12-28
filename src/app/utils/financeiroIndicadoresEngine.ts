@@ -166,9 +166,13 @@ const dentroDoPeriodo = (dataIso: string, inicio: string, fim: string): boolean 
   return true;
 };
 
-const unidadeCorresponde = (unidadeItem: string | undefined | null, filtroUnidade: string): boolean => {
+const unidadeCorresponde = (
+  unidadeItem: string | undefined | null,
+  filtroUnidade: string,
+  descricaoItem?: string | null,
+): boolean => {
   if (!filtroUnidade || filtroUnidade === 'TODAS') return true;
-  const normItem = normTexto(normalizarNomeUnidade(unidadeItem || 'Matriz'));
+  const normItem = normTexto(normalizarNomeUnidade(unidadeItem || 'Matriz', descricaoItem || undefined));
   const normFiltro = normTexto(normalizarNomeUnidade(filtroUnidade));
   return normItem === normFiltro;
 };
@@ -285,20 +289,21 @@ export const classificarNaturezaDespesa = (
 
   const combinado = `${custoKey} ${tipoKey} ${desc}`;
 
-  if (/\b(depreciacao|amortizacao)\b/.test(combinado)) {
+  if (!custoKey && /\b(depreciacao|amortizacao)\b/.test(combinado)) {
     return { natureza: 'depreciacao_amortizacao', explicita: false };
   }
-  if (/\b(juro|juros|encargo bancario|tarifa bancaria|iof|multa financeira)\b/.test(combinado)) {
+  if (!custoKey && /\b(juros?|encargos? bancarios?|tarifas? bancarias?|iof|multas? financeiras?)\b/.test(combinado)) {
     return { natureza: 'juros', explicita: false };
   }
-  if (/\b(imposto|tributo|das|iss|irpj|csll|pis|cofins|inss|fgts|icms|simples nacional|guia tributaria)\b/.test(combinado)) {
+  if (!custoKey && /\b(impostos?|tributos?|das|iss|irpj|csll|pis|cofins|inss|fgts|icms|simples nacional|guias? tributarias?)\b/.test(combinado)) {
     return { natureza: 'imposto', explicita: false };
   }
-  if (/\b(investimento|equipamento|reforma|aquisicao|imobilizado|capex)\b/.test(combinado)) {
+  if (!custoKey && /\b(investimentos?|equipamentos?|reformas?|aquisic(?:ao|oes)|imobilizados?|capex)\b/.test(combinado)) {
     return { natureza: 'investimento', explicita: false };
   }
   if (
-    /\b(variavel|insumo|reagente|material hospitalar|coleta|embalagem|frete|comissao|apoio|laboratorio de apoio|terceirizado|exame|descartavel|seringa|agulha|tubo|fornecedor)\b/.test(
+    !custoKey &&
+    /\b(varia(?:vel|veis)|insumos?|reagentes?|materiais? hospitalar(?:es)?|coletas?|embalagens?|fretes?|comiss(?:ao|oes)|apoio|laboratorios? de apoio|terceirizados?|exames?|descartave(?:l|is)|seringas?|agulhas?|tubos?|fornecedores?)\b/.test(
       combinado,
     )
   ) {
@@ -306,7 +311,7 @@ export const classificarNaturezaDespesa = (
   }
   if (
     !custoKey &&
-    /\b(fixo|aluguel|salario|folha|pro-labore|prolabore|energia|agua|internet|telefonia|software|sistema|contabilidade|seguro|limpeza|seguranca|condominio|manutencao)\b/.test(
+    /\b(fixos?|alugu(?:el|eis)|salarios?|folhas?|pro-labore|prolabore|energia|agua|internet|telefonia|softwares?|sistemas?|contabilidade|seguros?|limpeza|seguranca|condominios?|manutenc(?:ao|oes))\b/.test(
       combinado,
     )
   ) {
@@ -386,9 +391,13 @@ const calcularNucleoPeriodo = (
   let juros = 0;
   let depreciacaoAmortizacao = 0;
   let investimentosDespesa = 0;
+  let despesasInferidasTotal = 0;
+  let outrosInferidos = 0;
   let despesasNaoClassificadas = 0;
   let despesasSemClassificacaoExplicit = 0;
   let despesasCompetenciaDivergenteQtd = 0;
+
+  const detalhesInferidos = new Map<string, number>();
 
   const detalhesPorNatureza: Record<NaturezaCustoGerencial, Map<string, number>> = {
     fixo: new Map(),
@@ -401,7 +410,7 @@ const calcularNucleoPeriodo = (
   };
 
   for (const d of despesasUnicas) {
-    if (!unidadeCorresponde(d.unidade, filtros.unidade)) continue;
+    if (!unidadeCorresponde(d.unidade, filtros.unidade, d.descricao)) continue;
     if (!fonteCorresponde(d.fonte_financeira, filtros.fonteFinanceira)) continue;
     const compIso = parseIsoDate(d.competencia);
     const transIso = parseIsoDate(extrairDataDespesa(d));
@@ -409,7 +418,7 @@ const calcularNucleoPeriodo = (
       filtros.regime === 'caixa'
         ? parseIsoDate(d.data_pagamento) || parseIsoDate(d.data_transacao)
         : criterioData === 'transacao'
-          ? transIso || compIso
+          ? transIso
           : compIso || transIso;
 
     if (filtros.regime === 'caixa' && !d.data_pagamento && !d.data_transacao) continue;
@@ -425,18 +434,28 @@ const calcularNucleoPeriodo = (
     if (!explicita) despesasSemClassificacaoExplicit += 1;
 
     const catNome = String(d.tipo || d.custo || 'Outros').trim();
+
+    if (!explicita && natureza !== 'nao_classificado') {
+      despesasInferidasTotal += valor;
+      if (natureza === 'fixo') custosFixosInferidos += valor;
+      else if (natureza === 'variavel') custosVariaveisInferidos += valor;
+      else outrosInferidos += valor;
+
+      const labelInf = `${catNome} (Inferido: ${ROTULO_NATUREZA_GERENCIAL[natureza] || natureza})`;
+      detalhesInferidos.set(labelInf, (detalhesInferidos.get(labelInf) || 0) + valor);
+      continue;
+    }
+
     detalhesPorNatureza[natureza].set(catNome, (detalhesPorNatureza[natureza].get(catNome) || 0) + valor);
 
     switch (natureza) {
       case 'fixo':
         custosFixos += valor;
-        if (explicita) custosFixosExplicitos += valor;
-        else custosFixosInferidos += valor;
+        custosFixosExplicitos += valor;
         break;
       case 'variavel':
         custosVariaveis += valor;
-        if (explicita) custosVariaveisExplicitos += valor;
-        else custosVariaveisInferidos += valor;
+        custosVariaveisExplicitos += valor;
         break;
       case 'imposto':
         impostos += valor;
@@ -601,7 +620,13 @@ const calcularNucleoPeriodo = (
   const faltaParaPontoEquilibrio =
     pontoEquilibrio && pontoEquilibrio > faturamento ? pontoEquilibrio - faturamento : 0;
 
-  const ebitda = faturamento - custosVariaveis - custosFixos - despesasNaoClassificadas - impostos;
+  const ebitda =
+    faturamento -
+    custosVariaveis -
+    custosFixos -
+    despesasInferidasTotal -
+    despesasNaoClassificadas -
+    impostos;
   const margemEbitda = faturamento > 0 ? (ebitda / faturamento) * 100 : 0;
 
   const lucroOperacional = ebitda - depreciacaoAmortizacao;
@@ -629,10 +654,13 @@ const calcularNucleoPeriodo = (
     juros,
     depreciacaoAmortizacao,
     investimentosDespesa,
+    despesasInferidasTotal,
+    outrosInferidos,
     despesasNaoClassificadas,
     despesasSemClassificacaoExplicit,
     despesasCompetenciaDivergenteQtd,
     detalhesPorNatureza,
+    detalhesInferidos,
     lucroBruto,
     margemContribuicao,
     pontoEquilibrio,
@@ -849,6 +877,20 @@ export const calcularDashboardFinanceiro = (
     { chave: 'custos_variaveis', rotulo: '(-) Custos Variáveis', valor: -atual.custosVariaveis, percentualSobreFaturamento: pctFat(atual.custosVariaveis), tipo: 'despesa', detalhes: toDetalhes(atual.detalhesPorNatureza.variavel), linkRota: '/app/financeiro/listagem', linkRotulo: 'Ver em Despesas' },
     { chave: 'lucro_bruto', rotulo: '(=) Lucro Bruto / Margem de Contribuição', valor: atual.lucroBruto, percentualSobreFaturamento: atual.margemContribuicao, tipo: 'subtotal', destaque: true },
     { chave: 'custos_fixos', rotulo: '(-) Custos e Despesas Fixas', valor: -atual.custosFixos, percentualSobreFaturamento: pctFat(atual.custosFixos), tipo: 'despesa', detalhes: toDetalhes(atual.detalhesPorNatureza.fixo), linkRota: '/app/financeiro/listagem', linkRotulo: 'Ver em Despesas' },
+    ...(atual.despesasInferidasTotal > 0
+      ? [
+          {
+            chave: 'despesas_inferidas',
+            rotulo: '(-) Custos Inferidos pela Categoria (Custo em branco)',
+            valor: -atual.despesasInferidasTotal,
+            percentualSobreFaturamento: pctFat(atual.despesasInferidasTotal),
+            tipo: 'despesa' as const,
+            detalhes: toDetalhes(atual.detalhesInferidos),
+            linkRota: '/app/financeiro/listagem',
+            linkRotulo: 'Revisar Inferidos em Despesas',
+          },
+        ]
+      : []),
     ...(atual.despesasNaoClassificadas > 0
       ? [
           {
@@ -904,6 +946,7 @@ export const calcularDashboardFinanceiro = (
     const saidasCaixa =
       rCaixa.custosFixos +
       rCaixa.custosVariaveis +
+      rCaixa.despesasInferidasTotal +
       rCaixa.despesasNaoClassificadas +
       rCaixa.impostos +
       rCaixa.juros +
@@ -1147,12 +1190,12 @@ export const calcularDashboardFinanceiro = (
     });
   }
 
-  if (atual.custosFixosInferidos > 0 || atual.despesasNaoClassificadas > 0) {
+  if (atual.despesasInferidasTotal > 0 || atual.despesasNaoClassificadas > 0) {
     diagnosticos.push({
       id: 'despesas-sem-custo-explicito',
       nivel: 'atencao',
       titulo: `${atual.despesasSemClassificacaoExplicit} despesa(s) sem classificação explícita de Custo (Fixo/Variável)`,
-      descricao: `No módulo Despesas, R$ ${atual.custosFixosExplicitos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} estão explicitamente marcados como Custo Fixo; R$ ${atual.custosFixosInferidos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} foram inferidos como Fixos pela categoria e R$ ${atual.despesasNaoClassificadas.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ficaram sem classificação.`,
+      descricao: `Custos Fixos (Custo = Fixo): R$ ${atual.custosFixosExplicitos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Custos Variáveis (Custo = Variável): R$ ${atual.custosVariaveisExplicitos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Inferidos pela categoria (sem Custo): R$ ${atual.despesasInferidasTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Sem classificação: R$ ${atual.despesasNaoClassificadas.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`,
       acaoRecomendada: 'Use o filtro Custo -> "Não informado" ou "Inferidos" em /app/financeiro/listagem para padronizar em lote.',
       linkRota: '/app/financeiro/listagem',
       linkRotulo: 'Revisar em Despesas',
@@ -1261,13 +1304,13 @@ export const calcularDashboardFinanceiro = (
       filtros.regime === 'caixa'
         ? parseIsoDate(d.data_pagamento) || parseIsoDate(d.data_transacao)
         : criterioData === 'transacao'
-          ? transIso || compIso
+          ? transIso
           : compIso || transIso;
     if (filtros.regime === 'caixa' && !d.data_pagamento && !d.data_transacao) continue;
     if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
     const valor = Number(d.valor) || 0;
     if (valor <= 0) continue;
-    getRowUnidade(d.unidade).custosDespesas += valor;
+    getRowUnidade(normalizarNomeUnidade(d.unidade || 'Matriz', d.descricao)).custosDespesas += valor;
   }
 
   for (const cx of caixasValidos) {
@@ -1406,14 +1449,14 @@ export const calcularDashboardFinanceiro = (
     return r;
   };
   for (const d of unificarDespesasRepetidas(dados.despesas || [])) {
-    if (!unidadeCorresponde(d.unidade, filtros.unidade)) continue;
+    if (!unidadeCorresponde(d.unidade, filtros.unidade, d.descricao)) continue;
     const compIso = parseIsoDate(d.competencia);
     const transIso = parseIsoDate(extrairDataDespesa(d));
     const dataRef =
       filtros.regime === 'caixa'
         ? parseIsoDate(d.data_pagamento) || parseIsoDate(d.data_transacao)
         : criterioData === 'transacao'
-          ? transIso || compIso
+          ? transIso
           : compIso || transIso;
     if (filtros.regime === 'caixa' && !d.data_pagamento && !d.data_transacao) continue;
     if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
@@ -1509,6 +1552,8 @@ export const calcularDashboardFinanceiro = (
     juros: atual.juros,
     depreciacaoAmortizacao: atual.depreciacaoAmortizacao,
     investimentosDespesa: atual.investimentosDespesa,
+    despesasInferidasTotal: atual.despesasInferidasTotal,
+    outrosInferidos: atual.outrosInferidos,
     despesasNaoClassificadas: atual.despesasNaoClassificadas,
     custosFixosExplicitos: atual.custosFixosExplicitos,
     custosFixosInferidos: atual.custosFixosInferidos,

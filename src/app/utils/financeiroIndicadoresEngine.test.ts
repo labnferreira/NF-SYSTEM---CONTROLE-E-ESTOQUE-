@@ -283,8 +283,10 @@ describe('financeiroIndicadoresEngine', () => {
 
     expect(res.custosFixosExplicitos).toBe(10000);
     expect(res.custosFixosInferidos).toBe(5000);
-    expect(res.custosFixos).toBe(15000);
+    expect(res.custosFixos).toBe(10000);
+    expect(res.despesasInferidasTotal).toBe(5000);
     expect(res.despesasNaoClassificadas).toBe(4000);
+    expect(res.dre.some((d) => d.chave === 'despesas_inferidas' && d.valor === -5000)).toBe(true);
     expect(res.dre.some((d) => d.chave === 'despesas_nao_classificadas' && d.valor === -4000)).toBe(true);
     expect(res.ebitda).toBe(-19000);
   });
@@ -634,5 +636,43 @@ describe('financeiroIndicadoresEngine', () => {
     });
     expect(resSicredi.custosFixos).toBe(5000);
     expect(resSicredi.investimentosDespesa).toBe(0);
+  });
+
+  it('bate 100% com a listagem de despesas para Fixo, Variável, Inferidos e Sem Classificação usando Data da Transação', () => {
+    const base = criarDadosMock();
+    base.config.classificacaoPorTipo = {};
+    base.despesas = [
+      // Fixo explícito em 2026 pela data_transacao (mesmo com competência 2025-12)
+      { id: 1, tipo: 'Aluguel', custo: 'Fixo', unidade: 'Matriz', valor: 10000, competencia: '2025-12-01', data_transacao: '2026-01-05' },
+      // Variável explícito em 2026 pela data_transacao
+      { id: 2, tipo: 'Reagentes', custo: 'Variável', unidade: 'Matriz', valor: 6000, data_transacao: '2026-02-10' },
+      // Inferido como Fixo (Custo em branco)
+      { id: 3, tipo: 'Folha de pagamento', custo: '', unidade: 'Matriz', valor: 4000, data_transacao: '2026-03-10' },
+      // Inferido como Variável (Custo em branco)
+      { id: 4, tipo: 'Insumos', custo: '', unidade: 'Matriz', valor: 2500, data_transacao: '2026-04-10' },
+      // Sem classificação (Custo em branco e categoria não inferível)
+      { id: 5, tipo: 'Diversos', custo: '', unidade: 'Matriz', valor: 1200, data_transacao: '2026-05-10' },
+      // Fixo explícito sem data_transacao (não entra no filtro de data da listagem em 2026)
+      { id: 6, tipo: 'Aluguel', custo: 'Fixo', unidade: 'Matriz', valor: 999, competencia: '2026-06-01' },
+    ];
+    base.caixas = [];
+    base.faturamentosPrefeituras = [];
+
+    const res = calcularDashboardFinanceiro(base, {
+      dataInicio: '2026-01-01',
+      dataFim: '2026-12-31',
+      unidade: 'TODAS',
+      regime: 'competencia',
+      canal: 'TODOS',
+      criterioDataDespesa: 'transacao',
+    });
+
+    expect(res.custosFixos).toBe(10000);
+    expect(res.custosVariaveis).toBe(6000);
+    expect(res.custosFixosInferidos).toBe(4000);
+    expect(res.custosVariaveisInferidos).toBe(2500);
+    expect(res.despesasInferidasTotal).toBe(6500);
+    expect(res.despesasNaoClassificadas).toBe(1200);
+    expect(res.ebitda).toBe(-(10000 + 6000 + 6500 + 1200));
   });
 });

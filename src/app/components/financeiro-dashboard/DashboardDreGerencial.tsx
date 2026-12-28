@@ -103,17 +103,15 @@ export default function DashboardDreGerencial({ resultado }: DashboardDreGerenci
                 </button>
                 {aberta && linha.detalhes ? (
                   <div className="px-8 pb-2.5 pt-1 bg-slate-50/70 space-y-1">
-                    {linha.chave === 'custos_fixos' && (resultado.custosFixosInferidos || 0) > 0 ? (
+                    {linha.chave === 'despesas_inferidas' ? (
                       <div className="mb-1.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-2.5 py-1.5 text-[10px] text-amber-900">
-                        Composição: <strong>{formatMoney(resultado.custosFixosExplicitos)}</strong> marcados como{' '}
-                        <em>Custo = Fixo</em> no módulo Despesas +{' '}
-                        <strong>{formatMoney(resultado.custosFixosInferidos)}</strong> inferidos pela categoria (sem campo Custo preenchido).
-                      </div>
-                    ) : null}
-                    {linha.chave === 'custos_variaveis' && (resultado.custosVariaveisInferidos || 0) > 0 ? (
-                      <div className="mb-1.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-2.5 py-1.5 text-[10px] text-amber-900">
-                        Composição: <strong>{formatMoney(resultado.custosVariaveisExplicitos)}</strong> marcados como{' '}
-                        <em>Custo = Variável</em> + <strong>{formatMoney(resultado.custosVariaveisInferidos)}</strong> inferidos pela categoria.
+                        Inferidos como Fixo: <strong>{formatMoney(resultado.custosFixosInferidos)}</strong> •
+                        Inferidos como Variável: <strong>{formatMoney(resultado.custosVariaveisInferidos)}</strong>
+                        {(resultado.outrosInferidos || 0) > 0 ? (
+                          <>
+                            {' '}• Demais inferidos: <strong>{formatMoney(resultado.outrosInferidos)}</strong>
+                          </>
+                        ) : null}
                       </div>
                     ) : null}
                     {linha.detalhes.map((det) => (
@@ -158,6 +156,9 @@ export default function DashboardDreGerencial({ resultado }: DashboardDreGerenci
                 <p className="text-[11px] text-slate-500">
                   Margem de contribuição: {formatPercent(resultado.margemContribuicao)} • Fixos:{' '}
                   {formatMoney(resultado.custosFixos)} • Variáveis: {formatMoney(resultado.custosVariaveis)}
+                  {(resultado.despesasInferidasTotal || 0) > 0
+                    ? ` • Inferidos: ${formatMoney(resultado.despesasInferidasTotal)}`
+                    : ''}
                 </p>
               </div>
             </div>

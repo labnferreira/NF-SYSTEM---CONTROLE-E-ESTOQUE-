@@ -64,7 +64,7 @@ export default function FinanceiroDashboard() {
     regime: 'competencia',
     canal: 'TODOS',
     fonteFinanceira: 'TODAS',
-    criterioDataDespesa: 'competencia',
+    criterioDataDespesa: 'transacao',
   });
   const [dadosBrutos, setDadosBrutos] = useState<DashboardDadosBrutos | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -370,15 +370,15 @@ export default function FinanceiroDashboard() {
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">Data das Despesas</label>
             <select
               disabled={filtros.regime === 'caixa'}
-              value={filtros.regime === 'caixa' ? 'transacao' : (filtros.criterioDataDespesa || 'competencia')}
+              value={filtros.regime === 'caixa' ? 'transacao' : (filtros.criterioDataDespesa || 'transacao')}
               onChange={(e) =>
                 setFiltros((f) => ({ ...f, criterioDataDespesa: e.target.value as CriterioDataDespesa }))
               }
-              title="Escolha entre mês de competência contábil ou data de transação/vencimento (igual ao módulo Despesas)."
+              title="Escolha entre data de transação/vencimento (idêntica ao módulo Despesas) ou mês de competência contábil."
               className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white disabled:bg-slate-100 disabled:text-slate-400"
             >
-              <option value="competencia">Competência Contábil</option>
               <option value="transacao">Data da Transação (Listagem)</option>
+              <option value="competencia">Competência Contábil</option>
             </select>
           </div>
         </div>

@@ -279,6 +279,8 @@ export interface DashboardFinanceiroResultado {
   juros: number;
   depreciacaoAmortizacao: number;
   investimentosDespesa: number;
+  despesasInferidasTotal?: number;
+  outrosInferidos?: number;
   despesasNaoClassificadas?: number;
   custosFixosExplicitos?: number;
   custosFixosInferidos?: number;
