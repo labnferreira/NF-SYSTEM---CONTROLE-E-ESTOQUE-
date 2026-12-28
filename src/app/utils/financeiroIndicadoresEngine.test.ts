@@ -508,4 +508,131 @@ describe('financeiroIndicadoresEngine', () => {
     // Recebíveis atrasados: Patos (venc 15/01/2026 < hoje) + ONG Vida (VENCIDO)
     expect(res.recebiveisAtrasadosTotal).toBe(7000);
   });
+
+  it('gera série mensal dinâmica de 12 meses no filtro anual, consolida unidades/fontes, CapEx e auditoria transversal', () => {
+    const base = criarDadosMock();
+    base.despesas = [
+      {
+        id: 1,
+        tipo: 'Aluguel',
+        custo: 'Fixo',
+        fonte_financeira: 'SICREDI',
+        unidade: 'Matriz',
+        valor: 5000,
+        competencia: '2026-01-01',
+        data_transacao: '2025-12-29',
+      },
+      {
+        id: 2,
+        tipo: 'Equipamento',
+        custo: 'Investimento',
+        fonte_financeira: 'Banco do Brasil',
+        unidade: 'Condado',
+        valor: 12000,
+        competencia: '2026-03-01',
+        data_transacao: '2026-03-05',
+      },
+    ];
+    base.faturamentoUnidadesItens = [
+      {
+        id: 'fw-1',
+        ano: 2026,
+        mes: 12,
+        unidadeNome: 'Matriz',
+        valorTotal: 80000,
+        valorDinheiro: 20000,
+        valorPix: 30000,
+        valorDebito: 15000,
+        valorCredito: 15000,
+        metaPlanilha: 75000,
+      },
+    ];
+    base.regrasComissaoPorMes = {
+      '2026-12': {
+        Matriz: {
+          unidadeNome: 'Matriz',
+          portoSeguroValor: 2500,
+          bonusMetaPercentual: 1,
+        },
+      },
+    };
+    base.contasPagar = [
+      {
+        id: 'cp-paga-sem-desp',
+        matrizId: 'm1',
+        unidadeId: 'u1',
+        unidadeNome: 'Matriz',
+        tipoConta: 'Energia',
+        mesCompetencia: '12',
+        anoCompetencia: '2026',
+        dataVencimento: '2026-12-10',
+        valor: 900,
+        valorPago: 900,
+        status: 'PAGO',
+        arquivoConta: { nome: 'energia.pdf', url: '' },
+        arquivoComprovante: { nome: 'comp.pdf', url: '' },
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ];
+    base.despesasPrevistas = [
+      {
+        id: 'dp-sem-valor',
+        matrizId: 'm1',
+        unidadeId: 'u1',
+        unidadeNome: 'Matriz',
+        descricao: 'Guia ainda sem valor',
+        status: 'PENDENTE',
+        dataVencimentoPrevista: '2026-12-28',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ];
+    base.amostrasPendentesLotesCount = 2;
+
+    const resAnual = calcularDashboardFinanceiro(base, {
+      dataInicio: '2026-01-01',
+      dataFim: '2026-12-31',
+      unidade: 'TODAS',
+      regime: 'competencia',
+      canal: 'TODOS',
+      criterioDataDespesa: 'competencia',
+    });
+
+    expect(resAnual.serieMensal).toHaveLength(12);
+    expect(resAnual.investimentosDespesa).toBe(12000);
+    expect(resAnual.dre.some((d) => d.chave === 'investimentos_capex' && d.valor === -12000)).toBe(true);
+    expect(resAnual.auditoria?.contasPagasSemDespesaQtd).toBe(1);
+    expect(resAnual.auditoria?.contasPagasSemDespesaValor).toBe(900);
+    expect(resAnual.auditoria?.despesasPrevistasSemValorQtd).toBe(1);
+    expect(resAnual.auditoria?.amostrasPendentesLotesCount).toBe(2);
+    expect(resAnual.auditoria?.despesasCompetenciaDivergenteQtd).toBe(1);
+    expect(resAnual.desempenhoPorUnidade?.find((u) => u.unidade === 'Matriz')?.faturamentoWorklab).toBe(80000);
+    expect(resAnual.desempenhoPorUnidade?.find((u) => u.unidade === 'Matriz')?.atingimentoMetaPct).toBeCloseTo(106.67, 1);
+    expect(resAnual.desempenhoPorUnidade?.find((u) => u.unidade === 'Matriz')?.comissoesPrevistas).toBeGreaterThan(0);
+    expect(resAnual.resumoPorFonteFinanceira?.some((f) => f.fonte === 'SICREDI' && f.saidas === 5000)).toBe(true);
+
+    // Filtro por Data da Transação exclui despesa 1 (transação 2025-12-29) em 2026
+    const resTransacao = calcularDashboardFinanceiro(base, {
+      dataInicio: '2026-01-01',
+      dataFim: '2026-12-31',
+      unidade: 'TODAS',
+      regime: 'competencia',
+      canal: 'TODOS',
+      criterioDataDespesa: 'transacao',
+    });
+    expect(resTransacao.custosFixos).toBe(0);
+
+    // Filtro por Fonte Financeira SICREDI mantém apenas despesas SICREDI
+    const resSicredi = calcularDashboardFinanceiro(base, {
+      dataInicio: '2026-01-01',
+      dataFim: '2026-12-31',
+      unidade: 'TODAS',
+      regime: 'competencia',
+      canal: 'TODOS',
+      fonteFinanceira: 'SICREDI',
+    });
+    expect(resSicredi.custosFixos).toBe(5000);
+    expect(resSicredi.investimentosDespesa).toBe(0);
+  });
 });

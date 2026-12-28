@@ -16,10 +16,12 @@ import DashboardDreGerencial from '../../components/financeiro-dashboard/Dashboa
 import DashboardFluxoLiquidez from '../../components/financeiro-dashboard/DashboardFluxoLiquidez';
 import DashboardEficienciaRoi from '../../components/financeiro-dashboard/DashboardEficienciaRoi';
 import DashboardDiagnosticoMetas from '../../components/financeiro-dashboard/DashboardDiagnosticoMetas';
+import DashboardUnidadesFontes from '../../components/financeiro-dashboard/DashboardUnidadesFontes';
 import ModalParametrosMetasFinanceiras from '../../components/financeiro-dashboard/ModalParametrosMetasFinanceiras';
 import { formatIndicadorValor, formatMoney } from '../../components/financeiro-dashboard/formatters';
 import type {
   CanalReceitaFiltro,
+  CriterioDataDespesa,
   DashboardDadosBrutos,
   DashboardFinanceiroConfig,
   DashboardFiltros,
@@ -33,6 +35,13 @@ import {
   salvarProjetoRoiDashboard,
 } from '../../utils/financeiroDashboardApi';
 import { calcularDashboardFinanceiro } from '../../utils/financeiroIndicadoresEngine';
+
+const formatDateLocal = (dt: Date) => {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const obterIntervaloMesAtual = () => {
   const hoje = new Date();
@@ -54,28 +63,30 @@ export default function FinanceiroDashboard() {
     unidade: 'TODAS',
     regime: 'competencia',
     canal: 'TODOS',
+    fonteFinanceira: 'TODAS',
+    criterioDataDespesa: 'competencia',
   });
   const [dadosBrutos, setDadosBrutos] = useState<DashboardDadosBrutos | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [modalConfigAberto, setModalConfigAberto] = useState(false);
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (range?: { dataInicio: string; dataFim: string }) => {
     setCarregando(true);
     setErro(null);
     try {
-      const dados = await carregarDadosBrutosDashboardFinanceiro();
+      const dados = await carregarDadosBrutosDashboardFinanceiro(range || { dataInicio: padraoMes.inicio, dataFim: padraoMes.fim });
       setDadosBrutos(dados);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar dados financeiros.');
     } finally {
       setCarregando(false);
     }
-  }, []);
+  }, [padraoMes.inicio, padraoMes.fim]);
 
   useEffect(() => {
-    carregar();
-  }, [carregar]);
+    carregar({ dataInicio: filtros.dataInicio, dataFim: filtros.dataFim });
+  }, [filtros.dataInicio, filtros.dataFim, carregar]);
 
   const resultado = useMemo(() => {
     if (!dadosBrutos) return null;
@@ -96,8 +107,8 @@ export default function FinanceiroDashboard() {
       const fim = new Date(ano, mes + 1, 0);
       setFiltros((f) => ({
         ...f,
-        dataInicio: ini.toISOString().slice(0, 10),
-        dataFim: fim.toISOString().slice(0, 10),
+        dataInicio: formatDateLocal(ini),
+        dataFim: formatDateLocal(fim),
       }));
       return;
     }
@@ -271,7 +282,7 @@ export default function FinanceiroDashboard() {
             </button>
             <button
               type="button"
-              onClick={carregar}
+              onClick={() => carregar({ dataInicio: filtros.dataInicio, dataFim: filtros.dataFim })}
               title="Atualizar dados"
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
             >
@@ -281,7 +292,7 @@ export default function FinanceiroDashboard() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">Data Inicial</label>
             <input
@@ -340,6 +351,36 @@ export default function FinanceiroDashboard() {
               <option value="ONGS_HOSPITAIS">ONGs e Hospitais</option>
             </select>
           </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Fonte Financeira</label>
+            <select
+              value={filtros.fonteFinanceira || 'TODAS'}
+              onChange={(e) => setFiltros((f) => ({ ...f, fonteFinanceira: e.target.value }))}
+              className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+            >
+              <option value="TODAS">Todas as Fontes</option>
+              {(resultado?.auditoria?.fontesDisponiveis || dadosBrutos?.catalogos?.fonte_financeira || []).map((fonte) => (
+                <option key={fonte} value={fonte}>
+                  {fonte}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Data das Despesas</label>
+            <select
+              disabled={filtros.regime === 'caixa'}
+              value={filtros.regime === 'caixa' ? 'transacao' : (filtros.criterioDataDespesa || 'competencia')}
+              onChange={(e) =>
+                setFiltros((f) => ({ ...f, criterioDataDespesa: e.target.value as CriterioDataDespesa }))
+              }
+              title="Escolha entre mês de competência contábil ou data de transação/vencimento (igual ao módulo Despesas)."
+              className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white disabled:bg-slate-100 disabled:text-slate-400"
+            >
+              <option value="competencia">Competência Contábil</option>
+              <option value="transacao">Data da Transação (Listagem)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -356,6 +397,11 @@ export default function FinanceiroDashboard() {
         <>
           <DashboardHeroKpis resultado={resultado} />
           <DashboardDreGerencial resultado={resultado} />
+          <DashboardUnidadesFontes
+            resultado={resultado}
+            unidadeSelecionada={filtros.unidade}
+            onSelecionarUnidade={(unidade) => setFiltros((f) => ({ ...f, unidade }))}
+          />
           <DashboardFluxoLiquidez resultado={resultado} />
           <DashboardEficienciaRoi
             resultado={resultado}
@@ -372,6 +418,7 @@ export default function FinanceiroDashboard() {
           aberto={modalConfigAberto}
           onOpenChange={setModalConfigAberto}
           config={dadosBrutos.config}
+          catalogos={dadosBrutos.catalogos}
           onSalvar={handleSalvarConfig}
         />
       ) : null}

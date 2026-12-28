@@ -19,7 +19,14 @@ import { lerEstoqueLocal } from './estoqueSnapshot';
 import { fetchSupabaseJson } from './supabaseResilience';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
-import { isTestEnvSemMockFetch } from '../services/faturamentoUnidadesService';
+import {
+  isTestEnvSemMockFetch,
+  obterFaturamentoUnidadesMes,
+  obterMetasConfigUnidades,
+  type FaturamentoUnidadeMesItem,
+} from '../services/faturamentoUnidadesService';
+import { obterRegrasComissaoMes, type MapaRegrasComissao } from '../services/comissoesService';
+import { amostrasListEvents } from './amostrasApi';
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server/financeiro`;
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -216,7 +223,32 @@ export const excluirProjetoRoiDashboard = async (
   });
 };
 
-export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<DashboardDadosBrutos> => {
+const enumerarCompetenciasIntervalo = (dataInicio?: string, dataFim?: string): Array<{ ano: number; mes: number }> => {
+  const hoje = new Date();
+  const ini = dataInicio && /^\d{4}-\d{2}/.test(dataInicio) ? dataInicio.slice(0, 7) : `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+  const fim = dataFim && /^\d{4}-\d{2}/.test(dataFim) ? dataFim.slice(0, 7) : ini;
+  const [ai, mi] = ini.split('-').map(Number);
+  const [af, mf] = fim.split('-').map(Number);
+  if (!ai || !mi || !af || !mf) return [{ ano: hoje.getFullYear(), mes: hoje.getMonth() + 1 }];
+
+  const lista: Array<{ ano: number; mes: number }> = [];
+  let y = ai;
+  let m = mi;
+  while ((y < af || (y === af && m <= mf)) && lista.length < 12) {
+    lista.push({ ano: y, mes: m });
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return lista;
+};
+
+export const carregarDadosBrutosDashboardFinanceiro = async (
+  opcoes?: { dataInicio?: string; dataFim?: string },
+): Promise<DashboardDadosBrutos> => {
+  const competencias = enumerarCompetenciasIntervalo(opcoes?.dataInicio, opcoes?.dataFim);
   const [
     despesasRes,
     catalogosRes,
@@ -233,6 +265,10 @@ export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<Dashboar
     configRes,
     produtosRes,
     historicoRes,
+    metasUnidadesRes,
+    fatUnidadesRes,
+    comissoesRes,
+    amostrasEventosRes,
   ] = await Promise.allSettled([
     financeiroListarDespesas(),
     financeiroListarCatalogos(),
@@ -252,6 +288,15 @@ export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<Dashboar
       timeoutMs: 6000,
     }),
     listarHistoricoEstoque(),
+    obterMetasConfigUnidades(),
+    Promise.all(competencias.map((c) => obterFaturamentoUnidadesMes(c.ano, c.mes).catch(() => null))),
+    Promise.all(
+      competencias.map(async (c) => ({
+        comp: `${c.ano}-${String(c.mes).padStart(2, '0')}`,
+        regras: await obterRegrasComissaoMes(c.ano, c.mes).catch(() => ({} as MapaRegrasComissao)),
+      })),
+    ),
+    isTestEnvSemMockFetch() ? Promise.resolve([]) : amostrasListEvents().catch(() => []),
   ]);
 
   const despesas = despesasRes.status === 'fulfilled' && Array.isArray(despesasRes.value) ? despesasRes.value : [];
@@ -298,6 +343,47 @@ export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<Dashboar
   const estoqueHistorico =
     historicoRes.status === 'fulfilled' && Array.isArray(historicoRes.value) ? historicoRes.value : [];
 
+  const metasUnidadesConfig =
+    metasUnidadesRes.status === 'fulfilled' && metasUnidadesRes.value && typeof metasUnidadesRes.value === 'object'
+      ? metasUnidadesRes.value
+      : {};
+
+  const faturamentoUnidadesItens: FaturamentoUnidadeMesItem[] =
+    fatUnidadesRes.status === 'fulfilled' && Array.isArray(fatUnidadesRes.value)
+      ? fatUnidadesRes.value.flatMap((env) => (env && Array.isArray(env.itens) ? env.itens : []))
+      : [];
+
+  const regrasComissaoPorMes: Record<string, MapaRegrasComissao> = {};
+  if (comissoesRes.status === 'fulfilled' && Array.isArray(comissoesRes.value)) {
+    for (const item of comissoesRes.value) {
+      if (item?.comp && item?.regras) {
+        regrasComissaoPorMes[item.comp] = item.regras;
+      }
+    }
+  }
+
+  let amostrasPendentesLotesCount = 0;
+  if (amostrasEventosRes.status === 'fulfilled' && Array.isArray(amostrasEventosRes.value)) {
+    const grupos = new Map<string, string>();
+    for (const ev of amostrasEventosRes.value) {
+      const statusStr = String((ev as { box_status?: string })?.box_status || '').trim().toLowerCase();
+      if (!statusStr) continue;
+      const uId = String((ev as { unit_id?: string; unit_name?: string })?.unit_id || (ev as { unit_name?: string })?.unit_name || '');
+      const sDate = String((ev as { send_date?: string })?.send_date || '');
+      if (!uId || !sDate) continue;
+      const chave = `${uId}__${sDate}`;
+      // Mantém último status conhecido do lote
+      if (!grupos.has(chave) || statusStr.includes('checked') || statusStr.includes('conferido') || statusStr.includes('received')) {
+        grupos.set(chave, statusStr);
+      }
+    }
+    for (const st of grupos.values()) {
+      if (st.includes('sent') && !st.includes('conferido') && !st.includes('checked')) {
+        amostrasPendentesLotesCount += 1;
+      }
+    }
+  }
+
   const unidadesServer =
     unidadesRes.status === 'fulfilled' && Array.isArray(unidadesRes.value)
       ? unidadesRes.value.filter(isUnidadeAtiva).map((u) => u.nome)
@@ -308,6 +394,7 @@ export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<Dashboar
     ...(catalogos.unidade || []),
     ...despesas.map((d) => d.unidade || ''),
     ...caixas.map((c) => c.unidadeNome || ''),
+    ...faturamentoUnidadesItens.map((f) => f.unidadeNome || ''),
     ...Object.values(vinculosPrefeituras),
     ...Object.values(vinculosPlanos),
     ...Object.values(vinculosOngs),
@@ -321,6 +408,10 @@ export const carregarDadosBrutosDashboardFinanceiro = async (): Promise<Dashboar
     faturamentosPrefeituras,
     faturamentosPlanos,
     faturamentosOngs,
+    faturamentoUnidadesItens,
+    metasUnidadesConfig,
+    regrasComissaoPorMes,
+    amostrasPendentesLotesCount,
     vinculosPrefeituras,
     vinculosPlanos,
     vinculosOngs,

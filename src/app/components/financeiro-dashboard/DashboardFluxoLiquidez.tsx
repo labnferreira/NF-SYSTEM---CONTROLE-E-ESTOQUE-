@@ -31,7 +31,7 @@ export default function DashboardFluxoLiquidez({ resultado }: DashboardFluxoLiqu
                 Fluxo de Caixa Mensal (Entradas × Saídas × Saldo)
               </h3>
               <p className="text-[11px] text-slate-500">
-                Regime de caixa efetivo nos últimos 6 meses
+                Regime de caixa efetivo nos {resultado.serieMensal.length} meses da série
               </p>
             </div>
           </div>

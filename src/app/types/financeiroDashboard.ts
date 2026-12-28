@@ -5,6 +5,8 @@ import type { FaturamentoPrefeituraItem } from '../utils/prefeiturasFaturamentoA
 import type { FaturamentoPlanoSaudeItem } from '../utils/planosSaudeFaturamentoApi';
 import type { FaturamentoOngItem } from '../utils/ongsFaturamentoApi';
 import type { EstoqueHistoricoEvento } from '../utils/estoqueHistoricoApi';
+import type { FaturamentoUnidadeMesItem } from '../services/faturamentoUnidadesService';
+import type { MapaRegrasComissao } from '../services/comissoesService';
 
 export type RegimeContabil = 'competencia' | 'caixa';
 
@@ -102,12 +104,16 @@ export interface ProdutoEstoqueResumo {
   };
 }
 
+export type CriterioDataDespesa = 'competencia' | 'transacao';
+
 export interface DashboardFiltros {
   dataInicio: string;
   dataFim: string;
   unidade: string;
   regime: RegimeContabil;
   canal: CanalReceitaFiltro;
+  fonteFinanceira?: string;
+  criterioDataDespesa?: CriterioDataDespesa;
 }
 
 export interface DashboardDadosBrutos {
@@ -118,6 +124,10 @@ export interface DashboardDadosBrutos {
   faturamentosPrefeituras: FaturamentoPrefeituraItem[];
   faturamentosPlanos: FaturamentoPlanoSaudeItem[];
   faturamentosOngs: FaturamentoOngItem[];
+  faturamentoUnidadesItens?: FaturamentoUnidadeMesItem[];
+  metasUnidadesConfig?: Record<string, any>;
+  regrasComissaoPorMes?: Record<string, MapaRegrasComissao>;
+  amostrasPendentesLotesCount?: number;
   vinculosPrefeituras?: Record<string, string>;
   vinculosPlanos?: Record<string, string>;
   vinculosOngs?: Record<string, string>;
@@ -134,9 +144,11 @@ export interface DreLinha {
   rotulo: string;
   valor: number;
   percentualSobreFaturamento: number;
-  tipo: 'receita' | 'deducao' | 'subtotal' | 'despesa' | 'resultado';
+  tipo: 'receita' | 'deducao' | 'subtotal' | 'despesa' | 'resultado' | 'informativo';
   destaque?: boolean;
   detalhes?: Array<{ categoria: string; valor: number }>;
+  linkRota?: string;
+  linkRotulo?: string;
 }
 
 export interface SerieMensalDashboard {
@@ -184,6 +196,42 @@ export interface DiagnosticoItem {
   descricao: string;
   acaoRecomendada: string;
   indicador?: IndicadorChave;
+  linkRota?: string;
+  linkRotulo?: string;
+}
+
+export interface DesempenhoUnidadeRow {
+  unidade: string;
+  receitaCaixas: number;
+  receitaVinculada: number;
+  receitaTotal: number;
+  faturamentoWorklab: number;
+  metaUnidade: number | null;
+  atingimentoMetaPct: number | null;
+  custosDespesas: number;
+  resultadoLiquido: number;
+  margemPct: number;
+  caixasPendentesQtd: number;
+  caixasPendentesValor: number;
+  comissoesPrevistas: number;
+}
+
+export interface FonteFinanceiraResumoRow {
+  fonte: string;
+  entradas: number;
+  saidas: number;
+  saldoPeriodo: number;
+  recebiveisPendentes: number;
+}
+
+export interface AuditoriaFinanceiraResumo {
+  despesasPrevistasSemValorQtd: number;
+  contasPagasSemDespesaQtd: number;
+  contasPagasSemDespesaValor: number;
+  despesasCompetenciaDivergenteQtd: number;
+  amostrasPendentesLotesCount: number;
+  comissoesPrevistasTotal: number;
+  fontesDisponiveis: string[];
 }
 
 export interface ComparativoIndicadorRow {
@@ -263,6 +311,9 @@ export interface DashboardFinanceiroResultado {
   projetosRoiCalculados: ProjetoRoiCalculado[];
   comparativoIndicadores: ComparativoIndicadorRow[];
   diagnosticos: DiagnosticoItem[];
+  desempenhoPorUnidade?: DesempenhoUnidadeRow[];
+  resumoPorFonteFinanceira?: FonteFinanceiraResumoRow[];
+  auditoria?: AuditoriaFinanceiraResumo;
   completude: {
     temParametrosPatrimoniais: boolean;
     temPatrimonioLiquido: boolean;

@@ -97,5 +97,24 @@ describe('FinanceiroDashboard', () => {
         screen.getByText(/Defina a meta interna e a referência de mercado para cada indicador/i),
       ).toBeInTheDocument();
     });
+
+    // Alterna para aba Classificação DRE (Tipo/Custo)
+    fireEvent.click(screen.getByRole('button', { name: /3\. Classificação DRE/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Mapeamento por Tipo de Despesa/i)).toBeInTheDocument();
+    });
+  });
+
+  it('exibe painel de unidades, fontes financeiras e alertas de auditoria transversal', async () => {
+    render(
+      <MemoryRouter>
+        <FinanceiroDashboard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Resultado & Metas por Unidade (Matriz × Filiais)')).toBeInTheDocument();
+    expect(screen.getByText('Movimento por Fonte Financeira / Banco')).toBeInTheDocument();
+    expect(screen.getAllByText('Fonte Financeira').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Data das Despesas')).toBeInTheDocument();
   });
 });

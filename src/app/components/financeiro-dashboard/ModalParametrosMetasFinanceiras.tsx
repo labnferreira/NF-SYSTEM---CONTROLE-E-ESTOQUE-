@@ -7,35 +7,58 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog';
-import type { DashboardFinanceiroConfig, IndicadorChave } from '../../types/financeiroDashboard';
+import type {
+  DashboardFinanceiroConfig,
+  IndicadorChave,
+  NaturezaCustoGerencial,
+} from '../../types/financeiroDashboard';
+import type { FinanceiroCatalogos } from '../../utils/financeiroApi';
 
 interface ModalParametrosMetasFinanceirasProps {
   aberto: boolean;
   onOpenChange: (aberto: boolean) => void;
   config: DashboardFinanceiroConfig;
+  catalogos?: FinanceiroCatalogos;
   onSalvar: (novaConfig: DashboardFinanceiroConfig) => Promise<void>;
 }
 
+const NATUREZAS_OPCOES: Array<{ valor: NaturezaCustoGerencial; rotulo: string }> = [
+  { valor: 'fixo', rotulo: 'Custo / Despesa Fixa' },
+  { valor: 'variavel', rotulo: 'Custo Variável / Insumo' },
+  { valor: 'imposto', rotulo: 'Impostos e Deduções' },
+  { valor: 'juros', rotulo: 'Juros e Encargos' },
+  { valor: 'depreciacao_amortizacao', rotulo: 'Depreciação e Amortização' },
+  { valor: 'investimento', rotulo: 'Investimento / CapEx' },
+  { valor: 'nao_classificado', rotulo: 'Sem Classificação' },
+];
+
 const METAS_EDITAVEIS: Array<{ chave: IndicadorChave; label: string; sufixo: string }> = [
-  { chave: 'faturamento', label: 'Faturamento do Período', sufixo: 'R$' },
-  { chave: 'margem_contribuicao', label: 'Margem de Contribuição', sufixo: '%' },
-  { chave: 'margem_lucro', label: 'Margem Líquida / Lucratividade', sufixo: '%' },
-  { chave: 'liquidez_corrente', label: 'Liquidez Corrente', sufixo: 'índice' },
-  { chave: 'rentabilidade', label: 'Rentabilidade (s/ Investimento)', sufixo: '%' },
-  { chave: 'roe', label: 'ROE (Retorno s/ Patrimônio)', sufixo: '%' },
-  { chave: 'roi', label: 'ROI Consolidado de Projetos', sufixo: '%' },
-  { chave: 'giro_estoque', label: 'Giro de Estoque', sufixo: 'x' },
-  { chave: 'custos_fixos_pct', label: 'Peso Máximo de Custos Fixos', sufixo: '%' },
-  { chave: 'cobertura_juros', label: 'Índice de Cobertura de Juros', sufixo: 'x' },
+  { chave: 'faturamento', label: '1. Faturamento do Período', sufixo: 'R$' },
+  { chave: 'lucro_bruto', label: '2. Lucro Bruto', sufixo: 'R$' },
+  { chave: 'ponto_equilibrio', label: '3. Ponto de Equilíbrio (máx.)', sufixo: 'R$' },
+  { chave: 'margem_lucro', label: '4. Margem de Lucro', sufixo: '%' },
+  { chave: 'margem_contribuicao', label: '5. Margem de Contribuição', sufixo: '%' },
+  { chave: 'liquidez_corrente', label: '6. Liquidez Corrente', sufixo: 'índice' },
+  { chave: 'ebitda', label: '7. EBITDA', sufixo: 'R$' },
+  { chave: 'lucratividade', label: '8. Lucratividade', sufixo: '%' },
+  { chave: 'rentabilidade', label: '9. Rentabilidade (s/ Investimento)', sufixo: '%' },
+  { chave: 'roi', label: '10. ROI Consolidado de Projetos', sufixo: '%' },
+  { chave: 'ticket_medio', label: '11. Ticket Médio', sufixo: 'R$' },
+  { chave: 'giro_estoque', label: '12. Giro de Estoque', sufixo: 'x' },
+  { chave: 'custos_fixos_pct', label: '13. Peso Máximo de Custos Fixos', sufixo: '%' },
+  { chave: 'roe', label: '14. ROE (Retorno s/ Patrimônio)', sufixo: '%' },
+  { chave: 'cobertura_juros', label: '15. Índice de Cobertura de Juros', sufixo: 'x' },
+  { chave: 'tpv', label: 'TPV (Pagamentos Eletrônicos)', sufixo: 'R$' },
 ];
 
 export default function ModalParametrosMetasFinanceiras({
   aberto,
   onOpenChange,
   config,
+  catalogos,
   onSalvar,
 }: ModalParametrosMetasFinanceirasProps) {
-  const [aba, setAba] = useState<'patrimonio' | 'metas'>('patrimonio');
+  const [aba, setAba] = useState<'patrimonio' | 'metas' | 'classificacao'>('patrimonio');
   const [draft, setDraft] = useState<DashboardFinanceiroConfig>(config);
   const [salvando, setSalvando] = useState(false);
 
@@ -70,6 +93,7 @@ export default function ModalParametrosMetasFinanceiras({
           {[
             { id: 'patrimonio', label: '1. Parâmetros Patrimoniais' },
             { id: 'metas', label: '2. Metas & Mercado' },
+            { id: 'classificacao', label: '3. Classificação DRE (Tipo/Custo)' },
           ].map((t) => (
             <button
               key={t.id}
@@ -213,7 +237,7 @@ export default function ModalParametrosMetasFinanceiras({
               />
             </div>
           </div>
-        ) : (
+        ) : aba === 'metas' ? (
           <div className="space-y-2 py-2">
             <p className="text-xs text-slate-500">
               Defina a meta interna e a referência de mercado para cada indicador.
@@ -278,6 +302,88 @@ export default function ModalParametrosMetasFinanceiras({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 py-2">
+            <p className="text-xs text-slate-500">
+              Defina como tipos e categorias vindos de <strong>/app/financeiro/configuracoes</strong> devem ser classificados na DRE Gerencial (quando diferente da regra padrão).
+            </p>
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-700">Mapeamento por Tipo de Despesa</p>
+              {(catalogos?.tipo || []).length === 0 ? (
+                <p className="text-xs text-slate-400">Nenhum tipo cadastrado no catálogo financeiro.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(catalogos?.tipo || []).map((tipoNome) => (
+                    <div
+                      key={tipoNome}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2"
+                    >
+                      <span className="text-xs font-medium text-slate-800 truncate">{tipoNome}</span>
+                      <select
+                        value={draft.classificacaoPorTipo?.[tipoNome] || ''}
+                        onChange={(e) => {
+                          const val = e.target.value as NaturezaCustoGerencial | '';
+                          setDraft((d) => {
+                            const next = { ...(d.classificacaoPorTipo || {}) };
+                            if (!val) delete next[tipoNome];
+                            else next[tipoNome] = val;
+                            return { ...d, classificacaoPorTipo: next };
+                          });
+                        }}
+                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
+                      >
+                        <option value="">Automático</option>
+                        {NATUREZAS_OPCOES.map((n) => (
+                          <option key={n.valor} value={n.valor}>
+                            {n.rotulo}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <p className="text-xs font-bold text-slate-700">Mapeamento por Categoria (Custo)</p>
+              {(catalogos?.custo || []).length === 0 ? (
+                <p className="text-xs text-slate-400">Nenhuma categoria de Custo cadastrada no catálogo.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(catalogos?.custo || []).map((custoNome) => (
+                    <div
+                      key={custoNome}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2"
+                    >
+                      <span className="text-xs font-medium text-slate-800 truncate">{custoNome}</span>
+                      <select
+                        value={draft.classificacaoPorCusto?.[custoNome] || ''}
+                        onChange={(e) => {
+                          const val = e.target.value as NaturezaCustoGerencial | '';
+                          setDraft((d) => {
+                            const next = { ...(d.classificacaoPorCusto || {}) };
+                            if (!val) delete next[custoNome];
+                            else next[custoNome] = val;
+                            return { ...d, classificacaoPorCusto: next };
+                          });
+                        }}
+                        className="rounded-lg border border-slate-300 px-2 py-1 text-xs bg-white"
+                      >
+                        <option value="">Automático</option>
+                        {NATUREZAS_OPCOES.map((n) => (
+                          <option key={n.valor} value={n.valor}>
+                            {n.rotulo}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

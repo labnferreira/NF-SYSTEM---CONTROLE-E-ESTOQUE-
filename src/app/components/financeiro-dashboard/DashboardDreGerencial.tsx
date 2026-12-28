@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, FileSpreadsheet, Target } from 'lucide-react';
+import { Link } from 'react-router';
+import { ArrowUpRight, ChevronDown, ChevronRight, FileSpreadsheet, Target } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -124,6 +125,16 @@ export default function DashboardDreGerencial({ resultado }: DashboardDreGerenci
                         <span className="font-medium tabular-nums">{formatMoney(det.valor)}</span>
                       </div>
                     ))}
+                    {linha.linkRota ? (
+                      <div className="pt-1 flex justify-end">
+                        <Link
+                          to={linha.linkRota}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2952F3] hover:underline"
+                        >
+                          {linha.linkRotulo || 'Abrir módulo'} <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -178,7 +189,7 @@ export default function DashboardDreGerencial({ resultado }: DashboardDreGerenci
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-sm flex-1 flex flex-col">
           <div className="mb-3">
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Evolução Mensal (Últimos 6 Meses)
+              Evolução Mensal ({resultado.serieMensal.length} Meses)
             </h3>
             <p className="text-[11px] text-slate-500">
               Comparativo entre Faturamento, Custos Fixos, Custos Variáveis e EBITDA

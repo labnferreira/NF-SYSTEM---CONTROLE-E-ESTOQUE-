@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
+import { Link } from 'react-router';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
 import type { DashboardFinanceiroResultado } from '../../types/financeiroDashboard';
 import { formatIndicadorValor, formatPercent } from './formatters';
 
@@ -57,6 +58,14 @@ export default function DashboardDiagnosticoMetas({ resultado }: DashboardDiagno
                       <p className="text-[11px] font-medium mt-1.5">
                         Ação sugerida: {diag.acaoRecomendada}
                       </p>
+                      {diag.linkRota ? (
+                        <Link
+                          to={diag.linkRota}
+                          className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2952F3] hover:underline"
+                        >
+                          {diag.linkRotulo || 'Ir para o módulo'} <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      ) : null}
                     </div>
                   </div>
                 </div>
