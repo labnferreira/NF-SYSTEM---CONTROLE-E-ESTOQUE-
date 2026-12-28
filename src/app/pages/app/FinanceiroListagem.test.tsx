@@ -536,4 +536,89 @@ describe('FinanceiroListagem', () => {
     });
     expect(financeiroAtualizarDespesa).not.toHaveBeenCalledWith(503, expect.anything());
   });
+
+  it('permite filtrar no campo Custo por despesas não informadas, inferidas pela categoria, inferidas como Fixo ou sem classificação', async () => {
+    const { financeiroListarDespesas, financeiroListarCatalogos } = await import('../../utils/financeiroApi');
+    vi.mocked(financeiroListarCatalogos).mockResolvedValue({
+      custo: ['Fixo', 'Variável'],
+      fonte_financeira: [],
+      unidade: ['Matriz'],
+      tipo: ['Folha de pagamento', 'Reagentes', 'Outros'],
+      forma_pagamento: ['PIX'],
+    });
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([
+      {
+        id: 601,
+        data_transacao: '2026-06-10',
+        descricao: 'Aluguel Unidade Central',
+        custo: 'Fixo',
+        tipo: 'Aluguel',
+        unidade: 'Matriz',
+        valor: 2000,
+      },
+      {
+        id: 602,
+        data_transacao: '2026-06-11',
+        descricao: 'Folha Complementar Sem Custo',
+        custo: '',
+        tipo: 'Folha de pagamento',
+        unidade: 'Matriz',
+        valor: 1500,
+      },
+      {
+        id: 603,
+        data_transacao: '2026-06-12',
+        descricao: 'Compra Reagente Sem Custo',
+        custo: '',
+        tipo: 'Reagentes',
+        unidade: 'Matriz',
+        valor: 800,
+      },
+      {
+        id: 604,
+        data_transacao: '2026-06-13',
+        descricao: 'Despesa Avulsa Sem Categoria',
+        custo: '',
+        tipo: 'Diversos',
+        unidade: 'Matriz',
+        valor: 400,
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <FinanceiroListagem />
+      </MemoryRouter>,
+    );
+
+    const selectCusto = screen.getByLabelText('Custo');
+
+    // 1. Não informado (Custo em branco): 602, 603, 604 (exclui 601 que já tem Fixo)
+    fireEvent.change(selectCusto, { target: { value: '__NAO_INFORMADO__' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByText('Folha Complementar Sem Custo')).toBeInTheDocument();
+    expect(screen.getByText('Compra Reagente Sem Custo')).toBeInTheDocument();
+    expect(screen.getByText('Despesa Avulsa Sem Categoria')).toBeInTheDocument();
+    expect(screen.queryByText('Aluguel Unidade Central')).not.toBeInTheDocument();
+
+    // 2. Inferidos pela categoria (sem Custo): 602 (Fixo) e 603 (Variável)
+    fireEvent.change(selectCusto, { target: { value: '__INFERIDOS__' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByText('Folha Complementar Sem Custo')).toBeInTheDocument();
+    expect(screen.getByText('Compra Reagente Sem Custo')).toBeInTheDocument();
+    expect(screen.queryByText('Despesa Avulsa Sem Categoria')).not.toBeInTheDocument();
+
+    // 3. Inferidos como Fixo: apenas 602
+    fireEvent.change(selectCusto, { target: { value: '__INFERIDO_FIXO__' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByText('Folha Complementar Sem Custo')).toBeInTheDocument();
+    expect(screen.getByText(/Custo não informado • Inferido: Fixo/i)).toBeInTheDocument();
+    expect(screen.queryByText('Compra Reagente Sem Custo')).not.toBeInTheDocument();
+
+    // 4. Sem classificação: apenas 604
+    fireEvent.change(selectCusto, { target: { value: '__SEM_CLASSIFICACAO__' } });
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar/i }));
+    expect(await screen.findByText('Despesa Avulsa Sem Categoria')).toBeInTheDocument();
+    expect(screen.queryByText('Folha Complementar Sem Custo')).not.toBeInTheDocument();
+  });
 });

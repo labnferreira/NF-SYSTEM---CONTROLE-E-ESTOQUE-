@@ -169,6 +169,61 @@ const unidadeCorresponde = (unidadeItem: string | undefined | null, filtroUnidad
   return normItem === normFiltro;
 };
 
+export const FILTRO_CUSTO_ESPECIAL = {
+  NAO_INFORMADO: '__NAO_INFORMADO__',
+  INFERIDOS: '__INFERIDOS__',
+  INFERIDO_FIXO: '__INFERIDO_FIXO__',
+  INFERIDO_VARIAVEL: '__INFERIDO_VARIAVEL__',
+  SEM_CLASSIFICACAO: '__SEM_CLASSIFICACAO__',
+} as const;
+
+export const OPCOES_FILTRO_CUSTO_ESPECIAL: Array<{ valor: string; rotulo: string }> = [
+  { valor: FILTRO_CUSTO_ESPECIAL.NAO_INFORMADO, rotulo: 'Não informado (Custo em branco)' },
+  { valor: FILTRO_CUSTO_ESPECIAL.INFERIDOS, rotulo: 'Inferidos pela categoria (sem Custo)' },
+  { valor: FILTRO_CUSTO_ESPECIAL.INFERIDO_FIXO, rotulo: 'Inferidos como Fixo' },
+  { valor: FILTRO_CUSTO_ESPECIAL.INFERIDO_VARIAVEL, rotulo: 'Inferidos como Variável' },
+  { valor: FILTRO_CUSTO_ESPECIAL.SEM_CLASSIFICACAO, rotulo: 'Sem classificação (nem Fixo/Variável)' },
+];
+
+export const ROTULO_NATUREZA_GERENCIAL: Record<NaturezaCustoGerencial, string> = {
+  fixo: 'Fixo',
+  variavel: 'Variável',
+  imposto: 'Imposto',
+  juros: 'Juros',
+  depreciacao_amortizacao: 'Depreciação/Amort.',
+  investimento: 'Investimento',
+  nao_classificado: 'Sem classificação',
+};
+
+export const despesaCorrespondeFiltroCusto = (
+  despesa: FinanceiroDespesa,
+  filtroCusto: string,
+  config: DashboardFinanceiroConfig = criarConfigPadraoDashboard(),
+): boolean => {
+  const filtro = String(filtroCusto || '').trim();
+  if (!filtro) return true;
+
+  if (filtro === FILTRO_CUSTO_ESPECIAL.NAO_INFORMADO) {
+    return !String(despesa.custo || '').trim();
+  }
+
+  if (
+    filtro === FILTRO_CUSTO_ESPECIAL.INFERIDOS ||
+    filtro === FILTRO_CUSTO_ESPECIAL.INFERIDO_FIXO ||
+    filtro === FILTRO_CUSTO_ESPECIAL.INFERIDO_VARIAVEL ||
+    filtro === FILTRO_CUSTO_ESPECIAL.SEM_CLASSIFICACAO
+  ) {
+    const { natureza, explicita } = classificarNaturezaDespesa(despesa, config);
+    if (explicita) return false;
+    if (filtro === FILTRO_CUSTO_ESPECIAL.INFERIDOS) return natureza !== 'nao_classificado';
+    if (filtro === FILTRO_CUSTO_ESPECIAL.INFERIDO_FIXO) return natureza === 'fixo';
+    if (filtro === FILTRO_CUSTO_ESPECIAL.INFERIDO_VARIAVEL) return natureza === 'variavel';
+    return natureza === 'nao_classificado';
+  }
+
+  return String(despesa.custo || '').trim().toUpperCase() === filtro.toUpperCase();
+};
+
 export const classificarNaturezaDespesa = (
   despesa: FinanceiroDespesa,
   config: DashboardFinanceiroConfig,

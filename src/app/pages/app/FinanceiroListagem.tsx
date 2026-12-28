@@ -17,6 +17,17 @@ import {
 import { isUnidadeAtiva, listarUnidades } from '../../utils/unidadesApi';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../../utils/unidadesOficiais';
 import { extrairDataDespesa, unificarDespesasRepetidas } from '../../utils/financeiroDeduplicacao';
+import type { DashboardFinanceiroConfig } from '../../types/financeiroDashboard';
+import {
+  carregarConfigDashboardFinanceiro,
+  obterConfigDashboardLocalOuPadrao,
+} from '../../utils/financeiroDashboardApi';
+import {
+  classificarNaturezaDespesa,
+  despesaCorrespondeFiltroCusto,
+  OPCOES_FILTRO_CUSTO_ESPECIAL,
+  ROTULO_NATUREZA_GERENCIAL,
+} from '../../utils/financeiroIndicadoresEngine';
 import {
   formatCurrencyInput,
   formatMoney,
@@ -73,6 +84,9 @@ export default function FinanceiroListagem() {
     tipo: [],
     forma_pagamento: [],
   });
+  const [dashboardConfig, setDashboardConfig] = useState<DashboardFinanceiroConfig>(() =>
+    obterConfigDashboardLocalOuPadrao(),
+  );
   const [unidadesOptions, setUnidadesOptions] = useState<string[]>([]);
   const [filtrosRascunho, setFiltrosRascunho] = useState<FinanceiroFiltros>(filtrosIniciais);
   const [filtrosAplicados, setFiltrosAplicados] = useState<FinanceiroFiltros>(filtrosIniciais);
@@ -102,11 +116,13 @@ export default function FinanceiroListagem() {
     setLoading(true);
     setError(null);
     try {
-      const [despesas, catalogosData, unidadesData] = await Promise.all([
+      const [despesas, catalogosData, unidadesData, dashConfigData] = await Promise.all([
         financeiroListarDespesas(),
         financeiroListarCatalogos(),
         listarUnidades(),
+        carregarConfigDashboardFinanceiro().catch(() => obterConfigDashboardLocalOuPadrao()),
       ]);
+      setDashboardConfig(dashConfigData);
       setItems(Array.isArray(despesas) ? despesas : []);
       setCatalogos(
         catalogosData || {
@@ -148,6 +164,12 @@ export default function FinanceiroListagem() {
     const fromItems = items.map((i) => i.forma_pagamento).filter(Boolean) as string[];
     return sortValues([...fromCatalog, ...fromItems]);
   }, [catalogos?.forma_pagamento, items]);
+
+  const custoOptions = useMemo(() => {
+    const fromCatalog = catalogos?.custo || [];
+    const fromItems = items.map((i) => i.custo).filter(Boolean) as string[];
+    return sortValues([...fromCatalog, ...fromItems]);
+  }, [catalogos?.custo, items]);
 
   useEffect(() => {
     load();
@@ -193,7 +215,7 @@ export default function FinanceiroListagem() {
         if (filtrosAplicados.dataInicio && !dataTransacao) return false;
         if (filtrosAplicados.unidade && normalizarNomeUnidade(item.unidade, item.descricao).toUpperCase() !== filtrosAplicados.unidade.toUpperCase()) return false;
         if (filtrosAplicados.tipo && String(item.tipo || '').trim().toUpperCase() !== filtrosAplicados.tipo.toUpperCase()) return false;
-        if (filtrosAplicados.custo && String(item.custo || '').trim().toUpperCase() !== filtrosAplicados.custo.toUpperCase()) return false;
+        if (filtrosAplicados.custo && !despesaCorrespondeFiltroCusto(item, filtrosAplicados.custo, dashboardConfig)) return false;
         if (filtrosAplicados.fonteFinanceira && String(item.fonte_financeira || '').trim().toUpperCase() !== filtrosAplicados.fonteFinanceira.toUpperCase()) return false;
         if (filtrosAplicados.formaPagamento && String(item.forma_pagamento || '').trim().toUpperCase() !== filtrosAplicados.formaPagamento.toUpperCase()) return false;
         if (descricaoFiltro && !normalizeText(item.descricao).includes(descricaoFiltro)) return false;
@@ -206,7 +228,7 @@ export default function FinanceiroListagem() {
       });
 
     return unificarDespesasRepetidas(filtrados);
-  }, [filtrosAplicados, items, temFiltroAtivo]);
+  }, [filtrosAplicados, items, temFiltroAtivo, dashboardConfig]);
 
   const total = useMemo(
     () => itemsFiltrados.reduce((sum, item) => sum + Number(item.valor || 0), 0),
@@ -495,6 +517,7 @@ export default function FinanceiroListagem() {
           }}
           unidadesOptions={unidadesOptions}
           catalogos={catalogos}
+          dashboardConfig={dashboardConfig}
           onExportarPlanilha={() => setModalExportarAberto(true)}
         />
       ) : (
@@ -554,18 +577,31 @@ export default function FinanceiroListagem() {
             </select>
           </div>
           <div className="space-y-1.5">
-            <label className="text-sm text-[#667085]">Custo</label>
+            <label htmlFor="filtro-custo" className="text-sm text-[#667085]">Custo</label>
             <select
+              id="filtro-custo"
+              aria-label="Custo"
               value={filtrosRascunho.custo}
               onChange={(e) => atualizarFiltro('custo', e.target.value)}
               className={selectBaseClassName}
             >
               <option value="">Selecione</option>
-              {(catalogos?.custo || []).map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
+              <optgroup label="Não informados / Inferidos">
+                {OPCOES_FILTRO_CUSTO_ESPECIAL.map((opt) => (
+                  <option key={opt.valor} value={opt.valor}>
+                    {opt.rotulo}
+                  </option>
+                ))}
+              </optgroup>
+              {custoOptions.length > 0 && (
+                <optgroup label="Custos cadastrados">
+                  {custoOptions.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
           <div className="space-y-1.5">
@@ -781,6 +817,25 @@ export default function FinanceiroListagem() {
                               💳 {item.forma_pagamento}
                             </span>
                           )}
+                          {!String(item.custo || '').trim() && (() => {
+                            const { natureza, explicita } = classificarNaturezaDespesa(item, dashboardConfig);
+                            const rotulo = ROTULO_NATUREZA_GERENCIAL[natureza] || 'Sem classificação';
+                            if (explicita) return null;
+                            return (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border shadow-2xs ${
+                                  natureza === 'nao_classificado'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                }`}
+                                title="Campo Custo em branco no lançamento; exibição de como o Dashboard Financeiro classifica este item."
+                              >
+                                {natureza === 'nao_classificado'
+                                  ? 'Custo não informado'
+                                  : `Custo não informado • Inferido: ${rotulo}`}
+                              </span>
+                            );
+                          })()}
                         </div>
                         {(item.descricao?.includes('[Comprovante:') || item.descricao?.includes('Ref. Contas a Pagar')) && (
                           <div className="mt-1">

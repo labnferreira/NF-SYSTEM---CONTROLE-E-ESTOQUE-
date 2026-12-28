@@ -19,6 +19,7 @@ import { lerEstoqueLocal } from './estoqueSnapshot';
 import { fetchSupabaseJson } from './supabaseResilience';
 import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
+import { isTestEnvSemMockFetch } from '../services/faturamentoUnidadesService';
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server/financeiro`;
 const SUPABASE_REST_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
@@ -85,7 +86,13 @@ const salvarConfigLocal = (config: DashboardFinanceiroConfig) => {
   }
 };
 
+export const obterConfigDashboardLocalOuPadrao = (): DashboardFinanceiroConfig =>
+  lerConfigLocal() || criarConfigPadraoDashboard();
+
 export const carregarConfigDashboardFinanceiro = async (): Promise<DashboardFinanceiroConfig> => {
+  if (isTestEnvSemMockFetch()) {
+    return obterConfigDashboardLocalOuPadrao();
+  }
   // 1. Tenta endpoint dedicado da Edge Function
   try {
     const res = await fetch(`${API_BASE}/dashboard-config`, {

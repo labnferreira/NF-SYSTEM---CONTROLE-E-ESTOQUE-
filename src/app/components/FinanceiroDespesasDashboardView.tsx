@@ -38,6 +38,12 @@ import {
   YAxis,
 } from 'recharts';
 import type { FinanceiroCatalogos, FinanceiroDespesa } from '../utils/financeiroApi';
+import type { DashboardFinanceiroConfig } from '../types/financeiroDashboard';
+import {
+  criarConfigPadraoDashboard,
+  despesaCorrespondeFiltroCusto,
+  OPCOES_FILTRO_CUSTO_ESPECIAL,
+} from '../utils/financeiroIndicadoresEngine';
 import { normalizarNomeUnidade, deduplicarUnidades } from '../utils/unidadesOficiais';
 import { extrairDataDespesa, unificarDespesasRepetidas } from '../utils/financeiroDeduplicacao';
 
@@ -56,6 +62,7 @@ interface FinanceiroDespesasDashboardViewProps {
   despesas: FinanceiroDespesa[];
   unidadesOptions?: string[];
   catalogos?: FinanceiroCatalogos;
+  dashboardConfig?: DashboardFinanceiroConfig;
   filtrosIniciais?: FinanceiroDashboardFiltros;
   onFiltrosChange?: (filtros: FinanceiroDashboardFiltros) => void;
   onNovaDespesa?: () => void;
@@ -98,6 +105,7 @@ export default function FinanceiroDespesasDashboardView({
   despesas,
   unidadesOptions = [],
   catalogos,
+  dashboardConfig,
   filtrosIniciais,
   onFiltrosChange,
   onNovaDespesa,
@@ -321,8 +329,9 @@ export default function FinanceiroDespesasDashboardView({
       }
 
       if (custoFiltro !== 'TODOS') {
-        const c = String(d.custo || '').trim();
-        if (c.toUpperCase() !== custoFiltro.toUpperCase()) return false;
+        if (!despesaCorrespondeFiltroCusto(d, custoFiltro, dashboardConfig || criarConfigPadraoDashboard())) {
+          return false;
+        }
       }
 
       if (fonteFiltro !== 'TODAS') {
@@ -346,7 +355,7 @@ export default function FinanceiroDespesasDashboardView({
 
       return true;
     });
-  }, [despesasUnificadas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, formaPagamentoFiltro, buscaTexto]);
+  }, [despesasUnificadas, dataInicio, dataFim, unidadeFiltro, tipoFiltro, custoFiltro, fonteFiltro, formaPagamentoFiltro, buscaTexto, dashboardConfig]);
 
   // KPIs
   const kpis = useMemo(() => {
@@ -856,11 +865,22 @@ export default function FinanceiroDespesasDashboardView({
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition"
             >
               <option value="TODOS">Fixo & Variável</option>
-              {custosUnicos.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
+              <optgroup label="Não informados / Inferidos">
+                {OPCOES_FILTRO_CUSTO_ESPECIAL.map((opt) => (
+                  <option key={opt.valor} value={opt.valor}>
+                    {opt.rotulo}
+                  </option>
+                ))}
+              </optgroup>
+              {custosUnicos.length > 0 && (
+                <optgroup label="Custos cadastrados">
+                  {custosUnicos.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
