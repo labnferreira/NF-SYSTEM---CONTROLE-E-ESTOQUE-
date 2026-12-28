@@ -1,12 +1,21 @@
 import { useState, useMemo, useRef, useEffect, useId } from 'react';
 import { CheckCircle2, XCircle, X, Scan, AlertCircle, RotateCcw, Sparkles, Keyboard, Loader2 } from 'lucide-react';
-import { NovoAtendimentoColetaInput, SituacaoColetaOrigem } from '../types/coleta';
 import {
+  ConfiguracaoColetaParametros,
+  NovoAtendimentoColetaInput,
+  SituacaoColetaOrigem,
+} from '../types/coleta';
+import {
+  COLETA_CONFIG_UPDATED_EVENT,
   salvarNovoAtendimentoAsync,
   carregarUsuariosResponsaveisColeta,
   filtrarUsuariosResponsaveisColeta,
   sincronizarColetasRemotas,
+  sincronizarConfiguracaoColeta,
+  obterConfiguracaoColeta,
   analisarLoteEtiquetasColeta,
+  descreverPadraoColeta,
+  formatarMensagemCodigoForaPadrao,
   UsuarioResponsavelColeta,
 } from '../services/coletaService';
 import { getSession } from '../utils/session';
@@ -46,6 +55,9 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
   const [quantidadeTubosPorCodigo, setQuantidadeTubosPorCodigo] = useState<
     Record<string, number>
   >({});
+  const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
+    obterConfiguracaoColeta()
+  );
 
   const comandaInputRef = useRef<HTMLInputElement>(null);
   const barcodeInputRef = useRef<HTMLTextAreaElement>(null);
@@ -102,6 +114,17 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
 
   useEffect(() => {
     void sincronizarColetasRemotas();
+    void sincronizarConfiguracaoColeta().then(setConfigColeta);
+
+    const handleConfigAtualizada = (ev: Event) => {
+      const detail = (ev as CustomEvent<ConfiguracaoColetaParametros>)?.detail;
+      setConfigColeta(detail || obterConfiguracaoColeta());
+    };
+    const handleFocusConfig = () => {
+      void sincronizarConfiguracaoColeta({ forcar: true }).then(setConfigColeta);
+    };
+    window.addEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+    window.addEventListener('focus', handleFocusConfig);
 
     if (Array.isArray(usuariosResponsaveis)) {
       const filtrados = filtrarUsuariosResponsaveisColeta(usuariosResponsaveis);
@@ -136,6 +159,8 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
 
     return () => {
       ativo = false;
+      window.removeEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+      window.removeEventListener('focus', handleFocusConfig);
     };
   }, [usuarioLogadoNome, usuariosResponsaveis]);
 
@@ -147,8 +172,13 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
   }, [barcodesText]);
 
   const analiseLote = useMemo(
-    () => analisarLoteEtiquetasColeta(parsedBarcodes),
-    [parsedBarcodes]
+    () => analisarLoteEtiquetasColeta(parsedBarcodes, configColeta),
+    [parsedBarcodes, configColeta]
+  );
+
+  const descricaoPadraoColeta = useMemo(
+    () => descreverPadraoColeta(configColeta),
+    [configColeta]
   );
 
   const codigosForaPadrao = useMemo(
@@ -183,9 +213,7 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
     }
 
     if (codigosForaPadrao.length > 0) {
-      setErro(
-        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadrao.join(', ')}`
-      );
+      setErro(formatarMensagemCodigoForaPadrao(codigosForaPadrao, configColeta));
       barcodeInputRef.current?.focus();
       return;
     }
@@ -403,8 +431,16 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
-              <strong>8 dígitos</strong> = Exame Local (6 primeiros = Comanda, 2 últimos = Tipo de Exame) •{' '}
-              <strong>12 dígitos</strong> = Exame Terceirizado.
+              {descricaoPadraoColeta === 'local: 8 dígitos | terceirizado: 12 dígitos' ? (
+                <>
+                  <strong>8 dígitos</strong> = Exame Local (6 primeiros = Comanda, 2 últimos = Tipo de Exame) •{' '}
+                  <strong>12 dígitos</strong> = Exame Terceirizado.
+                </>
+              ) : (
+                <>
+                  Padrão aceito: <strong>{descricaoPadraoColeta}</strong>
+                </>
+              )}
             </p>
             <textarea
               id={`${baseId}-barcodes`}
@@ -429,7 +465,7 @@ export default function ColetaPublica({ usuariosResponsaveis, aoSucesso }: Props
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                 <div>
                   <p>
-                    Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                    Código fora do padrão ({descricaoPadraoColeta}). Bipe novamente:
                   </p>
                   <p className="font-mono font-bold text-red-600 break-all mt-0.5">
                     {codigosForaPadrao.join(', ')}

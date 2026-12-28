@@ -28,6 +28,15 @@ import {
 import { fetchWithTimeout, parseJsonSafe, readTextSafe } from "./http_utils.ts";
 import { reservarNumerosCotacao } from "./cotacao_numeracao.ts";
 import {
+  COLETA_CONFIG_PUBLIC_GLOBAL_KEY,
+  coletaConfigKey,
+  coletaConfigPublicKey,
+  formatarMensagemCodigoForaPadraoServer,
+  isCodigoEtiquetaValidoServer,
+  normalizarConfiguracaoColetaServer,
+  validarConfiguracaoColetaServer,
+} from "./coleta_config.ts";
+import {
   validateAndNormalizeFinanceiroExpense,
   validateAndNormalizeStockBatch,
   validateAndNormalizeStockProduct,
@@ -2673,6 +2682,85 @@ const getAmostrasActorContext = async (actor: any, store: KvStore) => {
   };
 };
 
+app.get("/server/coleta/config", async (c) => {
+  try {
+    const actor = parsePrincipal(c.req.raw.headers);
+    const queryMatriz = normalizeSlug(String(c.req.query("matriz") || ""));
+    let cfgRaw: any = null;
+
+    if (actor && (actor.email || actor.matrizSlug)) {
+      const matrizSlug = (await getActorMatrizSlug(actor)) || queryMatriz || "default";
+      const store = await getTenantKvForActor(actor);
+      cfgRaw = await store.get(coletaConfigKey(matrizSlug));
+      if (!cfgRaw) {
+        cfgRaw = await hubKv.get(coletaConfigPublicKey(matrizSlug));
+      }
+    } else if (queryMatriz) {
+      cfgRaw = await hubKv.get(coletaConfigPublicKey(queryMatriz));
+      if (!cfgRaw) {
+        const mStore = await getTenantKvByMatrizSlug(queryMatriz);
+        if (mStore) {
+          cfgRaw = await mStore.get(coletaConfigKey(queryMatriz));
+        }
+      }
+    }
+
+    if (!cfgRaw) {
+      cfgRaw = await hubKv.get(COLETA_CONFIG_PUBLIC_GLOBAL_KEY);
+    }
+
+    const config = normalizarConfiguracaoColetaServer(cfgRaw);
+    return c.json({ sucesso: true, config });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+app.put("/server/coleta/config", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const temAcesso =
+    Boolean(actor && (actor.role === "gestor" || actor.role === "admin")) ||
+    (await canAccessModule(actor, "coleta", "write"));
+  if (!temAcesso) {
+    return deny(c, "Sem permissão de escrita na configuração de coleta.");
+  }
+
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const erroValidacao = validarConfiguracaoColetaServer(body);
+    if (erroValidacao) {
+      return c.json({ error: erroValidacao }, 400);
+    }
+
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const store = await getTenantKvForActor(actor);
+    const actorUser = await getActorUser(actor);
+    const config = normalizarConfiguracaoColetaServer({
+      ...body,
+      atualizadoEm: new Date().toISOString(),
+      atualizadoPor: String(actorUser?.nome || actor?.name || actor?.email || "Gestor"),
+    });
+
+    await store.set(coletaConfigKey(matrizSlug), config);
+    await hubKv.set(coletaConfigPublicKey(matrizSlug), config);
+    await hubKv.set(COLETA_CONFIG_PUBLIC_GLOBAL_KEY, config);
+
+    await writeAudit(
+      {
+        type: "coleta_config_salva",
+        actor,
+        matrizSlug,
+        regras: config.regras.length,
+      },
+      store,
+    );
+
+    return c.json({ sucesso: true, config });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
 app.get("/server/amostras/me", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ["gestor", "tecnico", "recepcao", "auditoria", "unidade"]);
@@ -2890,7 +2978,7 @@ app.post("/server/amostras/samples/batch", async (c) => {
     const now = new Date().toISOString();
     const send_date = String(body?.send_date || "").trim() || now.slice(0, 10);
     const send_time = String(body?.send_time || "").trim() || now.slice(11, 16);
-    const { email: actorEmail, actorUser, unidade } = await getAmostrasActorContext(actor, store);
+    const { email: actorEmail, actorUser, matrizSlug, unidade } = await getAmostrasActorContext(actor, store);
     const unit_id = actor?.role === "unidade" && unidade?.id
       ? String(unidade.id)
       : String(body?.unit_id || "").trim();
@@ -2901,6 +2989,24 @@ app.post("/server/amostras/samples/batch", async (c) => {
     if (!unit_id) return c.json({ error: "unit_id obrigatório." }, 400);
     if (event_type !== "sent" && event_type !== "received") return c.json({ error: "event_type inválido." }, 400);
     if (barcodes.length === 0) return c.json({ error: "barcodes deve ser um array não vazio." }, 400);
+
+    if (event_type === "sent") {
+      const mSlug = matrizSlug || "default";
+      const cfgRaw =
+        (await store.get(coletaConfigKey(mSlug))) ||
+        (await hubKv.get(coletaConfigPublicKey(mSlug))) ||
+        (await hubKv.get(COLETA_CONFIG_PUBLIC_GLOBAL_KEY));
+      const coletaConfig = normalizarConfiguracaoColetaServer(cfgRaw);
+      const codigosInvalidos = barcodes.filter(
+        (b: string) => b !== "__BOX__" && !isCodigoEtiquetaValidoServer(b, coletaConfig),
+      );
+      if (codigosInvalidos.length > 0) {
+        return c.json(
+          { error: formatarMensagemCodigoForaPadraoServer(codigosInvalidos, coletaConfig) },
+          400,
+        );
+      }
+    }
 
     const todayDate = now.slice(0, 10);
     if (send_date > todayDate) {

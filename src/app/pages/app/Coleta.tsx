@@ -23,13 +23,16 @@ import {
   Cloud,
   Package,
   Camera,
+  Settings,
 } from 'lucide-react';
 import {
   ColetaAtendimento,
+  ConfiguracaoColetaParametros,
   DecisaoNaoColetadoRecebimento,
   FiltrosColeta,
 } from '../../types/coleta';
 import {
+  COLETA_CONFIG_UPDATED_EVENT,
   obterColetas,
   filtrarColetas,
   confirmarBipagemLote,
@@ -46,6 +49,10 @@ import {
   registrarLoteAmostrasParaColeta,
   carregarUsuariosResponsaveisColeta,
   filtrarUsuariosResponsaveisColeta,
+  obterConfiguracaoColeta,
+  sincronizarConfiguracaoColeta,
+  validarCodigoEtiquetaColeta,
+  formatarMensagemCodigoForaPadrao,
   UsuarioResponsavelColeta,
 } from '../../services/coletaService';
 import { amostrasListUnits, AmostrasUnit } from '../../utils/amostrasApi';
@@ -54,6 +61,7 @@ import ModalConfirmarColeta from '../../components/ModalConfirmarColeta';
 import ModalDetalheColeta from '../../components/ModalDetalheColeta';
 import ModalConferenciaRecebimentoCaixas from '../../components/ModalConferenciaRecebimentoCaixas';
 import ModalLeitorCameraColeta from '../../components/ModalLeitorCameraColeta';
+import ModalConfiguracaoColeta from '../../components/ModalConfiguracaoColeta';
 import { useIsMobile } from '../../components/ui/use-mobile';
 
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
@@ -175,6 +183,13 @@ export default function Coleta() {
   const [coletaParaDetalhe, setColetaParaDetalhe] = useState<ColetaAtendimento | null>(null);
   const [modalCaixasAberto, setModalCaixasAberto] = useState(() => caixasParam === '1');
   const [modalCameraAberto, setModalCameraAberto] = useState(false);
+  const [modalConfigColetaAberto, setModalConfigColetaAberto] = useState(false);
+  const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
+    obterConfiguracaoColeta()
+  );
+  const somenteLeituraConfig = Boolean(
+    session && session.role === 'auditoria' && !session.permissions?.rights?.coleta?.write
+  );
   const [unidadeConferenciaPreselecionada, setUnidadeConferenciaPreselecionada] = useState<string>('');
   const [dataConferenciaPreselecionada, setDataConferenciaPreselecionada] = useState<string>('');
   const isMobile = useIsMobile();
@@ -236,6 +251,17 @@ export default function Coleta() {
 
     carregarDados();
     void sincronizarTudo(true);
+    void sincronizarConfiguracaoColeta().then(setConfigColeta);
+
+    const handleConfigAtualizada = (ev: Event) => {
+      const detail = (ev as CustomEvent<ConfiguracaoColetaParametros>)?.detail;
+      if (detail) {
+        setConfigColeta(detail);
+      } else {
+        setConfigColeta(obterConfiguracaoColeta());
+      }
+    };
+    window.addEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
 
     // Carrega unidades e coletadoras disponíveis para eventual classificação de amostras não encontradas
     void amostrasListUnits()
@@ -244,13 +270,13 @@ export default function Coleta() {
           setOpcoesUnidadesOrigem(lista.filter((u) => u && u.active !== false));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     void carregarUsuariosResponsaveisColeta()
       .then((lista) => {
         setOpcoesColetadorasOrigem(filtrarUsuariosResponsaveisColeta(lista));
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const handleAtualizacao = (e: Event) => {
       const detail = (e as CustomEvent<ColetaAtendimento[]>)?.detail;
@@ -311,6 +337,7 @@ export default function Coleta() {
     }
 
     return () => {
+      window.removeEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
       window.removeEventListener('labstock:coletas-atualizadas', handleAtualizacao);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('focus', handleFocus);
@@ -319,7 +346,7 @@ export default function Coleta() {
       if (bc) {
         try {
           bc.close();
-        } catch {}
+        } catch { }
       }
     };
   }, []);
@@ -549,7 +576,7 @@ export default function Coleta() {
       for (const cod of res.naoEncontrados) {
         const limpo = String(cod || '').trim();
         if (!limpo) continue;
-        if (!/^\d{8}$|^\d{12}$/.test(limpo)) {
+        if (!validarCodigoEtiquetaColeta(limpo, configColeta).valido) {
           if (!codigosInvalidos.includes(limpo)) codigosInvalidos.push(limpo);
           continue;
         }
@@ -560,7 +587,7 @@ export default function Coleta() {
         const itensClassificacao: AmostraNaoEncontradaClassificacao[] = Array.from(
           contagemValidos.entries()
         ).map(([codigoBarras, quantidadeTubos]) => {
-          const analise = analisarEtiquetaColeta(codigoBarras);
+          const analise = analisarEtiquetaColeta(codigoBarras, configColeta);
           return {
             codigoBarras,
             quantidadeTubos,
@@ -579,7 +606,7 @@ export default function Coleta() {
 
       if (codigosInvalidos.length > 0) {
         tipoFeedback = 'erro';
-        mensagemFeedback = `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosInvalidos.join(', ')}`;
+        mensagemFeedback = formatarMensagemCodigoForaPadrao(codigosInvalidos, configColeta);
       }
     }
 
@@ -608,9 +635,9 @@ export default function Coleta() {
     if (salvandoNaoEncontrados || itensNaoEncontradosModal.length === 0) return;
 
     for (const item of itensNaoEncontradosModal) {
-      if (!/^\d{8}$|^\d{12}$/.test(item.codigoBarras.trim())) {
+      if (!validarCodigoEtiquetaColeta(item.codigoBarras.trim(), configColeta).valido) {
         setErroModalNaoEncontrados(
-          `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${item.codigoBarras}`
+          formatarMensagemCodigoForaPadrao([item.codigoBarras], configColeta)
         );
         return;
       }
@@ -818,7 +845,16 @@ export default function Coleta() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold text-slate-900 tracking-tight">Triagem de Coleta</h1>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalConfigColetaAberto(true)}
+            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            title="Configurar quantidade de caracteres e prefixos iniciais aceitos em /coleta e /amostras"
+          >
+            <Settings className="w-3.5 h-3.5 text-indigo-600" />
+            Configuração de Coleta
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -859,16 +895,14 @@ export default function Coleta() {
         <button
           type="button"
           onClick={() => setFiltroRapidoStatus('todos')}
-          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
-            filtroRapidoStatus === 'todos'
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'todos'
               ? 'bg-[#4169E1] text-white border-[#4169E1] shadow-xs'
               : 'bg-white text-slate-800 border-[#E5E8F0] hover:bg-[#F8FAFC]'
-          }`}
+            }`}
         >
           <span
-            className={`text-[11px] font-semibold uppercase tracking-wider ${
-              filtroRapidoStatus === 'todos' ? 'text-blue-100' : 'text-slate-500'
-            }`}
+            className={`text-[11px] font-semibold uppercase tracking-wider ${filtroRapidoStatus === 'todos' ? 'text-blue-100' : 'text-slate-500'
+              }`}
           >
             Total Comandas
           </span>
@@ -880,16 +914,14 @@ export default function Coleta() {
           onClick={() =>
             setFiltroRapidoStatus((prev) => (prev === 'confirmados' ? 'todos' : 'confirmados'))
           }
-          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
-            filtroRapidoStatus === 'confirmados'
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'confirmados'
               ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
               : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50/50'
-          }`}
+            }`}
         >
           <span
-            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
-              filtroRapidoStatus === 'confirmados' ? 'text-emerald-100' : 'text-emerald-700'
-            }`}
+            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${filtroRapidoStatus === 'confirmados' ? 'text-emerald-100' : 'text-emerald-700'
+              }`}
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             Confirmadas
@@ -902,16 +934,14 @@ export default function Coleta() {
           onClick={() =>
             setFiltroRapidoStatus((prev) => (prev === 'pendentes' ? 'todos' : 'pendentes'))
           }
-          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${
-            filtroRapidoStatus === 'pendentes'
+          className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'pendentes'
               ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
               : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50/50'
-          }`}
+            }`}
         >
           <span
-            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${
-              filtroRapidoStatus === 'pendentes' ? 'text-amber-100' : 'text-amber-700'
-            }`}
+            className={`text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 ${filtroRapidoStatus === 'pendentes' ? 'text-amber-100' : 'text-amber-700'
+              }`}
           >
             <Clock className="w-3.5 h-3.5" />
             Pendentes
@@ -1038,11 +1068,10 @@ export default function Coleta() {
 
         {bipRapidoFeedback && (
           <div
-            className={`mt-3 p-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition shadow-sm ${
-              bipRapidoFeedback.tipo === 'sucesso'
+            className={`mt-3 p-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition shadow-sm ${bipRapidoFeedback.tipo === 'sucesso'
                 ? 'bg-emerald-950/80 text-emerald-200 border border-emerald-500/40'
                 : 'bg-rose-950/80 text-rose-200 border border-rose-500/40'
-            }`}
+              }`}
           >
             {bipRapidoFeedback.tipo === 'sucesso' ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1109,11 +1138,10 @@ export default function Coleta() {
               onClick={() => {
                 setFiltros((prev) => ({ ...prev, data: '' }));
               }}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition border ${
-                filtros.data === ''
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition border ${filtros.data === ''
                   ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-              }`}
+                }`}
             >
               Todos os dias
             </button>
@@ -1159,183 +1187,408 @@ export default function Coleta() {
         <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
           {!isMobile ? (
             <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-10 shadow-2xs">
-              {/* Linha 1: Títulos das Colunas com Ícone de Ordenação ⇅ */}
-              <tr className="bg-slate-100 text-slate-700 text-xs font-semibold border-b border-slate-200 select-none">
-                <th
-                  onClick={() => handleMudarOrdenacao('codigo')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-28"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Código</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+              <thead className="sticky top-0 z-10 shadow-2xs">
+                {/* Linha 1: Títulos das Colunas com Ícone de Ordenação ⇅ */}
+                <tr className="bg-slate-100 text-slate-700 text-xs font-semibold border-b border-slate-200 select-none">
+                  <th
+                    onClick={() => handleMudarOrdenacao('codigo')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-28"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Código</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th
-                  onClick={() => handleMudarOrdenacao('data')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-28"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Data</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+                  <th
+                    onClick={() => handleMudarOrdenacao('data')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-28"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Data</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th
-                  onClick={() => handleMudarOrdenacao('etiquetas')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Etiquetas</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+                  <th
+                    onClick={() => handleMudarOrdenacao('etiquetas')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Etiquetas</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th
-                  onClick={() => handleMudarOrdenacao('unidade')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-24"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Unidade</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+                  <th
+                    onClick={() => handleMudarOrdenacao('unidade')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-24"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Unidade</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th
-                  onClick={() => handleMudarOrdenacao('status')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-32"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Status</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+                  <th
+                    onClick={() => handleMudarOrdenacao('status')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-32"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Status</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th
-                  onClick={() => handleMudarOrdenacao('coletadora')}
-                  className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-48"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span>Coletadora</span>
-                    <span className="text-slate-400 font-bold">⇅</span>
-                  </div>
-                </th>
+                  <th
+                    onClick={() => handleMudarOrdenacao('coletadora')}
+                    className="px-3.5 py-2.5 cursor-pointer hover:bg-slate-200/70 transition w-48"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span>Coletadora</span>
+                      <span className="text-slate-400 font-bold">⇅</span>
+                    </div>
+                  </th>
 
-                <th className="px-3.5 py-2.5 text-right w-28">
-                  <span>Ações</span>
-                </th>
-              </tr>
-
-              {/* Linha 2: Campos de Filtro Inline Logo Abaixo do Cabeçalho */}
-              <tr className="bg-slate-50 border-b border-slate-200">
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por código"
-                    type="text"
-                    value={filtros.codigo}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, codigo: e.target.value }));
-                    }}
-                    placeholder="Código"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por data"
-                    type="text"
-                    value={filtros.data}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, data: e.target.value }));
-                    }}
-                    placeholder="Data"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por etiquetas"
-                    type="text"
-                    value={filtros.etiquetas}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, etiquetas: e.target.value }));
-                    }}
-                    placeholder="Etiquetas / Código de barras"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por unidade"
-                    type="text"
-                    value={filtros.unidade}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, unidade: e.target.value }));
-                    }}
-                    placeholder="Unidade"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por status"
-                    type="text"
-                    value={filtros.status}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, status: e.target.value }));
-                    }}
-                    placeholder="Status"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5">
-                  <input
-                    aria-label="Filtrar por coletadora"
-                    type="text"
-                    value={filtros.coletadora}
-                    onChange={(e) => {
-                      setFiltros((prev) => ({ ...prev, coletadora: e.target.value }));
-                    }}
-                    placeholder="Coletadora"
-                    className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                </th>
-
-                <th className="px-3.5 py-1.5 text-right" />
-              </tr>
-            </thead>
-
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {coletasFiltradasEOrdenadas.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
-                    <Scan className="w-9 h-9 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-600">Nenhum registro de coleta no momento.</p>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      As comandas registradas na página de Novo Atendimento / Coleta aparecerão automaticamente aqui para todos os perfis.
-                    </p>
-                    {filtros.data !== '' && coletas.length > 0 && (
-                      <div className="mt-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFiltros((prev) => ({ ...prev, data: '' }));
-                          }}
-                          className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5"
-                        >
-                          <Calendar className="w-3.5 h-3.5" />
-                          Ver comandas de outros dias ({coletas.length} no histórico)
-                        </button>
-                      </div>
-                    )}
-                  </td>
+                  <th className="px-3.5 py-2.5 text-right w-28">
+                    <span>Ações</span>
+                  </th>
                 </tr>
+
+                {/* Linha 2: Campos de Filtro Inline Logo Abaixo do Cabeçalho */}
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por código"
+                      type="text"
+                      value={filtros.codigo}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, codigo: e.target.value }));
+                      }}
+                      placeholder="Código"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por data"
+                      type="text"
+                      value={filtros.data}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, data: e.target.value }));
+                      }}
+                      placeholder="Data"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por etiquetas"
+                      type="text"
+                      value={filtros.etiquetas}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, etiquetas: e.target.value }));
+                      }}
+                      placeholder="Etiquetas / Código de barras"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por unidade"
+                      type="text"
+                      value={filtros.unidade}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, unidade: e.target.value }));
+                      }}
+                      placeholder="Unidade"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por status"
+                      type="text"
+                      value={filtros.status}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, status: e.target.value }));
+                      }}
+                      placeholder="Status"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5">
+                    <input
+                      aria-label="Filtrar por coletadora"
+                      type="text"
+                      value={filtros.coletadora}
+                      onChange={(e) => {
+                        setFiltros((prev) => ({ ...prev, coletadora: e.target.value }));
+                      }}
+                      placeholder="Coletadora"
+                      className="w-full px-2 py-1 text-xs font-normal bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </th>
+
+                  <th className="px-3.5 py-1.5 text-right" />
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {coletasFiltradasEOrdenadas.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
+                      <Scan className="w-9 h-9 mx-auto text-slate-300 mb-2" />
+                      <p className="font-semibold text-slate-600">Nenhum registro de coleta no momento.</p>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        As comandas registradas na página de Novo Atendimento / Coleta aparecerão automaticamente aqui para todos os perfis.
+                      </p>
+                      {filtros.data !== '' && coletas.length > 0 && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFiltros((prev) => ({ ...prev, data: '' }));
+                            }}
+                            className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5"
+                          >
+                            <Calendar className="w-3.5 h-3.5" />
+                            Ver comandas de outros dias ({coletas.length} no histórico)
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  coletasFiltradasEOrdenadas.map((item) => {
+                    const isExpandida =
+                      Boolean(comandasExpandidas[item.id]) ||
+                      filtros.etiquetas.trim() !== '' ||
+                      buscaGlobal.trim() !== '';
+                    const amostrasVisiveis = isExpandida
+                      ? item.amostras
+                      : item.amostras.slice(0, LIMITE_ETIQUETAS_RESUMO);
+                    const qtdOcultas = Math.max(0, item.amostras.length - amostrasVisiveis.length);
+                    const pctConcluido =
+                      item.totalAmostras > 0
+                        ? Math.min(100, Math.round((item.amostrasConfirmadas / item.totalAmostras) * 100))
+                        : 0;
+                    const horaCriacao = item.criadoEm
+                      ? new Date(item.criadoEm).toLocaleTimeString('pt-BR', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                      : '';
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-slate-50/90 transition text-slate-800 align-top"
+                      >
+                        {/* Código */}
+                        <td className="px-3.5 py-2.5 whitespace-nowrap font-mono">
+                          <span className="font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                            {item.codigo}
+                          </span>
+                        </td>
+
+                        {/* Data */}
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <div className="flex flex-col">
+                            <span className="font-medium text-slate-800">{item.data}</span>
+                            {horaCriacao && (
+                              <span className="text-[10px] text-slate-400">{horaCriacao}</span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Etiquetas */}
+                        <td className="px-3.5 py-2.5">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-800">
+                                ({item.amostrasConfirmadas}/{item.totalAmostras} etiquetas)
+                              </span>
+                              {item.status === 'pendente' ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Pendente de confirmação
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  100% Confirmado
+                                </span>
+                              )}
+                              {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandirComanda(item.id)}
+                                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-full flex items-center gap-0.5 transition"
+                                >
+                                  {isExpandida ? (
+                                    <>
+                                      <ChevronUp className="w-3 h-3" />
+                                      Recolher
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="w-3 h-3" />
+                                      +{qtdOcultas} etiqueta(s)
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              {amostrasVisiveis.map((a) => {
+                                const info = obterInfoEtiquetaAmostra(a);
+                                const naoColetadoOrigem =
+                                  a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
+                                const isAlicotar = a.decisaoNaoColetado === 'alicotar';
+                                const isDescarte = a.decisaoNaoColetado === 'descarte';
+                                const atrasadaSemConferencia =
+                                  !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
+                                return (
+                                  <span
+                                    key={a.id}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono ${isAlicotar || a.bipadoConfirmacao
+                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                        : naoColetadoOrigem || isDescarte || atrasadaSemConferencia
+                                          ? 'bg-red-50 border-red-300 text-red-900'
+                                          : 'bg-amber-50 border-amber-300 text-amber-900'
+                                      }`}
+                                  >
+                                    <span>{a.codigoBarrasEtiqueta}</span>
+                                    {info.tipoOrigem === 'local' && (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-blue-100 text-blue-700">
+                                        Local • Ex.{info.codigoTipoExame}
+                                      </span>
+                                    )}
+                                    {info.tipoOrigem === 'terceirizado' && (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-purple-100 text-purple-700">
+                                        Terceirizado
+                                      </span>
+                                    )}
+                                    {(a.quantidadeTubos ?? 1) > 1 && (
+                                      <span
+                                        className={`font-sans text-[10px] font-bold px-1 rounded border ${a.bipadoConfirmacao
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : atrasadaSemConferencia
+                                              ? 'bg-red-50 text-red-800 border-red-200'
+                                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                                          }`}
+                                      >
+                                        {a.bipsConfirmados ?? 0}/{a.quantidadeTubos} tubos
+                                      </span>
+                                    )}
+                                    {isAlicotar ? (
+                                      <span className="font-sans text-[10px] font-bold px-1.5 rounded bg-emerald-600 text-white">
+                                        Alicotar
+                                      </span>
+                                    ) : isDescarte ? (
+                                      <span className="font-sans text-[10px] font-bold px-1.5 rounded bg-red-700 text-white">
+                                        Descarte
+                                      </span>
+                                    ) : naoColetadoOrigem ? (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-600 text-white">
+                                        Não coletado
+                                      </span>
+                                    ) : a.bipadoConfirmacao ? (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        Triado
+                                      </span>
+                                    ) : atrasadaSemConferencia ? (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-100 text-red-800 border border-red-200">
+                                        Pendente
+                                      </span>
+                                    ) : (
+                                      <span className="font-sans text-[10px] font-bold px-1 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                        Pendente
+                                      </span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Unidade */}
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <span className="font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                            {item.unidade}
+                          </span>
+                        </td>
+
+                        {/* Status */}
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold uppercase ${item.status === 'confirmado'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                              }`}
+                          >
+                            {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
+                          </span>
+                        </td>
+
+                        {/* Coletadora */}
+                        <td className="px-3.5 py-2.5">
+                          <div className="flex flex-col">
+                            <span className="font-medium text-slate-800">
+                              {item.coletadora || 'Não informado'}
+                            </span>
+                            {item.conferente && item.conferente !== item.coletadora && (
+                              <span className="text-[10px] text-slate-400">
+                                Conf.: {item.conferente}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Ações */}
+                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirConferencia(item)}
+                              title="2ª Bipagem / Conferir Amostras"
+                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold transition flex items-center gap-1 shadow-2xs"
+                            >
+                              <Scan className="w-3 h-3" />
+                              Conferir
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirDetalhe(item)}
+                              title="Ver detalhes da comanda"
+                              className="p-1 hover:bg-slate-200 text-slate-600 rounded transition"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            /* Lista em Cards para Mobile (< 768px) */
+            <div className="divide-y divide-slate-100 p-2 sm:p-3 space-y-3">
+              {coletasFiltradasEOrdenadas.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">
+                  <Scan className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                  <p className="font-semibold text-sm text-slate-600">Nenhum registro encontrado</p>
+                  <p className="text-xs text-slate-400 mt-1">Ajuste os filtros ou a data selecionada</p>
+                </div>
               ) : (
                 coletasFiltradasEOrdenadas.map((item) => {
                   const isExpandida =
@@ -1350,357 +1603,126 @@ export default function Coleta() {
                     item.totalAmostras > 0
                       ? Math.min(100, Math.round((item.amostrasConfirmadas / item.totalAmostras) * 100))
                       : 0;
-                  const horaCriacao = item.criadoEm
-                    ? new Date(item.criadoEm).toLocaleTimeString('pt-BR', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : '';
 
                   return (
-                    <tr
-                      key={item.id}
-                      className="hover:bg-slate-50/90 transition text-slate-800 align-top"
+                    <div
+                      key={`mobile-${item.id}`}
+                      className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs space-y-3"
                     >
-                      {/* Código */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap font-mono">
-                        <span className="font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
-                          {item.codigo}
-                        </span>
-                      </td>
-
-                      {/* Data */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <div className="flex flex-col">
-                          <span className="font-medium text-slate-800">{item.data}</span>
-                          {horaCriacao && (
-                            <span className="text-[10px] text-slate-400">{horaCriacao}</span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Etiquetas */}
-                      <td className="px-3.5 py-2.5">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-slate-800">
-                              ({item.amostrasConfirmadas}/{item.totalAmostras} etiquetas)
-                            </span>
-                            {item.status === 'pendente' ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                Pendente de confirmação
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                100% Confirmado
-                              </span>
-                            )}
-                            {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpandirComanda(item.id)}
-                                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-full flex items-center gap-0.5 transition"
-                              >
-                                {isExpandida ? (
-                                  <>
-                                    <ChevronUp className="w-3 h-3" />
-                                    Recolher
-                                  </>
-                                ) : (
-                                  <>
-                                    <ChevronDown className="w-3 h-3" />
-                                    +{qtdOcultas} etiqueta(s)
-                                  </>
-                                )}
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1">
-                            {amostrasVisiveis.map((a) => {
-                              const info = obterInfoEtiquetaAmostra(a);
-                              const naoColetadoOrigem =
-                                a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
-                              const isAlicotar = a.decisaoNaoColetado === 'alicotar';
-                              const isDescarte = a.decisaoNaoColetado === 'descarte';
-                              const atrasadaSemConferencia =
-                                !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
-                              return (
-                                <span
-                                  key={a.id}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono ${
-                                    isAlicotar || a.bipadoConfirmacao
-                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                                      : naoColetadoOrigem || isDescarte || atrasadaSemConferencia
-                                      ? 'bg-red-50 border-red-300 text-red-900'
-                                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                                  }`}
-                                >
-                                  <span>{a.codigoBarrasEtiqueta}</span>
-                                  {info.tipoOrigem === 'local' && (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-blue-100 text-blue-700">
-                                      Local • Ex.{info.codigoTipoExame}
-                                    </span>
-                                  )}
-                                  {info.tipoOrigem === 'terceirizado' && (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-purple-100 text-purple-700">
-                                      Terceirizado
-                                    </span>
-                                  )}
-                                  {(a.quantidadeTubos ?? 1) > 1 && (
-                                    <span
-                                      className={`font-sans text-[10px] font-bold px-1 rounded border ${
-                                        a.bipadoConfirmacao
-                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                          : atrasadaSemConferencia
-                                          ? 'bg-red-50 text-red-800 border-red-200'
-                                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                                      }`}
-                                    >
-                                      {a.bipsConfirmados ?? 0}/{a.quantidadeTubos} tubos
-                                    </span>
-                                  )}
-                                  {isAlicotar ? (
-                                    <span className="font-sans text-[10px] font-bold px-1.5 rounded bg-emerald-600 text-white">
-                                      Alicotar
-                                    </span>
-                                  ) : isDescarte ? (
-                                    <span className="font-sans text-[10px] font-bold px-1.5 rounded bg-red-700 text-white">
-                                      Descarte
-                                    </span>
-                                  ) : naoColetadoOrigem ? (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-600 text-white">
-                                      Não coletado
-                                    </span>
-                                  ) : a.bipadoConfirmacao ? (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                      Triado
-                                    </span>
-                                  ) : atrasadaSemConferencia ? (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-red-100 text-red-800 border border-red-200">
-                                      Pendente
-                                    </span>
-                                  ) : (
-                                    <span className="font-sans text-[10px] font-bold px-1 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                                      Pendente
-                                    </span>
-                                  )}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Unidade */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <span className="font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                          {item.unidade}
-                        </span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
-                            item.status === 'confirmado'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
-                        </span>
-                      </td>
-
-                      {/* Coletadora */}
-                      <td className="px-3.5 py-2.5">
-                        <div className="flex flex-col">
-                          <span className="font-medium text-slate-800">
-                            {item.coletadora || 'Não informado'}
+                      {/* Header do Card: Código + Status + Data */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-black text-xs text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                            {item.codigo}
                           </span>
-                          {item.conferente && item.conferente !== item.coletadora && (
-                            <span className="text-[10px] text-slate-400">
-                              Conf.: {item.conferente}
-                            </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${item.status === 'confirmado'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}
+                          >
+                            {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-medium text-slate-500">
+                          {item.data}
+                        </span>
+                      </div>
+
+                      {/* Origem e Coletador */}
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/70 p-2.5 rounded-xl border border-slate-100">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Unidade</span>
+                          <span className="font-semibold text-slate-700 truncate block">{item.unidade}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Coletadora</span>
+                          <span className="font-medium text-slate-700 truncate block">{item.coletadora || 'Não informado'}</span>
+                        </div>
+                      </div>
+
+                      {/* Resumo de Etiquetas com Progresso */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-slate-700">
+                            {item.amostrasConfirmadas}/{item.totalAmostras} etiquetas bipadas
+                          </span>
+                          <span className="text-[11px] font-extrabold text-slate-500">
+                            {pctConcluido}%
+                          </span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${pctConcluido === 100 ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                            style={{ width: `${pctConcluido}%` }}
+                          />
+                        </div>
+
+                        {/* Tags de amostras */}
+                        <div className="flex flex-wrap items-center gap-1 pt-1">
+                          {amostrasVisiveis.map((a) => {
+                            const naoColetadoOrigem =
+                              a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
+                            const atrasadaSemConferencia =
+                              !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
+                            return (
+                              <span
+                                key={a.id}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${a.bipadoConfirmacao
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : naoColetadoOrigem || atrasadaSemConferencia
+                                      ? 'bg-red-50 text-red-800 border-red-300'
+                                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                                  }`}
+                              >
+                                {a.codigoBarrasEtiqueta}
+                                <span className="font-sans font-bold">
+                                  {a.bipadoConfirmacao
+                                    ? 'Triado'
+                                    : naoColetadoOrigem
+                                      ? 'Não coletado'
+                                      : 'Pendente'}
+                                </span>
+                              </span>
+                            );
+                          })}
+                          {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
+                            <button
+                              type="button"
+                              onClick={() => toggleExpandirComanda(item.id)}
+                              className="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full"
+                            >
+                              {isExpandida ? 'Recolher' : `+${qtdOcultas}`}
+                            </button>
                           )}
                         </div>
-                      </td>
+                      </div>
 
-                      {/* Ações */}
-                      <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirConferencia(item)}
-                            title="2ª Bipagem / Conferir Amostras"
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold transition flex items-center gap-1 shadow-2xs"
-                          >
-                            <Scan className="w-3 h-3" />
-                            Conferir
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirDetalhe(item)}
-                            title="Ver detalhes da comanda"
-                            className="p-1 hover:bg-slate-200 text-slate-600 rounded transition"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                      {/* Botões de Ação Mobile (>= 44px) */}
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => handleAbrirDetalhe(item)}
+                          className="min-h-[44px] flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition cursor-pointer"
+                        >
+                          <Eye className="w-4 h-4 text-slate-500" />
+                          Detalhes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAbrirConferencia(item)}
+                          className="min-h-[44px] flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
+                        >
+                          <Scan className="w-4 h-4" />
+                          Conferir
+                        </button>
+                      </div>
+                    </div>
                   );
                 })
               )}
-            </tbody>
-          </table>
-          ) : (
-          /* Lista em Cards para Mobile (< 768px) */
-          <div className="divide-y divide-slate-100 p-2 sm:p-3 space-y-3">
-            {coletasFiltradasEOrdenadas.length === 0 ? (
-              <div className="py-10 text-center text-slate-400">
-                <Scan className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                <p className="font-semibold text-sm text-slate-600">Nenhum registro encontrado</p>
-                <p className="text-xs text-slate-400 mt-1">Ajuste os filtros ou a data selecionada</p>
-              </div>
-            ) : (
-              coletasFiltradasEOrdenadas.map((item) => {
-                const isExpandida =
-                  Boolean(comandasExpandidas[item.id]) ||
-                  filtros.etiquetas.trim() !== '' ||
-                  buscaGlobal.trim() !== '';
-                const amostrasVisiveis = isExpandida
-                  ? item.amostras
-                  : item.amostras.slice(0, LIMITE_ETIQUETAS_RESUMO);
-                const qtdOcultas = Math.max(0, item.amostras.length - amostrasVisiveis.length);
-                const pctConcluido =
-                  item.totalAmostras > 0
-                    ? Math.min(100, Math.round((item.amostrasConfirmadas / item.totalAmostras) * 100))
-                    : 0;
-
-                return (
-                  <div
-                    key={`mobile-${item.id}`}
-                    className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-2xs space-y-3"
-                  >
-                    {/* Header do Card: Código + Status + Data */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-black text-xs text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
-                          {item.codigo}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            item.status === 'confirmado'
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                              : 'bg-amber-100 text-amber-800 border border-amber-200'
-                          }`}
-                        >
-                          {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
-                        </span>
-                      </div>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {item.data}
-                      </span>
-                    </div>
-
-                    {/* Origem e Coletador */}
-                    <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/70 p-2.5 rounded-xl border border-slate-100">
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Unidade</span>
-                        <span className="font-semibold text-slate-700 truncate block">{item.unidade}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Coletadora</span>
-                        <span className="font-medium text-slate-700 truncate block">{item.coletadora || 'Não informado'}</span>
-                      </div>
-                    </div>
-
-                    {/* Resumo de Etiquetas com Progresso */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-700">
-                          {item.amostrasConfirmadas}/{item.totalAmostras} etiquetas bipadas
-                        </span>
-                        <span className="text-[11px] font-extrabold text-slate-500">
-                          {pctConcluido}%
-                        </span>
-                      </div>
-                      <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            pctConcluido === 100 ? 'bg-emerald-500' : 'bg-amber-500'
-                          }`}
-                          style={{ width: `${pctConcluido}%` }}
-                        />
-                      </div>
-
-                      {/* Tags de amostras */}
-                      <div className="flex flex-wrap items-center gap-1 pt-1">
-                        {amostrasVisiveis.map((a) => {
-                          const naoColetadoOrigem =
-                            a.situacaoColeta === 'nao_coletado' || a.statusItem === 'nao_coletado';
-                          const atrasadaSemConferencia =
-                            !a.bipadoConfirmacao && passouDeUmDiaSemConferencia(item.data);
-                          return (
-                            <span
-                              key={a.id}
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-                                a.bipadoConfirmacao
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                  : naoColetadoOrigem || atrasadaSemConferencia
-                                  ? 'bg-red-50 text-red-800 border-red-300'
-                                  : 'bg-amber-50 text-amber-800 border-amber-300'
-                              }`}
-                            >
-                              {a.codigoBarrasEtiqueta}
-                              <span className="font-sans font-bold">
-                                {a.bipadoConfirmacao
-                                  ? 'Triado'
-                                  : naoColetadoOrigem
-                                  ? 'Não coletado'
-                                  : 'Pendente'}
-                              </span>
-                            </span>
-                          );
-                        })}
-                        {item.amostras.length > LIMITE_ETIQUETAS_RESUMO && (
-                          <button
-                            type="button"
-                            onClick={() => toggleExpandirComanda(item.id)}
-                            className="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full"
-                          >
-                            {isExpandida ? 'Recolher' : `+${qtdOcultas}`}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Botões de Ação Mobile (>= 44px) */}
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => handleAbrirDetalhe(item)}
-                        className="min-h-[44px] flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition cursor-pointer"
-                      >
-                        <Eye className="w-4 h-4 text-slate-500" />
-                        Detalhes
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAbrirConferencia(item)}
-                        className="min-h-[44px] flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
-                      >
-                        <Scan className="w-4 h-4" />
-                        Conferir
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+            </div>
           )}
         </div>
       </div>
@@ -1804,13 +1826,12 @@ export default function Coleta() {
                 return (
                   <div
                     key={item.amostra.id}
-                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
-                      isAlicotar
+                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${isAlicotar
                         ? 'bg-emerald-50/50 border-emerald-300'
                         : isDescarte
-                        ? 'bg-red-50/50 border-red-300'
-                        : 'bg-white border-slate-200'
-                    }`}
+                          ? 'bg-red-50/50 border-red-300'
+                          : 'bg-white border-slate-200'
+                      }`}
                   >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1849,11 +1870,10 @@ export default function Coleta() {
                         type="button"
                         aria-pressed={isAlicotar}
                         onClick={() => handleSelecionarDecisaoNaoColetado(item.amostra.id, 'alicotar')}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${
-                          isAlicotar
+                        className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${isAlicotar
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 font-bold shadow-sm ring-2 ring-emerald-200'
                             : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300 font-semibold'
-                        }`}
+                          }`}
                       >
                         <FlaskConical className="w-3.5 h-3.5" />
                         Alicotar
@@ -1863,11 +1883,10 @@ export default function Coleta() {
                         type="button"
                         aria-pressed={isDescarte}
                         onClick={() => handleSelecionarDecisaoNaoColetado(item.amostra.id, 'descarte')}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${
-                          isDescarte
+                        className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${isDescarte
                             ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 font-bold shadow-sm ring-2 ring-red-200'
                             : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 font-semibold'
-                        }`}
+                          }`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         Descarte
@@ -1972,22 +1991,20 @@ export default function Coleta() {
                         <button
                           type="button"
                           onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'local' })}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                            item.tipoClassificacao === 'local'
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${item.tipoClassificacao === 'local'
                               ? 'bg-blue-600 text-white border-blue-700'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           Exame Local
                         </button>
                         <button
                           type="button"
                           onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'terceirizado' })}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                            item.tipoClassificacao === 'terceirizado'
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${item.tipoClassificacao === 'terceirizado'
                               ? 'bg-purple-600 text-white border-purple-700'
                               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           Terceirizado
                         </button>
@@ -2137,6 +2154,21 @@ export default function Coleta() {
           setTimeout(() => {
             processarBipRapido();
           }, 80);
+        }}
+      />
+
+      {/* Configuração de Coleta (Parâmetros de Aceitação para /coleta e /amostras) */}
+      <ModalConfiguracaoColeta
+        aberto={modalConfigColetaAberto}
+        aoFechar={() => setModalConfigColetaAberto(false)}
+        somenteLeitura={somenteLeituraConfig}
+        aoSalvar={(novaCfg) => {
+          setConfigColeta(novaCfg);
+          setBipRapidoFeedback({
+            tipo: 'sucesso',
+            mensagem: 'Configuração de coleta salva e sincronizada para /coleta e /amostras.',
+          });
+          setTimeout(() => setBipRapidoFeedback(null), 5000);
         }}
       />
     </div>

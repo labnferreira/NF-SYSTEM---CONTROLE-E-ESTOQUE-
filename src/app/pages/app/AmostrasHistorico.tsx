@@ -40,7 +40,16 @@ import {
 } from '../../utils/amostrasApi';
 import { getSession } from '../../utils/session';
 import { resolverCapacidadesAmostras } from '../../utils/amostrasPermissoes';
-import { registrarLoteAmostrasParaColeta } from '../../services/coletaService';
+import {
+  COLETA_CONFIG_UPDATED_EVENT,
+  descreverPadraoColeta,
+  formatarMensagemCodigoForaPadrao,
+  obterConfiguracaoColeta,
+  registrarLoteAmostrasParaColeta,
+  sincronizarConfiguracaoColeta,
+  validarCodigoEtiquetaColeta,
+} from '../../services/coletaService';
+import type { ConfiguracaoColetaParametros } from '../../types/coleta';
 import { useIsMobile } from '../../components/ui/use-mobile';
 
 type LinhaConferencia = {
@@ -276,6 +285,21 @@ export default function AmostrasHistorico() {
   const [erroEdicaoLote, setErroEdicaoLote] = useState<string | null>(null);
   const [modalImpressaoAberto, setModalImpressaoAberto] = useState(false);
   const [dadosEtiquetaImpressao, setDadosEtiquetaImpressao] = useState<DadosEtiquetaLote | null>(null);
+  const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
+    obterConfiguracaoColeta()
+  );
+
+  useEffect(() => {
+    void sincronizarConfiguracaoColeta().then(setConfigColeta);
+    const handleConfigAtualizada = (ev: Event) => {
+      const detail = (ev as CustomEvent<ConfiguracaoColetaParametros>)?.detail;
+      setConfigColeta(detail || obterConfiguracaoColeta());
+    };
+    window.addEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+    return () => {
+      window.removeEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+    };
+  }, []);
 
   useEffect(() => {
     const d = searchParams.get('data');
@@ -841,9 +865,18 @@ export default function AmostrasHistorico() {
     () =>
       novosCodigosDigitados.filter((codigo) => {
         const limpo = String(codigo || '').trim();
-        return Boolean(limpo) && limpo !== '__BOX__' && !/^\d{8}$|^\d{12}$/.test(limpo);
+        return (
+          Boolean(limpo) &&
+          limpo !== '__BOX__' &&
+          !validarCodigoEtiquetaColeta(limpo, configColeta).valido
+        );
       }),
-    [novosCodigosDigitados]
+    [novosCodigosDigitados, configColeta]
+  );
+
+  const descricaoPadraoColeta = useMemo(
+    () => descreverPadraoColeta(configColeta),
+    [configColeta]
   );
 
   const codigosJaExistentesDigitados = useMemo(() => {
@@ -879,7 +912,7 @@ export default function AmostrasHistorico() {
 
     if (codigosForaPadraoNovos.length > 0) {
       setErroEdicaoLote(
-        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadraoNovos.join(', ')}`
+        formatarMensagemCodigoForaPadrao(codigosForaPadraoNovos, configColeta)
       );
       return;
     }
@@ -1920,7 +1953,7 @@ export default function AmostrasHistorico() {
               {codigosForaPadraoNovos.length > 0 ? (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 space-y-1">
                   <p className="font-semibold">
-                    Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                    Código fora do padrão ({descricaoPadraoColeta}). Bipe novamente:
                   </p>
                   <p className="font-mono font-bold text-red-600 break-all">
                     {codigosForaPadraoNovos.join(', ')}

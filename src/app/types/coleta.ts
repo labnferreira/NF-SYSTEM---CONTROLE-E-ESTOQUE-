@@ -4,6 +4,24 @@ export type StatusAmostraItem = 'pendente' | 'coletado' | 'faltante' | 'nao_cole
 
 export type TipoOrigemEtiquetaColeta = 'local' | 'terceirizado' | 'outro';
 
+export interface RegraEtiquetaColeta {
+  id: string;
+  nome: string;
+  tipoOrigem: Exclude<TipoOrigemEtiquetaColeta, 'outro'>;
+  ativo: boolean;
+  quantidadeCaracteres: number;
+  prefixosPermitidos: string[];
+  apenasNumeros: boolean;
+  extrairComandaAutomatica?: boolean;
+}
+
+export interface ConfiguracaoColetaParametros {
+  versao: number;
+  regras: RegraEtiquetaColeta[];
+  atualizadoEm?: string;
+  atualizadoPor?: string;
+}
+
 export type SituacaoColetaOrigem = 'coletado' | 'nao_coletado';
 
 export type DecisaoNaoColetadoRecebimento = 'alicotar' | 'descarte';

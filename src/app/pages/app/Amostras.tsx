@@ -20,7 +20,16 @@ import {
   amostrasListUnits,
   amostrasMe,
 } from '../../utils/amostrasApi';
-import { registrarLoteAmostrasParaColeta } from '../../services/coletaService';
+import {
+  COLETA_CONFIG_UPDATED_EVENT,
+  descreverPadraoColeta,
+  formatarMensagemCodigoForaPadrao,
+  obterConfiguracaoColeta,
+  registrarLoteAmostrasParaColeta,
+  sincronizarConfiguracaoColeta,
+  validarCodigoEtiquetaColeta,
+} from '../../services/coletaService';
+import type { ConfiguracaoColetaParametros } from '../../types/coleta';
 import { useLocation, useNavigate } from 'react-router';
 import { setSession } from '../../utils/session';
 import { getSession } from '../../utils/session';
@@ -105,10 +114,13 @@ const isUnidadeMatch = (
   return false;
 };
 
-function isCodigoAmostraPadraoValido(codigo?: string | null): boolean {
+function isCodigoAmostraPadraoValido(
+  codigo?: string | null,
+  configColeta?: ConfiguracaoColetaParametros
+): boolean {
   const limpo = String(codigo || '').trim();
   if (!limpo || limpo === '__BOX__') return true;
-  return /^\d{8}$|^\d{12}$/.test(limpo);
+  return validarCodigoEtiquetaColeta(limpo, configColeta).valido;
 }
 
 export default function Amostras() {
@@ -144,6 +156,9 @@ export default function Amostras() {
   const [inputRefDate, setInputRefDate] = useState<string>(isoToday());
   const [temperaturaEnvio, setTemperaturaEnvio] = useState<string>('');
   const [barcodesText, setBarcodesText] = useState('');
+  const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
+    obterConfiguracaoColeta()
+  );
   const isMobile = useIsMobile();
 
   const podeEnviarMesmoDia = useMemo(() => {
@@ -298,6 +313,21 @@ export default function Amostras() {
 
   useEffect(() => {
     refreshAll();
+    void sincronizarConfiguracaoColeta().then(setConfigColeta);
+
+    const handleConfigAtualizada = (ev: Event) => {
+      const detail = (ev as CustomEvent<ConfiguracaoColetaParametros>)?.detail;
+      setConfigColeta(detail || obterConfiguracaoColeta());
+    };
+    const handleFocusConfig = () => {
+      void sincronizarConfiguracaoColeta({ forcar: true }).then(setConfigColeta);
+    };
+    window.addEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+    window.addEventListener('focus', handleFocusConfig);
+    return () => {
+      window.removeEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
+      window.removeEventListener('focus', handleFocusConfig);
+    };
   }, []);
 
   const anosDisponiveis = useMemo(() => {
@@ -333,8 +363,13 @@ export default function Amostras() {
   }, [barcodesText]);
 
   const codigosForaPadrao = useMemo(
-    () => parsedBarcodes.filter((c) => !isCodigoAmostraPadraoValido(c)),
-    [parsedBarcodes]
+    () => parsedBarcodes.filter((c) => !isCodigoAmostraPadraoValido(c, configColeta)),
+    [parsedBarcodes, configColeta]
+  );
+
+  const descricaoPadraoColeta = useMemo(
+    () => descreverPadraoColeta(configColeta),
+    [configColeta]
   );
 
   const jaEnviouLoteHoje = useMemo(() => {
@@ -379,6 +414,11 @@ export default function Amostras() {
       return;
     }
     if (parsedBarcodes.length === 0 && !boxStatusEnvio) return;
+
+    if (codigosForaPadrao.length > 0) {
+      setError(formatarMensagemCodigoForaPadrao(codigosForaPadrao, configColeta));
+      return;
+    }
 
     setError(null);
     const hoje = isoToday();
@@ -432,6 +472,12 @@ export default function Amostras() {
       return;
     }
     if (parsedBarcodes.length === 0 && !boxStatusEnvio) return;
+
+    if (codigosForaPadrao.length > 0) {
+      setError(formatarMensagemCodigoForaPadrao(codigosForaPadrao, configColeta));
+      setModalConfirmacaoAberto(false);
+      return;
+    }
 
     setRegistering(true);
     setError(null);
@@ -824,7 +870,12 @@ export default function Amostras() {
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-600">Códigos de barras</label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium text-zinc-600">Códigos de barras</label>
+              <span className="text-[11px] text-zinc-500">
+                Padrão aceito: <strong className="text-zinc-700">{descricaoPadraoColeta}</strong>
+              </span>
+            </div>
             <textarea
               value={barcodesText}
               onChange={(e) => setBarcodesText(e.target.value)}
@@ -838,7 +889,7 @@ export default function Amostras() {
             {codigosForaPadrao.length > 0 && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 space-y-1">
                 <p className="font-semibold">
-                  Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente:
+                  Código fora do padrão ({descricaoPadraoColeta}). Bipe novamente:
                 </p>
                 <p className="font-mono font-bold text-red-600 break-all">
                   {codigosForaPadrao.join(', ')}
@@ -941,7 +992,7 @@ export default function Amostras() {
               ) : (
                 lastEvents.map((e) => {
                   const tipoMeta = obterMetaTipoRegistro(e.event_type);
-                  const codigoValido = isCodigoAmostraPadraoValido(e.barcode);
+                  const codigoValido = isCodigoAmostraPadraoValido(e.barcode, configColeta);
 
                   return (
                     <tr key={e.id} className="border-b border-[#E5E7EB] last:border-b-0">
@@ -979,7 +1030,7 @@ export default function Amostras() {
             ) : (
               lastEvents.map((e) => {
                 const tipoMeta = obterMetaTipoRegistro(e.event_type);
-                const codigoValido = isCodigoAmostraPadraoValido(e.barcode);
+                const codigoValido = isCodigoAmostraPadraoValido(e.barcode, configColeta);
 
                 return (
                   <div

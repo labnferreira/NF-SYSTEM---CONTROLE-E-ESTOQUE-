@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Amostras from './Amostras';
-import { obterColetas } from '../../services/coletaService';
+import {
+  definirConfiguracaoColetaLocal,
+  limparConfiguracaoColetaLocal,
+  obterColetas,
+} from '../../services/coletaService';
 
 const navigateMock = vi.fn();
 const setSessionMock = vi.fn();
@@ -56,6 +60,8 @@ const renderPage = () =>
 
 describe('Amostras', () => {
   beforeEach(() => {
+    localStorage.clear();
+    limparConfiguracaoColetaLocal();
     navigateMock.mockReset();
     setSessionMock.mockReset();
     getSessionMock.mockReset();
@@ -148,7 +154,7 @@ describe('Amostras', () => {
     fireEvent.click(screen.getByText('+ Adicionar'));
 
     fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
-      target: { value: '111\n222' },
+      target: { value: '13901201\n13901202' },
     });
     fireEvent.click(screen.getByText('Registrar Envios'));
 
@@ -161,7 +167,7 @@ describe('Amostras', () => {
         expect.objectContaining({
           unit_id: 'u2',
           event_type: 'sent',
-          barcodes: ['111', '222'],
+          barcodes: ['13901201', '13901202'],
           box_status: `sent|boxes:2|ref:${hoje},${dataOntemIso}`,
           send_date: hoje,
         })
@@ -171,8 +177,8 @@ describe('Amostras', () => {
     // Valida integração automática: o lote de amostras cadastrado cai automaticamente na Triagem de Coletas (/app/coleta)
     await waitFor(() => {
       const coletas = obterColetas();
-      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '111'))).toBe(true);
-      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '222'))).toBe(true);
+      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '13901201'))).toBe(true);
+      expect(coletas.some((c) => c.amostras.some((a) => a.codigoBarrasEtiqueta === '13901202'))).toBe(true);
     });
 
     // Tela de impressão da etiqueta térmica 50x25mm é exibida após clicar em Confirmar e Registrar Envio
@@ -415,7 +421,7 @@ describe('Amostras', () => {
     fireEvent.change(selects[1], { target: { value: 'sent' } });
 
     fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
-      target: { value: 'AMO-999\nAMO-888' },
+      target: { value: '13901201\n13901202' },
     });
 
     const btnRegistrar = screen.getByRole('button', { name: /Registrar Envios/i });
@@ -427,8 +433,8 @@ describe('Amostras', () => {
     expect(within(modal).getByText('Confirmar Registro de Envios')).toBeInTheDocument();
     expect(within(modal).getByText('Vista Serrana')).toBeInTheDocument();
     expect(within(modal).getByText('2 códigos')).toBeInTheDocument();
-    expect(within(modal).getByText('AMO-999')).toBeInTheDocument();
-    expect(within(modal).getByText('AMO-888')).toBeInTheDocument();
+    expect(within(modal).getByText('13901201')).toBeInTheDocument();
+    expect(within(modal).getByText('13901202')).toBeInTheDocument();
 
     // Clica em "Voltar e Editar" para fechar o modal
     const btnVoltar = within(modal).getByRole('button', { name: /Voltar e Editar/i });
@@ -567,5 +573,59 @@ describe('Amostras', () => {
     const btnEntendido = within(modalErro).getByRole('button', { name: /Entendido/i });
     fireEvent.click(btnEntendido);
     expect(screen.queryByTestId('modal-erro-datas-caixas')).not.toBeInTheDocument();
+  });
+
+  it('bloqueia o envio em /app/amostras quando os códigos não respeitam a configuração de coleta (tamanho ou prefixo inicial)', async () => {
+    amostrasCreateBatchMock.mockReset();
+    definirConfiguracaoColetaLocal({
+      versao: 1,
+      regras: [
+        {
+          id: 'local',
+          nome: 'Exame Local',
+          tipoOrigem: 'local',
+          ativo: true,
+          quantidadeCaracteres: 8,
+          prefixosPermitidos: ['13'],
+          apenasNumeros: true,
+          extrairComandaAutomatica: true,
+        },
+        {
+          id: 'terceirizado',
+          nome: 'Exame Terceirizado',
+          tipoOrigem: 'terceirizado',
+          ativo: true,
+          quantidadeCaracteres: 12,
+          prefixosPermitidos: ['789', '500'],
+          apenasNumeros: true,
+          extrairComandaAutomatica: false,
+        },
+      ],
+    });
+
+    renderPage();
+    expect(await screen.findByText('Histórico de Envios')).toBeInTheDocument();
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[0], { target: { value: 'u2' } });
+    fireEvent.change(selects[1], { target: { value: 'not_sent' } });
+
+    // Código de 8 dígitos com início '12' (não permitido, pois exige início '13')
+    fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
+      target: { value: '12901201' },
+    });
+
+    expect(screen.getByText(/Código fora do padrão .*início: 13/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Registrar Envios/i }));
+
+    expect(screen.queryByText('Confirmar Registro de Envios')).not.toBeInTheDocument();
+    expect(amostrasCreateBatchMock).not.toHaveBeenCalled();
+
+    // Agora informa códigos que respeitam os prefixos configurados ('13' p/ 8 dígitos e '500' p/ 12 dígitos)
+    fireEvent.change(screen.getByPlaceholderText('Escaneie ou digite os códigos aqui...'), {
+      target: { value: '13901201\n500123456789' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Registrar Envios/i }));
+    expect(await screen.findByText('Confirmar Registro de Envios')).toBeInTheDocument();
   });
 });

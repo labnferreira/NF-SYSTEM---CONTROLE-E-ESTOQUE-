@@ -1,9 +1,11 @@
 import {
   ColetaAtendimento,
   ColetaAmostraItem,
+  ConfiguracaoColetaParametros,
   DecisaoNaoColetadoRecebimento,
   FiltrosColeta,
   NovoAtendimentoColetaInput,
+  RegraEtiquetaColeta,
   SituacaoColetaOrigem,
   StatusColeta,
   TipoOrigemEtiquetaColeta,
@@ -11,12 +13,16 @@ import {
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { listarUsuariosEquipe } from '../utils/equipeApi';
 import { amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
+import { buildAuthHeaders } from '../utils/requestAuth';
+import { getSession } from '../utils/session';
 
 export interface AnaliseEtiquetaColeta {
   codigoBarras: string;
   tipoOrigem: TipoOrigemEtiquetaColeta;
   comandaExtraida?: string;
   codigoTipoExame?: string;
+  regraId?: string;
+  regraNome?: string;
 }
 
 export interface AnaliseLoteEtiquetasColeta {
@@ -31,52 +37,334 @@ export interface AnaliseLoteEtiquetasColeta {
   exigeComandaManual: boolean;
 }
 
-/**
- * Padrão de etiquetas em /coleta:
- * - 8 dígitos numéricos (ex: 13901201): Exame Local -> 6 primeiros = nº da comanda (139012), 2 últimos = tipo de exame (01)
- * - 12 dígitos numéricos: Exame Terceirizado
- */
-export const analisarEtiquetaColeta = (codigoBarras: string): AnaliseEtiquetaColeta => {
-  const limpo = String(codigoBarras || '').trim();
-  if (/^\d{8}$/.test(limpo)) {
-    return {
-      codigoBarras: limpo,
+export const CONFIGURACAO_COLETA_PADRAO: ConfiguracaoColetaParametros = {
+  versao: 1,
+  regras: [
+    {
+      id: 'local',
+      nome: 'Exame Local',
       tipoOrigem: 'local',
-      comandaExtraida: limpo.slice(0, 6),
-      codigoTipoExame: limpo.slice(6, 8),
-    };
+      ativo: true,
+      quantidadeCaracteres: 8,
+      prefixosPermitidos: [],
+      apenasNumeros: true,
+      extrairComandaAutomatica: true,
+    },
+    {
+      id: 'terceirizado',
+      nome: 'Exame Terceirizado',
+      tipoOrigem: 'terceirizado',
+      ativo: true,
+      quantidadeCaracteres: 12,
+      prefixosPermitidos: [],
+      apenasNumeros: true,
+      extrairComandaAutomatica: false,
+    },
+  ],
+};
+
+const COLETA_CONFIG_STORAGE_KEY = 'labstock.coleta.config.v1';
+const SUPABASE_COLETA_CONFIG_KV_KEY = 'global:rastreabilidade:coleta_config';
+const SERVER_COLETA_CONFIG_URL = `https://${projectId}.supabase.co/functions/v1/server/coleta/config`;
+export const COLETA_CONFIG_UPDATED_EVENT = 'labstock:coleta:config:updated';
+
+let memoriaConfiguracaoColeta: ConfiguracaoColetaParametros | null = null;
+let syncConfiguracaoEmAndamento: Promise<ConfiguracaoColetaParametros> | null = null;
+
+export const normalizarConfiguracaoColeta = (
+  raw?: Partial<ConfiguracaoColetaParametros> | null
+): ConfiguracaoColetaParametros => {
+  const regrasBrutas = Array.isArray(raw?.regras) ? raw.regras : [];
+  const regrasNormalizadas: RegraEtiquetaColeta[] = regrasBrutas
+    .filter((r): r is RegraEtiquetaColeta => Boolean(r && typeof r === 'object'))
+    .map((r, idx) => {
+      const tipoOrigem: Exclude<TipoOrigemEtiquetaColeta, 'outro'> =
+        r.tipoOrigem === 'terceirizado' ? 'terceirizado' : 'local';
+      const qtdRaw = Number(r.quantidadeCaracteres);
+      const quantidadeCaracteres = Number.isFinite(qtdRaw)
+        ? Math.max(1, Math.min(64, Math.floor(qtdRaw)))
+        : tipoOrigem === 'terceirizado'
+        ? 12
+        : 8;
+      const apenasNumeros = r.apenasNumeros !== false;
+      const prefixosRaw = Array.isArray(r.prefixosPermitidos) ? r.prefixosPermitidos : [];
+      const vistosPrefixos = new Set<string>();
+      const prefixosPermitidos: string[] = [];
+      for (const p of prefixosRaw) {
+        const limpo = String(p || '').trim();
+        if (!limpo) continue;
+        const chave = apenasNumeros ? limpo : limpo.toUpperCase();
+        if (!vistosPrefixos.has(chave)) {
+          vistosPrefixos.add(chave);
+          prefixosPermitidos.push(apenasNumeros ? limpo : chave);
+        }
+      }
+
+      return {
+        id: String(r.id || `${tipoOrigem}-${idx + 1}`).trim(),
+        nome:
+          String(r.nome || '').trim() ||
+          (tipoOrigem === 'terceirizado' ? 'Exame Terceirizado' : 'Exame Local'),
+        tipoOrigem,
+        ativo: r.ativo !== false,
+        quantidadeCaracteres,
+        prefixosPermitidos,
+        apenasNumeros,
+        extrairComandaAutomatica:
+          typeof r.extrairComandaAutomatica === 'boolean'
+            ? r.extrairComandaAutomatica
+            : tipoOrigem === 'local',
+      };
+    });
+
+  return {
+    versao: Number(raw?.versao) || 1,
+    regras:
+      regrasNormalizadas.length > 0
+        ? regrasNormalizadas
+        : CONFIGURACAO_COLETA_PADRAO.regras.map((r) => ({
+            ...r,
+            prefixosPermitidos: [...r.prefixosPermitidos],
+          })),
+    atualizadoEm: raw?.atualizadoEm ? String(raw.atualizadoEm) : undefined,
+    atualizadoPor: raw?.atualizadoPor ? String(raw.atualizadoPor) : undefined,
+  };
+};
+
+export const validarConfiguracaoColeta = (
+  config: ConfiguracaoColetaParametros
+): string | null => {
+  const norm = normalizarConfiguracaoColeta(config);
+  const ativas = norm.regras.filter((r) => r.ativo);
+  if (ativas.length === 0) {
+    return 'Mantenha pelo menos uma regra de etiqueta ativa.';
   }
-  if (/^\d{12}$/.test(limpo)) {
+  for (const r of norm.regras) {
+    if (!Number.isInteger(r.quantidadeCaracteres) || r.quantidadeCaracteres < 1 || r.quantidadeCaracteres > 64) {
+      return `A regra "${r.nome}" deve ter entre 1 e 64 caracteres.`;
+    }
+    for (const p of r.prefixosPermitidos) {
+      if (p.length > r.quantidadeCaracteres) {
+        return `O prefixo "${p}" da regra "${r.nome}" não pode ser maior que ${r.quantidadeCaracteres} caracteres.`;
+      }
+      if (r.apenasNumeros && !/^\d+$/.test(p)) {
+        return `O prefixo "${p}" da regra "${r.nome}" deve conter apenas dígitos numéricos.`;
+      }
+    }
+  }
+  return null;
+};
+
+export const obterConfiguracaoColeta = (): ConfiguracaoColetaParametros => {
+  if (memoriaConfiguracaoColeta) return memoriaConfiguracaoColeta;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(COLETA_CONFIG_STORAGE_KEY);
+      if (raw) {
+        const parsed = normalizarConfiguracaoColeta(JSON.parse(raw));
+        memoriaConfiguracaoColeta = parsed;
+        return parsed;
+      }
+    } catch {
+      // ignora erro de parse/storage
+    }
+  }
+  return normalizarConfiguracaoColeta(CONFIGURACAO_COLETA_PADRAO);
+};
+
+export const definirConfiguracaoColetaLocal = (
+  config: ConfiguracaoColetaParametros,
+  notificar = true
+): ConfiguracaoColetaParametros => {
+  const norm = normalizarConfiguracaoColeta(config);
+  memoriaConfiguracaoColeta = norm;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(COLETA_CONFIG_STORAGE_KEY, JSON.stringify(norm));
+    } catch {
+      // ignora limite de storage
+    }
+    if (notificar) {
+      window.dispatchEvent(new CustomEvent(COLETA_CONFIG_UPDATED_EVENT, { detail: norm }));
+    }
+  }
+  return norm;
+};
+
+export const limparConfiguracaoColetaLocal = (): void => {
+  memoriaConfiguracaoColeta = null;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(COLETA_CONFIG_STORAGE_KEY);
+    } catch {
+      // ignora
+    }
+    window.dispatchEvent(
+      new CustomEvent(COLETA_CONFIG_UPDATED_EVENT, {
+        detail: normalizarConfiguracaoColeta(CONFIGURACAO_COLETA_PADRAO),
+      })
+    );
+  }
+};
+
+const isConfiguracaoPadraoSemPrefixos = (config: ConfiguracaoColetaParametros): boolean => {
+  const ativas = config.regras.filter((r) => r.ativo);
+  if (ativas.length !== 2) return false;
+  const local = ativas.find((r) => r.tipoOrigem === 'local');
+  const terc = ativas.find((r) => r.tipoOrigem === 'terceirizado');
+  return Boolean(
+    local &&
+      terc &&
+      local.quantidadeCaracteres === 8 &&
+      local.apenasNumeros &&
+      local.prefixosPermitidos.length === 0 &&
+      terc.quantidadeCaracteres === 12 &&
+      terc.apenasNumeros &&
+      terc.prefixosPermitidos.length === 0
+  );
+};
+
+export const descreverPadraoColeta = (
+  configParam?: ConfiguracaoColetaParametros
+): string => {
+  const cfg = configParam ? normalizarConfiguracaoColeta(configParam) : obterConfiguracaoColeta();
+  if (isConfiguracaoPadraoSemPrefixos(cfg)) {
+    return 'local: 8 dígitos | terceirizado: 12 dígitos';
+  }
+  const ativas = cfg.regras.filter((r) => r.ativo);
+  return ativas
+    .map((r) => {
+      const unidadeLabel = r.apenasNumeros ? 'dígitos' : 'caracteres';
+      const prefixosTexto =
+        r.prefixosPermitidos.length > 0
+          ? ` [início: ${r.prefixosPermitidos.join(', ')}]`
+          : '';
+      return `${r.nome}: ${r.quantidadeCaracteres} ${unidadeLabel}${prefixosTexto}`;
+    })
+    .join(' | ');
+};
+
+export const formatarMensagemCodigoForaPadrao = (
+  codigosInvalidos: string[],
+  configParam?: ConfiguracaoColetaParametros
+): string => {
+  const descricao = descreverPadraoColeta(configParam);
+  return `Código fora do padrão (${descricao}). Bipe novamente: ${codigosInvalidos.join(', ')}`;
+};
+
+const encontrarMelhorRegraEtiqueta = (
+  limpo: string,
+  config: ConfiguracaoColetaParametros
+): RegraEtiquetaColeta | undefined => {
+  if (!limpo) return undefined;
+  let melhorRegra: RegraEtiquetaColeta | undefined;
+  let melhorScore = -1;
+
+  for (const regra of config.regras) {
+    if (!regra.ativo) continue;
+    if (limpo.length !== regra.quantidadeCaracteres) continue;
+    if (regra.apenasNumeros && !/^\d+$/.test(limpo)) continue;
+
+    if (regra.prefixosPermitidos.length === 0) {
+      if (melhorScore < 0) {
+        melhorRegra = regra;
+        melhorScore = 0;
+      }
+      continue;
+    }
+
+    let maiorPrefixoMatch = -1;
+    for (const prefixo of regra.prefixosPermitidos) {
+      const match = regra.apenasNumeros
+        ? limpo.startsWith(prefixo)
+        : limpo.toUpperCase().startsWith(prefixo.toUpperCase());
+      if (match && prefixo.length > maiorPrefixoMatch) {
+        maiorPrefixoMatch = prefixo.length;
+      }
+    }
+
+    if (maiorPrefixoMatch >= 0) {
+      const score = 1 + maiorPrefixoMatch;
+      if (score > melhorScore) {
+        melhorScore = score;
+        melhorRegra = regra;
+      }
+    }
+  }
+
+  return melhorRegra;
+};
+
+/**
+ * Padrão de etiquetas em /coleta e /app/amostras (configurável em /app/coleta):
+ * - Padrão inicial: 8 dígitos numéricos (Exame Local -> 6 primeiros = nº da comanda, 2 últimos = tipo de exame)
+ *   e 12 dígitos numéricos (Exame Terceirizado), podendo restringir prefixos iniciais por categoria.
+ */
+export const analisarEtiquetaColeta = (
+  codigoBarras: string,
+  configParam?: ConfiguracaoColetaParametros
+): AnaliseEtiquetaColeta => {
+  const limpo = String(codigoBarras || '').trim();
+  const cfg = configParam ? normalizarConfiguracaoColeta(configParam) : obterConfiguracaoColeta();
+  const regra = encontrarMelhorRegraEtiqueta(limpo, cfg);
+
+  if (!regra) {
     return {
       codigoBarras: limpo,
-      tipoOrigem: 'terceirizado',
+      tipoOrigem: 'outro',
     };
   }
+
+  const extrairComanda =
+    Boolean(regra.extrairComandaAutomatica) &&
+    regra.tipoOrigem === 'local' &&
+    limpo.length >= 3;
+
   return {
     codigoBarras: limpo,
-    tipoOrigem: 'outro',
+    tipoOrigem: regra.tipoOrigem,
+    comandaExtraida: extrairComanda ? limpo.slice(0, limpo.length - 2) : undefined,
+    codigoTipoExame: extrairComanda ? limpo.slice(-2) : undefined,
+    regraId: regra.id,
+    regraNome: regra.nome,
+  };
+};
+
+export const validarCodigoEtiquetaColeta = (
+  codigoBarras: string,
+  configParam?: ConfiguracaoColetaParametros
+): { valido: boolean; analise: AnaliseEtiquetaColeta } => {
+  const analise = analisarEtiquetaColeta(codigoBarras, configParam);
+  return {
+    valido: analise.tipoOrigem !== 'outro',
+    analise,
   };
 };
 
 export const obterInfoEtiquetaAmostra = (
-  amostra: Pick<ColetaAmostraItem, 'codigoBarrasEtiqueta' | 'tipoOrigem' | 'codigoTipoExame'>
+  amostra: Pick<ColetaAmostraItem, 'codigoBarrasEtiqueta' | 'tipoOrigem' | 'codigoTipoExame'>,
+  configParam?: ConfiguracaoColetaParametros
 ): AnaliseEtiquetaColeta => {
-  const analise = analisarEtiquetaColeta(amostra.codigoBarrasEtiqueta);
+  const analise = analisarEtiquetaColeta(amostra.codigoBarrasEtiqueta, configParam);
   return {
     codigoBarras: analise.codigoBarras,
     tipoOrigem: amostra.tipoOrigem || analise.tipoOrigem,
     comandaExtraida: analise.comandaExtraida,
     codigoTipoExame: amostra.codigoTipoExame || analise.codigoTipoExame,
+    regraId: analise.regraId,
+    regraNome: analise.regraNome,
   };
 };
 
 export const analisarLoteEtiquetasColeta = (
-  codigosBarras: string[]
+  codigosBarras: string[],
+  configParam?: ConfiguracaoColetaParametros
 ): AnaliseLoteEtiquetasColeta => {
   const unicos = Array.from(
     new Set((codigosBarras || []).map((c) => String(c || '').trim()).filter(Boolean))
   );
-  const itensAnalisados = unicos.map(analisarEtiquetaColeta);
+  const cfg = configParam ? normalizarConfiguracaoColeta(configParam) : obterConfiguracaoColeta();
+  const itensAnalisados = unicos.map((c) => analisarEtiquetaColeta(c, cfg));
   const qtdLocais = itensAnalisados.filter((i) => i.tipoOrigem === 'local').length;
   const qtdTerceirizados = itensAnalisados.filter((i) => i.tipoOrigem === 'terceirizado').length;
   const qtdOutros = itensAnalisados.filter((i) => i.tipoOrigem === 'outro').length;
@@ -93,7 +381,7 @@ export const analisarLoteEtiquetasColeta = (
   const comandaAutomatica =
     comandasLocaisDetectadas.length === 1 ? comandasLocaisDetectadas[0] : undefined;
   const somenteTerceirizados = qtdTerceirizados > 0 && qtdLocais === 0 && qtdOutros === 0;
-  const exigeComandaManual = qtdLocais === 0;
+  const exigeComandaManual = comandasLocaisDetectadas.length === 0;
 
   return {
     itensAnalisados,
@@ -1870,4 +2158,116 @@ export const sincronizarLotesAmostrasParaTriagem = async (
 
   return reconciliacaoAmostrasEmAndamento;
 };
+
+export const sincronizarConfiguracaoColeta = async (
+  opcoes?: { forcar?: boolean }
+): Promise<ConfiguracaoColetaParametros> => {
+  if (isTestEnv() || typeof fetch !== 'function') {
+    return obterConfiguracaoColeta();
+  }
+
+  if (syncConfiguracaoEmAndamento && !opcoes?.forcar) {
+    return syncConfiguracaoEmAndamento;
+  }
+
+  syncConfiguracaoEmAndamento = (async () => {
+    try {
+      const session = getSession();
+      const queryMatriz =
+        session?.matrizSlug ||
+        (typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('matriz') || ''
+          : '');
+      const url = queryMatriz
+        ? `${SERVER_COLETA_CONFIG_URL}?matriz=${encodeURIComponent(queryMatriz)}`
+        : SERVER_COLETA_CONFIG_URL;
+
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+          ...buildAuthHeaders(),
+        },
+      });
+
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data?.config) {
+          return definirConfiguracaoColetaLocal(data.config, true);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao buscar configuração de coleta no servidor:', err);
+    }
+
+    try {
+      const urlKv = `${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(SUPABASE_COLETA_CONFIG_KV_KEY)}&select=value`;
+      const resKv = await fetch(urlKv, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      });
+      if (resKv.ok) {
+        const rows = await resKv.json().catch(() => []);
+        if (Array.isArray(rows) && rows[0]?.value) {
+          const parsed =
+            typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value;
+          return definirConfiguracaoColetaLocal(parsed, true);
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao buscar fallback KV da configuração de coleta:', err);
+    }
+
+    return obterConfiguracaoColeta();
+  })().finally(() => {
+    syncConfiguracaoEmAndamento = null;
+  });
+
+  return syncConfiguracaoEmAndamento;
+};
+
+export const salvarConfiguracaoColeta = async (
+  novaConfig: ConfiguracaoColetaParametros
+): Promise<ConfiguracaoColetaParametros> => {
+  const erroValidacao = validarConfiguracaoColeta(novaConfig);
+  if (erroValidacao) {
+    throw new Error(erroValidacao);
+  }
+
+  const session = getSession();
+  const payload = normalizarConfiguracaoColeta({
+    ...novaConfig,
+    atualizadoEm: new Date().toISOString(),
+    atualizadoPor: session?.nome || session?.email || 'Gestor',
+  });
+
+  if (!isTestEnv() && typeof fetch === 'function') {
+    const res = await fetch(SERVER_COLETA_CONFIG_URL, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${publicAnonKey}`,
+        apikey: publicAnonKey,
+        'Content-Type': 'application/json',
+        ...buildAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        data?.error || 'Não foi possível salvar a configuração de coleta no servidor.'
+      );
+    }
+
+    return definirConfiguracaoColetaLocal(data?.config || payload, true);
+  }
+
+  return definirConfiguracaoColetaLocal(payload, true);
+};
+
 

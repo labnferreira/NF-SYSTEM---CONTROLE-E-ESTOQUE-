@@ -1,11 +1,15 @@
 import { useState, useMemo, useRef, useEffect, useId } from 'react';
 import { X, CheckCircle2, Scan, AlertCircle } from 'lucide-react';
-import { NovoAtendimentoColetaInput } from '../types/coleta';
+import { ConfiguracaoColetaParametros, NovoAtendimentoColetaInput } from '../types/coleta';
 import {
+  COLETA_CONFIG_UPDATED_EVENT,
   salvarNovoAtendimento,
   carregarUsuariosResponsaveisColeta,
   filtrarUsuariosResponsaveisColeta,
   analisarLoteEtiquetasColeta,
+  obterConfiguracaoColeta,
+  sincronizarConfiguracaoColeta,
+  formatarMensagemCodigoForaPadrao,
   UsuarioResponsavelColeta,
 } from '../services/coletaService';
 
@@ -39,6 +43,9 @@ export default function ModalNovaColeta({
   const [carregandoResponsaveis, setCarregandoResponsaveis] = useState(false);
   const [barcodesText, setBarcodesText] = useState('');
   const [erro, setErro] = useState<string | null>(null);
+  const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
+    obterConfiguracaoColeta()
+  );
 
   const barcodeInputRef = useRef<HTMLTextAreaElement>(null);
   const baseId = useId();
@@ -49,6 +56,14 @@ export default function ModalNovaColeta({
     setCodigoComanda('');
     setBarcodesText('');
     setErro(null);
+    setConfigColeta(obterConfiguracaoColeta());
+    void sincronizarConfiguracaoColeta().then(setConfigColeta);
+
+    const handleConfigAtualizada = (ev: Event) => {
+      const detail = (ev as CustomEvent<ConfiguracaoColetaParametros>)?.detail;
+      setConfigColeta(detail || obterConfiguracaoColeta());
+    };
+    window.addEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
 
     if (Array.isArray(usuariosResponsaveis)) {
       const filtrados = filtrarUsuariosResponsaveisColeta(usuariosResponsaveis);
@@ -81,6 +96,7 @@ export default function ModalNovaColeta({
 
     return () => {
       ativo = false;
+      window.removeEventListener(COLETA_CONFIG_UPDATED_EVENT, handleConfigAtualizada);
     };
   }, [aberto, usuarioLogadoNome, usuariosResponsaveis]);
 
@@ -92,8 +108,8 @@ export default function ModalNovaColeta({
   }, [barcodesText]);
 
   const analiseLote = useMemo(
-    () => analisarLoteEtiquetasColeta(parsedBarcodes),
-    [parsedBarcodes]
+    () => analisarLoteEtiquetasColeta(parsedBarcodes, configColeta),
+    [parsedBarcodes, configColeta]
   );
 
   const comandaEfetiva = analiseLote.comandaAutomatica ?? codigoComanda;
@@ -114,9 +130,7 @@ export default function ModalNovaColeta({
       .filter((item) => item.tipoOrigem === 'outro')
       .map((item) => item.codigoBarras);
     if (codigosForaPadrao.length > 0) {
-      setErro(
-        `Código fora do padrão (local: 8 dígitos | terceirizado: 12 dígitos). Bipe novamente: ${codigosForaPadrao.join(', ')}`
-      );
+      setErro(formatarMensagemCodigoForaPadrao(codigosForaPadrao, configColeta));
       return;
     }
 

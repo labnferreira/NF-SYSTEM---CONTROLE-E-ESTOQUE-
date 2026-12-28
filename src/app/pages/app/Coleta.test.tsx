@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import Coleta from './Coleta';
 import ColetaPublica from '../ColetaPublica';
 import {
+  limparConfiguracaoColetaLocal,
   limparTodasColetas,
   salvarColetas,
   salvarNovoAtendimento,
@@ -71,6 +72,7 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
   beforeEach(() => {
     localStorage.clear();
     limparTodasColetas();
+    limparConfiguracaoColetaLocal();
   });
 
   afterEach(() => {
@@ -864,5 +866,79 @@ describe('Módulo de Coleta e Rastreabilidade (Página Pública /coleta e Rastre
       expect(screen.getByText('Coletadora Juliana')).toBeInTheDocument();
       expect(screen.getByText('Triado')).toBeInTheDocument();
     });
+  });
+
+  it('permite configurar em /app/coleta os prefixos iniciais para 8 e 12 caracteres e aplica em /coleta e na triagem', async () => {
+    render(
+      <MemoryRouter>
+        <Coleta />
+        <ColetaPublica />
+      </MemoryRouter>
+    );
+
+    // Abre o modal de Configuração de Coleta pelo cabeçalho de /app/coleta
+    fireEvent.click(screen.getByRole('button', { name: /Configuração de Coleta/i }));
+    const modal = await screen.findByRole('dialog', { name: /Configuração de Coleta/i });
+
+    // Adiciona prefixo '13' para Exame Local (8 dígitos)
+    const inputPrefixoLocal = within(modal).getByLabelText('Novo prefixo para Exame Local');
+    fireEvent.change(inputPrefixoLocal, { target: { value: '13' } });
+    fireEvent.keyDown(inputPrefixoLocal, { key: 'Enter' });
+    expect(within(modal).getByText('Começa com 13')).toBeInTheDocument();
+
+    // Adiciona múltiplos prefixos ('789, 500') para Exame Terceirizado (12 dígitos)
+    const inputPrefixoTerc = within(modal).getByLabelText('Novo prefixo para Exame Terceirizado');
+    fireEvent.change(inputPrefixoTerc, { target: { value: '789, 500' } });
+    fireEvent.keyDown(inputPrefixoTerc, { key: 'Enter' });
+    expect(within(modal).getByText('Começa com 789')).toBeInTheDocument();
+    expect(within(modal).getByText('Começa com 500')).toBeInTheDocument();
+
+    // Testa o simulador em tempo real dentro do modal
+    const inputTeste = within(modal).getByLabelText('Testar código de barras');
+    fireEvent.change(inputTeste, { target: { value: '12901201' } });
+    expect(within(modal).getByText(/Rejeitado — não atende nenhuma regra ativa/i)).toBeInTheDocument();
+
+    fireEvent.change(inputTeste, { target: { value: '500123456789' } });
+    expect(within(modal).getByText(/Aceito como/i)).toBeInTheDocument();
+
+    // Salva a configuração
+    fireEvent.click(within(modal).getByRole('button', { name: /Salvar Configuração/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Configuração de Coleta/i })).not.toBeInTheDocument();
+    });
+
+    // Em /coleta (ColetaPublica), um código de 8 dígitos iniciando com '12' deve ser rejeitado
+    const textareaPublica = screen.getByLabelText(/Bipar Etiquetas dos Tubos e Frascos/i);
+    fireEvent.change(textareaPublica, { target: { value: '12901201\n999123456789' } });
+    expect(screen.getAllByText(/início: 13/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/início: 789, 500/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Coleta/i }));
+    expect(
+      screen.getByText(/Código fora do padrão .*início: 13.*Bipe novamente: 12901201, 999123456789/i)
+    ).toBeInTheDocument();
+
+    // Em /coleta, códigos válidos (8 dígitos iniciando com 13 e 12 dígitos iniciando com 500) são aceitos
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /Dra\. Fernanda Rocha/i })).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/responsável pela coleta/i), {
+      target: { value: 'Dra. Fernanda Rocha' },
+    });
+    fireEvent.change(textareaPublica, { target: { value: '13901201\n500123456789' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Coleta/i }));
+
+    expect(
+      await screen.findByRole('dialog', { name: /Confirmação das Etiquetas da Coleta/i })
+    ).toBeInTheDocument();
+
+    // Fecha o modal de conferência e testa que a triagem de /app/coleta também rejeita '12901201'
+    fireEvent.click(screen.getByRole('button', { name: /^Voltar$/i }));
+    const inputBipTriagem = screen.getByPlaceholderText('Bipe a etiqueta física...');
+    fireEvent.change(inputBipTriagem, { target: { value: '12901201' } });
+    fireEvent.click(screen.getByRole('button', { name: /^bipar$/i }));
+    expect(
+      await screen.findByText(/Código fora do padrão .*início: 13.*Bipe novamente: 12901201/i)
+    ).toBeInTheDocument();
   });
 });
